@@ -16,7 +16,7 @@ carrying one is not raised, relinked or restamped, and is warned about every nig
 their own version's rules, held in their 0.6 form, deduplicated and folded by bin/ph_records.py; invalid ones are
 ignored and named in the log, and those of a version brunna does not read are left alone.
 
-For each project (the STATE.md of its memory copy, plus the platform's own openclaw-migration-status.md):
+For each project (the STATE.md of its memory copy):
   0. Read: a document with an unclosed code fence or HTML comment is left alone (nothing sent, nothing written).
   1. Apply settled / reopened records from the principal side not yet done (hubbus records --direction in --pending):
      settled -> strike the owner lines carrying the key, unless the settlement is stale against the latest terms (the
@@ -35,8 +35,7 @@ For each project (the STATE.md of its memory copy, plus the platform's own openc
      (id d:<key>:r<n>) saying where; vanished but a very similar line exists -> warn once (again only after it was
      found, or that line has gone too); vanished -> claimed done (evidence.basis: the review-log entry that deleted
      the line). Claim ids c:<key>:r<times reopened>. A withdrawn item gets no claim.
-  6. If anything changed, commit + push (memory copies through git-safe-push; the platform's file through
-     commit-hub-files.sh), and only after that succeeds `hubbus done` the applied records; on failure, wait for the
+  6. If anything changed, commit + push (through git-safe-push), and only after that succeeds `hubbus done` the applied records; on failure, wait for the
      next night.
   Each memory copy is read and written holding its writer lock (bin/memlock.py); a copy another writer holds for over
   a minute is left for the next night (the records it didn't mark done are applied then).
@@ -259,14 +258,10 @@ def removal_reason(key: str) -> str | None:
     return found
 
 
-def targets() -> list[tuple[str, pathlib.Path, str]]:
-    """(project, file, how to commit)"""
-    out = [(d.name, d / "STATE.md", "copy") for d in sorted(COPIES.iterdir())
-           if (d / ".git").exists() and (d / "STATE.md").exists()]
-    mig = hubconf.data_file("openclaw-migration-status.md")
-    if mig.exists():
-        out.append((hubconf.hub_project(), mig, "hub"))
-    return out
+def targets() -> list[tuple[str, pathlib.Path]]:
+    """(project, its memory copy's STATE.md)"""
+    return [(d.name, d / "STATE.md") for d in sorted(COPIES.iterdir())
+            if (d / ".git").exists() and (d / "STATE.md").exists()]
 
 
 # under the copy's lock: nothing is written while somebody has a merge or the like under way there, and only STATE.md is committed
@@ -274,16 +269,11 @@ WRITE_COPY = ('source {hub}/bin/hubpaths.sh && {{ ! memory_under_way || {{ echo 
               '&& cat >STATE.md && memory_git add STATE.md && memory_git commit -qm {msg} -- STATE.md && {hub}/bin/git-safe-push.sh --memory')
 
 
-def commit(project: str, path: pathlib.Path, how: str, msg: str, text: str) -> bool:
+def commit(project: str, path: pathlib.Path, msg: str, text: str) -> bool:
     """The file written and committed."""
-    if how == "hub":
-        path.write_text(text)
-        r = subprocess.run([str(HUB / "bin" / "commit-hub-files.sh"), msg, path.name], cwd=HUB,
-                           capture_output=True, text=True)
-    else:
-        r = subprocess.run([str(HUB / "bin" / "with-lock.sh"), "bash", "-c",
-                            WRITE_COPY.format(hub=shlex.quote(str(HUB)), msg=shlex.quote(msg))],
-                           cwd=path.parent, input=text, capture_output=True, text=True)
+    r = subprocess.run([str(HUB / "bin" / "with-lock.sh"), "bash", "-c",
+                        WRITE_COPY.format(hub=shlex.quote(str(HUB)), msg=shlex.quote(msg))],
+                       cwd=path.parent, input=text, capture_output=True, text=True)
     if r.returncode != 0:
         log(_("{project}: commit/push failed (left for tomorrow night): {output}", project=project,
               output=(r.stderr or r.stdout).strip()[-200:]))
@@ -292,7 +282,7 @@ def commit(project: str, path: pathlib.Path, how: str, msg: str, text: str) -> b
 
 # --- one project ---
 
-def run_project(project: str, path: pathlib.Path, how: str, warned: set[str]) -> tuple[bool, int]:
+def run_project(project: str, path: pathlib.Path, warned: set[str]) -> tuple[bool, int]:
     """Returns (all went well, number of records sent)."""
     led, text, W = Ledger(project), path.read_text(), writer()
     # 0. read
@@ -409,7 +399,7 @@ def run_project(project: str, path: pathlib.Path, how: str, warned: set[str]) ->
     if DRY:
         return ok, sent
     if changed:
-        if not commit(project, path, how, _("registrar: owner to-dos in step with {assistant}",
+        if not commit(project, path, _("registrar: owner to-dos in step with {assistant}",
                                             assistant=hubconf.assistant_name()), text):
             return False, sent
     if applied:
@@ -424,22 +414,20 @@ def main() -> int:
     except (OSError, ValueError):
         warned = set()
     failed = total = 0
-    for project, path, how in targets():
-        if how == "copy":   # one writer at a time in a memory copy (bin/memlock.py): reading STATE.md to hubbus done
-            with memlock.hold(path.parent, "registrar", memlock.night()) as got:
-                if not got:
-                    who, since = memlock.holder(path.parent)
-                    log(_("{project}: {who} has been writing in the memory copy since {since}; left for the next "
-                          "night", project=project, who=who or "?", since=since or "?"))
-                    continue
-                if memory_paths.under_way(path.parent):   # before anything is sent for it; asked again under the lock
-                    log(_("{project}: a merge or the like is under way in the memory copy {path}; left until somebody finishes it",
-                          project=project, path=path.parent))
-                    failed += 1
-                    continue
-                ok, sent = run_project(project, path, how, warned)
-        else:
-            ok, sent = run_project(project, path, how, warned)
+    for project, path in targets():
+        # one writer at a time in a memory copy (bin/memlock.py): reading STATE.md to hubbus done
+        with memlock.hold(path.parent, "registrar", memlock.night()) as got:
+            if not got:
+                who, since = memlock.holder(path.parent)
+                log(_("{project}: {who} has been writing in the memory copy since {since}; left for the next "
+                      "night", project=project, who=who or "?", since=since or "?"))
+                continue
+            if memory_paths.under_way(path.parent):   # before anything is sent for it; asked again under the lock
+                log(_("{project}: a merge or the like is under way in the memory copy {path}; left until somebody finishes it",
+                      project=project, path=path.parent))
+                failed += 1
+                continue
+            ok, sent = run_project(project, path, warned)
         failed += not ok
         total += sent
     if not DRY:

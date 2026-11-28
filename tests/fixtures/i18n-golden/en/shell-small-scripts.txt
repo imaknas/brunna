@@ -11,22 +11,6 @@ gen-index-roster failed
 commit/push failed: index.md review-log.md todo.md
 --- stderr
 
-$ openclaw-session-backup.sh (rsync exit 0)
-[exit 0]
---- stdout
-[<T>] === openclaw-session-backup run start ===
-[<T>] openclaw session backup done
-[<T>] === openclaw-session-backup run end ===
---- stderr
-
-$ openclaw-session-backup.sh (rsync exit 1)
-[exit 0]
---- stdout
-[<T>] === openclaw-session-backup run start ===
-[<T>] openclaw session backup failed; the log says why
-[<T>] === openclaw-session-backup run end ===
---- stderr
-
 $ git-safe-push.sh (protected)
 [exit 1]
 --- stdout

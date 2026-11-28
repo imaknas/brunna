@@ -49,7 +49,7 @@ RULES = {
     # hubpaths.sh's $HUB_CONFIG/$HUB_DATA); output file names like digest.html do not count
     "instance-path": re.compile(r"(?:/ |\$(?:HUB|AGENT_HUB)/)[\"']?(?:(?:digest|reflect)(?=[\"'/\s)])|todo\.md|index\.md|review-log\.md"
                                 r"|models\.env|mirror-list\.txt|services\.tsv|schedule\.yaml|legacy-paths\.tsv"
-                                r"|openclaw-migration-status\.md|hub\.json)\b"),
+                                r"|hub\.json)\b"),
 }
 RULE_SCOPE = {"personal": SCOPE, "secrets-path": ("bin",), "instance-path": ("bin",), "public-docs": PUBLIC_DOCS}
 # Where the paths are defined: hubconf (Python), hubpaths.sh (shell), the watchdog (deliberately imports no platform

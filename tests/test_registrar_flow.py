@@ -134,7 +134,6 @@ class Env:
                 (self.hub / "bin" / f.name).symlink_to(f)
         for d in ("projects", ".state", ".logs", "data"):
             (self.hub / d).mkdir()
-        (self.hub / "data" / "openclaw-migration-status.md").write_text(f"# status\n\n{ZH['todo_heading']}\n\n{ZH['todo_none']}\n")
         (self.hub / "hub.json").write_text(json.dumps({
             "v": 1, "registry_dir": "projects", "memory_copies": str(tmp / "copies"), "git_origin": str(tmp / "bare"),
             "bus_dir": str(tmp / "bus"),

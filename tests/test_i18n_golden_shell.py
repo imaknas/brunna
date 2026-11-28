@@ -366,7 +366,7 @@ class ShellGolden(unittest.TestCase):
         self.check("mirror-backup", out)
 
     def test_small_scripts(self):
-        """librarian-publish, openclaw-session-backup, git-safe-push, with-lock, weekly-reflect, lease-resume, lint"""
+        """librarian-publish, git-safe-push, with-lock, weekly-reflect, lease-resume, lint"""
         out = []
         ok, bad = "#!/bin/bash\nexit 0\n", "#!/bin/bash\nexit 1\n"
         # librarian-publish: the roster and the commit step are faked (each has its own case)
@@ -375,10 +375,6 @@ class ShellGolden(unittest.TestCase):
             self.repo(h, {"README": "x\n"})
             self.bare_remote(h, name)
             out.append(self.run_(BIN / "librarian-publish.sh", AGENT_HUB_ROOT=str(h), label=f"librarian-publish.sh ({name})"))
-        # openclaw-session-backup: rsync faked
-        for code in (0, 1):
-            self.fake_cmd("rsync", f"exit {code}\n")
-            out.append(self.run_(BIN / "openclaw-session-backup.sh", label=f"openclaw-session-backup.sh (rsync exit {code})"))
         # git-safe-push: git faked
         self.fake_cmd("git", 'case "$1:$FAKE_GIT" in\n'
                              '  push:protected) echo "remote: error: GH006: Protected branch update failed" >&2; exit 1 ;;\n'

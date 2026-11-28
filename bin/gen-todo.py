@@ -1,8 +1,7 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """Mechanically generate the cross-project todo.md from the to-do section of each project's STATE.md. No LLM.
 
-Source format (contracts/state-todo.v2.md; the librarian writes STATE.md this way, brunna's own to-dos are in
-openclaw-migration-status.md), in either token set (bin/todo_tokens.py), shown here in the English one:
+Source format (contracts/state-todo.v2.md; the librarian writes STATE.md this way), in either token set (bin/todo_tokens.py), shown here in the English one:
 
     ## Tasks
     - [ ] [owner] something only the owner can do (accounts, passwords, payments, decisions)
@@ -38,7 +37,6 @@ _ = i18n.domain(__file__)
 
 HOME = pathlib.Path.home()
 HUB = hubconf.ROOT
-MIGRATION = hubconf.data_file("openclaw-migration-status.md")
 # the memory copies the librarian uses (hub.json memory_copies)
 PROJECTS = hubconf.p("memory_copies", "~/.memory-copies")
 
@@ -99,8 +97,6 @@ def main() -> None:
         if state.stat().st_size <= PLACEHOLDER_MAX_BYTES:
             continue
         parse(name, state.read_text(), items, problems)
-    if MIGRATION.exists():
-        parse(hubconf.hub_project(), MIGRATION.read_text(), items, problems)
 
     in_assistant = [r for r in items["owner"] if P.key.search(r[1])]
     items["owner"] = [r for r in items["owner"] if not P.key.search(r[1])]
@@ -113,12 +109,8 @@ def main() -> None:
         # generated, see git log)
         "> " + _("Generated mechanically by `bin/gen-todo.py` from the `{heading}` section of each project's STATE.md "
                  "({total} {total:item|items});", heading=content_heading(), total=total),
-        # an instance that still keeps the platform's own to-dos in the old migration file (read above) is told where
-        *(["> " + _("do not edit by hand: to change the content, change the source (each project's memory, from which "
-                    "librarian updates STATE.md;"),
-            "> " + _("brunna's own to-do items are in `openclaw-migration-status.md`).")] if MIGRATION.exists() else
-          ["> " + _("do not edit by hand: to change the content, change the source (each project's memory, from which "
-                    "librarian updates STATE.md).")]), "",
+        "> " + _("do not edit by hand: to change the content, change the source (each project's memory, from which "
+                 "librarian updates STATE.md)."), "",
     ]
     # the Muninn project uses these three headings to tell whose to-do it is (the mapping is in its data/config.yaml
     # external_todo_owners); changing a heading means changing it there too

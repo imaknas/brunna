@@ -29,7 +29,7 @@ SETTINGS_KEYS = {"v", "owner", "registry_dir", "modules", "runtime"}   # one of 
 # what of config/ its first commit holds, beside the registry
 CONFIG_FILES = [*names.all("config_file"), "models.env", "mirror-list.txt", "services.tsv", "schedule.yaml"]
 # what of the data an old layout keeps in the hub's own folder
-DATA_FILES = ["digest", "reflect", "todo.md", "index.md", "review-log.md", "openclaw-migration-status.md", "legacy-paths.tsv"]
+DATA_FILES = ["digest", "reflect", "todo.md", "index.md", "review-log.md", "legacy-paths.tsv"]
 BUS_FILE = re.compile(r"(bus\.db(\.corrupt-\d{8}-\d{4}|\.migrating|\.moved)?(-wal|-shm|-journal)?|dispatch\.lock|hubbus\.log)")
 MEMORY_HEAD = "ref: refs/heads/agent-memory"
 

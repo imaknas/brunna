@@ -104,8 +104,7 @@ def services_dir() -> pathlib.Path:
 
 
 def data_dir() -> pathlib.Path:
-    """Where data lives (digest/, reflect/, todo.md, index.md, review-log.md, openclaw-migration-status.md,
-    legacy-paths.tsv)."""
+    """Where data lives (digest/, reflect/, todo.md, index.md, review-log.md, legacy-paths.tsv)."""
     return _part("DATA", "data", ROOT)
 
 
