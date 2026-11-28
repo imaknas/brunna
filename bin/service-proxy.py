@@ -42,6 +42,8 @@ IDLE_S = 300
 MAX_CONNS = 16
 MAX_HEADER = 16 << 10
 PORT = 443
+# platform modules this file imports inside functions: imported at start (code_watch.preload; service-code.md D4)
+PRELOAD = ("installed_services", "policy", "code_watch")
 
 
 # ---------- the rules (pure, tested in-process) ----------
@@ -320,8 +322,13 @@ def _taken_ports() -> set[int]:
 
 
 def serve() -> int:
+    import code_watch
     import installed_services as svc
+    code_watch.preload(PRELOAD)
     listeners: dict[tuple[str, str], Listener] = {}
+    # the checkout moved on (docs/design/service-code.md D3): exit once no connection is open, and the service manager
+    # starts the new code, which binds the same ports with the same tokens (proxy.json)
+    watch = code_watch.Watch("service-proxy")
     while True:
         entries = svc.entries()
         try:
@@ -367,16 +374,13 @@ def serve() -> int:
             if RELOAD.exists():
                 RELOAD.unlink(missing_ok=True)
                 break
+            if watch.stale():
+                if not any(lis.active for lis in listeners.values()):
+                    for lis in listeners.values():
+                        lis.close()
+                    return 0
+                watch.draining("connections open")
             time.sleep(1)
-
-
-def endpoint(name: str, phase: str) -> dict | None:
-    """{port, token} of a service's socket for this phase, as the running proxy wrote it; None when there's none."""
-    try:
-        got = (json.loads(STATE_FILE.read_text()).get(name) or {}).get(phase)
-    except (OSError, ValueError, AttributeError):
-        return None
-    return got if isinstance(got, dict) and isinstance(got.get("port"), int) and got.get("token") else None
 
 
 if __name__ == "__main__":
