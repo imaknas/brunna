@@ -1,0 +1,7 @@
+# Services anyone with brunna can add by name (brunna service add <name>; docs/services.md says how to be listed).
+# Reviewed by a pull request: a public repository with release tags, `brunna service check` passing, a manifest that
+# says what it reaches. Until a service's outbound network is confined (docs/design/service-ecosystem.md, step 7),
+# only the maintainer's own services are listed.
+v: 1
+# The maintainer's review service is listed once it has a release tag (a listed service follows its releases).
+services: []

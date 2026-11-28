@@ -530,6 +530,43 @@ class Asking(Instance):
         self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 1)   # the name is kept
 
 
+@unittest.skipIf(isolation.can_sandbox(), "this machine can't sandbox")
+class Authors(Instance):
+    """Step 6: init, check, the catalog."""
+
+    def test_init_then_check(self):
+        repo = self.tmp / "mine"
+        repo.mkdir()
+        git("init", "-q", cwd=repo)
+        r = self.cli("init", str(repo))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(self.cli("init", str(repo)).returncode, 0)   # never overwritten
+        text = (repo / "brunna-service.yaml").read_text()
+        (repo / "brunna-service.yaml").write_text(text.replace('cli: {run: ""}', 'cli: {run: "sh cli.sh"}')
+                                                  .replace('mcp: {run: ""}', 'mcp: {run: "/usr/bin/perl mcp.pl"}'))
+        (repo / "cli.sh").write_text(CLI)
+        (repo / "mcp.pl").write_text(MCP)
+        self.assertNotEqual(self.cli("check", str(repo)).returncode, 0)   # not committed yet
+        git("add", "-A", cwd=repo)
+        git("commit", "-qm", "init", cwd=repo)
+        before = sorted(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("*") if "mine" not in p.parts)
+        r = self.cli("check", str(repo))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("✓", r.stdout)
+        after = sorted(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("*") if "mine" not in p.parts)
+        self.assertEqual([x for x in after if x not in before and "secrets/tmp" not in x], [])   # the live instance untouched
+        self.assertFalse((self.tmp / "config" / "services").exists())
+
+    def test_the_catalog(self):
+        import service_catalog
+        self.assertEqual(service_catalog.problems(__import__("yaml").safe_load(service_catalog.FILE.read_text())), [])
+        self.assertTrue(service_catalog.problems({"v": 1, "services": [
+            {"name": "a-b", "url": "http://x", "what": "x", "interface": 1}]}))
+        self.assertTrue(service_catalog.problems({"v": 1, "services": [
+            {"name": "ab", "url": "https://x", "what": "x", "interface": 1},
+            {"name": "AB", "url": "https://y", "what": "y", "interface": 1}]}))
+
+
 class Names(unittest.TestCase):
     def test_tool_names_fit_the_clients(self):
         import service_index

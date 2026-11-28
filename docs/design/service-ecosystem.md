@@ -269,7 +269,7 @@ has two places here.
 ## Discovery and developers
 
 - **Finding services**: `docs/services.md`, a short list (name, what, repo, interface major), the owner's first;
-  `brunna service add <name>` takes a name from `services/catalog.yaml` in brunna's repo (read at the installed
+  `brunna service add <name>` takes a name from `catalog/services.yaml` in brunna's repo (read at the installed
   version) as well as a URL. No marketplace, ratings or search until there are services from others.
 - **Making one**: `docs/service-authors.md` (the manifest, the sandbox, `brunna complete`, Principal Handoff,
   versioning the interface); `brunna service init` writes a starting manifest; `brunna service check [<folder>|<url>]`
@@ -783,6 +783,17 @@ refused (no service, args not strings, too many), a request naming another proje
 
 ## Step 6, in detail
 
+> **Built 11-29** (`brunna service init`, `check`, `list --available`, `add <name>`; `bin/service_catalog.py`;
+> `catalog/services.yaml` with the review service; `docs/services.md`). After its blind review (nothing blocking):
+> check runs add and the probes in a child process with the overrides set (they are read at import), in a
+> throwaway brunna.json written from nothing (never the live one copied: its services root, bus and assistant would
+> come with it), with a no-secrets, no-commit, no-assistant add; a folder is checked at its last commit and refused if
+> the manifest isn't committed; the local source is check's own argument, not the test switch; the per-tool rule is
+> one function shared with `brunna mcp`, and more than 200 tools fails; `add <name>` takes the newest release tag
+> and the manifest's name must be the catalog's; the catalog has no `by` (the URL says whose it is). The new public
+> docs and the catalog are in the personal-boundary test's scope. The catalog starts empty: the review service has no
+> release tag yet, and a listed service follows its releases.
+>
 > r1, 11-29, before its blind review. The owner asked how others find services (11-29): a small reviewed list in
 > brunna's repo, plus a GitHub topic for the rest; brunna hosts no code.
 
@@ -798,7 +809,7 @@ under `hubconf.private_tmp()`, removed after), into which the service is added (
 its description and schema are within the caps. It prints a line per check and exits non-zero on any failure. The
 live instance is never touched: nothing is installed, no entry written, no bus.
 
-**Finding one.** `services/catalog.yaml` in brunna's repo: a list of `{name, url, what, interface, by}` reviewed by a
+**Finding one.** `catalog/services.yaml` in brunna's repo: a list of `{name, url, what, interface, by}` reviewed by a
 pull request (a public repository with release tags, `brunna service check` passing, a manifest that says what it
 reaches). `docs/services.md` says how to be listed and shows the list; until step 7 confines a service's network, the
 list holds only the owner's own services. `brunna service add <name>` takes a name from the catalog of the installed

@@ -68,12 +68,21 @@ Rules beyond the shape:
 - `backup: false` needs a `why`.
 - Duplicate keys and merge keys (`<<`) in the YAML are refused.
 
-The schema is [contracts/service-manifest.v1.schema.json](../contracts/service-manifest.v1.schema.json). To check a
-manifest from a brunna checkout:
+The schema is [contracts/service-manifest.v1.schema.json](../contracts/service-manifest.v1.schema.json).
+
+## Start and check
 
 ```bash
-bin/py bin/service_manifest.py <your repo>
+brunna service init           # a starting brunna-service.yaml in this repository
+brunna service check          # this repository at its last commit, tried in a throwaway instance
+brunna service check https://github.com/you/your-service.git --ref v1.0.0
 ```
+
+`check` installs the service into a throwaway instance of its own (your real one isn't touched), runs its setup in
+its sandbox, then checks that its CLI answers `--help`, that its MCP server answers within 20 seconds, and that every
+tool's name, description and schema are ones brunna serves. Commit the manifest first: a folder is checked at its last
+commit. When it passes, tag a release, add the GitHub topic `brunna-service`, and open a pull request adding it to
+`catalog/services.yaml` ([docs/services.md](services.md) says what a listing needs).
 
 ## Where it runs
 

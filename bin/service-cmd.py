@@ -3,14 +3,15 @@
 terminal only: every verb that changes something refuses inside a sandbox, a coding agent's session or a linked
 worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's to grant.
 
-  brunna service add <url> [--ref <tag|branch|commit>] [--yes]
+  brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]
       fetch the repository (nothing of it runs as you), check its brunna-service.yaml, show what it asks for and ask
       you to grant it, ask each required secret, check out the code and run its setup in the sandbox; only then is
       its entry written (<config>/services/<name>.yaml) and committed. --yes grants what it asks without the question
       (secrets are still asked).
   brunna service remove <name> [--purge]
       its entry, fetched commits, code and caches; --purge also its state and secrets.
-  brunna service list [--json]
+  brunna service list [--json | --available]
+      the installed ones (and your projects' own services, and this week's calls); --available: the catalog
   brunna service secret <name> <SECRET>
       set one of its granted secrets; the value is read from stdin (never an argument).
   brunna service run <name> [-- <args…>]
@@ -22,6 +23,11 @@ worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's
       the new version is set up beside the installed one and replaces it only if setup passed.
   brunna service callers <name> <project>… | --all
       who may call it from their sessions (through brunna mcp); --all: every registered project (the default).
+  brunna service init [<folder>]
+      a starting brunna-service.yaml in a repository (only that file is written)
+  brunna service check [<folder> | <url> [--ref <ref>]]
+      add it to a throwaway instance and try it there (its CLI, its MCP server, its tools against the rules); the
+      live instance isn't touched. A folder is checked at its last commit
   brunna service update --all
       the platform job brunna/service-updates: every service that follows release tags; a new version that asks for
       more, a tag that moved, or a failing setup is an alert, and the installed version keeps running.
@@ -278,20 +284,40 @@ def cmd_add(args: list[str]) -> int:
         elif url is None and not a.startswith("--"):
             url = a
         else:
-            return err(_("usage: brunna service add <url> [--ref <tag|branch|commit>] [--yes]"))
+            return err(_("usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]"))
     if not url:
-        return err(_("usage: brunna service add <url> [--ref <tag|branch|commit>] [--yes]"))
+        return err(_("usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]"))
     allow_local = svc.names.env("SERVICE_ALLOW_LOCAL") == "1"
+    want = None
+    if svc.NAME.match(svc.fold(url)) and "/" not in url and ":" not in url:   # a catalog name, never a path or address
+        import service_catalog
+        listed = service_catalog.lookup(url)
+        if listed is None:
+            return err(_("{name} is not in the services catalog (brunna service list --available); give its URL",
+                         name=url))
+        want, url = listed["name"], listed["url"]
+        if ref is None:   # a listed service follows its release tags
+            try:
+                rel, problems, _all = _release_tags(url, False)
+            except service_fetch.FetchError as e:
+                return err(_("not added: {why}", why=e))
+            newest = max(((svc.release(t), t) for t in rel), default=None)
+            if problems or newest is None:
+                return err(_("not added: {why}", why="; ".join(problems) or _("it has no release tag")))
+            ref = newest[1]
     stage = pathlib.Path(__import__("tempfile").mkdtemp(prefix="service-add-", dir=hubconf.private_tmp()))
     try:
-        return _add(url, ref, yes, allow_local, stage)
+        return _add(url, ref, yes, allow_local, stage, want=want)
     except (service_fetch.FetchError, svc.Locked, OSError) as e:
         return err(_("not added: {why}", why=e))
     finally:
         _rmtree(stage)
 
 
-def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib.Path) -> int:
+def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib.Path, want: str | None = None,
+         scratch: bool = False) -> int:
+    """want: the catalog's name, which the manifest's must be. scratch: brunna service check's throwaway instance (no
+    secrets asked, nothing committed, no assistant told)."""
     say(_("Fetching {url} …", url=url))
     follow, tags, expect = "none", {}, None
     if ref and svc.release(ref):   # follows release tags only when the remote says it is one
@@ -304,6 +330,8 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
     if follow == "tags":
         tags = {ref: commit}
     name = doc["name"]
+    if want is not None and name != want:
+        return err(_("not added: its manifest names {name}, but the catalog lists it as {want}", name=name, want=want))
     if (why := svc.clash(name)):
         return err(_("not added: the name {name} is taken ({why})", name=name, why=why))
     import service_mail
@@ -313,7 +341,7 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
     show_asks(doc)
     if not yes and not _ask_yes(_("Grant this and install {name}?", name=name)):
         return err(_("not added"))
-    values = _ask_secrets(doc)
+    values = {} if scratch else _ask_secrets(doc)
     if isinstance(values, str):
         return err(_("not added: {why}", why=values))
     with svc.lock(name):
@@ -340,10 +368,14 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
             if not ok:
                 _entry_path(name).unlink(missing_ok=True)
                 _rmtree(f["base"])
-    _commit(name, f"feat(services): add {name} at {commit[:12]}")
-    if entry["granted"].get("principal"):
-        _tell_assistant(name, added=True)
-    say(_("{name} is installed ({commit}). Try it: brunna service run {name} -- --help", name=name, commit=commit[:12]))
+    if not scratch:
+        _commit(name, f"feat(services): add {name} at {commit[:12]}")
+        if entry["granted"].get("principal"):
+            _tell_assistant(name, added=True)
+    if scratch:
+        say(_("{name} installed in the throwaway instance ({commit})", name=name, commit=commit[:12]))
+    else:
+        say(_("{name} is installed ({commit}). Try it: brunna service run {name} -- --help", name=name, commit=commit[:12]))
     return 0
 
 
@@ -617,7 +649,162 @@ def cmd_callers(args: list[str]) -> int:
     return 0
 
 
+INIT = """# brunna-service.yaml: what this service offers and asks for (docs/service-authors.md in brunna).
+v: 1
+name: {name}
+what: "One line: what it does"
+interface: 1                 # raise it when a change breaks callers
+setup: []                    # commands run after install and each update (install from lockfiles)
+cli: {{run: ""}}               # the command that runs the CLI; its --help lists the commands
+mcp: {{run: ""}}               # the command that starts its MCP server on stdio
+# models: {{judge: {{tier: standard}}}}     model calls through the user's models
+# secrets: [{{name: SOME_API_KEY, what: "what it is for", how: "where to get one", optional: true}}]
+# network: [api.example.com]               the hosts it reaches
+# data: [{{path: results, what: "what it keeps"}}]   relative to its state folder
+# principal: false                         true: it asks the user itself (experimental)
+"""
+
+
+def cmd_init(args: list[str]) -> int:
+    """A starting manifest in a repository (only that file is written)."""
+    import re
+    folder = pathlib.Path(args[0] if args else ".").resolve()
+    f = folder / service_manifest.FILE
+    if f.exists() or f.is_symlink():
+        return err(_("{file} is there already; not overwritten", file=f))
+    name = re.sub(r"[^a-z0-9-]+", "-", folder.name.lower()).strip("-")[:48] or "my-service"
+    if len(name) < 2:
+        name = f"{name}-service"
+    f.write_text(INIT.format(name=name))
+    say(_("Wrote {file}: fill in what, cli and mcp, commit it, then: brunna service check {folder}", file=f,
+          folder=folder))
+    return 0
+
+
+SCRATCH_MARK = ".brunna-service-check"
+
+
+def cmd_check(args: list[str]) -> int:
+    """brunna service check [<folder> | <url> [--ref <ref>]]: the service added to a throwaway instance of its own and
+    tried there (its CLI, its MCP server, its tools against the rules brunna mcp serves by); the live instance is never
+    touched. A folder is checked at its committed HEAD."""
+    import shutil
+    import tempfile
+    ref = None
+    rest = list(args)
+    if "--ref" in rest:
+        i = rest.index("--ref")
+        ref = rest[i + 1] if i + 1 < len(rest) else None
+        del rest[i:i + 2]
+        if not ref:
+            return err(_("--ref needs a tag, branch or commit"))
+    target = rest[0] if rest else "."
+    local = pathlib.Path(target).expanduser()
+    is_folder = local.is_dir()
+    if is_folder:
+        folder = local.resolve()
+        r = subprocess.run(["git", "-C", str(folder), "status", "--porcelain", "--", service_manifest.FILE],
+                           capture_output=True, text=True)
+        tracked = subprocess.run(["git", "-C", str(folder), "ls-files", "--error-unmatch", "--",
+                                  service_manifest.FILE], capture_output=True, text=True)
+        if r.returncode or tracked.returncode or r.stdout.strip():
+            return err(_("{file} in {folder} isn't committed as it is: check reads the folder's last commit, so "
+                         "commit it first", file=service_manifest.FILE, folder=folder))
+        target = str(folder)
+    scratch = pathlib.Path(tempfile.mkdtemp(prefix="service-check-", dir=hubconf.private_tmp()))
+    try:
+        for d in ("config/projects", "state", "secrets", "data", "services"):
+            (scratch / d).mkdir(parents=True)
+        (scratch / "config" / SCRATCH_MARK).write_text("")
+        (scratch / "config" / "brunna.json").write_text(json.dumps({
+            "v": 1, "services_root": str(scratch / "services"), "registry_dir": "projects",
+            "bus_dir": str(scratch / "bus"), "mailbox": {"records": True}}))
+        env = {k: v for k, v in os.environ.items() if not any(k.startswith(p) for p in svc.names.env_names(""))}
+        for var, sub in (("CONFIG", "config"), ("STATE", "state"), ("SECRETS", "secrets"), ("DATA", "data")):
+            svc.names.env_set(env, var, str(scratch / sub))
+        say(_("Checking {target} in a throwaway instance …", target=target))
+        argv = [sys.executable, str(BIN / "service-cmd.py"), "_scratch_check", target, *(["--ref", ref] if ref else []),
+                *(["--local"] if is_folder else [])]
+        return subprocess.run(argv, env=env).returncode
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def cmd_scratch_check(args: list[str]) -> int:
+    """check's own half, in its throwaway instance only (the marker in its config): add, then try it."""
+    import service_index
+    import mcp_relay
+    import service_tools
+    import service_mail
+    top = hubconf.config_dir().resolve().parent
+    mine = {"config": hubconf.config_dir(), "state": hubconf.STATE, "secrets": hubconf.secrets_dir(),
+            "data": hubconf.data_dir(), "services": svc.root(), "bus": hubconf.BUS_DIR}
+    if not (hubconf.config_dir() / SCRATCH_MARK).exists() or not top.name.startswith("service-check-") or \
+            any(pathlib.Path(p).resolve() != top / sub for sub, p in mine.items()) or not service_mail.records_on():
+        return err(_("this is brunna service check's own step"))   # every folder it uses must be its throwaway's
+    local = "--local" in args
+    rest = [a for a in args if a != "--local"]
+    ref = None
+    if "--ref" in rest:
+        i = rest.index("--ref")
+        ref = rest[i + 1]
+        del rest[i:i + 2]
+    stage = pathlib.Path(__import__("tempfile").mkdtemp(prefix="service-add-", dir=hubconf.private_tmp()))
+    try:
+        rc = _add(rest[0], ref, True, local, stage, scratch=True)
+    except (service_fetch.FetchError, svc.Locked, OSError) as e:
+        rc = err(_("not added: {why}", why=e))
+    finally:
+        _rmtree(stage)
+    if rc:
+        say(_("✗ it doesn't install"))
+        return 1
+    name = next(iter(svc.entries()))
+    s = service_index.services({}).get(name)
+    failed = False
+    try:
+        words = [*s.cli_words(), "--help"]
+        argv, cwd, env = service_index.launch(s, "owner", words)
+        r = subprocess.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=120)
+        ok = r.returncode == 0
+        say(("✓ " if ok else "✗ ") + _("its CLI answers --help") + ("" if ok else f" (exit {r.returncode})"))
+        failed |= not ok
+    except (ValueError, subprocess.TimeoutExpired) as e:
+        say("✗ " + _("its CLI answers --help") + f" ({e})")
+        failed = True
+    argv, cwd, env = service_index.launch(s, "owner", s.mcp)
+    child = mcp_relay.Child(name, argv, cwd, env, hubconf.STATE / "services" / f"{name}.mcp.log")
+    try:
+        child.start()
+        child.handshake(service_tools.START_S)
+        say("✓ " + _("its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})",
+                     s=int(service_tools.START_S), n=len(child.tools)))
+        if child.too_many:
+            say("✗ " + _("it lists more than {n} tools", n=mcp_relay.MAX_TOOLS))
+            failed = True
+        for tool in child.tools:
+            why = service_tools.tool_problem(name, tool)
+            if why:
+                say("✗ " + why)
+                failed = True
+    except Exception as e:   # noqa: BLE001
+        say("✗ " + _("its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})",
+                     s=int(service_tools.START_S), n=0) + f": {e}")
+        failed = True
+    finally:
+        child.stop()
+    say(_("✗ not ready") if failed else _("✓ ready: anyone with brunna can add it from its URL"))
+    return 1 if failed else 0
+
+
 def cmd_list(args: list[str]) -> int:
+    if "--available" in args:
+        import service_catalog
+        have = set(svc.entries())
+        for s in service_catalog.load():
+            mark = _(" (installed)") if s["name"] in have else ""
+            say(f"{s['name']}  interface {s['interface']}  {s['url']}{mark}\n    {s['what']}")
+        return 0
     es = svc.entries()
     if "--json" in args:
         print(json.dumps(list(es.values()), ensure_ascii=False, indent=1))
@@ -837,14 +1024,15 @@ def _hub_run():
 
 
 VERBS = {"add": cmd_add, "remove": cmd_remove, "list": cmd_list, "secret": cmd_secret, "run": cmd_run, "_runner": cmd_runner,
-         "update": cmd_update, "callers": cmd_callers}
+         "update": cmd_update, "callers": cmd_callers, "init": cmd_init, "check": cmd_check,
+         "_scratch_check": cmd_scratch_check}
 
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in VERBS:
         print(_(__doc__))
         return 0 if argv[:1] in ([], ["-h"], ["--help"], ["help"]) else 2
-    if argv[0] not in ("list", "run", "_runner") and (why := guard()):   # run and _runner decide who calls themselves
+    if argv[0] not in ("list", "run", "_runner", "init", "_scratch_check") and (why := guard()):   # run and _runner decide who calls themselves
         return err(why)
     import signal
     signal.signal(signal.SIGTERM, _on_term)

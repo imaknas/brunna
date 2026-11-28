@@ -1,0 +1,9 @@
+{
+ "the catalog must be {{v: 1, services: [...]}}": "服務目錄要是 {{v: 1, services: [...]}}",
+ "services[{i}] must have exactly name, url, what, interface": "services[{i}] 要剛好有 name、url、what、interface",
+ "services[{i}]: name isn't a service's name": "services[{i}]:name 不是合格的服務名稱",
+ "services[{i}]: url must be https://": "services[{i}]:url 要是 https://",
+ "services[{i}]: what is needed": "services[{i}]:要有 what",
+ "services[{i}]: interface must be a whole number from 1": "services[{i}]:interface 要是從 1 起的整數",
+ "services[{i}]: {name} is listed twice": "services[{i}]:{name} 列了兩次"
+}

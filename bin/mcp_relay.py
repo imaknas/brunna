@@ -35,6 +35,7 @@ class Child:
         self.next_id = 0
         self.tools: list[dict] = []
         self.eof = False
+        self.too_many = False   # it listed more than MAX_TOOLS (the rest not served)
 
     # ---------- process ----------
     def start(self) -> None:
@@ -153,6 +154,7 @@ class Child:
             tools += [t for t in res.get("tools") or [] if isinstance(t, dict) and isinstance(t.get("name"), str)]
             if len(tools) > MAX_TOOLS:
                 tools = tools[:MAX_TOOLS]
+                self.too_many = True
                 break
             cursor = res.get("nextCursor")
             if not cursor:

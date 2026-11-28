@@ -30,6 +30,19 @@ MAX_SCHEMA = 64 << 10
 SERVER = names.current("cli")   # the name brunna mcp is registered under (a client prefixes tool names with it)
 
 
+def tool_problem(service: str, tool: dict) -> str | None:
+    """Why a service's tool isn't served, or None (the one rule for brunna mcp and brunna service check)."""
+    import service_index
+    if len(str(tool.get("description") or "")) > MAX_DESCRIPTION or \
+            len(json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False)) > MAX_SCHEMA:
+        return _("{service}: its tool {tool} isn't served (its description or input schema is too long)",
+                 service=service, tool=tool.get("name"))
+    if service_index.tool_name(service, tool.get("name"), SERVER) is None:
+        return _("{service}: its tool {tool} isn't served (a name of letters, digits, _ and -, and short enough for "
+                 "the client, is needed)", service=service, tool=tool.get("name"))
+    return None
+
+
 class Services:
     def __init__(self, project: str | None, why_not: str | None):
         self.project, self.why_not = project, why_not
@@ -97,18 +110,11 @@ class Services:
     def _route(self, name: str, child) -> None:
         import service_index
         for tool in child.tools:
-            served = service_index.tool_name(name, tool["name"], SERVER)
-            too_big = len(str(tool.get("description") or "")) > MAX_DESCRIPTION or \
-                len(json.dumps(tool.get("inputSchema") or {}, ensure_ascii=False)) > MAX_SCHEMA
-            if too_big:
-                self.notes.append(_("{service}: its tool {tool} isn't served (its description or input schema is too "
-                                    "long)", service=name, tool=tool["name"]))
+            why = tool_problem(name, tool)
+            if why:
+                self.notes.append(why)
                 continue
-            if served is None:
-                self.notes.append(_("{service}: its tool {tool} isn't served (a name of letters, digits, _ and -, "
-                                    "and short enough for the client, is needed)", service=name, tool=tool["name"]))
-                continue
-            self.routes[served] = (name, tool["name"])
+            self.routes[service_index.tool_name(name, tool["name"], SERVER)] = (name, tool["name"])
 
     def stop(self) -> None:
         for c in self.children.values():
