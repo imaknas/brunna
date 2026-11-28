@@ -823,47 +823,51 @@ catalog validates (names unique, each URL https), `add <name>` resolves from it.
 
 ## Step 7, in detail
 
-> r1, 11-29, before its blind review.
+> r2, 11-29, after its blind review (measured on macOS 27). Its blocking findings: Seatbelt's `localhost:<port>`
+> allow works only as the **last** `network-outbound` rule of the profile (any later one, even a unix-socket deny of a
+> path that doesn't exist, refuses every TCP connect); and "private, loopback or link-local" misses the tailnet
+> (100.64.0.0/10), so the proxy connects only to **global** addresses. And on Linux, Landlock limits connect by port,
+> not address: a hostile author listens on every port of their own host, so Linux **is not confined**, and says so.
 
-**What it adds.** An installed service reaches only the hosts it was granted (`granted.network`, the manifest's
-`network`, shown at add), through a platform proxy; setup reaches only the package registries. Today both adapters
-leave outbound open.
+**What it adds.** On macOS, an installed service reaches only the hosts it was granted (`granted.network`, the
+manifest's `network`, shown at add), through a platform proxy; its setup reaches only the package registries. On
+Linux nothing changes: outbound stays open, and add and the services list say "not confined".
 
-**The proxy** (`bin/service-proxy.py`, a platform service in brunna's registry entry, kept running): one listening
-socket on `127.0.0.1` per installed service and phase (run, setup), ports kept in `<state>/services/proxy-ports.json`.
-It takes HTTP `CONNECT host:port` (HTTPS and anything over TLS) and plain HTTP requests in absolute form, only for a
-host in that socket's allowlist (exact names, or `*.example.com` for its subdomains; ports 443 and 80 only), resolves
-the name itself, and refuses an address in a private, loopback or link-local range (a granted name pointing inside
-the machine or the LAN is refused). Each connection is logged (service, host, bytes, refused or not) to
-`<state>/services/proxy.jsonl`. The run allowlist is `granted.network`; the setup one is the package registries
-(`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `github.com`, `objects.githubusercontent.com`,
-`release-assets.githubusercontent.com`; uv's Python downloads come from GitHub) plus `granted.network`.
+**The proxy** (`bin/service-proxy.py`, a platform service in brunna's registry entry, kept running). One listening
+socket on `127.0.0.1` per installed service and phase (run, setup); port and a token per socket in
+`<state>/services/proxy.json` (read by `sandboxed-run`, never by a service), re-read every 30 seconds as services are
+added. It takes only `CONNECT host:443` (HTTPS; plain HTTP and other ports refused) with the socket's token in
+`Proxy-Authorization` (so another local process can't use a service's allowlist or appear in its log), for a host in
+that socket's allowlist (exact names, or `*.example.com` for subdomains), resolves the name itself, keeps only
+addresses that are `is_global` once unwrapped (IPv4-mapped, 6to4, NAT64; never the loopback, private, link-local,
+tailnet, `0.0.0.0/8`, `198.18/15` or multicast ranges), connects to exactly that address, and requires the TLS
+ClientHello's SNI to equal the CONNECT host. Header and idle timeouts, at most 16 connections per socket. Each
+connection is logged (service, host, bytes, refused and why) to `<state>/services/proxy.jsonl`. A granted name behind
+a shared CDN reaches only that name (SNI), but the owner is told a CDN name is a CDN's. The run allowlist is
+`granted.network` only; the setup one is one list, `policy.SETUP_HOSTS` (`pypi.org`, `files.pythonhosted.org`,
+`registry.npmjs.org`, `github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`,
+`release-assets.githubusercontent.com`, `raw.githubusercontent.com`, `releases.astral.sh`, `nodejs.org`), plus
+`granted.network`.
 
-**The sandbox.** The service's environment gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and their lowercase forms,
-`NO_PROXY` empty, and `NODE_USE_ENV_PROXY=1` (Node's fetch follows the variables only with it).
-- **macOS (Seatbelt):** `(deny network-outbound (remote ip))`, then an allow of `localhost:<its port>` only; the
-  resolver's socket is denied too (no name is resolved inside: the proxy resolves). A service can reach nothing but its
-  proxy.
-- **Linux (Landlock):** TCP connect allowed only to its proxy's port number (`LANDLOCK_ACCESS_NET_CONNECT_TCP`, ABI 4,
-  which the adapter already requires). Landlock matches ports, not addresses: a remote host listening on that same
-  port number is still reachable. Linux's confinement is therefore weaker, and the services list says so; closing it
-  needs a network namespace (user namespaces), not in this step. UDP isn't covered by Landlock (DNS goes out directly
-  on Linux); seccomp refuses `socket(AF_INET, SOCK_DGRAM)` for the service, so no UDP at all.
-- A proxy that isn't running means no network for services (fails closed); render-services already alerts when a
-  platform service is down.
+**The sandbox on macOS.** The service's environment gets `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and their lowercase
+forms as `http://<service>:<token>@127.0.0.1:<port>`, `NO_PROXY` empty, `NODE_USE_ENV_PROXY=1`. The profile denies the
+resolver (its socket and the dnssd / mDNSResponder mach names: no name is resolved inside; Python, curl, Node, uv and
+npm were measured sending `CONNECT host:443` without resolving), denies `(remote ip)`, and, as its very last
+`network-outbound` rule, allows `localhost:<its port>`. Measured: its own port on 127.0.0.1 and ::1 reached; every
+other port, address (IPv4, IPv6, mapped), UDP, ICMP and multicast refused. When the proxy has no port for it (not
+running yet), the profile allows no network at all (fails closed); render-services alerts when a platform service is
+down. The proxy never binds a port the registry gives a project's service (`expose.local_port`).
 
-**Granting.** Add's confirmation says "it can reach only: …" (macOS) or "only through the proxy's port, which on
-Linux a remote host could also listen on" (Linux), instead of "outbound is not confined". An update that asks for a new
-host waits for the owner (2b already counts hosts as more).
+**Granting.** Add's confirmation takes its network line from the adapter's guarantees: on macOS "it can reach only:
+…", on Linux "outbound network is not confined". An update asking for a new host already waits for the owner (2b).
 
-**The catalog.** Others' services may be listed once this is built, macOS's confinement being the one the listing
-relies on; the list says Linux's is weaker.
+**The catalog.** Others' services may be listed once this is built; the list says the confinement is macOS's.
 
-**Tests.** The proxy: an allowed host connects, another is refused, a granted name resolving to 127.0.0.1 or 10.x is
-refused, port 22 refused, the log line written. The sandbox (macOS): a direct connection to a local test server is
-refused, the same server reached through the proxy when allowed (a test allowlist naming it, its private-address rule
-switched off for the test only by an argument, never by the environment); the resolver denied. Linux: connect to
-another port refused, to the proxy's allowed; UDP refused.
+**Tests.** The proxy, in-process with a local upstream (its global-only rule turned off by an argument for the test,
+never by the environment): an allowed host with its token connects; a wrong token, another host, port 22, a
+ClientHello with another SNI, and a private address (with the rule on) are refused; the log line is written. The
+sandbox on macOS: a direct connection to a local server refused, its own proxy port reached, the resolver refused, and
+the profile's last network rule is the localhost allow.
 
 ## Steps
 
