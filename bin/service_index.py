@@ -43,7 +43,10 @@ class Service:
     cwd: pathlib.Path
     callers: list[str] | None  # None: every registered project
     sandboxed: bool = True     # runs in a sandbox (installed, or a sandboxed project's)
-    cli: list[str] = dataclasses.field(default_factory=list)   # its CLI's words
+    cli: str = ""              # its CLI's command, parsed only when the CLI is run (a bad one hides nothing else)
+
+    def cli_words(self) -> list[str]:
+        return shlex.split(self.cli)
 
 
 def _kind1(name: str, doc: dict) -> Service | None:
@@ -62,10 +65,11 @@ def _kind1(name: str, doc: dict) -> Service | None:
     if str(declared[0].get("v")) != str(m.get("interface")):
         return None   # what the registry says it provides must be what its manifest says it is
     try:
-        words, cli = shlex.split(m["mcp"]["run"]), shlex.split(m["cli"]["run"])
+        words = shlex.split(m["mcp"]["run"])
     except ValueError:
         return None
-    return Service(name, "project", m["interface"], m["what"], words, ws, doc.get("callers"), _sandboxed(doc), cli)
+    return Service(name, "project", m["interface"], m["what"], words, ws, doc.get("callers"), _sandboxed(doc),
+                   m["cli"]["run"])
 
 
 def _sandboxed(doc: dict) -> bool:
@@ -78,11 +82,11 @@ def services(projects: dict | None = None) -> dict[str, Service]:
     out: dict[str, Service] = {}
     for name, e in svc.entries().items():
         try:
-            words, cli = shlex.split(e["run"]["mcp"]), shlex.split(e["run"]["cli"])
+            words = shlex.split(e["run"]["mcp"])
         except ValueError:
             continue
         out[name] = Service(name, "installed", e["interface"], e.get("what") or "", words,
-                            svc.folders(name, e["commit"])["code"], e.get("callers"), True, cli)
+                            svc.folders(name, e["commit"])["code"], e.get("callers"), True, e["run"]["cli"])
     for name, doc in projects.items():
         if name in out or name == hubconf.hub_project():
             continue

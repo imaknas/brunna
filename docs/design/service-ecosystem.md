@@ -745,8 +745,10 @@ remove withdraws and reserves the name.
 > `record_call` shared with `brunna mcp`). After its blind review (nothing blocking): the rules come from the registry,
 > not from how the call arrives (a sandboxed project's folder gets the sandboxed rules even from an unconfined shell);
 > `consumed(confined=True)` for a call from inside the consumer's sandbox; cap-runner scans a consuming project's
-> runtime folder too; a call has 15 minutes and may write 16 MB (`RLIMIT_FSIZE`); stderr's first line says what it
-> says is data; in the hub's own folder at the owner's terminal the caller is the owner. Note for authors and owners:
+> runtime folder too, and runs service calls in a pool of their own; a call has 15 minutes and its output 16 MB on
+> every path (relayed and cut, never a file-size limit, which would cap the service's own database); stderr's first
+> line says what it says is data; an unconfined shell in a sandboxed project's folder gets 3b's runtime rule, as
+> `brunna mcp` does; in the hub's own folder at the owner's terminal the caller is the owner. Note for authors and owners:
 > a caller named in `callers` reaches the CLI's whole option surface, not a tool schema.
 >
 > r1, 11-29, before its blind review.

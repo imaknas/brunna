@@ -504,7 +504,8 @@ class Job:
 
     @property
     def pool(self) -> str:
-        return "agent" if self.req.get("kind") == "agent" else "other"
+        kind = self.req.get("kind")
+        return "agent" if kind == "agent" else "service" if kind == "service" else "other"
 
 
 class Runner:
@@ -688,7 +689,9 @@ class Runner:
             self.queue.remove(job)   # waited longer than it may run: whoever asked has given up on it
             self.finish(job, 0, state="rejected", reason=_("Waited in the queue longer than its timeout"))
             log(project=job.project, id=job.id, event="rejected", detail="queued past its timeout")
-        limits = {"agent": conf("agent_concurrency", 1), "other": conf("concurrency", 2)}
+        # a service's CLI has a pool of its own: a 15-minute call never holds up a project's cap-run, complete or pdf
+        limits = {"agent": conf("agent_concurrency", 1), "other": conf("concurrency", 2),
+                  "service": conf("service_concurrency", 2)}
         busy = {(j.pool, j.project) for j in self.running}
         # within a pool, the project served least recently first; then the order they came in
         order = sorted(enumerate(self.queue), key=lambda e: (self.served.get((e[1].pool, e[1].project), 0.0), e[0]))

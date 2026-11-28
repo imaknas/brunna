@@ -112,7 +112,8 @@ short: the whole name the client sees (`mcp__brunna__<service>__<tool>`) must fi
 digits, `_` and `-`. Your server is started once per session (start fast: it has 20 seconds to answer `initialize`
 and `tools/list`), as your service, with `BRUNNA_CALLER` the calling project. Requests your server makes to the
 client (sampling, elicitation) aren't supported; a call has 15 minutes. Projects call your CLI too (`brunna service run <service> -- <args>` from a session's shell), with every option it
-has: keep options that read or run arbitrary files out of it, or behind a check. The user decides which projects may
+has: keep options that read or run arbitrary files out of it, or behind a check. The platform writes one line of its own
+first on stderr (that what follows comes from your service), and cuts output at 16 MB and a call at 15 minutes. The user decides which projects may
 call it (`brunna service callers`); a project the user keeps in a sandbox is served only when named there. What your tools
 return reaches the caller as text and images only (resources and links to them are dropped), and your tools'
 `annotations` aren't passed on.

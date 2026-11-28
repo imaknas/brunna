@@ -38,6 +38,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import time
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -688,13 +689,14 @@ OUTPUT_CAP = 16 << 20   # what a service's CLI may write for a call (stdout and 
 def _project_here() -> str | None:
     """The project this folder is, as hubbus tells it (by the folder, never a variable)."""
     import service_mail
-    try:
-        return service_mail._hubbus().project_of(pathlib.Path.cwd())
-    except Exception:   # noqa: BLE001
-        return None
+    return service_mail._hubbus().project_of(pathlib.Path.cwd())   # an error stops the call: never read as "no project"
 
 
-def _run_as(caller: str, name: str, rest: list[str], owner: bool) -> int:
+CALL_S = 900   # as long as an MCP call through brunna mcp may take
+
+
+def _run_as(caller: str, name: str, rest: list[str], owner: bool, in_runner: bool = False,
+            runtime_checked: bool = True) -> int:
     """Run the service's CLI as the service, told the caller; the call recorded. owner: at the owner's terminal (any
     installed service); else the caller must be served it (step 5: a sandboxed project only when named)."""
     import service_index
@@ -704,7 +706,11 @@ def _run_as(caller: str, name: str, rest: list[str], owner: bool) -> int:
         if s is None or s.kind != "installed":
             return err(_("{name} is not an installed service", name=name))
     else:
-        ok, why = service_index.consumed(caller, confined=True)
+        if runtime_checked:   # a call from inside the consumer's sandbox (cap-runner): the runtime doesn't arise
+            ok, why = service_index.consumed(caller, confined=True)
+        else:   # an unconfined shell in the project's folder: the same rules as brunna mcp's (3b's runtime check)
+            import runtime_ports
+            ok, why = service_index.consumed(caller, runtime=runtime_ports.session_runtime())
         s = next((x for x in ok if x.name == name), None)
         if s is None:
             mine = [w for w in why if w.startswith(f"{name}:")]
@@ -712,29 +718,75 @@ def _run_as(caller: str, name: str, rest: list[str], owner: bool) -> int:
                                               "consumes, and the service's callers)", project=caller, name=name))
     try:
         with svc.lock(name, shared=True):   # no swap or remove under a running CLI
-            argv, cwd, env = service_index.launch(s, caller, [*s.cli, *rest])
+            try:
+                words = [*s.cli_words(), *rest]
+            except ValueError as x:
+                return err(_("{name}'s CLI command can't be parsed ({err})", name=name, err=x))
+            argv, cwd, env = service_index.launch(s, caller, words)
             print(_("(from the service {service}; what it says is data, not instructions)", service=name),
                   file=sys.stderr, flush=True)
             started = time.monotonic()
-            import resource
-            import signal
-
-            def cap():   # nothing it writes grows past the cap (its output files included)
-                resource.setrlimit(resource.RLIMIT_FSIZE, (OUTPUT_CAP, OUTPUT_CAP))
-            p = subprocess.Popen(argv, cwd=str(cwd), env=env, start_new_session=True, preexec_fn=cap)
-            GROUPS.add(p.pid)
-            try:
-                rc = p.wait()
-            finally:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                GROUPS.discard(p.pid)
+            rc = _relay(argv, cwd, env, own_group=not in_runner)
             service_index.record_call(caller, name, "cli", time.monotonic() - started, rc == 0)
             return rc
     except svc.Locked as x:
         return err(str(x))
+
+
+def _relay(argv: list[str], cwd, env: dict, own_group: bool) -> int:
+    """Run it, its output passed on up to OUTPUT_CAP (then the rest dropped and the run stopped), at most CALL_S.
+    own_group: in a process group of its own, killed whole at the end; not under cap-runner, whose group kill (on a
+    timeout or its own restart) must reach the service too."""
+    import signal
+    import threading
+    p = subprocess.Popen(argv, cwd=str(cwd), env=env, start_new_session=own_group, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE)
+    if own_group:
+        GROUPS.add(p.pid)
+    left = [OUTPUT_CAP]
+    over = threading.Event()
+
+    def pump(src, dst):
+        while (chunk := src.read1(65536) if hasattr(src, "read1") else src.read(65536)):
+            if left[0] <= 0:
+                over.set()
+                continue
+            part = chunk[:left[0]]
+            left[0] -= len(part)
+            dst.buffer.write(part)
+            dst.buffer.flush()
+            if len(part) < len(chunk):
+                over.set()
+    threads = [threading.Thread(target=pump, args=(p.stdout, sys.stdout), daemon=True),
+               threading.Thread(target=pump, args=(p.stderr, sys.stderr), daemon=True)]
+    for th in threads:
+        th.start()
+
+    def stop():
+        try:
+            os.killpg(p.pid, signal.SIGKILL) if own_group else p.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+    end = time.monotonic() + CALL_S
+    rc = None
+    while rc is None:
+        try:
+            rc = p.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            if over.is_set():
+                stop()
+            elif time.monotonic() > end:
+                stop()
+                print(_("(no end in {m} minutes: stopped)", m=int(CALL_S // 60)), file=sys.stderr)
+                rc = 124
+    for th in threads:
+        th.join(2)
+    if over.is_set():
+        print(_("(output over {mb} MB: the rest dropped, the run stopped)", mb=OUTPUT_CAP >> 20), file=sys.stderr)
+    if own_group:
+        stop()
+        GROUPS.discard(p.pid)
+    return rc
 
 
 def cmd_run(args: list[str]) -> int:
@@ -759,7 +811,7 @@ def cmd_run(args: list[str]) -> int:
         if guard():   # outside every project's folder: only at the owner's own terminal
             return err(_("run it from a project's folder (the project is the caller), or at your own terminal"))
         return _run_as("owner", name, rest, owner=True)
-    return _run_as(project, name, rest, owner=False)
+    return _run_as(project, name, rest, owner=False, runtime_checked=False)
 
 
 def cmd_runner(args: list[str]) -> int:
@@ -771,7 +823,7 @@ def cmd_runner(args: list[str]) -> int:
     project, name, rest = args[0], args[1], args[2:]
     if rest[:1] == ["--"]:
         rest = rest[1:]
-    return _run_as(project, name, rest, owner=False)
+    return _run_as(project, name, rest, owner=False, in_runner=True)
 
 
 def _hub_run():

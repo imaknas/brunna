@@ -78,6 +78,8 @@ write) if (echo x > "$2") 2>/dev/null; then echo "ALLOWED"; else echo "REFUSED";
 env) env;;
 link) if ln "$2" "$3" 2>/dev/null; then echo "LINKED"; else echo "REFUSED"; fi;;
 sleep) sleep "$2";;
+flood) head -c 20000000 /dev/zero | tr '\\0' x;;
+bigfile) head -c 20000000 /dev/zero > "$BRUNNA_SERVICE_STATE/big" && echo WROTE;;
 swap) if rm -rf "$2" 2>/dev/null && ln -s "$3" "$2" 2>/dev/null; then echo "SWAPPED"; else echo "REFUSED"; fi;;
 esac
 """
@@ -783,6 +785,13 @@ class Consumers(Instance):
         self.assertEqual((calls[-1]["consumer"], calls[-1]["tool"]), ("consumer", "cli"))
         self.register(consumes=False)
         self.assertNotEqual(self.run_here("env").returncode, 0)
+
+    def test_output_is_cut_but_its_own_files_arent(self):
+        self.register()
+        r = self.run_here("flood")
+        self.assertLessEqual(len(r.stdout.encode()), 16 << 20)
+        self.assertIn("16 MB", r.stderr)
+        self.assertIn("WROTE", self.run_here("bigfile").stdout)   # a state file past 16 MB is the service's own
 
     def test_caprunner_takes_a_service_request_only_by_name(self):
         self.register(sandbox=True)
