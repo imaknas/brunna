@@ -427,7 +427,13 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
             if isinstance(got, str):
                 return [_("not updated: {why}", why=got)]
             values = got
-            granted = _granted(doc)
+        # what it asks now is what is granted: more only after the owner's yes above, less always (a grant it no
+        # longer asks for, such as principal, is taken back)
+        granted = _granted(doc)
+        import service_mail
+        if granted.get("principal") and not entry["granted"].get("principal") and not service_mail.records_on():
+            return [_("not updated: it asks to put questions to you, which needs the mailbox to carry records "
+                      "(mailbox.records)")]
         with svc.lock(name):
             now = svc.entries().get(name)   # read again under the lock: what was checked must still be what it is
             if now is None or {k: now.get(k) for k in checked} != checked:
@@ -457,6 +463,11 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
                 if c.name not in (commit, entry["commit"]):
                     _rmtree(c)
         _commit(name, f"feat(services): update {name} to {target} ({commit[:12]})")
+        had, has = bool(entry["granted"].get("principal")), bool(granted.get("principal"))
+        if has and not had:
+            _tell_assistant(name, added=True)
+        elif had and not has:
+            _stop_asking(name)
         say(_("{name} updated to {ref} ({commit})", name=name, ref=target, commit=commit[:12]))
         return []
     except (service_fetch.FetchError, svc.Locked, OSError) as e:
@@ -529,13 +540,6 @@ def cmd_remove(args: list[str]) -> int:
     if name not in svc.entries() and not _entry_path(name).exists():
         return err(_("{name} is not an installed service", name=name))
     was = svc.entries().get(name) or {}
-    if (was.get("granted") or {}).get("principal"):
-        import service_mail
-        n = service_mail.withdraw_all(name)   # nothing waits on the owner for a program that's gone
-        if n:
-            say(_("withdrew {n} open {n:item|items} it had put to you", n=n))
-        svc.keep_removed(name)   # its records stay under project:<name>: the name isn't given again
-        _tell_assistant(name, added=False)
     try:
         with svc.lock(name):
             f = svc.folders(name)
@@ -551,9 +555,22 @@ def cmd_remove(args: list[str]) -> int:
             _entry_path(name).unlink(missing_ok=True)
     except svc.Locked as e:
         return err(str(e))
+    if (was.get("granted") or {}).get("principal"):   # removed: now nothing waits on the owner for it
+        _stop_asking(name)
     _commit(name, f"feat(services): remove {name}")
     say(_("{name} removed", name=name) + ("" if purge else _(" (its state and secrets kept: --purge removes them)")))
     return 0
+
+
+def _stop_asking(name: str) -> None:
+    """A service that may no longer ask (removed, or the grant gone in an update): its open items withdrawn, its name
+    kept (its records stay under project:<name>), the assistant told."""
+    import service_mail
+    n = service_mail.withdraw_all(name)
+    if n:
+        say(_("withdrew {n} open {n:item|items} it had put to you", n=n))
+    svc.keep_removed(name)
+    _tell_assistant(name, added=False)
 
 
 def _tell_assistant(name: str, added: bool) -> None:

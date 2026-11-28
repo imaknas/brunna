@@ -1011,7 +1011,7 @@ def _validate_body(doc: dict, stem: str, top: set[str], runtime_keys: tuple[str,
         errs.append(_("{name} is reserved for the platform itself; pick another name", name=stem))
     try:   # an installed service owns <services_root>/<name> and the party id project:<name> (service-ecosystem.md 2a)
         import installed_services
-        if installed_services.fold(stem) in installed_services.names_taken():
+        if installed_services.fold(stem) in installed_services.names_taken() | installed_services.removed_names():
             errs.append(_("{name} is an installed service's name; pick another name", name=stem))
     except Exception:   # noqa: BLE001 (no services folder to read: no clash)
         pass

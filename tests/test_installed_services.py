@@ -500,6 +500,24 @@ class Asking(Instance):
         self.assertEqual(v["records"], [])
         self.assertEqual(len(v["refused"]), len(bad), v["refused"])
 
+    def test_a_folder_in_the_outbox_jams_nothing(self):
+        box = self.state / ".brunna" / "outbox"
+        (box / "0dir" / "inner").mkdir(parents=True)
+        self.put("1", {"v": 1, "op": "record", "record": self.question()})
+        self.hb("dispatch")
+        self.assertFalse((box / "1.json").exists())
+        self.assertEqual([x["record"]["type"] for x in self.view()["records"]], ["raised"])
+
+    def test_a_project_cant_take_a_removed_services_name(self):
+        self.put("1", {"v": 1, "op": "record", "record": self.question()})
+        self.hb("dispatch")
+        self.assertEqual(self.cli("remove", "echo-svc").returncode, 0)
+        out = subprocess.run([sys.executable, "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import registry; "
+                              "print(json.dumps(registry.validate_v2({'v': 2, 'name': 'echo-svc', 'paths': "
+                              "{'workspace': '/x'}}, 'echo-svc')))", str(ROOT / "bin")], env=self.env, text=True,
+                             capture_output=True)
+        self.assertTrue(any("echo-svc" in e for e in json.loads(out.stdout.strip().splitlines()[-1])), out.stderr)
+
     def test_remove_withdraws_and_keeps_the_name(self):
         self.put("1", {"v": 1, "op": "record", "record": self.question()})
         self.hb("dispatch")

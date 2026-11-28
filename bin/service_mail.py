@@ -162,47 +162,83 @@ def refusals(name: str) -> list:
 
 def take(c, hb) -> None:
     """Every service's outbox → the bus, as that service. A file is deleted once read, whatever came of it."""
+    for name, state in sorted(boxes().items()):
+        try:   # one service's outbox never stops another's
+            _take_one(c, hb, name, state)
+        except Exception:   # noqa: BLE001
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+
+
+def _regular(state: pathlib.Path, rel: str) -> bool:
+    import stat
+    import nofollow
+    try:
+        st = nofollow.lstat(state, rel)
+    except OSError:
+        return False
+    return st is not None and stat.S_ISREG(st.st_mode)
+
+
+def _drop(state: pathlib.Path, rel: str) -> None:
+    import nofollow
+    try:
+        if nofollow.is_dir(state, rel):
+            nofollow.remove_dir(state, rel)   # an empty one goes; one holding something stays, and is skipped
+        else:
+            nofollow.remove(state, rel)
+    except OSError:
+        pass
+
+
+def _take_one(c, hb, name: str, state: pathlib.Path) -> None:
     import nofollow
     import ph_wire
-    for name, state in sorted(boxes().items()):
+    try:
+        entries = nofollow.entries(state, OUTBOX) or []
+    except OSError:
+        return
+    files = []
+    for n in sorted(x for x in entries if not x.startswith(".")):
+        rel = f"{OUTBOX}/{n}"
+        if _regular(state, rel):
+            files.append(n)
+        else:   # a folder, a link, a FIFO: never read, removed where it can be, never counted against the run
+            _drop(state, rel)
+    for fname in files[:RUN_CAP]:
+        rel = f"{OUTBOX}/{fname}"
         try:
-            files = nofollow.entries(state, OUTBOX) or []
-        except OSError:
+            raw = nofollow.read(state, rel, cap=FILE_CAP)
+        except OSError as e:
+            _refused(name, fname, [_("can't be read: {e}", e=e)])
+            _drop(state, rel)
             continue
-        for fname in sorted(n for n in files if not n.startswith("."))[:RUN_CAP]:
-            rel = f"{OUTBOX}/{fname}"
-            try:
-                raw = nofollow.read(state, rel, cap=FILE_CAP)
-            except OSError as e:
-                _refused(name, fname, [_("can't be read: {e}", e=e)])
-                nofollow.remove(state, rel)
-                continue
-            nofollow.remove(state, rel)
-            if raw is None:
-                continue
-            try:
-                entry = ph_wire.loads(raw.decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
-                _refused(name, fname, [_("not JSON")])
-                continue
-            if not isinstance(entry, dict) or entry.get("v") != 1 or entry.get("op") != "record" or \
-                    set(entry) - {"v", "op", "record"}:
-                _refused(name, fname, [_("only {{\"v\": 1, \"op\": \"record\", \"record\": {{…}}}} is taken from a "
-                                         "service's outbox")])
-                continue
-            rec = entry.get("record")
-            counts, today = _counts(c, hb, name)
-            why = problems(name, rec, counts, today)
-            if why:
-                _refused(name, fname, why)
-                continue
-            c.execute("BEGIN IMMEDIATE")
-            try:
-                hb.publish_record(c, rec, name, hb.OWNER_ADDRESS)
-                c.execute("COMMIT")
-            except Exception:
-                c.execute("ROLLBACK")
-                raise
+        _drop(state, rel)
+        if raw is None:
+            continue
+        try:
+            entry = ph_wire.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            _refused(name, fname, [_("not JSON")])
+            continue
+        if not isinstance(entry, dict) or entry.get("v") != 1 or entry.get("op") != "record" or \
+                set(entry) - {"v", "op", "record"}:
+            _refused(name, fname, [_("only {{\"v\": 1, \"op\": \"record\", \"record\": {{…}}}} is taken from a "
+                                     "service's outbox")])
+            continue
+        rec = entry.get("record")
+        counts, today = _counts(c, hb, name)
+        why = problems(name, rec, counts, today)
+        if why:
+            _refused(name, fname, why)
+            continue
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            hb.publish_record(c, rec, name, hb.OWNER_ADDRESS)
+            c.execute("COMMIT")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
 
 
 def write_views(c, hb) -> None:
@@ -233,20 +269,26 @@ def withdraw_all(name: str) -> int:
     hb = _hubbus()
     import ph_wire
     c = hb.db()
-    counts_keys: dict[tuple, dict] = {}
+    raised_of: dict[tuple, dict] = {}
+    open_keys: set[tuple] = set()
     for r in hb.records(c, name):
         rec = r["record"]
         k = (ph_wire.family(rec.get("ext")), rec.get("key"))
         t = rec.get("type")
         if t == "raised":
-            counts_keys[k] = rec
+            raised_of[k] = rec
+            open_keys.add(k)
         elif t in ("withdrawn", "settled"):
-            counts_keys.pop(k, None)
+            open_keys.discard(k)
+        elif t == "reopened" and k in raised_of:
+            open_keys.add(k)
     n = 0
-    for (fam, key), raised in counts_keys.items():
-        rec = {"ph": ph_wire.send_version(), "ext": raised["ext"], "project": name, "origin": "requester",
+    for fam, key in sorted(open_keys, key=str):
+        rec = {"ph": ph_wire.send_version(), "ext": ph_wire.ext(fam), "project": name, "origin": "requester",
                "by": hubconf.party("requester", name), "id": f"w:{key}:removed", "type": "withdrawn", "key": key,
                "reason": "not_needed", "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if hb.record_errors(rec):
+            continue
         c.execute("BEGIN IMMEDIATE")
         hb.publish_record(c, rec, name, hb.OWNER_ADDRESS)
         c.execute("COMMIT")
