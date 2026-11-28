@@ -1,0 +1,19 @@
+{
+ "not a record": "不是一筆紀錄",
+ "ph must be {v}, the version this platform sends": "ph 要是 {v},這個平台送出的版本",
+ "only Acts and Decisions records": "只收 Acts 和 Decisions 的紀錄",
+ "project must be {name}": "project 要是 {name}",
+ "type {type} isn't one a program sends": "type {type} 不是程式該送的",
+ "origin must be {o}": "origin 要是 {o}",
+ "by must be {party}": "by 要是 {party}",
+ "its key must begin with {prefix}": "key 要以 {prefix} 開頭",
+ "not a valid record: {why}": "不是合格的紀錄:{why}",
+ "a question needs 2 to 6 options, each with an id": "問題要有 2 到 6 個選項，每個都要有 id",
+ "no principal side here follows the Program binding yet: nothing is raised": "這裡還沒有 principal side 照 Program binding 做：不送出任何問題",
+ "{n} open already: close one first": "已經有 {n} 個還沒結:先結掉一個",
+ "{n} raised today already": "今天已經送出 {n} 個",
+ "a question needs a default that is one of its options' ids": "問題要有 default,而且要是它某個選項的 id",
+ "only {{\"v\": 1, \"op\": \"record\", \"record\": {{…}}}} is taken from a service's outbox": "服務的 outbox 只收 {{\"v\": 1, \"op\": \"record\", \"record\": {{…}}}}",
+ "can't be read: {e}": "讀不到:{e}",
+ "not JSON": "不是 JSON"
+}

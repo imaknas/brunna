@@ -23,5 +23,6 @@
  "To talk it through, open a discussion about it with {assistant} (a lease with this question), or a session in {project}'s folder.": "想先談清楚:跟 {assistant} 開一個關於它的討論(帶著這個問題的 lease),或在 {project} 的資料夾開一個 session。",
  "To talk it through, open a session in {project}'s folder and ask about question {id}; to answer: brunna owner answer {id} \"…\"": "想先談清楚:在 {project} 的資料夾開一個 session,問它問題 {id};要回答:brunna owner answer {id} \"…\"",
  "A question whole, with its context and options: brunna question <id>": "看一個問題的全貌(背景、選項):brunna question <id>",
- "{id} came from a discussion with {assistant}, which keeps it; its text:": "{id} 來自跟 {assistant} 的討論,由它保管;內容:"
+ "{id} came from a discussion with {assistant}, which keeps it; its text:": "{id} 來自跟 {assistant} 的討論,由它保管;內容:",
+ "This is an installed service's own question: only the option you name (its id or its exact label) is acted on; an answer with anything else sends the question back to it.": "這是已安裝服務自己問的問題：只有你指定的選項(它的 id 或完整的 label)會被執行;回答其他內容，問題會退回給它重問。"
 }

@@ -62,7 +62,17 @@ def _registrar():
 
 
 def projects() -> list[str]:
-    return sorted({*hubconf.roster(), hubconf.hub_project()})
+    """The registered projects and the platform, and the installed services that may ask (their tasks are listed and
+    settled here like a project's: docs/design/service-ecosystem.md, step 4)."""
+    return sorted({*hubconf.roster(), hubconf.hub_project(), *_services()})
+
+
+def _services() -> list[str]:
+    try:
+        import service_mail
+        return list(service_mail.boxes())
+    except Exception:   # noqa: BLE001
+        return []
 
 
 def open_items(only: str | None = None) -> list[dict]:
@@ -118,6 +128,9 @@ def show_question(qid: str) -> int:
                 print(CONTROL.sub("", f"  {o.get('id')} = {o.get('label')}"))
     if whole.get("default"):
         print(CONTROL.sub("", _("Until answered, the project proceeds with: {default}", default=whole["default"])))
+    if whole.get("project") in _services():   # a program's question (the Program binding, §9's SHOULDs)
+        print(_("This is an installed service's own question: only the option you name (its id or its exact label) is "
+                "acted on; an answer with anything else sends the question back to it."))
     print()
     print(_("To talk it through, open a discussion about it with {assistant} (a lease with this question), or a session "
             "in {project}'s folder.", assistant=hubconf.get("assistant.name") or _("the assistant"), project=whole["project"])
@@ -172,6 +185,19 @@ def settle(key: str, outcome: str, note: str | None) -> int:
     return 1
 
 
+def _answer(project: str, asked: dict, text: str) -> dict:
+    """The answer as the Program binding asks of a principal side that follows it (§9), for a program's question (an
+    installed service's): one of its options named, by id first, then by its exact label, gives answer.option and the
+    label as the text, no note; anything else stays text, which the program asks again about."""
+    if project not in _services():
+        return {"text": text}
+    opts = [o for o in ((asked.get("terms") or {}).get("options") or []) if isinstance(o, dict)]
+    said = text.strip()
+    for o in [*[o for o in opts if o.get("id") == said], *[o for o in opts if o.get("label") == said]]:
+        return {"option": o.get("id"), "text": str(o.get("label") or "")}
+    return {"text": text}
+
+
 def answer(qid: str, text: str) -> int:
     """The owner's answer as Decisions settled (authority principal), the record the assistant would send: it goes to
     the session that asked, and tonight's librarian applies it if that session doesn't."""
@@ -193,7 +219,7 @@ def answer(qid: str, text: str) -> int:
     rec = {"ph": version, "ext": ph_wire.ext("decisions"), "id": f"s:{qid}:{len(before) + 1}", "type": "settled",
            "origin": "principal",
            "by": hubconf.party("principal_side"), "key": qid, "project": q["filed"], "ts": _now(), "outcome": "decided",
-           "answer": {"text": text}, "terms_rev": need["rev"] if need else 1,
+           "answer": _answer(proj, asked, text), "terms_rev": need["rev"] if need else 1,
            "authority": {"kind": "principal", "decider": hubconf.party("principal")},
            "terms_digest": ph_wire.terms_digest(asked, version)}
     if before:

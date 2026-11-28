@@ -145,6 +145,11 @@
           "enum": ["0.4", "0.5", "0.6"],
           "description": "the Principal Handoff version of the records this deployment sends to the principal side (Acts and Decisions, every project; core §14 configures it per role, project and extension, and one principal side serves every project here). Records in 0.3 to 0.6 are read, and folded in 0.6, whatever it says. Default 0.4. It must be one of principal_side_reads (config-check refuses another)"
         },
+        "program_sides": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "description": "the principal sides (party ids) confirmed to follow the Program binding (an installed service's own questions: docs/design/service-ecosystem.md, step 4); the built-in owner side counts by itself when in use. Add the assistant's once it says it follows the binding's §9"
+        },
         "principal_side_reads": {
           "type": "array",
           "items": {"enum": ["0.4", "0.5", "0.6"]},

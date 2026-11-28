@@ -138,6 +138,15 @@ your code or cache. A state folder over 20 GB is left out, and the user is told.
   or changing one raises it.
 - **Long work.** A tool call should return quickly. For work that takes minutes (a review), return an id and offer a
   tool to fetch the result.
-- **Asking the user.** When your service needs the user to decide (a budget, a choice), the agent calling it asks
-  the user and passes the answer in the call (an argument such as `--budget`). Leave `principal` false: a service
-  that asks the user itself and acts on the answer is reserved for later (docs/design/service-ecosystem.md).
+- **Asking the user.** When your service is called by an agent and needs the user to decide (a budget, a choice),
+  the agent asks and passes the answer in the call (an argument such as `--budget`). Leave `principal` false.
+- **Asking the user yourself** (experimental). A service that runs on its own and must ask before it acts (before it
+  deletes, when its key stopped working, over a spend) sets `principal: true` and follows the Program binding of
+  Principal Handoff (agent-ops-specs `specs/principal-handoff/program/SPEC.md` at commit `8c2a9d4`; not yet in a
+  released version, so it may change): it writes its own records, one per file, as `{"v": 1, "op": "record",
+  "record": {...}}` into `$BRUNNA_SERVICE_STATE/.brunna/outbox/`, and reads the records back from
+  `$BRUNNA_SERVICE_STATE/.brunna/inbox.json` (with its key prefix, the version to send, the principal sides that
+  follow the binding, and what was refused). Questions need 2 to 6 options and a default that is one of them (the one
+  that does nothing harmful); act only on a settlement that names an option; ask again otherwise. At most 5 open
+  questions and 5 open tasks, 20 new a day. agent-ops-specs' `reference/ph_program.py` and its `conformance/` cases
+  are the place to start.

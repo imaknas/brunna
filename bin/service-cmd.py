@@ -304,6 +304,10 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
     name = doc["name"]
     if (why := svc.clash(name)):
         return err(_("not added: the name {name} is taken ({why})", name=name, why=why))
+    import service_mail
+    if doc.get("principal") and not service_mail.records_on():
+        return err(_("not added: it asks to put questions to you, which needs the mailbox to carry records "
+                     "(mailbox.records): with them off a question would go as a letter"))
     show_asks(doc)
     if not yes and not _ask_yes(_("Grant this and install {name}?", name=name)):
         return err(_("not added"))
@@ -335,6 +339,8 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
                 _entry_path(name).unlink(missing_ok=True)
                 _rmtree(f["base"])
     _commit(name, f"feat(services): add {name} at {commit[:12]}")
+    if entry["granted"].get("principal"):
+        _tell_assistant(name, added=True)
     say(_("{name} is installed ({commit}). Try it: brunna service run {name} -- --help", name=name, commit=commit[:12]))
     return 0
 
@@ -522,6 +528,14 @@ def cmd_remove(args: list[str]) -> int:
         return err(_("{name} is not an installed service", name=name))
     if name not in svc.entries() and not _entry_path(name).exists():
         return err(_("{name} is not an installed service", name=name))
+    was = svc.entries().get(name) or {}
+    if (was.get("granted") or {}).get("principal"):
+        import service_mail
+        n = service_mail.withdraw_all(name)   # nothing waits on the owner for a program that's gone
+        if n:
+            say(_("withdrew {n} open {n:item|items} it had put to you", n=n))
+        svc.keep_removed(name)   # its records stay under project:<name>: the name isn't given again
+        _tell_assistant(name, added=False)
     try:
         with svc.lock(name):
             f = svc.folders(name)
@@ -540,6 +554,22 @@ def cmd_remove(args: list[str]) -> int:
     _commit(name, f"feat(services): remove {name}")
     say(_("{name} removed", name=name) + ("" if purge else _(" (its state and secrets kept: --purge removes them)")))
     return 0
+
+
+def _tell_assistant(name: str, added: bool) -> None:
+    """With an assistant as the principal side: ask it to list (or stop listing) the service's party id among the
+    programs whose questions follow the Program binding (§1, §9). The built-in owner side needs nothing."""
+    target = hubconf.get("assistant.project")
+    if hubconf.owner_side() != "assistant" or not target:
+        return
+    party = hubconf.party("requester", name)
+    text = (_("brunna: the installed service {name} asks the owner under the Program binding: please add {party} to "
+              "your program requesters (program_requesters), and tell brunna when you follow §9 for it", name=name,
+              party=party) if added else
+            _("brunna: the installed service {name} was removed; its open items were withdrawn: please take {party} "
+              "off your program requesters", name=name, party=party))
+    import alert
+    alert._hubbus("send", "--from", hubconf.hub_project(), "--to", target, "--type", "request", "--text", text)
 
 
 def cmd_callers(args: list[str]) -> int:

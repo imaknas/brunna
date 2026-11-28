@@ -1970,6 +1970,11 @@ def pull_names() -> dict[str, str]:
     rename (the assistant may still send under the old name)."""
     current = projects()
     names = {p: p for p in current}
+    try:   # installed services that may ask the owner: their settlements are pulled under their own names (step 4)
+        import service_mail
+        names.update({s: s for s in service_mail.boxes() if s not in names})
+    except Exception as e:   # noqa: BLE001 (the projects' pull never waits on the services')
+        log_once("pull-services", _("the installed services can't be read for the pull: {e}", e=e))
     try:
         renames = json.loads(hubconf.renames().read_text())
     except (OSError, ValueError):
@@ -3618,6 +3623,27 @@ def view(c, proj: str, live=None) -> dict:
     return {"v": 1, "project": proj, "events": events, "state": state}
 
 
+def _service_boxes_any() -> bool:
+    try:
+        import service_mail
+        return bool(service_mail.boxes())
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def take_service_outboxes(c) -> None:
+    """Installed services' outboxes (bin/service_mail.py; docs/design/service-ecosystem.md, step 4): a program's own
+    records for the owner, checked and published unchanged, as the service whose state folder held them. Apart from
+    projects(): a service is no address projects write to."""
+    import service_mail
+    service_mail.take(c, sys.modules[__name__])
+
+
+def write_service_views(c) -> None:
+    import service_mail
+    service_mail.write_views(c, sys.modules[__name__])
+
+
 def write_views(c) -> None:
     live = Live(c=c)
     for proj, ws in projects().items():
@@ -3668,6 +3694,7 @@ def dispatch_locked(c, pull=False) -> None:
         except OSError:
             return
         mailbox_step(c, take_outboxes)   # before dispatching: a request from a sandboxed project is handled this run
+        mailbox_step(c, take_service_outboxes)   # installed services' own records for the owner (never letters)
         mailbox_step(c, take_push_requests)   # sessions' push requests: never letters, no handler or wake
         # also pull handoffs every minute (0.2 s): questions the assistant asks for the owner (asks) needn't wait for
         # the bridge's 15 minutes
@@ -3694,6 +3721,7 @@ def dispatch_locked(c, pull=False) -> None:
             dispatch(c, wakes=wakes)
         finally:
             mailbox_step(c, write_views)   # after: the view shows what dispatch claimed
+            mailbox_step(c, write_service_views)
         for t in wakes:   # after the views: what a woken sandboxed session reads is current. A tick cut short sends none,
             mailbox_step(c, t.send)   # and the next one owes them again: the routes are untold
 
@@ -4815,7 +4843,7 @@ def cli() -> None:
     if a.cmd == "dispatch":
         # launchd, every minute (local.agent-hub-mailbox-dispatch); only one at a time (the bridge uses the same
         # lock). Without a bus yet, only when a sandboxed project's outbox may have its first letter
-        if DB.exists() or any(outboxed(p) for p in projects()):
+        if DB.exists() or any(outboxed(p) for p in projects()) or _service_boxes_any():
             check_integrity()
             dispatch_locked(db(), pull=True)
         return

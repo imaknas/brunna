@@ -29,6 +29,7 @@ secrets/ (one file per granted secret). Standard library + PyYAML.
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import sys
@@ -270,6 +271,24 @@ def check() -> list[str]:
     return out
 
 
+def removed_names() -> set[str]:
+    """Names of removed services that may have sent the owner records: kept from reuse (step 4)."""
+    try:
+        return {fold(n) for n in json.loads((hubconf.STATE / "services" / "removed.json").read_text())}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def keep_removed(name: str) -> None:
+    path = hubconf.STATE / "services" / "removed.json"
+    try:
+        kept = json.loads(path.read_text())
+    except (OSError, ValueError):
+        kept = []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(sorted({*kept, name})))
+
+
 def names_taken() -> set[str]:
     """Every installed service's name, folded."""
     d = hubconf.services_dir()
@@ -297,6 +316,8 @@ def clash(name: str, projects: dict | None = None) -> str | None:
         return _("the name of an idea sandbox")
     if f in names_taken():
         return _("an installed service")
+    if f in removed_names():
+        return _("a removed service's name, kept: its records to the owner stay under it")
     base = root()
     if base.is_dir() and any(fold(c.name) == f for c in base.iterdir()):
         return _("a folder of that name is already in the services folder")

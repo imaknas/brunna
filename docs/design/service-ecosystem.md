@@ -665,6 +665,13 @@ Then by hand: a session of a sandboxed project calls a service.
 
 ## Step 4, in detail
 
+> **Built 11-29, experimental** (`bin/service_mail.py`; hubbus `take_service_outboxes`, `write_service_views`,
+> `pull_names`; `bin/owner.py` lists, settles and answers with `answer.option`; `brunna service` refuses the grant
+> without records, withdraws and keeps the name on remove, tells the assistant). Against the Program binding's text at
+> agent-ops-specs commit `8c2a9d4`: agent-ops-specs keeps the binding on hold (the owner's decision there, 11-29) until
+> a real service asks the owner on its own; then the owner decides on 0.7. The fixture flow (asked, answered with an
+> option, back in the view; refusals; removal) passes. Not run: a real service of this kind (none exists yet).
+>
 > r2, 11-29, after its blind review. Its two blocking findings: the binding needs the program to write its own
 > records (ids it derives, terms it holds, amended / related / withdrawn-replaced / notes), which the letter-shaped
 > outbox can't carry; and an installed service in the mailbox's `projects()` would become an address every project can

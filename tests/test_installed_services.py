@@ -427,6 +427,89 @@ class Manifests(unittest.TestCase):
                 self.assertNotIn("secret-content", " ".join(errs))
 
 
+@unittest.skipIf(isolation.can_sandbox(), "this machine can't sandbox")
+class Asking(Instance):
+    """Step 4: a program's own records to the owner, through its outbox; the built-in owner side's answer back."""
+
+    def setUp(self):
+        super().setUp()
+        cfg = json.loads((self.tmp / "config" / "brunna.json").read_text())
+        cfg.update({"mailbox": {"records": True}, "bus_dir": str(self.tmp / "bus"), "principal_handoff":
+                    {"send_version": "0.6", "principal_side_reads": ["0.5", "0.6"]}})
+        (self.tmp / "config" / "brunna.json").write_text(json.dumps(cfg))
+        (self.src / "brunna-service.yaml").write_text(MANIFEST + "principal: true\n")
+        git("commit", "-qam", "asks", cwd=self.src)
+        r = self.cli("add", str(self.src), "--yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.state = self.tmp / "services" / "echo-svc" / "state"
+
+    def hb(self, *args) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "hubbus"), *args], env=self.env, text=True,
+                              capture_output=True, timeout=120)
+
+    def owner(self, *args) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "owner.py"), *args], env=self.env, text=True,
+                              capture_output=True, timeout=120)
+
+    def put(self, name: str, entry) -> None:
+        box = self.state / ".brunna" / "outbox"
+        box.mkdir(parents=True, exist_ok=True)
+        (box / f"{name}.json").write_text(json.dumps(entry))
+
+    def question(self, key="svc-echo-svc-q1", **over) -> dict:
+        rec = {"ph": "0.6", "ext": "decisions/0.6", "project": "echo-svc", "origin": "requester",
+               "by": "project:echo-svc", "id": f"r:{key}", "type": "raised", "key": key, "ts": "2026-11-29T03:00:00Z",
+               "terms": {"text": "Delete 30 GB of old results? a: delete; b: keep. Dismissed or unanswered: kept. Only "
+                                 "the options are acted on.",
+                         "options": [{"id": "a", "label": "Delete them"}, {"id": "b", "label": "Keep them"}],
+                         "default": "b"}, "terms_rev": 1}
+        rec.update(over)
+        return rec
+
+    def view(self) -> dict:
+        return json.loads((self.state / ".brunna" / "inbox.json").read_text())
+
+    def test_asked_answered_and_back(self):
+        self.put("1", {"v": 1, "op": "record", "record": self.question()})
+        r = self.hb("dispatch")
+        self.assertFalse((self.state / ".brunna" / "outbox" / "1.json").exists(), r.stderr)
+        v = self.view()
+        self.assertEqual([x["record"]["type"] for x in v["records"]], ["raised"], v)
+        self.assertEqual(v["key_prefix"], "svc-echo-svc-")
+        self.assertTrue(v["program_sides"])
+        r = self.owner("answer", "svc-echo-svc-q1", "Keep them")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.hb("dispatch")
+        settled = [x["record"] for x in self.view()["records"] if x["record"]["type"] == "settled"]
+        self.assertEqual(settled[-1]["answer"], {"option": "b", "text": "Keep them"})
+        self.assertNotIn("note", settled[-1])
+
+    def test_refused(self):
+        bad = [("letter", {"v": 1, "op": "send", "to": "owner", "type": "question", "text": "x"}),
+               ("other-by", {"v": 1, "op": "record", "record": self.question(by="project:someone")}),
+               ("other-project", {"v": 1, "op": "record", "record": self.question(project="someone")}),
+               ("no-prefix", {"v": 1, "op": "record", "record": self.question(key="q2", id="r:q2")}),
+               ("no-default", {"v": 1, "op": "record", "record": self.question(
+                   key="svc-echo-svc-q3", id="r:svc-echo-svc-q3",
+                   terms={"text": "x", "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]})}),
+               ("settled", {"v": 1, "op": "record", "record": self.question(type="settled")})]
+        for name, entry in bad:
+            self.put(name, entry)
+        self.hb("dispatch")
+        v = self.view()
+        self.assertEqual(v["records"], [])
+        self.assertEqual(len(v["refused"]), len(bad), v["refused"])
+
+    def test_remove_withdraws_and_keeps_the_name(self):
+        self.put("1", {"v": 1, "op": "record", "record": self.question()})
+        self.hb("dispatch")
+        r = self.cli("remove", "echo-svc")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(self.hb("records", "--project", "echo-svc").stdout)
+        self.assertEqual([e["record"]["type"] for e in out], ["raised", "withdrawn"])
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 1)   # the name is kept
+
+
 class Names(unittest.TestCase):
     def test_tool_names_fit_the_clients(self):
         import service_index

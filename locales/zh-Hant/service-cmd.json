@@ -68,5 +68,9 @@
  "every registered project": "每個登錄的專案",
  "not registered projects: {names}": "不是登錄的專案:{names}",
  "{name}  your project's service (interface {v}), runs with your rights in {path}": "{name}  你自己專案的服務(介面 {v}),以你的權限在 {path} 跑",
- "  calls this week: {calls}": "  這週的呼叫:{calls}"
+ "  calls this week: {calls}": "  這週的呼叫:{calls}",
+ "brunna: the installed service {name} asks the owner under the Program binding: please add {party} to your program requesters (program_requesters), and tell brunna when you follow §9 for it": "brunna:已安裝的服務 {name} 會照 Program binding 向 owner 提問：請把 {party} 加進你們的 program_requesters,照 §9 處理它時請告訴 brunna",
+ "brunna: the installed service {name} was removed; its open items were withdrawn: please take {party} off your program requesters": "brunna:已安裝的服務 {name} 移除了，它還沒結的項目都已撤回：請把 {party} 從 program_requesters 拿掉",
+ "not added: it asks to put questions to you, which needs the mailbox to carry records (mailbox.records): with them off a question would go as a letter": "沒有安裝：它要求能向你提問，這需要信箱傳紀錄(mailbox.records);關著的話問題會變成一封信",
+ "withdrew {n} open {n:item|items} it had put to you": "撤回了它問你、還沒結的 {n} 個項目"
 }
