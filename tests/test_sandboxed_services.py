@@ -293,7 +293,9 @@ PROBES = {"own-writes-only": {"outside-write-blocked", "bus-write-blocked"},
           # seen from outside after the run (Conformance.mounted), never from the probe's exit codes
           "no-mounts": {"mount-blocked"}}
 # guarantees no probe here can show, with why (checked by hand when an adapter declares them)
-UNPROBED = {"localhost-inbound-only": "needs a second address to connect from (macOS checked live 10-31)"}
+UNPROBED = {"localhost-inbound-only": "needs a second address to connect from (macOS checked live 10-31)",
+            # an installed service's profile, not a project's: tests/test_installed_services.py Egress and Proxy
+            "service-egress-proxied": "the installed-service profile's, probed in tests/test_installed_services.py"}
 
 # runs sandboxed-run's main() in a child: the registry, the bus and hub.json's credentials replaced with the fixture's
 RUNNER = """

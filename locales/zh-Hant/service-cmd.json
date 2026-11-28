@@ -96,5 +96,8 @@
  "its CLI answers --help": "它的 CLI 回應 --help",
  "it lists more than {n} tools": "它列了超過 {n} 個工具",
  "it has no release tag": "它沒有 release tag",
- "usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]": "用法:brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]"
+ "usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]": "用法:brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]",
+ "  it can reach only: {hosts}": "  它只能連到:{hosts}",
+ "the platform's service proxy isn't answering (the service brunna service-proxy): {name} has no network until it runs": "平台的服務 proxy 沒有回應(服務 brunna service-proxy):在它跑起來之前,{name} 沒有網路",
+ "nothing": "(沒有)"
 }

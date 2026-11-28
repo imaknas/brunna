@@ -137,7 +137,11 @@ def show_asks(m: dict) -> None:
         say(_("  secret {name} ({kind}): {what}", name=s["name"], kind=kind, what=s["what"]))
     if m.get("network"):
         say(_("  says it reaches: {hosts}", hosts=", ".join(m["network"])))
-    say(_("  outbound network is not confined: it can reach any host, and send what it is given"))
+    import isolation
+    if "service-egress-proxied" in isolation.guarantees():
+        say(_("  it can reach only: {hosts}", hosts=", ".join(m.get("network") or []) or _("nothing")))
+    else:
+        say(_("  outbound network is not confined: it can reach any host, and send what it is given"))
     if m.get("principal"):
         say(_("  asks to put questions and tasks to you (not used until that step is built)"))
     say(_("  it can't read your projects, credentials or the platform's state; it writes only its own folders"))
@@ -242,6 +246,17 @@ def _fetch_checked(url: str, ref: str | None, stage: pathlib.Path, allow_local: 
         raise service_fetch.FetchError(_("its {file} has problems: {problems}", file=service_manifest.FILE,
                                          problems="; ".join(problems)))
     return commit, doc
+
+
+def _need_proxy(name: str) -> None:
+    """Where outbound goes through the platform's proxy, wait for it to open this service's sockets; say so when it
+    doesn't (its setup and runs then have no network)."""
+    import isolation
+    if "service-egress-proxied" not in isolation.guarantees():
+        return
+    if not svc.wait_for_proxy(name):
+        say(_("the platform's service proxy isn't answering (the service brunna service-proxy): {name} has no network "
+              "until it runs", name=name))
 
 
 def _setup(name: str, commit: str, code: pathlib.Path, commands: list[str]) -> str | None:
@@ -361,6 +376,7 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
             entry = _entry(doc, url, ref, commit, _granted(doc), follow, tags, None,
                            datetime.date.today().isoformat())
             _write_entry(entry)
+            _need_proxy(name)
             if (why := _setup(name, commit, f["code"], entry["run"]["setup"])):
                 return err(_("not added: {why}", why=why))
             ok = True

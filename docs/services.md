@@ -12,7 +12,8 @@ brunna service add the-crucible           # by name, at its newest release
 brunna service add https://github.com/someone/their-service.git --ref v1.2.0   # any repository
 ```
 
-`add` shows what the service asks for (models, secrets, the hosts it reaches) before anything is installed. Then
+`add` shows what the service asks for (models, secrets, the hosts it reaches) before anything is installed. On
+macOS a service reaches only those hosts, through the platform's proxy; on Linux its outbound network isn't confined. Then
 let a project use it: its registry entry's `consumes: [{contract: service, from: <service>, v: <interface>}]` (a
 session can send that as a `manifest.update`), and, for a sandboxed project, `brunna service callers <service>
 <project>`. The project's next session has the service's tools.
@@ -20,7 +21,7 @@ session can send that as a `manifest.update`), and, for a sandboxed project, `br
 ## The catalog
 
 `catalog/services.yaml` in brunna's repository: services you can add by name. Until a service's outbound network
-can be confined (design step 7), only the maintainer's own services are listed.
+is confined on macOS (design step 7); on Linux it isn't, and a listed service is reviewed with that in mind.
 
 None yet: the first entry, the maintainer's multi-model review service, is listed once it has a release tag. Until
 then it can be added by its URL.

@@ -111,7 +111,11 @@ on a port. Its environment is built from nothing:
   (`uv sync --frozen --no-build`, or a pure-Python project), never from a git dependency.
 - On Linux there is no `/dev/shm`, so Python's `multiprocessing` locks don't work; Linux also can't stop your code
   from writing a `.git` folder in its own folders, which macOS refuses.
-- Outbound network is open (the user is told so); list the hosts you reach in `network`.
+- **Network.** On macOS your service reaches only the hosts in `network`, through the platform's proxy: `HTTPS_PROXY`
+  and the like are set for you (and `NODE_USE_ENV_PROXY=1` for Node), names are resolved by the proxy, only HTTPS on
+  443 to a public address, and the TLS server name must be the host asked for. List every host you reach, redirects
+  and download CDNs included (a Hugging Face model download goes to more than `huggingface.co`). Setup reaches the
+  package registries and your `network`. On Linux outbound isn't confined (the user is told so).
 
 ## How projects call it
 

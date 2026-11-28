@@ -205,13 +205,8 @@ cost shows against the project that asked.
 
 - **Files**: an installed service reads its code, writes its state, reads its secrets, and nothing of the user's
   projects, credentials or the platform's state (the service profile plus read-only code).
-- **Outbound network is not confined.** Both adapters leave outbound open (`seatbelt.service_profile`,
-  `landlock.py`: no domain filtering without a proxy). An installed service can send what it is given, and its own
-  secrets, anywhere. Until egress is confined, `brunna service add` says so in its confirmation for a service whose
-  repo isn't the owner's, and the manifest's `network` is a declaration shown to the owner, not a grant.
-  Confining it (a platform proxy that allows the granted domains; on macOS remote IP denied except the proxy's port,
-  on Linux Landlock's TCP-connect rules, ABI ≥ 4) is step 7, and the services list (`docs/services.md`) lists others'
-  services only after it.
+- **Outbound network**: on macOS, only the granted hosts through the platform's proxy (step 7); on Linux not
+  confined (Landlock matches ports, not addresses), and add and the services list say so.
 - **Setup** runs another person's code (`npm` lifecycle scripts, Python builds, any command the manifest lists) with
   outbound network. It runs in a profile of its own: the new version's folder and the service's caches writable, no
   secrets, no state, no platform mail; inside it, it is unrestricted.
@@ -823,6 +818,13 @@ catalog validates (names unique, each URL https), `add <name>` resolves from it.
 
 ## Step 7, in detail
 
+> **Built 11-29** (`bin/service-proxy.py`, a platform service; `seatbelt._installed_network`; the proxy settings in
+> `policy.service_policy`; `installed_services.proxy_endpoint` / `wait_for_proxy`; the guarantee
+> `service-egress-proxied`, macOS's). The proxy tries each checked address in turn. Run for real on macOS in a
+> throwaway instance: the review service installed from GitHub with its setup through the proxy (pypi.org,
+> files.pythonhosted.org, releases.astral.sh, nothing refused); at run, a host it wasn't granted refused by the proxy,
+> a granted one answered, and a connection skipping the proxy refused by the sandbox.
+>
 > r2, 11-29, after its blind review (measured on macOS 27). Its blocking findings: Seatbelt's `localhost:<port>`
 > allow works only as the **last** `network-outbound` rule of the profile (any later one, even a unix-socket deny of a
 > path that doesn't exist, refuses every TCP connect); and "private, loopback or link-local" misses the tailnet

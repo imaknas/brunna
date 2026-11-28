@@ -567,6 +567,128 @@ class Authors(Instance):
             {"name": "AB", "url": "https://y", "what": "y", "interface": 1}]}))
 
 
+def _proxy():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("service_proxy_t", str(ROOT / "bin" / "service-proxy.py"))
+    spec = importlib.util.spec_from_loader("service_proxy_t", loader)
+    m = importlib.util.module_from_spec(spec)
+    loader.exec_module(m)
+    return m
+
+
+def _hello(name: str) -> bytes:
+    import ssl
+    inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+    obj = ssl.create_default_context().wrap_bio(inc, out, server_hostname=name)
+    try:
+        obj.do_handshake()
+    except ssl.SSLWantReadError:
+        pass
+    return out.read()
+
+
+class Proxy(unittest.TestCase):
+    """Step 7: the proxy's rules."""
+
+    def test_rules(self):
+        px = _proxy()
+        self.assertTrue(px.allowed("api.openai.com", ["api.openai.com"]))
+        self.assertTrue(px.allowed("a.b.example.com", ["*.example.com"]))
+        self.assertFalse(px.allowed("example.com", ["*.example.com"]))
+        self.assertFalse(px.allowed("evil.com", ["api.openai.com"]))
+        for addr in ("127.0.0.1", "10.0.0.1", "192.168.1.2", "100.100.100.100", "100.64.0.1", "169.254.1.1",
+                     "::1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "0.1.2.3", "198.18.0.1", "224.0.0.1"):
+            self.assertFalse(px.reachable(addr), addr)
+        self.assertTrue(px.reachable("1.1.1.1"))
+        self.assertEqual(px.sni(_hello("api.example.com")), "api.example.com")
+        self.assertIsNone(px.sni(b"GET / HTTP/1.1\r\n"))
+
+    def test_a_connection_checked_then_relayed(self):
+        import base64
+        import socket
+        import threading
+        px = _proxy()
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        px.LOG = tmp / "proxy.jsonl"
+        up = socket.socket()
+        up.bind(("127.0.0.1", 0))
+        up.listen(1)
+        self.addCleanup(up.close)
+        port = up.getsockname()[1]
+        got = []
+
+        def upstream():
+            c, _a = up.accept()
+            got.append(c.recv(65536))
+            c.close()
+        threading.Thread(target=upstream, daemon=True).start()
+
+        def ask(token, host="localhost", hello=None):
+            a, b = socket.socketpair()
+            th = threading.Thread(target=px.handle, args=(b, "svc", "run", "tok", ["localhost"]),
+                                  kwargs={"global_only": False, "port": port}, daemon=True)
+            th.start()
+            auth = base64.b64encode(f"svc:{token}".encode()).decode()
+            a.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\n".encode())
+            line = a.recv(4096)
+            if b" 200 " in line:
+                a.sendall(hello or _hello(host))
+            th.join(5)
+            a.close()
+            return line
+        self.assertIn(b" 407 ", ask("wrong"))
+        self.assertIn(b" 403 ", ask("tok", host="elsewhere.test"))
+        self.assertIn(b" 200 ", ask("tok", hello=_hello("other.example")))   # accepted, then dropped: SNI isn't the host
+        self.assertEqual(got, [])
+        self.assertIn(b" 200 ", ask("tok"))
+        self.assertTrue(got and got[0].startswith(b"\x16"))   # the ClientHello reached the upstream
+        lines = [json.loads(x) for x in px.LOG.read_text().splitlines()]
+        self.assertEqual([x["ok"] for x in lines][-1], True)
+        self.assertIn("wrong token", [x["why"] for x in lines])
+
+
+@unittest.skipIf(isolation.can_sandbox() or isolation.adapter()[0] != "seatbelt", "the service network on macOS")
+class Egress(Instance):
+    """Step 7 on macOS: a service reaches its proxy and nothing else."""
+
+    def test_only_its_proxy(self):
+        import socket
+        (self.src / "cli.sh").write_text(CLI.replace("env) env;;", 'env) env;;\nnet) /usr/bin/curl -s -m 5 -o /dev/null -w "%{http_code}" "$2"; echo " rc=$?";;'))
+        git("commit", "-qam", "net", cwd=self.src)
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
+        target = socket.socket()
+        target.bind(("127.0.0.1", 0))
+        target.listen(5)
+        self.addCleanup(target.close)
+        port = target.getsockname()[1]
+        proxy_port = socket.socket()
+        proxy_port.bind(("127.0.0.1", 0))
+        pp = proxy_port.getsockname()[1]
+        proxy_port.close()
+        (self.tmp / "state" / "services").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "state" / "services" / "proxy.json").write_text(json.dumps(
+            {"echo-svc": {"run": {"port": pp, "token": "t"}, "setup": {"port": pp, "token": "t"}}}))
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", pp))
+        listener.listen(5)
+        self.addCleanup(listener.close)
+        out = self.cli("run", "echo-svc", "--", "net", f"http://127.0.0.1:{port}/").stdout   # straight: refused
+        self.assertNotIn(" rc=0", out)
+        env = self.cli("run", "echo-svc", "--", "env").stdout
+        self.assertIn(f"HTTPS_PROXY=http://echo-svc:t@127.0.0.1:{pp}", env)
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "sandboxed-run"), "--installed", "echo-svc", "--phase",
+                            "run", "--cwd", str(next((self.tmp / "services" / "echo-svc" / "code").iterdir())), "--",
+                            "/bin/sh", "-c", f"exec 3<>/dev/tcp/127.0.0.1/{pp} 2>/dev/null && echo REACHED || echo NO"],
+                           env=self.env, capture_output=True, text=True)
+        self.assertIn("REACHED", r.stdout, r.stderr)   # its own proxy's port: reached
+        profile_ok = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import seatbelt; "
+                                     "p = seatbelt._installed_network({'proxy_port': 4242}); print(p[-1])",
+                                     str(ROOT / "bin")], text=True, capture_output=True).stdout
+        self.assertIn('localhost:4242', profile_ok)   # the localhost allow is the profile's last network rule
+
+
 class Names(unittest.TestCase):
     def test_tool_names_fit_the_clients(self):
         import service_index

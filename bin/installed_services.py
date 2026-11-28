@@ -197,6 +197,35 @@ def secret_problems(name: str, entry: dict) -> list[str]:
     return out
 
 
+def proxy_endpoint(name: str, phase: str) -> dict | None:
+    """{port, token} of the service's proxy socket for this phase (bin/service-proxy.py writes them); None when the
+    proxy has none for it (not running, or not yet): the service then gets no network."""
+    try:
+        got = (json.loads((hubconf.STATE / "services" / "proxy.json").read_text()).get(name) or {}).get(phase)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return got if isinstance(got, dict) and isinstance(got.get("port"), int) and isinstance(got.get("token"), str) \
+        else None
+
+
+def wait_for_proxy(name: str, seconds: float = 15.0) -> bool:
+    """Ask the proxy to open the service's sockets now, and wait for them; False when it doesn't (not running)."""
+    import time
+    d = hubconf.STATE / "services"
+    try:   # a proxy that hasn't written its file lately isn't running: no wait for it
+        if time.time() - (d / "proxy.json").stat().st_mtime > 90:
+            return False
+    except OSError:
+        return False
+    (d / "proxy.reload").touch()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if proxy_endpoint(name, "setup") and proxy_endpoint(name, "run"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def lock_wait() -> float:
     """How long add, update, remove and run wait for the lock: a minute (tests set a shorter one)."""
     try:

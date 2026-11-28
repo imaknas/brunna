@@ -628,6 +628,13 @@ def approvals(name: str, mode: str, doc: dict | None = None) -> dict:
 
 # ---------- installed services (docs/design/service-ecosystem.md, step 2a) ----------
 
+# What a service's setup may reach through its proxy (step 7): the package registries and the downloads uv, pip and npm
+# make (uv's Python comes from releases.astral.sh, falling back to GitHub)
+SETUP_HOSTS = ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "github.com", "api.github.com",
+               "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+               "raw.githubusercontent.com", "releases.astral.sh", "nodejs.org"]
+
+
 def service_tools() -> dict[str, list[pathlib.Path]]:
     """The programs an installed service may run besides the system's: uv (one file) and the platform's node (its
     version folder). {files, dirs, path}: what is read, and the PATH that finds them."""
@@ -672,6 +679,13 @@ def service_policy(entry: dict, phase: str, index: dict | None = None) -> dict:
     if phase == "run":
         env[svc.STATE_ENV] = str(f["state"])
         env[svc.CALLER_ENV] = "owner"   # from the owner's terminal; step 3 sets the consuming project
+    proxy = svc.proxy_endpoint(name, phase)   # its way out (step 7); none: no network
+    if proxy:
+        url = f"http://{name}:{proxy['token']}@127.0.0.1:{proxy['port']}"
+        for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+            env[k] = env[k.lower()] = url
+        env["NO_PROXY"] = env["no_proxy"] = ""
+        env["NODE_USE_ENV_PROXY"] = "1"
     return {**base, "workspace": None, "write": [], "read": [], "env": env, "git_broker": None,
             # its own fence instead (the adapter's installed mode): no git dir or HEAD file anywhere but its cache,
             # where uv keeps a .git marker in its sdists bucket; what the owner's tools may open (code, state) never
@@ -681,5 +695,7 @@ def service_policy(entry: dict, phase: str, index: dict | None = None) -> dict:
                           "tool_dirs": tools["dirs"], "fence_names": list(GIT_FENCE_NAMES),
                           "fence_files": list(GIT_FENCE_FILES), "fence_free": [f["cache"]],
                           "roots": [f["base"], f["state"], f["home"], f["cache"], f["tmp"], f["cache"] / "home",
-                                    f["code_root"], f["code"]]},
-            "network": DOMAINS + list((entry.get("granted") or {}).get("network") or []), "local_bind": False}
+                                    f["code_root"], f["code"]],
+                          "proxy_port": proxy["port"] if proxy else None},
+            "network": list((entry.get("granted") or {}).get("network") or []) if phase == "run"
+            else sorted({*SETUP_HOSTS, *((entry.get("granted") or {}).get("network") or [])}), "local_bind": False}
