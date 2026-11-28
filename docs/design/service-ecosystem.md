@@ -845,7 +845,8 @@ addresses that are `is_global` once unwrapped (IPv4-mapped, 6to4, NAT64; never t
 tailnet, `0.0.0.0/8`, `198.18/15` or multicast ranges), connects to exactly that address, and requires the TLS
 ClientHello's SNI to equal the CONNECT host. Header and idle timeouts, at most 16 connections per socket. Each
 connection is logged (service, host, bytes, refused and why) to `<state>/services/proxy.jsonl`. A granted name behind
-a shared CDN reaches only that name (SNI), but the owner is told a CDN name is a CDN's. The run allowlist is
+a shared CDN reaches only that name by SNI, but the HTTP Host inside TLS can still name another site the CDN fronts
+(domain fronting): a limit, said to the owner. The run allowlist is
 `granted.network` only; the setup one is one list, `policy.SETUP_HOSTS` (`pypi.org`, `files.pythonhosted.org`,
 `registry.npmjs.org`, `github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`, `raw.githubusercontent.com`, `releases.astral.sh`, `nodejs.org`), plus

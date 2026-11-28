@@ -460,13 +460,12 @@ SERVICE_SYSTEM_READ = ["/System", "/usr", "/bin", "/sbin", "/Library/Frameworks"
                        "/private/var/db/timezone", "/dev"]
 # inside /System, the data volume's firmlink root: the whole disk again under another name
 SERVICE_SYSTEM_NOT = ["/System/Volumes/Data"]
-RESOLVER = "/private/var/run/mDNSResponder"   # name resolution is a unix socket on macOS: without it, no name resolves
 
 
 def installed_profile(pol: dict) -> str:
     """The profile of an installed service (policy.service_policy): writes only its writable folders (no shared temp),
-    reads only the system's folders above, its own folders, uv and the node it may run; no unix socket but the
-    resolver's; outbound network open (not filtered by domain, as for every profile); nothing bound or accepted. The
+    reads only the system's folders above, its own folders, uv and the node it may run; outbound only to its own proxy
+    (_installed_network, the profile's last network rules), no resolver, no unix socket; nothing bound or accepted. The
     shared isolation (_isolation: other processes, Keychain, mounts, launching outside, the git fence) applies too."""
     inst = pol["installed"]
     write = [pathlib.Path(w) for w in inst["write"]]

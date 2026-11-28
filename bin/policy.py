@@ -679,7 +679,9 @@ def service_policy(entry: dict, phase: str, index: dict | None = None) -> dict:
     if phase == "run":
         env[svc.STATE_ENV] = str(f["state"])
         env[svc.CALLER_ENV] = "owner"   # from the owner's terminal; step 3 sets the consuming project
-    proxy = svc.proxy_endpoint(name, phase)   # its way out (step 7); none: no network
+    import isolation
+    # its way out (step 7), where the adapter confines a service to it (macOS); elsewhere outbound stays open as before
+    proxy = svc.proxy_endpoint(name, phase) if "service-egress-proxied" in isolation.guarantees() else None
     if proxy:
         url = f"http://{name}:{proxy['token']}@127.0.0.1:{proxy['port']}"
         for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):

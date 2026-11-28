@@ -70,7 +70,7 @@ def unwrap(ip):
 
 
 BLOCKED = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "100.64.0.0/10", "198.18.0.0/15", "224.0.0.0/4",
-                                             "240.0.0.0/4")]
+                                             "240.0.0.0/4", "::/96")]   # ::/96: IPv4-compatible (::a.b.c.d)
 
 
 def reachable(addr: str) -> bool:
@@ -152,9 +152,13 @@ def _log(service: str, phase: str, host: str, ok: bool, why: str = "", sent: int
 
 
 def _read_head(conn: socket.socket) -> bytes | None:
-    conn.settimeout(HEADER_S)
+    end = time.monotonic() + HEADER_S   # the whole header within HEADER_S, not each read
     buf = b""
     while b"\r\n\r\n" not in buf:
+        left = end - time.monotonic()
+        if left <= 0:
+            return None
+        conn.settimeout(left)
         chunk = conn.recv(4096)
         if not chunk:
             return None
@@ -164,10 +168,25 @@ def _read_head(conn: socket.socket) -> bytes | None:
     return buf.split(b"\r\n\r\n", 1)[0]
 
 
+def _peek_hello(conn: socket.socket) -> bytes:
+    """The whole first TLS record (the ClientHello), peeked, within HEADER_S: one read may hold only part of it."""
+    end = time.monotonic() + HEADER_S
+    got = b""
+    while time.monotonic() < end:
+        conn.settimeout(max(0.1, end - time.monotonic()))
+        got = conn.recv(MAX_HEADER, socket.MSG_PEEK)
+        if not got:
+            break
+        if len(got) >= 5 and len(got) >= 5 + int.from_bytes(got[3:5], "big") or len(got) >= MAX_HEADER:
+            break
+        time.sleep(0.05)
+    return got
+
+
 def handle(conn: socket.socket, service: str, phase: str, token: str, allow: list[str],
            global_only: bool = True, port: int = PORT) -> None:
-    """global_only and port: the test's own (a local upstream); the service never chooses them."""
-    """One client connection: checked, then relayed both ways until either side closes or IDLE_S passes."""
+    """One client connection: checked, then relayed both ways until either side closes or IDLE_S passes.
+    global_only and port: the test's own (a local upstream); the service never chooses them."""
     host = ""
     try:
         head = _read_head(conn)
@@ -195,8 +214,7 @@ def handle(conn: socket.socket, service: str, phase: str, token: str, allow: lis
             _log(service, phase, host, False, "not a public address")
             return
         conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-        conn.settimeout(HEADER_S)
-        hello = conn.recv(16 << 10, socket.MSG_PEEK)
+        hello = _peek_hello(conn)
         if sni(hello) != host:
             _log(service, phase, host, False, "TLS server name isn't the host asked for")
             return
@@ -214,8 +232,8 @@ def handle(conn: socket.socket, service: str, phase: str, token: str, allow: lis
             _log(service, phase, host, False, "can't connect")
             return
         sent = got = 0
-        conn.settimeout(None)
-        up.settimeout(None)
+        conn.settimeout(IDLE_S)   # a peer that stops reading can't hold a send forever
+        up.settimeout(IDLE_S)
         last = time.monotonic()
         try:
             while time.monotonic() - last < IDLE_S:
@@ -265,7 +283,12 @@ class Listener:
                     conn.close()
                     continue
                 self.active += 1
-            threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+            try:
+                threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+            except RuntimeError:   # no thread to be had: this one is dropped, the loop goes on
+                with self.lock:
+                    self.active -= 1
+                conn.close()
 
     def _one(self, conn) -> None:
         try:
@@ -311,6 +334,8 @@ def serve() -> int:
             for phase, allow in allowlists(e).items():
                 key = (name, phase)
                 old = (known.get(name) or {}).get(phase) or {}
+                if key in listeners and listeners[key].port in taken:   # a project's service now wants this port
+                    listeners.pop(key).close()
                 if key in listeners:
                     listeners[key].allow = allow
                 else:
