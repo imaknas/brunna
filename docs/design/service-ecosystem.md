@@ -244,7 +244,8 @@ has two places here.
    review service's `--budget`). Until the first service that asks for itself, the `principal` grant is reserved and
    unused.
    A call waiting on the owner returns to its consumer at once with the question's id; it never holds the call open.
-   Owner to-dos and questions from services appear with projects' (`todo.md`, the principal side), the service named.
+   Owner to-dos and questions from services appear with projects' at the principal side (not in `todo.md`, which
+   reads STATE.md files), the service named.
 2. **The principal side is a role anyone can fill.** Muninn is one, `bin/owner.py` another; an assistant that
    implements Principal Handoff and passes its suites should plug in by configuration. Missing today: Principal Handoff
    defines records, not how they travel, on purpose (core §10: any transport with at-least-once delivery and
@@ -664,54 +665,72 @@ Then by hand: a session of a sandboxed project calls a service.
 
 ## Step 4, in detail
 
-> r1, 11-29, before its blind review. The owner decided (11-29) to build it: services that run on their own (a nightly
-> job before it deletes, a key that stopped working, a spend over the grant) ask the owner and act on the answer.
-> The Program binding (agent-ops-specs, `program/SPEC.md`) is what lets a program act on a settlement; agent-ops-specs
-> was asked the same day to take it off hold. This machine has `mailbox.records` on: questions and tasks to the owner
-> travel as Principal Handoff records.
+> r2, 11-29, after its blind review. Its two blocking findings: the binding needs the program to write its own
+> records (ids it derives, terms it holds, amended / related / withdrawn-replaced / notes), which the letter-shaped
+> outbox can't carry; and an installed service in the mailbox's `projects()` would become an address every project can
+> write to, dispatch routes, forks and reconciles. So a service's outbox carries **complete records**, checked and
+> published unchanged, and services get **their own boxes**, never in `projects()`.
+>
+> The owner decided (11-29) to build it: services that run on their own (a nightly job before it deletes, a key that
+> stopped working, a spend over the grant) ask the owner and act on the answer, under the Program binding
+> (agent-ops-specs `program/SPEC.md`, with `conformance/steps.json` and `apply.json` and a reference `ph_program.py`;
+> whether it comes off hold, into 0.7, is the owner's to say there). This machine has `mailbox.records` on.
 
-**Who may ask.** An installed service whose grant has `principal: true` (asked by its manifest and confirmed at add,
-2a); a project's own service (kind 1) asks as the project it is, as today. Asking is capped: at most 5 open questions
-and 5 open tasks per service, 20 new ones a day; past that its outbox items are refused, and it is told so in its
-view.
+**Who may ask.** An installed service whose grant has `principal: true`, only where `mailbox.records` is on (add
+refuses the grant otherwise: with records off a question would go as a letter). A project's own service (kind 1)
+asks as its project, through the mailbox as today, not under the binding (its program would share `by` with the
+project's sessions, binding §11): kind-1 programs are not in this step.
 
-**Its mail folder** (installed services): `state/.brunna/outbox/` (it writes) and `state/.brunna/inbox.json` (the
-platform writes, the view a sandboxed project gets: the records to and from it). The view is in a folder the service
-writes, so it could rewrite its own answers: that fools only itself. The platform reads the outbox as a sandboxed
-project's (`nofollow`, the same caps), from `state/` down.
+**The principal sides that follow the binding** (§2): an owner-confirmed list, `principal_handoff.program_sides` in
+the platform's settings (party ids). The built-in owner side counts when it is the one in use (it implements §9, below);
+the assistant's party id is added by the owner once the assistant says it follows §9. The list is in the service's
+view; while it is empty, a service's `raised` records are held back (refused with that reason), as §2 asks.
 
-**What its outbox may hold.** Only, to the owner: a `question` with `options` (2 to 6, each `{id, label}`), a
-`text` that says what each option does, what a dismissal and no answer do, and that only the options are acted on (the
-Program binding's §4, checked as present, not judged), an optional `default` and `due`; a `task` (a key the platform
-makes, `svc-<service>-<hash>`, the service's prefix); `done` or `drop` of its own question or task. Nothing to a
-project, no `publish`, no letters: a stranger's code doesn't write to the owner's projects. The question check the
-owner's projects get (a model judging the question) doesn't run for a service (it needs a project's folder); the
-mechanical checks above do.
+**Its boxes** (`hubbus service_boxes()`, from `installed_services.entries()`, apart from `projects()`): it writes
+`state/.brunna/outbox/`; the platform writes `state/.brunna/inbox.json`. The sender is the service whose state folder
+the file was taken from, never anything in the file (bus-sender.md's rule); read `nofollow` from `state/`, the
+sandboxed-project caps. Its view: the records of its own items (every one, never pruned: §8's refetch from the start
+must find them all), its key prefix, `send_version`, the program sides, and the last refusals (no letters: a service
+has no mailbox, and refusals are capped at 20 kept).
 
-**What it gets back.** The view carries the records of its own items (raised, settled, reopened, withdrawn),
-delivered as core §8 says: the principal side's duty, brunna carrying it into the view (`write_views` and the
-assistant's pull learn the services' names). The service applies them itself under the Program binding (its
-reference `ph_program.py` is the authors' starting point): a settlement it may act on is one whose answer is exactly
-one of its options, settled by a principal side configured for the binding, with principal or confirmed authority;
-anything else it treats as "ask again" or does nothing.
+**What its outbox may hold** (`take_service`): only `{"v": 1, "op": "record", "record": {...}}`, the record checked
+before it is published unchanged:
 
-**The principal sides.** Muninn: on adding a service with `principal: true`, brunna sends Muninn a request with its
-party id for `program_requesters`, and on removing it, one to take it off. The built-in owner side (`bin/owner.py`):
-lists services' tasks as well as projects' (today it lists tasks only for registered projects), and when the owner's
-answer is one of a question's options (its id or its exact label), writes `answer.option` and the label as
-`answer.text` (the binding's §9); any other answer is written as text, which the program asks again about.
+- valid by `ph_records` at the deployment's `send_version` (`ph` must be that version);
+- `project` the service's name; `by` `project:<service>` with origin `requester` (or `agent` for a claim); the key
+  begins with the service's prefix `svc-<service>-` (keys outside the Acts Markdown binding, never the registrar's
+  `task-`);
+- type one of `raised`, `amended`, `withdrawn`, `related`, `note`, `claimed`; extension Decisions or Acts;
+- a Decisions `raised` or `amended` has `terms.options` (2 to 6) and a `terms.default` that is one of their ids
+  (§3); the text's content (what each option does, what a dismissal and no answer do, that only options are acted on)
+  is the author's duty (§3), not checked;
+- caps: 5 open questions and 5 open tasks, 20 `raised` a day.
 
-**Removal.** `brunna service remove` withdraws the service's open questions and tasks (`not_needed`), so nothing waits
-on the owner for a program that's gone.
+Nothing else: no letters, no `publish`, no `done`, no `manifest.update`, no ack or presence. The question check
+sessions' questions get (a model judging it, `question-check`) doesn't run: it needs a project's folder, and a
+program's question is fixed text the owner sees once installed; said here on purpose.
 
-**Who builds what.** The mail part is the mailbox's code (`bin/hubbus`: outbox, views, pull, addresses), which the
-other brunna session keeps; this step is agreed with it before it is built.
+**The answers.** The principal side's settlements reach the service's view (core §8: the principal side's duty,
+brunna carrying it): `pull_names` and `hubbus records --project` take services' names too. The service applies them
+under the binding itself.
 
-**Tests.** A fixture service with `principal: true` writes a question with options into its outbox; dispatch takes it
-as a Decisions `raised` from `project:<service>`; the built-in owner side answers with an option, the settlement lands
-in the service's view with `answer.option`; a free-text answer has none; a letter to a project, a `publish`, a
-question with no options, and items past the caps are refused; a service without the grant is refused; remove
-withdraws what is open.
+**The built-in owner side** (`bin/owner.py`): lists and settles services' questions and tasks (open items from the
+records, not from a STATE.md); when the owner's answer names one of a question's options (its id first, then its
+exact label), writes `answer.option` and the label as `answer.text`, no note (§9); any other answer is written as text,
+which a program asks again about. `brunna question <id>` says, for a service's question, that only the chosen option is
+acted on and that adding text sends the question back.
+
+**Removal.** `brunna service remove` withdraws the service's open items (`withdrawn`, reason `not_needed`, ids
+`w:<key>:removed`, which a program never uses), waits for them to be forwarded, and only then sends Muninn the request
+to take the party id off; revoking `principal` by an update does the same. A removed service's name stays reserved
+(`installed_services.clash`), since its records stay under `project:<name>`.
+
+**Tests.** A fixture program writes a Decisions `raised` with options and a default; dispatch publishes it unchanged
+from `project:<service>`; the built-in owner side answers with an option: the settlement in the view has
+`answer.option` and the label, no note; a free-text answer has no option; refused: another project's `by` or
+`project`, a key without the prefix, a type not allowed, a missing default, a default not an option, a letter, a
+`publish`, past the caps, no program side configured, no grant; the service isn't an address projects can write to;
+remove withdraws and reserves the name.
 
 ## Steps
 
