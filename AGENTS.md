@@ -67,9 +67,8 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   afterwards; the main checkout is the running platform and no session runs tests there); what a test leaves in them fails
   the run, so a test cleans up every temp folder it makes (`addCleanup(shutil.rmtree, …)`, or `TemporaryDirectory` as a
   context or with its cleanup registered). `tests/test_python_floor.py` checks mechanically; the only deliberate
-  exceptions are `scheduler-watchdog.py`
-  (it must still send alerts when the platform's Python is broken: the system python3, standard library only) and
-  `migrate-to-mini.py`, which runs on the remote machine
+  exception is `scheduler-watchdog.py`
+  (it must still send alerts when the platform's Python is broken: the system python3, standard library only)
 
 ## Look here first, don't guess
 
@@ -147,11 +146,6 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
 - **Renaming a project** (after the GitHub repo has been renamed):
   `bin/rename-project.sh <old> <new> [--path <new path>]` — registration, memory bare repo / `~/.memory-copies` copy /
   checkpoint / mirror and the local folder all change in one go, memory history kept. Dry-run first, then add `--apply`
-- **Moving a project's development environment from the remote machine to the hub machine**:
-  `bin/migrate-to-mini.py <name>`, run on the remote machine: preflight checks (nothing uncommitted/unpushed, no
-  session open), recover into `~/workspace/<name>` on the hub machine, copy untracked state files, auto memory, the
-  project's MCP settings, `.git/info/exclude`, rebuild dependencies. Dry-run first, then add `--apply`; the original
-  folder is left alone
 - **Scripts such as onboard/rename that touch the hub machine**: run on the hub machine they work locally; only run on
   the remote machine do they go through ssh (the shared logic is in `bin/minilib.sh`)
 - **A background service needs rebuilding on a new machine**: `bin/recover-service.sh <label>`

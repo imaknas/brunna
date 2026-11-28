@@ -179,7 +179,7 @@
 - **Other CLIs are the same**: gh stores its token in the keychain by default, which an SSH session (including sessions
   the desktop app opens over SSH) cannot read, so `gh auth status` says the token is invalid. To use gh under SSH, run
   `gh auth login -h github.com --git-protocol ssh --web --insecure-storage` (stored in `~/.config/gh/hosts.yml`,
-  readable only by you). vercel stores a file anyway; one `vercel login` is enough. `migrate-to-mini.py` checks both.
+  readable only by you). vercel stores a file anyway; one `vercel login` is enough.
   A gh token from logging in again does not necessarily have the `workflow` scope: to change `.github/workflows/`
   through gh/HTTPS, run `gh auth refresh -s workflow`; git push over an SSH key is not affected.
 - **Repos whose origin is HTTPS**: git takes HTTPS credentials from the keychain by default, and under SSH gives

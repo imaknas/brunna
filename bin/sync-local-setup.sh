@@ -41,7 +41,7 @@ cd "${1:-.}" || exit 1
 [ -d .agent-memory ] || {
   $QUIET || hub_say "sync-local-setup: {dir} has no .agent-memory, not an onboarded project; skipping" dir="$(pwd)"; exit 0; }
 
-# --- 0. this folder has moved to the hub machine (the marker migrate-to-mini.py leaves) ---
+# --- 0. this folder has moved to the hub machine (the marker the old laptop-to-hub move tool left) ---
 # Printed with --quiet too: SessionStart's stdout goes into the context, so the reminder comes the moment a session
 # opens in the old copy on the laptop, without relying on anyone remembering. With sessions open on both sides, the
 # same day's memory note pushes would conflict.

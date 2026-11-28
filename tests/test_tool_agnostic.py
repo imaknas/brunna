@@ -31,7 +31,6 @@ DIRECT = {
     "bin/lease-runner.py",
     "bin/render-project-settings.py",   # neutral policy → Claude's settings.local.json
     "bin/merge-hook-settings.py",       # old entry point, hands off to runtime_claude.install_hooks
-    "bin/migrate-to-mini.py",           # one-off migration tool run on the laptop
 }
 IMPORT = re.compile(r"^\s*(?:import runtime_claude\b|from runtime_claude\b)", re.M)
 

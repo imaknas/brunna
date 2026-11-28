@@ -6,8 +6,7 @@ Characterized first: with the hub at ~/agent-hub, the text is exactly what is in
 for character, so a rewrite at the next session start changes nothing on such a machine.
 Then: a hub elsewhere (a path with a space, outside home) gets hooks that name it and really reach it; the platform's
 hooks written for an earlier location are replaced, not doubled; and no tracked file outside docs and tests names
-~/agent-hub or $HOME/agent-hub (only the remote machine's migrate-to-mini.py, which knows that layout by design, and
-sync-local-setup.sh's leak detector, which looks for exactly that text in projects' committed files).
+~/agent-hub or $HOME/agent-hub (only sync-local-setup.sh's leak detector, which looks for exactly that text in projects' committed files).
 
     bin/py -m unittest tests.test_hub_location
 """
@@ -261,7 +260,6 @@ LITERAL = re.compile(r"~/agent-hub\b|\$\{?HOME\}?/agent-hub\b")
 SKIP_DIRS = ("docs", "tests", "locales")
 # file → why it may name it (a line matching the pattern given is allowed, nothing else in the file)
 ALLOWED = {
-    "bin/migrate-to-mini.py": (re.compile(r""), "runs on the remote machine, for the layout it moves from"),
     "bin/sync-local-setup.sh": (re.compile(r"^leak_re=|this machine's paths \("),
                                 "the leak detector looks for exactly this text in projects' committed files"),
     "install.sh": (re.compile(r'^\[ ! -e "\$DEFAULT_DIR" \] && \[ -f "\$HOME/agent-hub/bin/agenthub" \] && '

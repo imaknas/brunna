@@ -4,7 +4,7 @@ whichever python3 happens to be on PATH, and never hard-codes another interprete
     bin/py -m unittest discover -s tests
 
 Deliberate exceptions (EXEMPT): scheduler-watchdog (it must still send alerts when the platform's Python is broken: uses
-the system python3, standard library only), migrate-to-mini (runs on the laptop), test_cap_profile (uses the system
+the system python3, standard library only), test_cap_profile (uses the system
 python as a probe inside the sandbox), and this file itself.
 """
 import pathlib
@@ -16,7 +16,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SHEBANG = '#!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"'
 OTHER_PYTHONS = ("/usr/bin/" + "python3", "/opt/homebrew/bin/" + "python3")
-EXEMPT = {"bin/scheduler-watchdog.py", "bin/migrate-to-mini.py", "launchd/local.agent-hub-scheduler-watchdog.plist",
+EXEMPT = {"bin/scheduler-watchdog.py", "launchd/local.agent-hub-scheduler-watchdog.plist",
           "tests/test_cap_profile.py", "tests/test_python_floor.py"}
 # Temporary exceptions (need a reason, to be removed): switching the lease-runner service to bin/py reloads launchd,
 # which cuts off a discussion in progress; render-services does not yet wait for the service to go idle. When no

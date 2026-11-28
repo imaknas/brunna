@@ -161,7 +161,7 @@ class ShellGolden(unittest.TestCase):
         plain = self.tmp / "ws" / "plain"
         plain.mkdir(parents=True)
         out.append(self.run_(s, plain))
-        # moved away (migrate-to-mini.py's marker): printed even with --quiet
+        # moved away (the old move tool's marker): printed even with --quiet
         moved = self.repo(self.tmp / "ws" / "moved")
         (moved / ".agent-memory").mkdir()
         (moved / ".git" / "agent-hub-migrated-to-mini").write_text("mini:~/workspace/moved\t2026-10-15\n")
