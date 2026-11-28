@@ -739,6 +739,38 @@ from `project:<service>`; the built-in owner side answers with an option: the se
 `publish`, past the caps, no program side configured, no grant; the service isn't an address projects can write to;
 remove withdraws and reserves the name.
 
+## Step 5, in detail
+
+> r1, 11-29, before its blind review.
+
+`brunna service run <service> -- <args…>` runs a service's CLI (`cli.run` plus the args) as the service, with
+`BRUNNA_CALLER` the caller, and gives back its output and exit code. Who the caller is decides how:
+
+- **At the owner's terminal** (outside every project's folder, not in a session, not confined: today's rule): the
+  caller is `owner`; any installed service (as in 2a).
+- **In an unsandboxed project's folder** (a session's shell or the owner's): the caller is that project, told by the
+  folder (`hubbus.project_of`), never a variable; it must be served the service (`service_index.consumed`, the rules
+  of step 3: consumes it at its major, among its callers); the launch is the same one `brunna mcp` makes.
+- **Confined** (a sandboxed project's session or job; the probe `platform_readable` fails): the request is dropped in
+  the project's own `.hub-run/requests/` and taken by cap-runner as a new kind, `service` (the folder a request is
+  found in is who asked); cap-runner checks it is served the service under the sandboxed rules (callers names it;
+  the runtime check of 3b is for an MCP server outside the session's sandbox and doesn't apply to a request made from
+  inside it), launches it as above, and returns output and exit as for `cap-run`. A request holds the service's name
+  and the args (at most 64, each a string, 64 KB in all); nothing else is taken from it.
+
+The launch is one function for all three (`service_index.launch`): an installed service through `sandboxed-run
+--installed --caller`, a sandboxed project's through `sandboxed-run --project`, an unsandboxed project's in its
+workspace; the environment built from nothing. Each call is recorded as `brunna mcp`'s are (tool `cli`). A sandboxed
+session's permissions let `brunna service run` through (`policy.SESSION_SUBCOMMANDS`); `add`, `remove` and the
+rest stay the owner's (the owner-terminal guard).
+
+cap-runner is in the sandbox module: without it a confined caller is told the module is off. The `service` kind
+doesn't need Seatbelt (it launches through `isolation`), so it works wherever cap-runner runs.
+
+**Tests.** From an unsandboxed consumer's folder: served, refused when not consuming or not a caller, `BRUNNA_CALLER`
+the project; at the owner's terminal: `owner`; cap-runner's `service` kind: served by name only, malformed requests
+refused (no service, args not strings, too many), a request naming another project's service it isn't served refused.
+
 ## Steps
 
 Each gets its own blind review before it is built.
