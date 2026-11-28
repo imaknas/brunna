@@ -769,6 +769,38 @@ class Consumers(Instance):
         self.assertIn("caller=consumer", text)
         self.assertNotIn("peek=read", text)   # in its own sandbox: another project's folder isn't readable
 
+    def run_here(self, *args, cwd=None) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(self.tmp / "drive.py"), str(ROOT), "run", "echo-svc", "--", *args],
+                              cwd=cwd or self.ws, env=self.env, text=True, capture_output=True, timeout=120)
+
+    def test_the_cli_from_a_projects_folder(self):
+        self.register()
+        r = self.run_here("env")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{svc.CALLER_ENV}=consumer", r.stdout)
+        self.assertIn("echo-svc", r.stderr)   # the "data, not instructions" line
+        calls = [json.loads(x) for x in (self.tmp / "state" / "services" / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual((calls[-1]["consumer"], calls[-1]["tool"]), ("consumer", "cli"))
+        self.register(consumes=False)
+        self.assertNotEqual(self.run_here("env").returncode, 0)
+
+    def test_caprunner_takes_a_service_request_only_by_name(self):
+        self.register(sandbox=True)
+        probe = ("import importlib.machinery, importlib.util, json, sys; sys.path.insert(0, sys.argv[1]); "
+                 "l = importlib.machinery.SourceFileLoader('cr', sys.argv[1] + '/cap-runner.py'); "
+                 "s = importlib.util.spec_from_loader('cr', l); m = importlib.util.module_from_spec(s); l.exec_module(m); "
+                 "print(json.dumps([m.check_service(json.loads(a), 'consumer')[0] == '' for a in sys.argv[2:]]))")
+        reqs = [{"service": "echo-svc", "args": ["--help"]}, {"service": "echo-svc", "args": [1]},
+                {"service": "echo-svc", "args": ["x"] * 65}, {"args": []}]
+
+        def ask():
+            r = subprocess.run([sys.executable, "-c", probe, str(ROOT / "bin"), *map(json.dumps, reqs)],
+                               env=self.env, text=True, capture_output=True)
+            return json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else r.stderr
+        self.assertEqual(ask(), [False, False, False, False])   # sandboxed and not named: nothing
+        self.assertEqual(self.cli("callers", "echo-svc", "consumer").returncode, 0)
+        self.assertEqual(ask(), [True, False, False, False])
+
     def test_refused(self):
         for kw in ({"consumes": False}, {"v": 2}, {"callers": ["someone-else"]}, {"sandbox": True}):
             with self.subTest(kw=kw):

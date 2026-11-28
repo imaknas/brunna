@@ -114,6 +114,18 @@ def submit_complete(ws: pathlib.Path, point: str, prompt: str, schema: dict | No
     return job_id
 
 
+def submit_service(ws: pathlib.Path, service: str, args: list[str]) -> str:
+    """A service's CLI for this confined project (brunna service run; cap-runner's service kind)."""
+    job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    req = {"v": 1, "id": job_id, "kind": "service", "service": service, "args": args}
+    d = ws / ".hub-run" / "requests"
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".{job_id}.tmp"
+    tmp.write_text(json.dumps(req, ensure_ascii=False))
+    tmp.rename(d / f"{job_id}.json")
+    return job_id
+
+
 class Tail:
     def __init__(self, path: pathlib.Path, out):
         self.path, self.out, self.pos = path, out, 0

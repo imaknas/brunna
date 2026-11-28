@@ -9,9 +9,7 @@ is appended to <state>/services/calls.jsonl.
 """
 from __future__ import annotations
 
-import datetime
 import json
-import os
 import pathlib
 import sys
 import threading
@@ -30,17 +28,6 @@ CALL_S = 900.0
 MAX_DESCRIPTION = 4000
 MAX_SCHEMA = 64 << 10
 SERVER = names.current("cli")   # the name brunna mcp is registered under (a client prefixes tool names with it)
-
-
-def _platform_env() -> dict[str, str]:
-    """What a service's server is started with: nothing of the session's but where the platform is."""
-    env = {"PATH": os.pathsep.join([str(hubconf.path("~/.local/bin")), hubconf.LAUNCHD_PATH]),
-           "HOME": os.environ.get("HOME", str(pathlib.Path.home())), "LANG": os.environ.get("LANG") or "en_US.UTF-8"}
-    for var in ("ROOT", "HOME", "CONFIG", "DATA", "SECRETS", "STATE", "SERVICE_ALLOW_LOCAL"):
-        for spelling in names.env_names(var):
-            if os.environ.get(spelling):
-                env[spelling] = os.environ[spelling]
-    return env
 
 
 class Services:
@@ -65,21 +52,10 @@ class Services:
 
     # ---------- starting ----------
     def _child(self, s):
-        import installed_services as svc
         import mcp_relay
-        log = hubconf.STATE / "services" / f"{s.name}.mcp.log"
-        if s.kind == "installed":
-            argv = [sys.executable, "-I", "-B", str(BIN / "sandboxed-run"), "--installed", s.name, "--phase", "run",
-                    "--caller", self.project, "--cwd", str(s.cwd), "--", *s.mcp]
-            env = _platform_env()
-        elif s.sandboxed:   # a sandboxed project's own service: in its command jobs' sandbox, with this environment
-            argv = [sys.executable, "-I", "-B", str(BIN / "sandboxed-run"), "--project", s.name, "--cwd", str(s.cwd),
-                    "--", *s.mcp]
-            env = {**_platform_env(), svc.CALLER_ENV: self.project}
-        else:
-            argv = list(s.mcp)
-            env = {**_platform_env(), svc.CALLER_ENV: self.project}
-        return mcp_relay.Child(s.name, argv, s.cwd, env, log)
+        import service_index
+        argv, cwd, env = service_index.launch(s, self.project, s.mcp)
+        return mcp_relay.Child(s.name, argv, cwd, env, hubconf.STATE / "services" / f"{s.name}.mcp.log")
 
     def _start_one(self, s, deadline: float) -> None:
         child = self._child(s)
@@ -205,19 +181,8 @@ class Services:
         return {"content": [note, *content], "isError": bool(res.get("isError"))}
 
     def _record(self, service: str, tool: str, seconds: float, ok: bool) -> None:
-        line = json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "consumer": self.project,
-                           "service": service, "tool": tool, "ms": int(seconds * 1000), "ok": ok},
-                          ensure_ascii=False) + "\n"
-        try:
-            d = hubconf.STATE / "services"
-            d.mkdir(parents=True, exist_ok=True)
-            fd = os.open(d / "calls.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            try:
-                os.write(fd, line.encode()[:4000])
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
+        import service_index
+        service_index.record_call(self.project, service, tool, seconds, ok)
 
 
 def _error(text: str) -> dict:

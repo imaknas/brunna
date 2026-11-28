@@ -741,6 +741,14 @@ remove withdraws and reserves the name.
 
 ## Step 5, in detail
 
+> **Built 11-29** (`brunna service run` decides the caller; cap-runner's `service` kind; `service_index.launch` and
+> `record_call` shared with `brunna mcp`). After its blind review (nothing blocking): the rules come from the registry,
+> not from how the call arrives (a sandboxed project's folder gets the sandboxed rules even from an unconfined shell);
+> `consumed(confined=True)` for a call from inside the consumer's sandbox; cap-runner scans a consuming project's
+> runtime folder too; a call has 15 minutes and may write 16 MB (`RLIMIT_FSIZE`); stderr's first line says what it
+> says is data; in the hub's own folder at the owner's terminal the caller is the owner. Note for authors and owners:
+> a caller named in `callers` reaches the CLI's whole option surface, not a tool schema.
+>
 > r1, 11-29, before its blind review.
 
 `brunna service run <service> -- <args…>` runs a service's CLI (`cli.run` plus the args) as the service, with

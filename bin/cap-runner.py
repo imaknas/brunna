@@ -92,7 +92,8 @@ MAX_REQ = 512 * 1024      # a model call's prompt can be long; a cap request is 
 STALE_S = 600
 # platform modules this file imports inside functions: imported at start (code_watch.preload; docs/design/service-code.md
 # D4)
-PRELOAD = ("pdf_renderer", "policy", "project_git", "question_check", "registry", "seatbelt")
+PRELOAD = ("pdf_renderer", "policy", "project_git", "question_check", "registry", "seatbelt", "service_index",
+           "installed_services", "service_manifest")
 KEEP_S = 7 * 86400
 DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 TERMINAL = ("done", "rejected", "lost")
@@ -125,9 +126,10 @@ def eligible() -> dict[str, dict]:
         agents = {k: v for k, v in (doc.get("agents") or {}).items() if isinstance(v, dict)}
         if not caps and not models and not agents and enf.get("sandbox") is not True:   # a sandbox's questions are checked here
             continue
+        consumes = any(isinstance(c, dict) and c.get("contract") == "service" for c in doc.get("consumes") or [])
         d = registry.dirs(doc)
         dirs = []
-        for p in (d.get("workspace"), d.get("runtime") if models or agents else None):
+        for p in (d.get("workspace"), d.get("runtime") if models or agents or consumes else None):
             if p and p.is_dir() and p.resolve() not in dirs:
                 dirs.append(p.resolve())
         if dirs:
@@ -256,7 +258,7 @@ def open_questions_of(project: str) -> list[tuple[str, str]]:
 
 
 def check(req, stem: str, ws: pathlib.Path, caps: list[str], models: dict | None = None,
-          agents: dict | None = None) -> tuple[str, dict]:
+          agents: dict | None = None, project: str | None = None) -> tuple[str, dict]:
     """Return (reason for rejection, the tidied request); an empty reason = passed."""
     if not isinstance(req, dict) or req.get("v") != 1:
         return _("Malformed request (must be a JSON object with v: 1)"), {}
@@ -269,6 +271,8 @@ def check(req, stem: str, ws: pathlib.Path, caps: list[str], models: dict | None
         return check_agent(req, agents or {}, ws)
     if kind == "pdf":
         return check_pdf(req, ws, caps)
+    if kind == "service":
+        return check_service(req, project)
     if kind is not None:
         return _("Unknown request kind {kind!r}", kind=kind), {}
     cap = req.get("cap")
@@ -331,6 +335,27 @@ def check_pdf(req: dict, ws: pathlib.Path, caps: list[str]) -> tuple[str, dict]:
     if (why := pdf_renderer.refusal()):
         return why, {}
     return "", {"kind": "pdf", "html": real, "pdf": out, "timeout_s": pdf_renderer.TIMEOUT_S}
+
+
+SERVICE_TIMEOUT_S = 900   # as long as a service's MCP call may take (bin/service_tools.py CALL_S)
+
+
+def check_service(req: dict, project: str | None) -> tuple[str, dict]:
+    """A service's CLI for a confined caller (brunna service run; docs/design/service-ecosystem.md, step 5): the
+    service must be one this project is served, under the sandboxed rules (its callers names it); the args are plain
+    strings, at most 64, 64 KB in all. Nothing else is taken from the request."""
+    import service_index
+    name, args = req.get("service"), req.get("args", [])
+    if not isinstance(name, str) or not name:
+        return _("service must be a service's name"), {}
+    if not (isinstance(args, list) and len(args) <= 64 and all(isinstance(x, str) and "\0" not in x for x in args)
+            and sum(len(x) for x in args) <= 64 << 10):
+        return _("args must be at most 64 strings, 64 KB in all"), {}
+    ok, why = service_index.consumed(project or "", confined=True)
+    if name not in {s.name for s in ok}:
+        mine = [w for w in why if w.startswith(f"{name}:")]
+        return (mine[0] if mine else _("{project} isn't served the service {name}", project=project, name=name)), {}
+    return "", {"kind": "service", "service": name, "args": list(args), "timeout_s": SERVICE_TIMEOUT_S}
 
 
 def check_complete(req: dict, models: dict) -> tuple[str, dict]:
@@ -556,7 +581,7 @@ class Runner:
             if isinstance(req, dict) and req.get("kind") == "question-check":
                 self.question(project, stem, job_fd, req, st)   # owns job_fd from here
                 return
-            reason, clean = check(req, stem, ws, caps, models, agents)
+            reason, clean = check(req, stem, ws, caps, models, agents, project=project)
         except (OSError, ValueError) as e:
             reason, clean = _("Cannot read the request: {err}", err=e), {}
         if not reason and time.time() - st.st_mtime > STALE_S:
@@ -706,6 +731,13 @@ class Runner:
                         "--request", str(inp), "--cwd", str(r["cwd"])]
                 env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
                 cwd = DIR
+            elif r.get("kind") == "service":
+                # the service's CLI as the service (brunna service run's own runner, which checks again, records the
+                # call and caps what it writes), told this project is the caller
+                argv = [*hubconf.launch(hubconf.ROOT / "bin" / "service-cmd.py"), "_runner", job.project, r["service"],
+                        "--", *r["args"]]
+                env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
+                cwd = DIR
             elif r.get("kind") == "pdf":
                 # the platform's renderer under the PDF profile; the job's scratch (HOME, TMPDIR, the browser's
                 # profile) is platform state, which no project writes, removed when the job ends
@@ -757,7 +789,7 @@ class Runner:
         try:
             if r.get("kind") == "agent":
                 write_state(job.fd, state="running", pid=job.proc.pid, kind="agent")
-            elif r.get("kind") in ("complete", "pdf"):
+            elif r.get("kind") in ("complete", "pdf", "service"):
                 write_state(job.fd, state="running", pid=job.proc.pid, kind=r["kind"])
             else:
                 write_state(job.fd, state="running", pid=job.proc.pid, cap=r["cap"])
@@ -773,6 +805,8 @@ class Runner:
             log(project=job.project, id=job.id, event="started", kind="complete", point=r["point"], pid=job.proc.pid)
         elif r.get("kind") == "pdf":
             log(project=job.project, id=job.id, event="started", kind="pdf", pid=job.proc.pid)
+        elif r.get("kind") == "service":
+            log(project=job.project, id=job.id, event="started", kind="service", service=r["service"], pid=job.proc.pid)
         else:
             log(project=job.project, id=job.id, event="started", cap=r["cap"], argv=r["argv"][:20],
                 cwd=str(r["cwd"]), pid=job.proc.pid)

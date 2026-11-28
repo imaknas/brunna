@@ -43,6 +43,7 @@ class Service:
     cwd: pathlib.Path
     callers: list[str] | None  # None: every registered project
     sandboxed: bool = True     # runs in a sandbox (installed, or a sandboxed project's)
+    cli: list[str] = dataclasses.field(default_factory=list)   # its CLI's words
 
 
 def _kind1(name: str, doc: dict) -> Service | None:
@@ -61,10 +62,10 @@ def _kind1(name: str, doc: dict) -> Service | None:
     if str(declared[0].get("v")) != str(m.get("interface")):
         return None   # what the registry says it provides must be what its manifest says it is
     try:
-        words = shlex.split(m["mcp"]["run"])
+        words, cli = shlex.split(m["mcp"]["run"]), shlex.split(m["cli"]["run"])
     except ValueError:
         return None
-    return Service(name, "project", m["interface"], m["what"], words, ws, doc.get("callers"), _sandboxed(doc))
+    return Service(name, "project", m["interface"], m["what"], words, ws, doc.get("callers"), _sandboxed(doc), cli)
 
 
 def _sandboxed(doc: dict) -> bool:
@@ -77,11 +78,11 @@ def services(projects: dict | None = None) -> dict[str, Service]:
     out: dict[str, Service] = {}
     for name, e in svc.entries().items():
         try:
-            words = shlex.split(e["run"]["mcp"])
+            words, cli = shlex.split(e["run"]["mcp"]), shlex.split(e["run"]["cli"])
         except ValueError:
             continue
         out[name] = Service(name, "installed", e["interface"], e.get("what") or "", words,
-                            svc.folders(name, e["commit"])["code"], e.get("callers"))
+                            svc.folders(name, e["commit"])["code"], e.get("callers"), True, cli)
     for name, doc in projects.items():
         if name in out or name == hubconf.hub_project():
             continue
@@ -91,16 +92,19 @@ def services(projects: dict | None = None) -> dict[str, Service]:
     return out
 
 
-def consumed(consumer: str, projects: dict | None = None, runtime: str | None = None) -> tuple[list[Service], list[str]]:
+def consumed(consumer: str, projects: dict | None = None, runtime: str | None = None,
+             confined: bool = False) -> tuple[list[Service], list[str]]:
     """(the services this project may call, why each one it consumes can't be). runtime: the session's runtime
-    (runtime_ports.session_runtime), which a sandboxed consumer's must confine its sessions."""
+    (runtime_ports.session_runtime), which a sandboxed consumer's must confine its sessions. confined: the call comes
+    from inside the consumer's own sandbox (a CLI request, step 5), so the runtime question doesn't arise; the
+    sandboxed rules (callers names it) still apply."""
     projects = hubconf.projects() if projects is None else projects
     doc = projects.get(consumer) or {}
     wanted = [c for c in doc.get("consumes") or [] if isinstance(c, dict) and c.get("contract") == CONTRACT]
     if not wanted:
         return [], []
     boxed = _sandboxed(doc)
-    if boxed:
+    if boxed and not confined:
         import runtime_ports
         if runtime is None:
             return [], [_("{project} is sandboxed, and which coding agent runs this session can't be told: no services",
@@ -125,6 +129,54 @@ def consumed(consumer: str, projects: dict | None = None, runtime: str | None = 
         else:
             ok.append(s)
     return ok, why
+
+
+def platform_env() -> dict[str, str]:
+    """What a service is started with: nothing of the caller's but where the platform is."""
+    import os
+    import names
+    env = {"PATH": os.pathsep.join([str(hubconf.path("~/.local/bin")), hubconf.LAUNCHD_PATH]),
+           "HOME": os.environ.get("HOME", str(pathlib.Path.home())), "LANG": os.environ.get("LANG") or "en_US.UTF-8"}
+    for var in ("ROOT", "HOME", "CONFIG", "DATA", "SECRETS", "STATE", "SERVICE_ALLOW_LOCAL"):
+        for spelling in names.env_names(var):
+            if os.environ.get(spelling):
+                env[spelling] = os.environ[spelling]
+    return env
+
+
+def launch(s: Service, caller: str, words: list[str]) -> tuple[list[str], pathlib.Path, dict[str, str]]:
+    """(argv, cwd, env) that run these words as the service, told the caller: an installed service through
+    sandboxed-run --installed, a sandboxed project's through sandboxed-run --project, an unsandboxed project's in its
+    workspace. The one launch for brunna mcp, brunna service run and cap-runner's service kind."""
+    import sys
+    bin_ = pathlib.Path(__file__).resolve().parent
+    if s.kind == "installed":
+        return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--installed", s.name, "--phase", "run",
+                 "--caller", caller, "--cwd", str(s.cwd), "--", *words], s.cwd, platform_env())
+    env = {**platform_env(), svc.CALLER_ENV: caller}
+    if s.sandboxed:
+        return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--project", s.name, "--cwd", str(s.cwd),
+                 "--", *words], s.cwd, env)
+    return list(words), s.cwd, env
+
+
+def record_call(consumer: str, service: str, tool: str, seconds: float, ok: bool) -> None:
+    """One line in <state>/services/calls.jsonl (one write, O_APPEND)."""
+    import datetime
+    import json
+    import os
+    line = json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "consumer": consumer,
+                       "service": service, "tool": tool, "ms": int(seconds * 1000), "ok": ok}, ensure_ascii=False) + "\n"
+    try:
+        d = hubconf.STATE / "services"
+        d.mkdir(parents=True, exist_ok=True)
+        fd = os.open(d / "calls.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, line.encode()[:4000])
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def tool_name(service: str, tool: str, server: str) -> str | None:
