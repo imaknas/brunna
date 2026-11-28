@@ -781,6 +781,35 @@ doesn't need Seatbelt (it launches through `isolation`), so it works wherever ca
 the project; at the owner's terminal: `owner`; cap-runner's `service` kind: served by name only, malformed requests
 refused (no service, args not strings, too many), a request naming another project's service it isn't served refused.
 
+## Step 6, in detail
+
+> r1, 11-29, before its blind review. The owner asked how others find services (11-29): a small reviewed list in
+> brunna's repo, plus a GitHub topic for the rest; brunna hosts no code.
+
+**Making one.** `brunna service init [<folder>]` writes a starting `brunna-service.yaml` in a repository (its name from
+the folder, `interface: 1`, `cli` and `mcp` lines to fill, comments saying what each field is); it refuses to overwrite
+one. It needs no install and touches nothing but that file.
+
+**Checking one.** `brunna service check [<folder> | <url> [--ref <ref>]]`, the owner's terminal only (it runs the
+service's setup, as add does): a throwaway instance of its own (config, state, secrets and services root in a folder
+under `hubconf.private_tmp()`, removed after), into which the service is added (`--yes`, no secrets) from the folder
+(as a local source) or the URL; then, in its sandbox: `cli --help` answers; its MCP server answers `initialize` and
+`tools/list` within the 20 seconds `brunna mcp` gives it; every tool's served name fits (`service_index.tool_name`),
+its description and schema are within the caps. It prints a line per check and exits non-zero on any failure. The
+live instance is never touched: nothing is installed, no entry written, no bus.
+
+**Finding one.** `services/catalog.yaml` in brunna's repo: a list of `{name, url, what, interface, by}` reviewed by a
+pull request (a public repository with release tags, `brunna service check` passing, a manifest that says what it
+reaches). `docs/services.md` says how to be listed and shows the list; until step 7 confines a service's network, the
+list holds only the owner's own services. `brunna service add <name>` takes a name from the catalog of the installed
+brunna (read from its checkout, never fetched) as well as a URL; `brunna service list --available` shows the
+catalog. Services not listed are found by the GitHub topic `brunna-service` (said in the guide); any URL can be added
+whether listed or not.
+
+**Tests.** `init` writes a manifest that `service_manifest` accepts once its two commands are filled, and refuses to
+overwrite; `check` on the fixture passes and leaves no instance behind, on a broken MCP server fails with why; the
+catalog validates (names unique, each URL https), `add <name>` resolves from it.
+
 ## Steps
 
 Each gets its own blind review before it is built.
