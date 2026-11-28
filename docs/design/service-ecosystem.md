@@ -223,7 +223,8 @@ cost shows against the project that asked.
 Principal Handoff (agent-ops-specs, open, with conformance suites) is how anything on the platform asks the person. It
 has two places here.
 
-1. **Services are requesters.** A service is a registry entry, so its party id is `project:<name>`
+1. **Services are requesters.** A service's party id is `project:<name>` (an installed service isn't a registry
+   entry, step 2a, but its name is kept apart from every project's)
    (`hubconf.party`), whichever kind. With the `principal` grant it asks the owner a question or gives a task through
    its outbox; `hubbus dispatch` takes it (as for a sandboxed project) and the records go to the principal side as a
    project's do: with an assistant, the bridge sends them; with the built-in owner side they stay on the bus for
@@ -660,6 +661,57 @@ default callers; a `brunna mcp` started inside a sandbox profile refused though 
 kind-1 service started in its sandbox with `BRUNNA_CALLER` and none of the server's environment; its manifest as a
 link, a FIFO, over 64 KB and an alias bomb refused, with no content shown; annotations and resource results dropped.
 Then by hand: a session of a sandboxed project calls a service.
+
+## Step 4, in detail
+
+> r1, 11-29, before its blind review. The owner decided (11-29) to build it: services that run on their own (a nightly
+> job before it deletes, a key that stopped working, a spend over the grant) ask the owner and act on the answer.
+> The Program binding (agent-ops-specs, `program/SPEC.md`) is what lets a program act on a settlement; agent-ops-specs
+> was asked the same day to take it off hold. This machine has `mailbox.records` on: questions and tasks to the owner
+> travel as Principal Handoff records.
+
+**Who may ask.** An installed service whose grant has `principal: true` (asked by its manifest and confirmed at add,
+2a); a project's own service (kind 1) asks as the project it is, as today. Asking is capped: at most 5 open questions
+and 5 open tasks per service, 20 new ones a day; past that its outbox items are refused, and it is told so in its
+view.
+
+**Its mail folder** (installed services): `state/.brunna/outbox/` (it writes) and `state/.brunna/inbox.json` (the
+platform writes, the view a sandboxed project gets: the records to and from it). The view is in a folder the service
+writes, so it could rewrite its own answers: that fools only itself. The platform reads the outbox as a sandboxed
+project's (`nofollow`, the same caps), from `state/` down.
+
+**What its outbox may hold.** Only, to the owner: a `question` with `options` (2 to 6, each `{id, label}`), a
+`text` that says what each option does, what a dismissal and no answer do, and that only the options are acted on (the
+Program binding's §4, checked as present, not judged), an optional `default` and `due`; a `task` (a key the platform
+makes, `svc-<service>-<hash>`, the service's prefix); `done` or `drop` of its own question or task. Nothing to a
+project, no `publish`, no letters: a stranger's code doesn't write to the owner's projects. The question check the
+owner's projects get (a model judging the question) doesn't run for a service (it needs a project's folder); the
+mechanical checks above do.
+
+**What it gets back.** The view carries the records of its own items (raised, settled, reopened, withdrawn),
+delivered as core §8 says: the principal side's duty, brunna carrying it into the view (`write_views` and the
+assistant's pull learn the services' names). The service applies them itself under the Program binding (its
+reference `ph_program.py` is the authors' starting point): a settlement it may act on is one whose answer is exactly
+one of its options, settled by a principal side configured for the binding, with principal or confirmed authority;
+anything else it treats as "ask again" or does nothing.
+
+**The principal sides.** Muninn: on adding a service with `principal: true`, brunna sends Muninn a request with its
+party id for `program_requesters`, and on removing it, one to take it off. The built-in owner side (`bin/owner.py`):
+lists services' tasks as well as projects' (today it lists tasks only for registered projects), and when the owner's
+answer is one of a question's options (its id or its exact label), writes `answer.option` and the label as
+`answer.text` (the binding's §9); any other answer is written as text, which the program asks again about.
+
+**Removal.** `brunna service remove` withdraws the service's open questions and tasks (`not_needed`), so nothing waits
+on the owner for a program that's gone.
+
+**Who builds what.** The mail part is the mailbox's code (`bin/hubbus`: outbox, views, pull, addresses), which the
+other brunna session keeps; this step is agreed with it before it is built.
+
+**Tests.** A fixture service with `principal: true` writes a question with options into its outbox; dispatch takes it
+as a Decisions `raised` from `project:<service>`; the built-in owner side answers with an option, the settlement lands
+in the service's view with `answer.option`; a free-text answer has none; a letter to a project, a `publish`, a
+question with no options, and items past the caps are refused; a service without the grant is refused; remove
+withdraws what is open.
 
 ## Steps
 
