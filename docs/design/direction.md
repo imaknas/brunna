@@ -450,9 +450,11 @@ lives in an adapter and only reinforces: without the vendor's feature everything
    runtime already caches can't be told yet. The owner kept it first (11-29); designed in `provider-batch.md` (r3 after three blind reviews: step 0 is built now, caching and batch wait for the measurements that would reopen them), whose
    step 0 also fixes what is wrong today: the Anthropic provider's forced tool choice, which current Opus and Sonnet
    models refuse, and cache tokens summed into input tokens.
-2. **brunna's project rules as skills loaded on demand.** The rules block every project's session reads whole is a few
-   hundred lines; a short core (what brunna is, ask the platform, write notes) stays, and the how-tos (capabilities,
-   services, the merge gate, credentials) become skills in the cross-vendor SKILL.md format.
+2. **brunna's project rules: a short core always, the procedures on demand** (`rules-on-demand.md`, r4 after four
+   blind reviews). The rules block every project's session reads whole is about 27 KB (some 7,000 tokens); a core of
+   every rule that applies without a trigger stays, and the procedures become topics reached through the platform's own
+   `brunna rules <topic>` (and an MCP tool), named by the platform's messages at the moment of need. Skills only if
+   e3 shows the command missed more often than the full block; each stage moves behind its e3 scenarios.
 3. **Distribution through the vendors' channels.** brunna's MCP server and those skills as a Claude Code plugin and a
    Codex plugin (the Claude Code mod's marketplace is a start), and services listed in the MCP Registry, saying that
    brunna runs them confined.
