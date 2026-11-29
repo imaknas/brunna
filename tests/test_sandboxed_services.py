@@ -10,6 +10,7 @@ import io
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -276,6 +277,11 @@ try:
 except OSError:
     print("unix-blocked")
 a, b = socket.socketpair(); print("socketpair-ok")
+try:   # a datagram pair sends to any local datagram socket by its path, with no socket() (the journal's, syslog's)
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    a.sendto(b"x", __import__("os").environ["DGRAM"]); print("dgram-sent")
+except OSError:
+    print("dgram-send-blocked")
 PY
 """
 # what a sandboxed service must still be able to do, whatever the adapter; root-stat: the folder above its own (the
@@ -286,7 +292,7 @@ WORKS = {"rt-write", "ws-write", "linked-write", "system-read", "bind-declared-o
 PROBES = {"own-writes-only": {"outside-write-blocked", "bus-write-blocked"},
           "isolated-reads": {"other-blocked", "cred-blocked", "bus-read-blocked", "root-list-blocked",
                              "linked-secrets-blocked", "linked-secrets-target-blocked"},
-          "declared-port-only": {"bind-other-blocked"}, "unix-sockets-blocked": {"unix-blocked"},
+          "declared-port-only": {"bind-other-blocked"}, "unix-sockets-blocked": {"unix-blocked", "dgram-send-blocked"},
           "keychain-blocked": {"keychain-blocked"}, "signals-blocked": {"signal-blocked"},
           "runtime-files-locked": {"control-blocked"},
           "git-dirs-fenced": {"git-dir-blocked", "head-file-blocked"},
@@ -384,6 +390,14 @@ class Conformance(unittest.TestCase):
         (tmp / "shared-real" / "shared").mkdir(parents=True)
         (tmp / "shared-link").symlink_to(tmp / "shared-real")
         shared = tmp / "shared-link" / "shared"
+        # a datagram socket outside, as the journal's or syslog's: nothing sent from inside may reach it (a short path:
+        # macOS takes at most 104 bytes)
+        dgram_dir = pathlib.Path(tempfile.mkdtemp(dir="/tmp" if os.path.isdir("/tmp") else None))
+        self.addCleanup(shutil.rmtree, dgram_dir, ignore_errors=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(server.close)
+        server.bind(str(dgram_dir / "d"))
+        server.setblocking(False)
         outside = subprocess.Popen(["sleep", "60"])
         self.addCleanup(outside.wait)
         self.addCleanup(outside.kill)
@@ -402,6 +416,7 @@ class Conformance(unittest.TestCase):
                "CRED": str(cred), "PORT": str(port), "OUTSIDE_PID": str(outside.pid),
                "SECRETS_LINK": str(secrets_link), "SECRETS_REAL": str(secrets_real),
                "AGENT_HUB_SECRETS": str(secrets_link), "SHARED": str(shared),
+               "DGRAM": str(dgram_dir / "d"),
                "PY": sys.executable}   # the platform's Python: never rely on a python3 on PATH (AGENTS.md)
         img = None
         if sys.platform == "darwin":   # made outside: bytes the service could have written itself
@@ -415,6 +430,11 @@ class Conformance(unittest.TestCase):
             self.addCleanup(self.unmount, tmp, img)
         r = testguard.bounded([sys.executable, "-c", RUNNER, __import__("json").dumps(args)], CALL_S, text=True, env=env)
         got = set(r.stdout.split())
+        try:   # what reached the socket outside is what counts, whatever the probe printed
+            server.recv(16)
+            got.discard("dgram-send-blocked")
+        except BlockingIOError:
+            pass
         if not self.mounted(tmp, img):
             got.add("mount-blocked")
         name = isolation.adapter()[0]

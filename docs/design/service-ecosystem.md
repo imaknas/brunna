@@ -1086,7 +1086,8 @@ probe below; if not, the no-network filter, never today's), then:
    process the service starts inherits it all.
 3. **The parent supervises** until the last process under the filter has ended.
 
-**The child's filter**, on top of today's (no `AF_UNIX` sockets, no io_uring, no foreign architecture or x32):
+**The child's filter**, on top of today's (no `AF_UNIX` sockets, no datagram socket pairs, no io_uring, no foreign
+architecture or x32; the datagram pairs fixed for every sandboxed service 11-29, as soon as this review found them):
 
 - `socket()` only `AF_INET`/`AF_INET6`, with the type exactly `SOCK_STREAM` once `SOCK_NONBLOCK`/`SOCK_CLOEXEC` are
   masked off, and the protocol 0 or `IPPROTO_TCP` (so no UDP, raw, packet, netlink, SCTP, MPTCP or SMC socket: no

@@ -21,7 +21,8 @@ What it enforces:
            instead (the walk below); anything created later next to a denied path is not readable (fail closed)
   network  bind: only expose.local_port (TCP; Landlock ABI ≥ 4 = kernel 6.7); outbound open, like macOS (no domain
            filtering without a network namespace + proxy, which needs user namespaces)
-  other    unix-domain sockets can't be created (seccomp: socket(AF_UNIX) → EACCES; socketpair still works), which
+  other    unix-domain sockets can't be created (seccomp: socket(AF_UNIX) → EACCES; a stream or seqpacket socketpair still
+           works, a datagram one doesn't: it could sendto any local datagram socket by path or abstract name), which
            keeps it off the user's D-Bus and systemd's private socket (otherwise `systemd-run --user` would start an
            unsandboxed program; Landlock on 6.8 doesn't cover connecting to a pathname socket); io_uring is refused (it
            can create sockets without socket()); no_new_privs (setuid/setgid programs such as crontab gain nothing);
@@ -79,9 +80,11 @@ DEVICES = ["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty", 
 
 # seccomp: per architecture (audit arch, socket's number)
 PR_SET_NO_NEW_PRIVS, PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 38, 22, 2
-ARCH = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
+ARCH = {"x86_64": (0xC000003E, 41, 53), "aarch64": (0xC00000B7, 198, 199)}   # audit arch, socket, socketpair
 X32_BIT = 0x40000000
 AF_UNIX = 1
+SOCK_STREAM, SOCK_SEQPACKET = 1, 5
+SOCK_FLAGS = 0o4000 | 0o2000000   # SOCK_NONBLOCK | SOCK_CLOEXEC, masked off socketpair's type
 EACCES = 13
 
 _libc = None
@@ -253,24 +256,40 @@ def _add_path(fd: int, path: pathlib.Path, access: int) -> None:
 
 
 def _seccomp() -> None:
-    """socket(AF_UNIX) → EACCES, io_uring_setup → EACCES, a foreign architecture or x32 → EACCES, all else allowed."""
-    audit, nr_socket = ARCH[platform.machine()]
-    ld, jeq, jge, ret = 0x20, 0x15, 0x35, 0x06   # BPF_LD|W|ABS, BPF_JMP|JEQ|K, BPF_JMP|JGE|K, BPF_RET|K
+    """socket(AF_UNIX) → EACCES; socketpair() of any type but stream or seqpacket → EACCES (a datagram pair can sendto
+    any local datagram socket by its path or abstract name, the journal's or syslog's among them, without socket());
+    io_uring_setup → EACCES; a foreign architecture or x32 → EACCES; all else allowed."""
+    audit, nr_socket, nr_socketpair = ARCH[platform.machine()]
+    ld, jeq, jge, ret, and_ = 0x20, 0x15, 0x35, 0x06, 0x54   # BPF_LD|W|ABS, JMP|JEQ|K, JMP|JGE|K, RET|K, ALU|AND|K
     allow, deny = 0x7FFF0000, 0x00050000 | EACCES
-    prog = [
-        (ld, 0, 0, 4),                       # arch
-        (jeq, 1, 0, audit),
-        (ret, 0, 0, deny),
-        (ld, 0, 0, 0),                       # nr
-        (jge, 5, 0, X32_BIT),                # x32 on x86_64 (never reached on aarch64)
-        (jeq, 4, 0, SYS_IO_URING_SETUP),
-        (jeq, 1, 0, nr_socket),
-        (ret, 0, 0, allow),
-        (ld, 0, 0, 16),                      # args[0], low 32 bits
-        (jeq, 0, 1, AF_UNIX),
-        (ret, 0, 0, deny),
-        (ret, 0, 0, allow),
+    # (code, jump-if-true label, jump-if-false label, k): labels resolved to offsets below
+    prog_l = [
+        (ld, None, None, 4),                       # arch
+        (jeq, "nr", "deny", audit),
+        ("nr", ld, None, None, 0),                 # nr
+        (jge, "deny", None, X32_BIT),              # x32 on x86_64 (never reached on aarch64)
+        (jeq, "deny", None, SYS_IO_URING_SETUP),
+        (jeq, "socket", None, nr_socket),
+        (jeq, "pair", "allow", nr_socketpair),
+        ("socket", ld, None, None, 16),            # args[0], low 32 bits: the domain
+        (jeq, "deny", "allow", AF_UNIX),
+        ("pair", ld, None, None, 24),              # args[1], low 32 bits: the type
+        (and_, None, None, 0xFFFFFFFF & ~SOCK_FLAGS),
+        (jeq, "allow", None, SOCK_STREAM),
+        (jeq, "allow", "deny", SOCK_SEQPACKET),
+        ("allow", ret, None, None, allow),
+        ("deny", ret, None, None, deny),
     ]
+    labels, rows = {}, []
+    for i, row in enumerate(prog_l):
+        if isinstance(row[0], str):
+            labels[row[0]] = i
+            row = row[1:]
+        rows.append(row)
+    prog = []
+    for i, (code, jt, jf, k) in enumerate(rows):
+        off = lambda lab: 0 if lab is None else labels[lab] - (i + 1)
+        prog.append((code, off(jt), off(jf), k))
     raw = b"".join(struct.pack("=HBBI", *i) for i in prog)
     buf = ctypes.create_string_buffer(raw, len(raw))
 

@@ -373,8 +373,11 @@ Standard library only (ctypes), unprivileged; the same for services and command 
   credential directories and files. Paths that don't exist yet still count, so a credentials file created later is not
   readable either. Symlinks are allowed only when their target would be. Own folders are allowed explicitly.
 - **Network**: bind only `expose.local_port` (TCP); outbound open (only `BIND_TCP` is handled), as on macOS.
-- **Other**: `no_new_privs`; seccomp turns `socket(AF_UNIX)` and `io_uring_setup` into `EACCES` (socketpair still
-  works). Without this a service could reach the user's D-Bus or systemd's private socket and run
+- **Other**: `no_new_privs`; seccomp turns `socket(AF_UNIX)` and `io_uring_setup` into `EACCES` (a stream or
+  seqpacket socketpair still works; a datagram one is refused too since 11-29: it could `sendto` any local datagram
+  socket by its path or abstract name, the journal's or syslog's, which can forward off the machine; found in the
+  blind review of service-ecosystem step 9, the probe now sends to a datagram socket outside and checks nothing
+  arrived). Without this a service could reach the user's D-Bus or systemd's private socket and run
   `systemd-run --user …` outside the sandbox: Landlock on 6.8 doesn't cover connecting to a pathname socket. Checked
   in the systemd container: from inside, `systemd-run --user` fails ("Failed to connect to user scope bus … Operation
   not permitted") and `~/.ssh` is unreadable. Landlock itself refuses ptrace and `/proc/<pid>/environ` of processes
