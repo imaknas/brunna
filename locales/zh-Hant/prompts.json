@@ -1,5 +1,6 @@
 {
  "{file} lists {name!r}, which isn't a rule's name; left out": "{file} 列了 {name!r},那不是規則的名稱;略過",
  "How it is done here: {commands}.": "這裡的做法:{commands}。",
- ", ": "、"
+ ", ": "、",
+ " {hint}": "{hint}"
 }

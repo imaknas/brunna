@@ -171,6 +171,12 @@ def rules_hint(*names_: str) -> str:
     return _("How it is done here: {commands}.", commands=_(", ").join(f"`{cli} rules {n}`" for n in names_))
 
 
+def rules_hint_inline(*names_: str) -> str:
+    """rules_hint to end a message that must stay one line (a wake's notice): joined the way the language joins two
+    sentences (a space in English, none after a full-width stop)."""
+    return _(" {hint}", hint=rules_hint(*names_))
+
+
 def agent_rules(rules: list[str], *, read: Callable[[str], str | None] | None = None,
                 lang: str | None = None) -> tuple[str, list[str]]:
     """The platform's rules for a project's agents, what sync-local-setup.sh puts between the rules file's

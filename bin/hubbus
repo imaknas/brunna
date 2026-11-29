@@ -2676,7 +2676,7 @@ def wake_notice(proj: str, rows: list) -> str:
              n=len(rows), project=proj, owner=OWNER,
              senders=_(" from {who}", who=_(", ").join(senders)) if senders else "",
              ids=f" ({_(', ').join(ids[:NOTICE_IDS])}{_(', …') if len(ids) > NOTICE_IDS else ''})" if ids else "") \
-        + "\n" + prompts.rules_hint("mailbox")
+        + prompts.rules_hint_inline("mailbox")   # one line: a runtime may show it as a hook's error
 
 
 def letters_notice(proj: str, rows: list, old=()) -> str:
