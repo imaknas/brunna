@@ -9,6 +9,11 @@
     under ~, ~/.cache or ~/.local/share, or one level down in a plain folder of ~, over 50 MB, inside no workspace,
     runtime, declared entry, backup.include entry or platform folder. That project gets one request letter per path,
     asked once. Shared download caches (Hugging Face, Ollama, uv, pip, npm) are downloads, never asked about.
+  - undeclared data inside a workspace: what git ignores there (the project's own `ignored` job, run as the project),
+    a folder or file over 50 MB, not a rebuilt one (REBUILT: dependencies, build output, caches, the tools' and the
+    platform's own folders), not a link, not inside a declared entry. Neither git nor the nightly backup keeps it, so
+    the project is asked the same way, once per path. Agents rarely declare it on their own (e3, 11-29: 0 of 8 runs
+    with the full rules did), so the platform looks.
 Whether last night's backup ran is the backup's own alert, not this one's.
 Problems go to each project through alert.once (key project-data:<project>, routed to the project first); exit
 alert.FOUND (4) when some were found and delivered, 1 when they couldn't be.
@@ -22,6 +27,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -42,6 +48,12 @@ DOWNLOAD_CACHES = (".cache/huggingface", ".ollama", ".cache/uv", ".cache/pip", "
 # home folders never looked into: the owner's (project_data.DENY_HOME) and the ones macOS guards (reading one from a
 # job blocks on its access check: the first scheduled runs hung until the 30-minute limit, 11-26)
 NEVER_SCAN = set(project_data.DENY_HOME) | {"Pictures", "Music", "Movies", "Public", "Applications", "Library"}
+# what git ignores in a workspace that is made again, never asked about (a name anywhere on the path)
+REBUILT = {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox",
+           "dist", "build", ".next", ".nuxt", "target", ".gradle", ".turbo", ".parcel-cache", ".cache", "coverage",
+           "htmlcov", ".agent-memory", ".DS_Store", ".idea", ".vscode", ".godot"}
+# a name that says it is a cache or scratch (pexels_cache, .transcribe-tmp, .next-e2e): made again, never asked about
+REBUILT_NAME = re.compile(r"(^|[._-])(cache|caches|tmp|temp)([._-]|$)|^\.next([._-]|$)", re.I)
 
 
 def _load() -> dict:
@@ -104,6 +116,53 @@ def candidates(projects: dict, entries: list) -> list[tuple[str, pathlib.Path]]:
             if project_data.size(real, [], cap=ASK_MIN) > ASK_MIN:
                 out.append((project, real))
     return out
+
+
+def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib.Path]]:
+    """(project, path) for what git ignores inside a project's workspace, over ASK_MIN, not rebuilt and not declared.
+    The list comes from the project's own job (project_git, as the project); sizes are read here without following a
+    link, and only for paths that stay inside the workspace."""
+    import policy
+    import project_git
+    declared = [pathlib.Path(os.path.realpath(e.path)) for e in entries if e.path]
+    # the coding agents' own folders (each protected runtime's control files, named by its adapter): theirs, never data
+    tools = {pathlib.PurePosixPath(c["name"]).parts[0] for c in policy.protect() if c.get("name")}
+    out = []
+    for name, doc in sorted(projects.items()):
+        ws = (doc.get("paths") or {}).get("workspace")
+        if not ws or name == hubconf.hub_project():
+            continue
+        root = pathlib.Path(os.path.realpath(hubconf.path(ws)))
+        if not root.is_dir():
+            continue
+        try:
+            ignored = project_git.strs(project_git.data(name, root, "ignored", root))
+        except project_git.Unavailable as e:
+            print(_("{project}: what git ignores there couldn't be listed: {why}", project=name, why=e))
+            continue
+        for rel in ignored:
+            parts = pathlib.PurePosixPath(rel).parts
+            if not parts or ".." in parts or parts[0] in tools \
+                    or any(p in REBUILT or REBUILT_NAME.search(p) for p in parts):
+                continue
+            p = root / rel
+            if p.is_symlink() or not (p.is_dir() or p.is_file()):
+                continue
+            real = pathlib.Path(os.path.realpath(p))
+            if root not in real.parents or any(real == d or d in real.parents or real in d.parents for d in declared):
+                continue
+            big = (p.lstat().st_size if p.is_file() else project_data.size(real, [], cap=ASK_MIN)) > ASK_MIN
+            if big:
+                out.append((name, real))
+    return out
+
+
+def ask_ignored_text(project: str, path: pathlib.Path) -> str:
+    return _("The platform found {path} (over 50 MB) in {project}'s folder. Git ignores it, so neither git nor the nightly "
+             "backup keeps it. If it can't be made again, declare it in your registry entry's data: (path, what, and the "
+             "exclude patterns of what can be made again) with a manifest.update; if all of it can be downloaded or "
+             "made again, declare it with backup: false and a why. Until then nothing keeps it. If it isn't yours or "
+             "is already handled, reply saying so.", path=path, project=project)
 
 
 def ask_text(project: str, path: pathlib.Path) -> str:
@@ -176,15 +235,16 @@ def main(argv: list[str]) -> int:
     live = {f"{e.project}:{e.path}" for e in entries if e.path}
     for k in [k for k in sizes if k not in live]:
         del sizes[k]
-    found = candidates(projects, entries)
-    for project, path in found:
+    found = [(p, x, ask_text) for p, x in candidates(projects, entries)]
+    found += [(p, x, ask_ignored_text) for p, x in ignored_candidates(projects, entries)]
+    for project, path, text in found:
         if str(path) in asked:
             continue
         print(_("{project}: undeclared data that looks like its: {path}", project=project, path=path))
         if not dry:
             lid = "data-ask-" + hashlib.sha1(str(path).encode()).hexdigest()[:12]
             if alert._hubbus("send", "--from", hubconf.hub_project(), "--to", project, "--type", "request", "--id", lid,
-                             "--text", ask_text(project, path)):
+                             "--text", text(project, path)):
                 asked[str(path)] = today
     if dry:
         for p, probs in problems.items():

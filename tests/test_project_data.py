@@ -226,6 +226,69 @@ class Check(Base):
             self.assertEqual(cd.candidates(projects, declared), [], "a declared folder isn't asked about")
 
 
+class Ignored(Base):
+    """What git ignores inside a workspace, over the threshold and not rebuilt, is asked about (e3 11-29: agents with the
+    full rules declared none of it)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ws = self.home / "workspace" / "voice"
+        self.ws.mkdir(parents=True)
+
+    def big(self, rel, n=10):
+        f = self.ws / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * n)
+        return f
+
+    def found(self, ignored, projects=None, entries=()):
+        cd = load_check()
+        projects = projects or {"voice": self.doc()}
+        with mock.patch.object(cd, "ASK_MIN", 5), \
+                mock.patch("project_git.data", return_value=ignored) as job:
+            out = cd.ignored_candidates(projects, list(entries))
+        return out, job
+
+    def test_an_ignored_results_folder_and_a_big_file_are_asked_about(self):
+        self.big("results/run1.json")
+        self.big("rates.db")
+        out, job = self.found(["results", "rates.db"])
+        self.assertEqual(sorted(out), sorted([("voice", (self.ws / "results").resolve()),
+                                              ("voice", (self.ws / "rates.db").resolve())]))
+        self.assertEqual(job.call_args.args[0], "voice", "the list comes from the project's own job")
+
+    def test_rebuilt_small_linked_escaping_and_declared_ones_are_not(self):
+        self.big("node_modules/x/a.js")
+        self.big("backend/.venv/lib/a.so")
+        self.big("small/a", n=2)
+        for scratch in ("output/pexels_cache/a.mp4", ".transcribe-tmp/a.wav", "frontend/.next-e2e/a.js", "game/.godot/a.bin"):
+            self.big(scratch)
+        self.big("kept/a.bin")
+        outside = self.home / "elsewhere"
+        outside.mkdir()
+        (outside / "a.bin").write_bytes(b"x" * 10)
+        (self.ws / "linked").symlink_to(outside)
+        declared = pd.entries({"voice": self.doc(data=[{"path": "~/workspace/voice/kept", "what": "results"}])})
+        out, _job = self.found(["node_modules", "backend/.venv", "small", "linked", "../elsewhere", "kept",
+                                "output/pexels_cache", ".transcribe-tmp", "frontend/.next-e2e", "game/.godot"],
+                               projects={"voice": self.doc(data=[{"path": "~/workspace/voice/kept", "what": "results"}])},
+                               entries=declared)
+        self.assertEqual(out, [])
+
+    def test_a_project_whose_job_fails_is_skipped_and_said(self):
+        import project_git
+        cd = load_check()
+        with mock.patch("project_git.data", side_effect=project_git.Unavailable("refused")):
+            self.assertEqual(cd.ignored_candidates({"voice": self.doc()}, []), [])
+
+    def test_the_platforms_own_project_is_never_scanned(self):
+        cd = load_check()
+        with mock.patch("project_git.data", return_value=[]) as job, \
+                mock.patch.object(cd.hubconf, "hub_project", return_value="voice"):
+            cd.ignored_candidates({"voice": self.doc()}, [])
+        job.assert_not_called()
+
+
 class Scan(Base):
     def test_guarded_home_folders_are_never_read(self):
         """macOS blocks a job reading ~/Documents & co. on its access check (the first scheduled runs hung, 11-26)."""

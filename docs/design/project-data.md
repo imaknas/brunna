@@ -110,6 +110,15 @@ or backed up on a guess.
 Shared download caches (`~/.cache/huggingface`, `~/.ollama`, `~/.cache/uv`, pip, npm) are downloads by the rule and
 never asked about.
 
+**Inside a workspace (11-29).** What git ignores in a project's folder is kept by neither git nor the backup (which
+takes a workspace's unpushed and uncommitted work, not its ignored files). The rules ask agents to declare it, but an
+eval with the full rules (`rules-on-demand.md`, e3 `data_ignored`) found none of eight runs did. So the job also asks
+the project's own `ignored` job (as the project) what git ignores there, and asks about each folder or file over 50 MB
+that is not rebuilt (dependencies, build output, the tools' and the platform's folders, and any name that says cache,
+tmp or temp, or `.next*`), not a link, inside the workspace and not inside a declared entry: the same request letter,
+once per path. The first dry run on the author's machine (11-29) found five such paths in four projects (recordings,
+a dataset, rendered results, a checkpoint database), after the rebuilt ones were left out.
+
 ## The project rules
 
 `templates/agent-instructions.md` gets a section next to "Credentials": when you keep anything outside the project

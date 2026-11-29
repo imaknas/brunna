@@ -11,5 +11,7 @@
  "{where}: {count} {count:path|paths} in it can't be read, so the backup misses them (first: {first}): make them readable, or exclude them": "{where}:裡面有 {count} 個路徑讀不到,備份會漏掉(第一個:{first}):讓它們可讀,或排除它們",
  "service {name}: not backed up: {why}": "服務 {name}:沒有備份:{why}",
  "service {name}: its state is over {gb} GB, so the backup leaves it out": "服務 {name}:狀態超過 {gb} GB,所以備份不收它",
- "service {name}'s state is backed up again": "服務 {name} 的狀態又有備份了"
+ "service {name}'s state is backed up again": "服務 {name} 的狀態又有備份了",
+ "{project}: what git ignores there couldn't be listed: {why}": "{project}:列不出 git 在那裡忽略了什麼:{why}",
+ "The platform found {path} (over 50 MB) in {project}'s folder. Git ignores it, so neither git nor the nightly backup keeps it. If it can't be made again, declare it in your registry entry's data: (path, what, and the exclude patterns of what can be made again) with a manifest.update; if all of it can be downloaded or made again, declare it with backup: false and a why. Until then nothing keeps it. If it isn't yours or is already handled, reply saying so.": "平台在 {project} 的資料夾裡找到 {path}(超過 50 MB)。git 忽略了它，所以 git 和每晚的備份都不會保存它。如果它沒辦法重新產生，請用 manifest.update 在登記的 data: 宣告它(路徑、是什麼，以及可以重新產生的部分的排除規則);如果全部都能重新下載或產生，就宣告成 backup: false 並寫明原因。在那之前，沒有任何東西保存它。如果它不是你的，或已經處理好了，回信說明即可。"
 }
