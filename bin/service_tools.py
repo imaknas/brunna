@@ -25,6 +25,7 @@ _ = i18n.domain(__file__)
 BIN = pathlib.Path(__file__).resolve().parent
 START_S = 20.0   # within the wait the coding agents give a server for its tool list (30 s or more)
 CALL_S = 900.0
+RECHECK_S = 600.0   # a server already running is asked again whether it may (withdrawn since: stopped)
 MAX_DESCRIPTION = 4000
 MAX_SCHEMA = 64 << 10
 SERVER = names.current("cli")   # the name brunna mcp is registered under (a client prefixes tool names with it)
@@ -106,6 +107,30 @@ class Services:
             ready = dict(self.children)
         for name in sorted(ready):
             self._route(name, ready[name])
+        threading.Thread(target=self._recheck_loop, daemon=True).start()
+
+    # ---------- withdrawn since it started (step 8) ----------
+    def _withdrawn(self, name: str) -> str | None:
+        """Why a running service may no longer run (withdrawn as unsafe since), or None."""
+        import service_withdrawn
+        e = svc_entries().get(name)
+        return service_withdrawn.blocks(e) if e else None
+
+    def _stop_service(self, name: str, why: str) -> None:
+        with self.lock:
+            child = self.children.pop(name, None)
+            for served in [s for s, (n, _t) in self.routes.items() if n == name]:
+                del self.routes[served]
+            self.notes.append(why)
+        if child:
+            child.stop()
+
+    def _recheck_loop(self) -> None:
+        while True:
+            time.sleep(RECHECK_S)
+            for name in list(self.children):
+                if (why := self._withdrawn(name)):
+                    self._stop_service(name, why)
 
     def _route(self, name: str, child) -> None:
         import service_index
@@ -156,6 +181,9 @@ class Services:
     def call(self, served: str, args: dict, client=None) -> dict:
         """The tools/call result to send back (the service's, with a note in front)."""
         name, own = self.routes[served]
+        if (why := self._withdrawn(name)):   # before each call, and before starting it again
+            self._stop_service(name, why)
+            return _error(why)
         child = self.children[name]
         if not child.alive():   # stopped since: started again once
             child.stop()
@@ -189,6 +217,11 @@ class Services:
     def _record(self, service: str, tool: str, seconds: float, ok: bool) -> None:
         import service_index
         service_index.record_call(self.project, service, tool, seconds, ok)
+
+
+def svc_entries() -> dict:
+    import installed_services
+    return installed_services.entries()
 
 
 def _error(text: str) -> dict:

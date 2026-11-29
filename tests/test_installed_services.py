@@ -118,6 +118,7 @@ class Instance(unittest.TestCase):
         for var, sub in (("CONFIG", "config"), ("STATE", "state"), ("SECRETS", "secrets")):
             names.env_set(self.env, var, str(self.tmp / sub))
         names.env_set(self.env, "SERVICE_ALLOW_LOCAL", "1")
+        names.env_set(self.env, "SERVICE_WITHDRAWN_REMOTE", "-")   # never the platform's own remote from a test
         self.env["CALLER_SECRET_TOKEN"] = "leak"
         (self.tmp / "state" / "probe").write_text("x")   # the confinement probe reads a file in the platform's state
         import hubconf
@@ -292,6 +293,16 @@ class Updates(Instance):
         import yaml
         return yaml.safe_load((self.tmp / "config" / "services" / "echo-svc.yaml").read_text())
 
+    def age(self, days: int = 4) -> None:
+        """Every sighting made `days` older (the three days' wait, step 8)."""
+        import datetime
+        f = self.tmp / "state" / "services" / "sightings.json"
+        d = json.loads(f.read_text())
+        for tags in d.values():
+            for s in tags.values():
+                s["first"] = (datetime.datetime.fromisoformat(s["first"]) - datetime.timedelta(days=days)).isoformat()
+        f.write_text(json.dumps(d))
+
     def test_follows_release_tags_and_stops_where_it_should(self):
         self.tag("v1.0.0", "one")
         self.assertEqual(self.cli("add", str(self.src), "--ref", "v1.0.0", "--yes").returncode, 0)
@@ -299,6 +310,9 @@ class Updates(Instance):
         self.assertEqual((first["follow"], list(first["tags"])), ("tags", ["v1.0.0"]))
         self.tag("v1.1.0-rc1", "rc")
         self.tag("v1.1.0", "one-one")
+        self.cli("update", "--all")
+        self.assertEqual(self.entry()["ref"], "v1.0.0")   # seen today: waits three days
+        self.age()
         self.cli("update", "--all")
         e = self.entry()
         self.assertEqual((e["ref"], e["previous"]), ("v1.1.0", first["commit"]))
@@ -309,12 +323,16 @@ class Updates(Instance):
         # asks for more (a new required secret): not taken, said
         self.tag("v1.2.0", "more", MANIFEST.replace("secrets: [{name: ECHO_KEY, what: \"a key\", optional: true}]",
                                   "secrets: [{name: ECHO_KEY, what: \"a key\", optional: true}, {name: NEW_KEY, what: x}]"))
+        self.cli("update", "--all")
+        self.age()
         r = self.cli("update", "--all")
         self.assertIn("NEW_KEY", r.stderr)
         self.assertEqual(self.entry()["ref"], "v1.1.0")
 
         # a failing setup: not taken
         self.tag("v1.3.0", manifest=MANIFEST.replace("echo ok > built.txt", "exit 4"))
+        self.cli("update", "--all")
+        self.age()
         self.cli("update", "--all")
         self.assertEqual(self.entry()["ref"], "v1.1.0")
         self.assertEqual({c.name for c in code.iterdir()}, {e["commit"], first["commit"]})

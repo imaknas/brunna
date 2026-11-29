@@ -1556,6 +1556,7 @@ def cmd_init(argv: list[str], transport=None) -> int:
         status = 0 if ok else 1
     if "--no-launchd" in flags:
         print(_("--no-launchd: not installing the scheduler, not applying services"))
+        services_hint()
         return status
     for line in install_core_plists(dry) or [_("✓ the scheduler and watchdog are already installed")]:
         print(line)
@@ -1571,7 +1572,17 @@ def cmd_init(argv: list[str], transport=None) -> int:
         connect_existing(args, yes)
     print(_("\nNext: brunna doctor shows what is missing; brunna connect <folder> connects existing projects, "
             "brunna onboard ~/workspace/<project> starts a new one"))
+    services_hint()
     return status
+
+
+def services_hint() -> None:
+    """One line when the services catalog lists any (docs/design/service-ecosystem.md, step 8): init's paths that talk to
+    a person only, never the agent's JSON."""
+    import service_catalog
+    n = len(service_catalog.load())
+    if n:
+        print(_("{n} {n:service|services} can be added: brunna service list --available", n=n))
 
 
 # ---------- move-instance (the old layout → an instance directory, docs/design/new-user.md step 6) ----------
@@ -1994,6 +2005,9 @@ def cmd_doctor(argv: list[str]) -> int:
 
     import upgrade
     for level, what, fix in upgrade.doctor_lines():   # the release; network at most once a day (bin/upgrade.py)
+        add(level, what, fix)
+    import service_withdrawn
+    for level, what, fix in service_withdrawn.doctor_lines():   # installed services withdrawn (step 8)
         add(level, what, fix)
 
     side = hubconf.owner_side()

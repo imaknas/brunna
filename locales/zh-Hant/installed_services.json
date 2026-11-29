@@ -24,7 +24,6 @@
  "{path} is not a folder (a link or a file where its folder belongs)": "{path} 不是資料夾(該是資料夾的地方是連結或檔案)",
  "{path} is not this user's": "{path} 不是這個使用者的",
  "granted must be a mapping of models, secrets, principal, network": "granted 要是 models、secrets、principal、network 的 mapping",
- "follow must be tags or none": "follow 要是 tags 或 none",
  "tags must map release tags to commits": "tags 要把 release tag 對應到 commit",
  "previous must be 40 hex characters or null": "previous 要是 40 個十六進位字元或 null",
  "secrets_required must list granted secrets": "secrets_required 只能列出已授權的 secret",
@@ -35,5 +34,7 @@
  "{name} is busy (another add, update, remove or run holds it)": "{name} 正在忙(另一個 add、update、remove 或 run 拿著它)",
  "{service}: secret {name} is not set: brunna service secret {service} {name}": "{service}:secret {name} 還沒設定:brunna service secret {service} {name}",
  "callers must be a list of project names": "callers 要是專案名稱的清單",
- "a removed service's name, kept: its records to the owner stay under it": "已移除服務的名稱，保留不再用：它給 owner 的紀錄還掛在這個名稱下"
+ "a removed service's name, kept: its records to the owner stay under it": "已移除服務的名稱，保留不再用：它給 owner 的紀錄還掛在這個名稱下",
+ "follow must be tags, notify or none": "follow 只能是 tags、notify 或 none",
+ "keep must be 40 hex characters": "keep 要是 40 個十六進位字元"
 }

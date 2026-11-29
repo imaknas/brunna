@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "service-withdrawn.v1",
+  "title": "Withdrawn services, v1",
+  "description": "catalog/withdrawn.yaml in brunna's repository: services taken off the catalog. Installs of older releases read the newest release's file every day, so readers are tolerant: unknown keys are ignored, an entry without name and url is skipped, and a reason a reader doesn't know counts as unsafe. Adding a key keeps the version; changing a meaning bumps it. At most 1 MB.",
+  "type": "object",
+  "required": ["v", "withdrawn"],
+  "properties": {
+    "v": {"const": 1},
+    "withdrawn": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "url", "reason", "why", "since"],
+        "properties": {
+          "name": {"type": "string", "description": "the name it was listed under; never listed again"},
+          "url": {"type": "string", "description": "its repository; an installed copy is matched by the repository's identity (host/owner/repo, any transport), never by name"},
+          "reason": {"enum": ["unmaintained", "unsafe"], "description": "unmaintained: keeps running, no longer updated; unsafe: doesn't run, the owner is told"},
+          "why": {"type": "string"},
+          "since": {"type": "string", "description": "YYYY-MM-DD"},
+          "commits": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "description": "the bad commits, matched whatever address a copy came from"}
+        }
+      }
+    }
+  }
+}

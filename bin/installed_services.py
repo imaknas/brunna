@@ -17,7 +17,10 @@ has no workspace, memory or merge gate, and every walker of the registry would t
   granted: {models: {<name>: {tier}}, secrets: [<NAME>…], principal: bool, network: [<host>…]}
   data: [{path, what, backup?, why?}]     the manifest's, relative to state/ (step 2b)
   secrets_required: [<NAME>…]             the granted secrets not marked optional
-  follow: tags | none                     tags: updated to newer release tags by brunna/service-updates
+  follow: tags | notify | none            tags: updated to newer release tags by brunna/service-updates (each three
+                                          days old); notify: the owner told of them instead; none: pinned
+  keep: <40 hex>                          (optional) the owner runs this commit although it was withdrawn as unsafe
+                                          (brunna service keep); never updated automatically while set
   tags: {<tag>: <commit>}                 every release tag installed, with the commit it named then
   previous: <40 hex> | null               the commit before, kept for processes still running in it
   callers: [<project>…]                   who may call it (step 3); not set = every registered project
@@ -46,8 +49,9 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,47}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 SECRET = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 TOP = {"v", "name", "url", "ref", "commit", "interface", "run", "granted", "added", "data", "secrets_required",
-       "follow", "tags", "previous", "callers", "what"}
+       "follow", "tags", "previous", "callers", "what", "keep"}
 GRANTED = {"models", "secrets", "principal", "network"}
+FOLLOW = ("tags", "notify", "none")
 RELEASE = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 CAP = 20 << 30   # what a service's state/ may hold before the backup skips it and check-data says so
 IDEA = re.compile(r"idea-[0-9]+\Z")
@@ -113,8 +117,10 @@ def entry_problems(doc, stem: str | None = None) -> list[str]:
             errs.append(_("granted.{key} must be true or false", key="principal"))
         if not (isinstance(g.get("network", []), list) and all(isinstance(h, str) for h in g.get("network", []))):
             errs.append(_("granted.network must be a list of hosts"))
-    if doc.get("follow", "none") not in ("tags", "none"):
-        errs.append(_("follow must be tags or none"))
+    if doc.get("follow", "none") not in FOLLOW:
+        errs.append(_("follow must be tags, notify or none"))
+    if "keep" in doc and not (isinstance(doc["keep"], str) and COMMIT.match(doc["keep"])):
+        errs.append(_("keep must be 40 hex characters"))
     tags = doc.get("tags", {})
     if not (isinstance(tags, dict) and all(isinstance(k, str) and RELEASE.match(k) and isinstance(v, str)
                                            and COMMIT.match(v) for k, v in tags.items())):

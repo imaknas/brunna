@@ -3,11 +3,12 @@
 terminal only: every verb that changes something (check changes nothing) refuses inside a sandbox, a coding agent's session or a linked
 worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's to grant.
 
-  brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]
+  brunna service add <url | name> [--ref <tag|branch|commit>] [--notify] [--yes]
       fetch the repository (nothing of it runs as you), check its brunna-service.yaml, show what it asks for and ask
       you to grant it, ask each required secret, check out the code and run its setup in the sandbox; only then is
-      its entry written (<config>/services/<name>.yaml) and committed. --yes grants what it asks without the question
-      (secrets are still asked).
+      its entry written (<config>/services/<name>.yaml) and committed. By name it takes the newest release out three
+      days. --notify: you are told of new releases instead of their being taken. --yes grants what it asks without
+      the question (secrets are still asked). A repository withdrawn as unsafe is refused.
   brunna service remove <name> [--purge]
       its entry, fetched commits, code and caches; --purge also its state and secrets.
   brunna service list [--json | --available]
@@ -23,16 +24,26 @@ worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's
       the new version is set up beside the installed one and replaces it only if setup passed.
   brunna service callers <name> <project>… | --all
       who may call it from their sessions (through brunna mcp); --all: every registered project (the default).
+  brunna service follow <name> tags|notify|none
+      how it takes new releases: tags, on its own once each has been out three days; notify, you are told; none,
+      it stays where it is.
+  brunna service keep <name>
+      run a service withdrawn as unsafe anyway, at its installed commit only (asked); never updated automatically
+      while kept.
   brunna service init [<folder>]
       a starting brunna-service.yaml in a repository (only that file is written)
+  brunna service check --catalog [<name>…]
+      each listed service (or those named) at its newest release tag, and its GitHub id against the listing's
   brunna service check [<folder> | <url> [--ref <ref>]]
       add it to a throwaway instance and try it there (its CLI, its MCP server, its tools against the rules); the
       live instance isn't touched, so it runs in a coding agent's session too (never inside a sandbox). Where a
       service's outbound goes through the platform's proxy, the throwaway instance runs a proxy of its own. A folder
       is checked at its last commit
   brunna service update --all
-      the platform job brunna/service-updates: every service that follows release tags; a new version that asks for
-      more, a tag that moved, or a failing setup is an alert, and the installed version keeps running.
+      the platform job brunna/service-updates: the withdrawals read from the newest release of the platform's remote
+      (a withdrawn service is an alert; one withdrawn as unsafe no longer runs), then every service that follows
+      release tags, each new release once out three days; a new version that asks for more, a tag that moved, or a
+      failing setup is an alert, and the installed version keeps running.
 
 A project whose registry entry consumes it calls its tools from its sessions through brunna mcp (a sandboxed one only
 when named in its callers); a service with the principal grant puts its own questions to you (experimental).
@@ -289,7 +300,7 @@ def _release_tags(url: str, allow_local: bool) -> tuple[dict[str, str], list[str
 
 
 def cmd_add(args: list[str]) -> int:
-    url, ref, yes = None, None, False
+    url, ref, yes, notify = None, None, False, False
     it = iter(args)
     for a in it:
         if a == "--ref":
@@ -298,12 +309,14 @@ def cmd_add(args: list[str]) -> int:
                 return err(_("--ref needs a tag, branch or commit"))
         elif a == "--yes":
             yes = True
+        elif a == "--notify":
+            notify = True
         elif url is None and not a.startswith("--"):
             url = a
         else:
-            return err(_("usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]"))
+            return err(_("usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--notify] [--yes]"))
     if not url:
-        return err(_("usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]"))
+        return err(_("usage: brunna service add <url | name> [--ref <tag|branch|commit>] [--notify] [--yes]"))
     allow_local = svc.names.env("SERVICE_ALLOW_LOCAL") == "1"
     want = None
     if svc.NAME.match(svc.fold(url)) and "/" not in url and ":" not in url:   # a catalog name, never a path or address
@@ -318,21 +331,51 @@ def cmd_add(args: list[str]) -> int:
                 rel, problems, _all = _release_tags(url, False)
             except service_fetch.FetchError as e:
                 return err(_("not added: {why}", why=e))
-            newest = max(((svc.release(t), t) for t in rel), default=None)
-            if problems or newest is None:
+            if problems or not rel:
                 return err(_("not added: {why}", why="; ".join(problems) or _("it has no release tag")))
-            ref = newest[1]
+            ref = _aged_release(url, rel)
+    import service_withdrawn
+    try:
+        if (why := service_withdrawn.refused_url(url)):
+            return err(_("not added: {why}", why=why))
+    except service_withdrawn.Unreadable as e:
+        return err(_("nothing updated or added: {why}", why=e))
     stage = pathlib.Path(__import__("tempfile").mkdtemp(prefix="service-add-", dir=hubconf.private_tmp()))
     try:
-        return _add(url, ref, yes, allow_local, stage, want=want)
+        return _add(url, ref, yes, allow_local, stage, want=want, notify=notify)
     except (service_fetch.FetchError, svc.Locked, OSError) as e:
         return err(_("not added: {why}", why=e))
     finally:
         _rmtree(stage)
 
 
+def _aged_release(url: str, rel: dict[str, str]) -> str:
+    """The release add <name> takes: the newest seen naming its commit for three days; with no sighting, the newest
+    GitHub says was published three days back; else the newest, said plainly (the owner is at the terminal)."""
+    import datetime
+    import service_releases
+    service_releases.sight(url, rel)
+    order = sorted(rel, key=svc.release, reverse=True)
+    newest = order[0]
+    for t in order:
+        if service_releases.old_enough(url, t, rel[t]):
+            if t != newest:
+                say(_("taking {tag}, out three days; {newer} is younger (--ref {newer} takes it)", tag=t, newer=newest))
+            return t
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=service_releases.WAIT_DAYS)
+    for t in order:
+        when = service_releases.published(url, t)
+        if when is not None and when <= cutoff:
+            if t != newest:
+                say(_("taking {tag}, out three days; {newer} is younger (--ref {newer} takes it)", tag=t, newer=newest))
+            return t
+    say(_("taking {tag}: how long it has been out isn't known here (a new release waits three days before it is taken "
+          "automatically)", tag=newest))
+    return newest
+
+
 def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib.Path, want: str | None = None,
-         scratch: bool = False) -> int:
+         scratch: bool = False, notify: bool = False) -> int:
     """want: the catalog's name, which the manifest's must be. scratch: brunna service check's throwaway instance (no
     secrets asked, nothing committed, no assistant told)."""
     say(_("Fetching {url} …", url=url))
@@ -346,6 +389,11 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
     commit, doc = _fetch_checked(url, ref, stage / "repo.git", allow_local, expect=expect, tag=follow == "tags")
     if follow == "tags":
         tags = {ref: commit}
+        if notify:
+            follow = "notify"
+    import service_withdrawn
+    if (why := service_withdrawn.refused_url(url, commit)):
+        return err(_("not added: {why}", why=why))
     name = doc["name"]
     if want is not None and name != want:
         return err(_("not added: its manifest names {name}, but the catalog lists it as {want}", name=name, want=want))
@@ -397,10 +445,13 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
     return 0
 
 
-def _newer(entry: dict, rel: dict[str, str]) -> str | None:
-    """The newest release tag above the installed one."""
+def _newer(entry: dict, rel: dict[str, str], aged: bool = False) -> str | None:
+    """The newest release tag above the installed one; aged: only one whose tag has named the same commit for three
+    days (service_releases), the newest such, so releases every day don't stall it."""
+    import service_releases
     cur = svc.release(entry.get("ref") or "") or max((svc.release(t) for t in entry.get("tags") or {}), default=None)
-    best = max(((svc.release(t), t) for t in rel), default=None)
+    pick = {t: c for t, c in rel.items() if not aged or service_releases.old_enough(entry["url"], t, c)}
+    best = max(((svc.release(t), t) for t in pick), default=None)
     if best and (cur is None or best[0] > cur):
         return best[1]
     return None
@@ -417,7 +468,21 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
         say(_("{name}: an ssh address is checked only by hand (brunna service update {name}): the job has no ssh agent",
               name=name))
         return None
+    import service_releases
+    import service_withdrawn
+    try:
+        w = service_withdrawn.of(entry)
+    except service_withdrawn.Unreadable as e:
+        return [_("nothing updated: {why}", why=e)]
+    if w and (auto or w["reason"] == "unsafe"):
+        if auto:
+            return None   # the withdrawal pass says so, once
+        return [_("{name} was withdrawn as {reason} ({why}): not updated", name=name, reason=w["reason"],
+                  why=w["why"] or w["since"])]
+    if auto and entry.get("keep"):
+        return None   # kept although withdrawn: never updated automatically
     rel, problems, every = _release_tags(url, allow_local)
+    service_releases.sight(url, rel)
     moved = [t for t, c in (entry.get("tags") or {}).items() if rel.get(t) != c]
     if moved and (auto or not ref):
         problems.append(_("tag {tags} no longer names what was installed (moved or deleted): nothing updated; "
@@ -427,10 +492,17 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
         return problems
     if not auto and not ref and entry.get("follow") != "tags":
         return []   # pinned to a branch or commit: only an update with --ref moves it
-    target = ref or _newer(entry, rel)
+    target = ref or _newer(entry, rel, aged=auto)
     if not target:
         return []
     is_tag = target in every
+    if auto and entry.get("follow") == "notify":   # told, never taken
+        return [_("{ref} is out: brunna service update {name} takes it (it follows by notice)", ref=target, name=name)]
+    try:   # a withdrawn commit is refused before its code is fetched (a branch's commit: at setup, by sandboxed-run)
+        if is_tag and (why := service_withdrawn.refused_url("", every.get(target))):
+            return [_("{ref} wasn't taken: {why}", ref=target, why=why)]
+    except service_withdrawn.Unreadable as e:
+        return [_("nothing updated: {why}", why=e)]
     if is_tag and target in (entry.get("tags") or {}) and rel.get(target) == entry["commit"]:
         return []
     checked = {k: entry.get(k) for k in ("commit", "granted", "tags", "follow")}
@@ -444,7 +516,7 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
         # how it follows from here: a release tag keeps following tags (a moved one, accepted by hand, replaces the
         # record); a branch, commit or other tag asked for by hand pins it (nothing moves it but another --ref)
         if is_tag and svc.release(target) is not None:
-            follow = "tags"
+            follow = "notify" if entry.get("follow") == "notify" else "tags"
             tags = {target: commit} if moved else {**(entry.get("tags") or {}), target: commit}
         else:
             follow, tags = "none", {}
@@ -533,7 +605,14 @@ def cmd_update(args: list[str]) -> int:
         import alert
         found = False
         told = True
-        names = {n for n, e in svc.entries().items() if e.get("follow") == "tags"}
+        ready = _withdrawals_pass()
+        if ready is not True:
+            err(f"⚠️ {ready}")
+            return alert.FOUND if alert.once("service-update:catalog", [ready], _("the services catalog reads again")) \
+                else 1
+        alert.once("service-update:catalog", [], _("the services catalog reads again"))
+        _sight_listings()
+        names = {n for n, e in svc.entries().items() if e.get("follow") in ("tags", "notify")}
         for name in sorted(names):
             problems = update_one(name, auto=True)
             if problems is None:
@@ -544,7 +623,7 @@ def cmd_update(args: list[str]) -> int:
             told &= alert.once(f"service-update:{name}", problems,
                                _("{name} is up to date again", name=name))
         for key in alert.open_keys("service-update:"):
-            if key.split(":", 1)[1] not in names:   # removed, or no longer following tags
+            if key.split(":", 1)[1] not in names | {"catalog"}:   # removed, or no longer following tags
                 told &= alert.once(key, [], _("{name} is up to date again", name=key.split(":", 1)[1]))
         if not found:
             return 0 if told else 1
@@ -566,6 +645,56 @@ def cmd_update(args: list[str]) -> int:
     if not problems:
         say(_("{name} is current", name=rest[0]))
     return 1 if problems else 0
+
+
+def _withdrawals_pass() -> bool | str:
+    """The update job's first part (step 8): the withdrawals fetched from the newest release of the platform's remote,
+    then every installed service (pinned ones too) checked against them, the owner alerted once per withdrawn one
+    (service-withdrawn:<name>), an unsafe one's open questions withdrawn. True, or why nothing may be updated."""
+    import alert
+    import service_catalog
+    import service_withdrawn
+    if (why := service_withdrawn.fetch()):
+        say(_("withdrawals not fetched: {why}", why=why))
+    try:
+        ws = service_withdrawn.in_force()
+    except service_withdrawn.Unreadable as e:
+        return _("nothing updated or added: {why}", why=e)
+    if not service_catalog.valid():
+        return _("nothing updated or added: the services catalog doesn't read")
+    withdrawn = {}
+    for name, e in svc.entries().items():
+        w = service_withdrawn.of(e, ws)
+        if not w:
+            continue
+        withdrawn[name] = w
+        kept = w["reason"] == "unsafe" and e.get("keep") == e.get("commit")
+        line = (_("{name} was withdrawn as unsafe ({why}); you keep running it (brunna service keep)", name=name,
+                  why=w["why"] or w["since"]) if kept else
+                _("{name} was withdrawn as unsafe ({why}): it no longer runs; brunna service remove {name}", name=name,
+                  why=w["why"] or w["since"]) if w["reason"] == "unsafe" else
+                _("{name} was withdrawn as unmaintained ({why}): it keeps running as it is and is no longer updated",
+                  name=name, why=w["why"] or w["since"]))
+        alert.once(f"service-withdrawn:{name}", [line], _("{name} is no longer withdrawn", name=name))
+        if w["reason"] == "unsafe" and not kept and (e.get("granted") or {}).get("principal"):
+            import service_mail
+            service_mail.withdraw_all(name)
+    for key in alert.open_keys("service-withdrawn:"):
+        if key.split(":", 1)[1] not in withdrawn:
+            alert.once(key, [], _("{name} is no longer withdrawn", name=key.split(":", 1)[1]))
+    return True
+
+
+def _sight_listings() -> None:
+    """Every catalog listing's release tags seen today (so add <name> knows their ages too)."""
+    import service_catalog
+    import service_releases
+    for s in service_catalog.load():
+        try:
+            rel, _problems, _all = _release_tags(s["url"], False)
+        except service_fetch.FetchError:
+            continue
+        service_releases.sight(s["url"], rel)
 
 
 def _entry_path(name: str) -> pathlib.Path:
@@ -641,6 +770,59 @@ def _tell_assistant(name: str, added: bool) -> None:
     alert._hubbus("send", "--from", hubconf.hub_project(), "--to", target, "--type", "request", "--text", text)
 
 
+def cmd_follow(args: list[str]) -> int:
+    """How a service takes new releases: tags (on its own, each three days old), notify (you are told), none."""
+    if len(args) != 2 or args[1] not in svc.FOLLOW:
+        return err(_("usage: brunna service follow <name> tags|notify|none"))
+    name, how = args
+    try:
+        with svc.lock(name):
+            e = svc.entries().get(name)
+            if not e:
+                return err(_("{name} is not an installed service", name=name))
+            if how != "none" and not e.get("tags"):
+                return err(_("{name} isn't at a release tag: brunna service update {name} --ref <tag> first", name=name))
+            e["follow"] = how
+            _write_entry(e)
+    except svc.Locked as x:
+        return err(str(x))
+    _commit(name, f"feat(services): {name} follows by {how}")
+    say({"tags": _("{name} takes new releases on its own, each once it has been out three days", name=name),
+         "notify": _("{name}: you are told of new releases; brunna service update {name} takes one", name=name),
+         "none": _("{name} stays where it is; brunna service update {name} --ref <tag> moves it", name=name)}[how])
+    return 0
+
+
+def cmd_keep(args: list[str]) -> int:
+    """Run a service withdrawn as unsafe anyway, at its installed commit only; never updated automatically while kept."""
+    import service_withdrawn
+    if len(args) != 1:
+        return err(_("usage: brunna service keep <name>"))
+    name = args[0]
+    try:
+        with svc.lock(name):
+            e = svc.entries().get(name)
+            if not e:
+                return err(_("{name} is not an installed service", name=name))
+            try:
+                w = service_withdrawn.of(e)
+            except service_withdrawn.Unreadable as x:
+                return err(str(x))
+            if not w or w["reason"] != "unsafe":
+                return err(_("{name} isn't withdrawn as unsafe: nothing to keep", name=name))
+            say(_("{name} was withdrawn as unsafe: {why}", name=name, why=w["why"] or w["since"]))
+            if not _ask_yes(_("Run {name} at {commit} anyway?", name=name, commit=e["commit"][:12])):
+                return err(_("not kept"))
+            e["keep"] = e["commit"]
+            _write_entry(e)
+    except svc.Locked as x:
+        return err(str(x))
+    _commit(name, f"feat(services): keep {name} at {e['commit'][:12]} although withdrawn")
+    say(_("{name} runs at {commit}; it isn't updated automatically, and brunna service update {name} --ref <tag> "
+          "ends the keep", name=name, commit=e["commit"][:12]))
+    return 0
+
+
 def cmd_callers(args: list[str]) -> int:
     """Who may call a service: named projects, or --all (every registered project)."""
     if len(args) < 2 or not svc.NAME.match(args[0]):
@@ -708,6 +890,8 @@ def cmd_check(args: list[str]) -> int:
     touched. A folder is checked at its committed HEAD."""
     import shutil
     import tempfile
+    if args[:1] == ["--catalog"]:
+        return _check_catalog(args[1:])
     ref = None
     rest = list(args)
     if "--ref" in rest:
@@ -771,6 +955,57 @@ def _scratch_proxy(env: dict) -> subprocess.Popen | None:
     while time.monotonic() < end and not state.exists() and p.poll() is None:
         time.sleep(0.2)
     return p
+
+
+def _check_catalog(names_: list[str]) -> int:
+    """brunna service check --catalog [<name>…]: each listed service (all, or those named) checked at its newest release
+    tag, and its GitHub id compared with the listing's (a repository re-registered under its old name has another).
+    A rate limit or an unreachable API is said, never a failure. Non-zero when any fails."""
+    import service_catalog
+    import service_releases
+    listed = {s["name"]: s for s in service_catalog.load()}
+    if not listed and not service_catalog.valid():
+        return err(_("the services catalog doesn't read"))
+    unknown = [n for n in names_ if n not in listed]
+    if unknown:
+        return err(_("not in the catalog: {names}", names=", ".join(unknown)))
+    failed = []
+    for name in names_ or sorted(listed):
+        s = listed[name]
+        say(_("— {name} ({url})", name=name, url=s["url"]))
+        if s["github_id"] is not None:
+            gid, why = service_releases.github_id(s["url"])
+            if gid is None and why == "gone":
+                say("✗ " + _("its repository is gone, private or renamed away"))
+                failed.append(name)
+                continue
+            if gid is None:
+                say(_("  its GitHub id can't be compared: {why}", why=why))
+            elif gid != s["github_id"]:
+                say("✗ " + _("its GitHub id is {got}, the listing's {want}: the repository was registered anew under "
+                             "the old name", got=gid, want=s["github_id"]))
+                failed.append(name)
+                continue
+            else:
+                say("✓ " + _("its GitHub id is the listing's"))
+        try:
+            rel, problems, _all = _release_tags(s["url"], False)
+        except service_fetch.FetchError as e:
+            say("✗ " + str(e))
+            failed.append(name)
+            continue
+        newest = max(((svc.release(t), t) for t in rel), default=None)
+        if problems or newest is None:
+            say("✗ " + ("; ".join(problems) or _("it has no release tag")))
+            failed.append(name)
+            continue
+        if cmd_check([s["url"], "--ref", newest[1]]):
+            failed.append(name)
+    if failed:
+        say(_("✗ failed: {names}", names=", ".join(failed)))
+        return 1
+    say(_("✓ every service checked passes"))
+    return 0
 
 
 def cmd_scratch_check(args: list[str]) -> int:
@@ -840,13 +1075,29 @@ def cmd_scratch_check(args: list[str]) -> int:
     return 1 if failed else 0
 
 
+def _say_available() -> None:
+    import service_catalog
+    n = len(service_catalog.load())
+    if n:
+        say(_("{n} {n:service|services} can be added: brunna service list --available", n=n))
+
+
 def cmd_list(args: list[str]) -> int:
+    import service_withdrawn
+    try:
+        ws = service_withdrawn.in_force()
+    except service_withdrawn.Unreadable as e:
+        ws = []
+        err(f"⚠️ {e}")
     if "--available" in args:
         import service_catalog
-        have = set(svc.entries())
+        have = {service_withdrawn.identity(e["url"]) for e in svc.entries().values()}
         for s in service_catalog.load():
-            mark = _(" (installed)") if s["name"] in have else ""
-            say(f"{s['name']}  interface {s['interface']}  {s['url']}{mark}\n    {s['what']}")
+            mark = _(" (installed)") if service_withdrawn.identity(s["url"]) in have else ""
+            say(f"{s['name']}  {s['url']}{mark}\n    {s['what']}")
+        for w in ws:
+            say(_("{name}  withdrawn ({reason}, {since}): {why}", name=w["name"], reason=w["reason"], since=w["since"],
+                  why=w["why"]))
         return 0
     es = svc.entries()
     if "--json" in args:
@@ -854,9 +1105,16 @@ def cmd_list(args: list[str]) -> int:
         return 0
     if not es:
         say(_("No installed services."))
+        _say_available()
     calls = _calls_this_week()
     for name, e in es.items():
-        say(f"{name}  {e.get('ref') or '-'}  {e['commit'][:12]}  interface {e['interface']}  {e['url']}")
+        say(f"{name}  {e.get('ref') or '-'}  {e['commit'][:12]}  interface {e['interface']}  "
+            f"follow {e.get('follow', 'none')}  {e['url']}")
+        w = service_withdrawn.of(e, ws)
+        if w:
+            kept = w["reason"] == "unsafe" and e.get("keep") == e["commit"]
+            say("    " + _("withdrawn ({reason}): {why}", reason=w["reason"], why=w["why"] or w["since"])
+                + (_(" (kept: it runs at this commit)") if kept else ""))
         _say_calls(calls.get(name))
     import service_index
     try:
@@ -1067,7 +1325,8 @@ def _hub_run():
 
 
 VERBS = {"add": cmd_add, "remove": cmd_remove, "list": cmd_list, "secret": cmd_secret, "run": cmd_run, "_runner": cmd_runner,
-         "update": cmd_update, "callers": cmd_callers, "init": cmd_init, "check": cmd_check,
+         "update": cmd_update, "callers": cmd_callers, "init": cmd_init, "check": cmd_check, "follow": cmd_follow,
+         "keep": cmd_keep,
          "_scratch_check": cmd_scratch_check}
 
 

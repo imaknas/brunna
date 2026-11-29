@@ -1,0 +1,85 @@
+# The services catalog's check (docs/design/service-ecosystem.md, step 8): each listed service installed and tried in a
+# throwaway instance, at its newest release tag, on macOS (where a service's outbound goes through the platform's
+# proxy), and its GitHub id compared with the listing's. Every week, by hand, and on a pull request that changes the
+# catalog, for the listings it changes. It runs the newest code of other people's services: no token, no cache, no
+# credentials kept. It never edits the catalog: a failure is the maintainer's to look at.
+name: catalog
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [catalog/services.yaml, catalog/withdrawn.yaml]
+permissions: {}
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # a pull request that changes the catalog and anything else: its own bin/ and workflow would be the ones checking it
+  # (make this a required check; the reviewer also reads the list of changed files)
+  only-the-catalog:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: the pull request changes only catalog/
+        env: {BASE: "${{ github.event.pull_request.base.sha }}"}
+        run: |
+          other=$(git diff --name-only "$BASE"...HEAD | grep -v -x -e catalog/services.yaml -e catalog/withdrawn.yaml || true)
+          if [ -n "$other" ]; then echo "this pull request changes more than the catalog:"; echo "$other"; exit 1; fi
+  listings:
+    runs-on: ubuntu-latest
+    outputs:
+      names: ${{ steps.names.outputs.names }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - id: names
+        env: {EVENT: "${{ github.event_name }}", BASE: "${{ github.event.pull_request.base.sha }}"}
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, subprocess, yaml
+          now = {s["name"]: s for s in (yaml.safe_load(open("catalog/services.yaml")) or {}).get("services") or []}
+          if os.environ["EVENT"] == "pull_request":
+              old = subprocess.run(["git", "show", os.environ["BASE"] + ":catalog/services.yaml"], capture_output=True,
+                                   text=True).stdout
+              before = {s["name"]: s for s in (yaml.safe_load(old) or {}).get("services") or []}
+              names = [n for n, s in now.items() if before.get(n) != s]
+          else:
+              names = sorted(now)
+          print("names=" + json.dumps(names))
+          PY
+  # a runner that can't sandbox fails here, not as every service failing
+  sandbox:
+    needs: listings
+    if: needs.listings.outputs.names != '[]'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@v5
+        with: {enable-cache: false}
+      - run: bin/setup-python
+      - run: bin/py -m unittest tests.test_sandboxed_services.Conformance tests.test_installed_services.Egress
+        env: {AGENT_HUB_LANG_UI: en}
+  check:
+    needs: [listings, sandbox]
+    if: needs.listings.outputs.names != '[]'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.listings.outputs.names) }}
+    name: check ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@v5
+        with: {enable-cache: false}
+      - run: bin/setup-python
+      # the name is the pull request's text: given as a variable, never pasted into the script
+      - run: bin/py bin/service-cmd.py check --catalog "$SERVICE"
+        env: {AGENT_HUB_LANG_UI: en, SERVICE: "${{ matrix.service }}"}

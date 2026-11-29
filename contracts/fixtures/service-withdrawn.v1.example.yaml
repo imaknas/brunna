@@ -1,0 +1,13 @@
+v: 1
+withdrawn:
+- name: old-tool
+  url: https://github.com/example/old-tool.git
+  reason: unmaintained
+  why: its repository was archived
+  since: "2026-12-01"
+- name: bad-tool
+  url: https://github.com/example/bad-tool.git
+  reason: unsafe
+  why: a release sent its keys to a host it didn't declare
+  since: "2026-12-02"
+  commits: ["0123456789abcdef0123456789abcdef01234567"]

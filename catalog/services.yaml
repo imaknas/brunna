@@ -1,10 +1,11 @@
 # Services anyone with brunna can add by name (brunna service add <name>; docs/services.md says how to be listed).
 # Reviewed by a pull request: a public repository with release tags, `brunna service check` passing, a manifest that
 # says what it reaches. A listed service follows its own release tags: a new release needs no change here.
+# github_id: the repository's id on GitHub (gh api repos/<owner>/<repo> --jq .id), checked every week.
 v: 1
 services:
 - name: the-crucible
   url: https://github.com/imaknas/the-crucible.git
   what: Ask OpenAI, Anthropic, Google and xAI models the same question side by side, review and check their answers,
     and run structured debates between them
-  interface: 1
+  github_id: 1168154742

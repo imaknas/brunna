@@ -44,6 +44,7 @@ class Service:
     callers: list[str] | None  # None: every registered project
     sandboxed: bool = True     # runs in a sandbox (installed, or a sandboxed project's)
     cli: str = ""              # its CLI's command, parsed only when the CLI is run (a bad one hides nothing else)
+    blocked: str | None = None   # why it doesn't run: withdrawn as unsafe (service_withdrawn.blocks); never served
 
     def cli_words(self) -> list[str]:
         return shlex.split(self.cli)
@@ -80,13 +81,19 @@ def _sandboxed(doc: dict) -> bool:
 def services(projects: dict | None = None) -> dict[str, Service]:
     projects = hubconf.projects() if projects is None else projects
     out: dict[str, Service] = {}
+    import service_withdrawn
+    try:
+        ws = service_withdrawn.in_force()
+    except service_withdrawn.Unreadable:
+        ws = []   # what was installed was allowed: it runs (only updates and adds stop)
     for name, e in svc.entries().items():
         try:
             words = shlex.split(e["run"]["mcp"])
         except ValueError:
             continue
         out[name] = Service(name, "installed", e["interface"], e.get("what") or "", words,
-                            svc.folders(name, e["commit"])["code"], e.get("callers"), True, e["run"]["cli"])
+                            svc.folders(name, e["commit"])["code"], e.get("callers"), True, e["run"]["cli"],
+                            service_withdrawn.blocks(e, ws))
     for name, doc in projects.items():
         if name in out or name == hubconf.hub_project():
             continue
@@ -122,6 +129,8 @@ def consumed(consumer: str, projects: dict | None = None, runtime: str | None = 
         s = have.get(str(c.get("from")))
         if not s:
             why.append(_("{service}: no such service here", service=c.get("from")))
+        elif s.blocked:
+            why.append(s.blocked)
         elif str(c.get("v")) != str(s.interface):
             why.append(_("{service}: consumed at interface {want}, but it is at {have}", service=s.name,
                          want=c.get("v"), have=s.interface))

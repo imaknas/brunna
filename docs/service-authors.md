@@ -82,7 +82,10 @@ brunna service check https://github.com/you/your-service.git --ref v1.0.0
 its sandbox, then checks that its CLI answers `--help`, that its MCP server answers within 20 seconds, and that every
 tool's name, description and schema are ones brunna serves. Commit the manifest first: a folder is checked at its last
 commit. When it passes, tag a release, add the GitHub topic `brunna-service`, and open a pull request adding it to
-`catalog/services.yaml` ([docs/services.md](services.md) says what a listing needs).
+`catalog/services.yaml` ([docs/services.md](services.md) says what a listing needs). A passing check says it works,
+not that it is safe; once listed, it is checked again every week, and a listing whose repository is renamed or
+transferred keeps its GitHub id while one registered anew under the old name doesn't (recreate a repository, if you
+must, before it is listed).
 
 ## Where it runs
 
@@ -134,10 +137,12 @@ return reaches the caller as text and images only (resources and links to them a
 ## Releases
 
 A service added at a release tag (`v1.2.3` or `1.2.3`, no suffix) follows your releases: once a day the user's
-platform looks for a newer one, sets it up beside the running version and switches only if setup passed. It waits for
+platform looks for a newer one, and once that tag has named the same commit for three days, sets it up beside the
+running version and switches only if setup passed (users can also choose to be told instead: `brunna service
+follow`). It waits for
 the user instead when the new version asks for more than was granted (a model call, a stronger tier, a secret, a
 secret turned required, a host, asking the user) or changes `interface`. Never move or delete a published tag: a
-moved tag stops all updates until the user looks. Pre-release tags (`-rc1`) are never taken automatically.
+moved tag stops all updates until the user looks (and a tag moved before it was taken waits three days again). Pre-release tags (`-rc1`) are never taken automatically.
 
 The user's nightly backup takes your state folder (minus `data` entries with `backup: false`) and your secrets, never
 your code or cache. A state folder over 20 GB is left out, and the user is told.

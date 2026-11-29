@@ -1,0 +1,7 @@
+# Services taken off catalog/services.yaml (docs/services.md, "Withdrawn"; contract contracts/service-withdrawn.v1).
+# Moved here by a pull request, never deleted: a name or repository here is never listed again. Installs read this
+# file from the newest release every day, so a withdrawal reaches them without an upgrade.
+#   reason: unmaintained (keeps running, no longer updated) | unsafe (doesn't run; the owner is told)
+#   commits: optional, the bad commits, matched whatever address a copy came from
+v: 1
+withdrawn: []

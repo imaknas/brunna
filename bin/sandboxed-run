@@ -93,6 +93,11 @@ def installed(name: str, phase: str | None, cwd: str, cmd: list[str], commit: st
         if phase != "setup" or not svc.COMMIT.match(commit):
             return refuse("--commit is for setup only, and must be 40 hex")
         entry = {**entry, "commit": commit}
+    import service_withdrawn
+    # the one check every run of a service's code reaches (brunna mcp, service run, cap-runner, setup and an update's
+    # setup at its new commit): withdrawn as unsafe and not kept at this commit, it doesn't run (step 8)
+    if (why := service_withdrawn.blocks(entry)):
+        return refuse(why)
     f = svc.folders(name, entry["commit"])
     real = os.path.realpath(cwd)
     code = os.path.realpath(f["code"])

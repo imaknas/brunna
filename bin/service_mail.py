@@ -59,9 +59,11 @@ def boxes() -> dict[str, pathlib.Path]:
     import installed_services as svc
     if not records_on():
         return {}
+    import service_withdrawn
     out = {}
     for name, e in svc.entries().items():
-        if (e.get("granted") or {}).get("principal") is True:
+        # withdrawn as unsafe: its outbox isn't taken (its open items are withdrawn by the update job, step 8)
+        if (e.get("granted") or {}).get("principal") is True and not service_withdrawn.blocks(e):
             out[name] = svc.folders(name)["state"]
     return out
 
