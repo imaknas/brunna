@@ -41,7 +41,10 @@ import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
+import i18n  # noqa: E402
 import names  # noqa: E402
+
+_ = i18n.domain(__file__)
 
 POINT = "who-to-ask"
 REQ_ID = re.compile(r"^w\d{8}-[0-9a-f]{12}$")
@@ -108,9 +111,10 @@ def clean(text, limit: int) -> str | None:
 
 def card_problem(line, topics) -> str | None:
     if clean(line, LINE_MAX) is None:
-        return f"the line must be one line of at most {LINE_MAX} characters, with no control characters"
-    if not isinstance(topics, list) or len(topics) > TOPICS or any(clean(x, TOPIC_MAX) is None for x in topics):
-        return f"at most {TOPICS} topics, each one line of at most {TOPIC_MAX} characters"
+        return _("the line must be one line of at most {n} characters, with no control characters", n=LINE_MAX)
+    if not isinstance(topics, list) or len(topics) > TOPICS or any(clean(x, TOPIC_MAX) is None or "," in x
+                                                                    for x in topics):
+        return _("at most {n} topics, each one line of at most {m} characters, with no comma", n=TOPICS, m=TOPIC_MAX)
     return None
 
 
@@ -156,18 +160,20 @@ def target():
 
 
 def asker_refusal(asker: str, tgt: dict) -> str | None:
-    """Why this project's question can't go where the point runs (its privacy label), else None."""
+    """Why this project's question can't go where the point runs (its privacy label), else None: a stats_only or
+    exclude asker's goes only to a provider the settings mark local (location: local, which needs a private address:
+    completion.py) or to the default runtime with no pin for the point."""
     import runtime_ports
     private = hubconf.reflection_private()
     if private is not None and asker not in private:
         return None
     pins = (hubconf.get("llm") or {}).get("points") or {}
-    if tgt.get("impl") == "ollama":
+    if (tgt.get("conf") or {}).get("location") == "local":
         return None
     if POINT not in pins and tgt.get("impl") == runtime_ports.default_name():
         return None
-    return ("this project's privacy label keeps its words to the runtime its sessions use or a local model, and the "
-            "who-to-ask point runs elsewhere")
+    return _("this project's privacy label keeps its words to the runtime its sessions use or a local model, and the "
+             "who-to-ask point runs elsewhere")
 
 
 # ---------- the folder in a project ----------
@@ -215,12 +221,27 @@ def write_answer(ws, rid: str, data: dict) -> None:
 def take_in(projects: dict) -> None:
     """Every project's who/ folder: requests taken and answered or started, dead calls answered "none", old answers
     removed. projects: {name: workspace}. What one project's folder does stops no other."""
-    _settle()
-    for proj, ws in sorted(projects.items()):
-        try:
-            _take(proj, pathlib.Path(ws))
-        except Exception as e:   # noqa: BLE001
-            print(f"who: {proj}: {type(e).__name__}", file=sys.stderr)
+    with _locked():
+        _settle()
+        for proj, ws in sorted(projects.items()):
+            try:
+                _take(proj, pathlib.Path(ws))
+            except Exception as e:   # noqa: BLE001
+                print(f"who: {proj}: {type(e).__name__}", file=sys.stderr)
+
+
+def _locked():
+    """The cards' writers (take-in, the nightly job) one at a time."""
+    import contextlib
+    import fcntl
+
+    @contextlib.contextmanager
+    def held():
+        _dir(make=True)
+        with open(_dir() / "lock", "w") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            yield
+    return held()
 
 
 def _take(proj: str, ws: pathlib.Path) -> None:
@@ -261,7 +282,10 @@ def _take(proj: str, ws: pathlib.Path) -> None:
             req = json.loads(raw) if raw else None
         except ValueError:
             req = None
-        out = handle(proj, ws, rid, req if isinstance(req, dict) else {})
+        try:
+            out = handle(proj, ws, rid, req if isinstance(req, dict) else {})
+        except Exception:   # noqa: BLE001 — the request is gone: it gets an answer, never a wait forever
+            out = {"status": "none", "owner": True}
         if out is not None:
             write_answer(ws, rid, out)
 
@@ -273,7 +297,7 @@ def handle(proj: str, ws, rid: str, req: dict) -> dict | None:
         return declare(proj, req)
     q = req.get("question")
     if not isinstance(q, str) or not q.strip():
-        return {"status": "refused", "why": "the request is not a question or a card"}
+        return {"status": "refused", "why": _("the request is not a question or a card")}
     tgt, why = target()
     if not tgt:
         return {"status": "off", "why": why}
@@ -284,7 +308,7 @@ def handle(proj: str, ws, rid: str, req: dict) -> dict | None:
     mine = counts.get(proj) if isinstance(counts.get(proj), dict) else {}
     n = mine.get(day, 0) if isinstance(mine.get(day), int) else 0
     if n >= DAILY:
-        return {"status": "refused", "why": f"{DAILY} questions a day, all used today"}
+        return {"status": "refused", "why": _("{n} questions a day, all used today", n=DAILY)}
     counts[proj] = {day: n + 1}
     _save("asked.json", counts)
     cands = eligible(proj)
@@ -300,10 +324,10 @@ def handle(proj: str, ws, rid: str, req: dict) -> dict | None:
 def declare(proj: str, req: dict) -> dict:
     ex = excluded()
     if ex is None:
-        return {"status": "refused", "why": "the registry can't be read now; try again later"}
+        return {"status": "refused", "why": _("the registry can't be read now; try again later")}
     if proj in ex:
-        return {"status": "refused", "why": "this project's privacy label is exclude: it is never findable, so it has "
-                                            "no card"}
+        return {"status": "refused", "why": _("this project's privacy label is exclude: it is never findable, so it "
+                                              "has no card")}
     allx = cards()
     if req.get("decline") is True:
         allx[proj] = {"declined": True, "ts": time.time()}
@@ -425,7 +449,7 @@ def pick(got, cand_cards: list[tuple[str, dict]], only: bool) -> dict:
         seen.add(c["card"])
         p, card = by_label[c["card"]]
         topics = c.get("topics") if isinstance(c.get("topics"), list) else []
-        shown.append(_shown(p, card, [t - 1 for t in topics if isinstance(t, int)]))
+        shown.append(_shown(p, card, [t - 1 for t in topics if isinstance(t, int) and not isinstance(t, bool)]))
         if len(shown) == SHOW:
             break
     owner = not shown or got.get("owner_decision") is True or only
@@ -452,6 +476,11 @@ def card_letter(project: str, stale: bool) -> str:
 
 
 def cards_job(send=None) -> int:
+    with _locked():
+        return _cards_job(send)
+
+
+def _cards_job(send=None) -> int:
     """Projects with no card and no decline (exclude never) asked every REASK_DAYS; cards older than STALE_DAYS asked to
     be checked; cards of projects gone pruned. send(project, letter_id, text) → bool (default: hubbus as the platform)."""
     import alert
@@ -464,7 +493,8 @@ def cards_job(send=None) -> int:
         print("who-cards: the registry can't be read; nothing asked", file=sys.stderr)
         return 1
     known = set(hubconf.projects())
-    allx, asked = cards(), _load("card-asks.json")
+    allx = cards()
+    asked = {p: t for p, t in _load("card-asks.json").items() if p in known}
     pruned = {p: c for p, c in allx.items() if p in known or p == hubconf.hub_project()}
     if pruned != allx:
         _save("cards.json", pruned)
@@ -480,7 +510,7 @@ def cards_job(send=None) -> int:
             continue
         if now - float(asked.get(p) or 0) < REASK_DAYS * 86400:
             continue
-        lid = f"{CARD_LETTER}{p}-{datetime.date.today():%Y%m%d}"
+        lid = f"{CARD_LETTER}{p}-{datetime.date.today():%Y%m%d}-{secrets.token_hex(4)}"   # not guessable: never taken first
         if send(p, lid, card_letter(p, stale)):
             asked[p] = now
             print(f"who-cards: asked {p}" + (" (stale)" if stale else ""))

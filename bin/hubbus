@@ -4711,21 +4711,25 @@ def cmd_who(a) -> int:
     ws = hubconf.workspace(here) if here else None
     if not here or not ws:
         refuse(_("hubbus: not in a project folder: `brunna who` asks for the project you are in"))
-    if a.wait:
-        rid = a.wait
-        if not who.REQ_ID.fullmatch(rid):
-            refuse(_("hubbus: {id} is not a `brunna who` request id", id=rid[:40]))
-    elif a.decline:
-        rid = who.put_request(ws, {"decline": True})
-    elif a.card is not None:
-        topics = [t.strip() for t in (a.topics or "").split(",") if t.strip()]
-        if (why := who.card_problem(a.card, topics)):
-            refuse(_("hubbus: {why}", why=why))
-        rid = who.put_request(ws, {"card": {"line": a.card, "topics": topics}})
-    elif a.question:
-        rid = who.put_request(ws, {"question": " ".join(a.question)})
-    else:
-        refuse(_("hubbus: give a question (brunna who \"<question>\"), --card with --topics, --decline or --wait <id>"))
+    question = " ".join(a.question or []).strip()
+    try:
+        if a.wait:
+            rid = a.wait
+            if not who.REQ_ID.fullmatch(rid):
+                refuse(_("hubbus: {id} is not a `brunna who` request id", id=rid[:40]))
+        elif a.decline:
+            rid = who.put_request(ws, {"decline": True})
+        elif a.card is not None:
+            topics = [t.strip() for t in (a.topics or "").split(",") if t.strip()]
+            if (why := who.card_problem(a.card, topics)):
+                refuse(_("hubbus: {why}", why=why))
+            rid = who.put_request(ws, {"card": {"line": a.card, "topics": topics}})
+        elif question:
+            rid = who.put_request(ws, {"question": question})
+        else:
+            refuse(_("hubbus: give a question (brunna who \"<question>\"), --card with --topics, --decline or --wait <id>"))
+    except OSError as e:
+        refuse(_("hubbus: cannot write the request into {project}'s folder ({e})", project=here, e=e.strerror or e))
     print(_("(request {id}: the platform answers within a minute or two)", id=rid), file=sys.stderr)
     end = time.monotonic() + who.WAIT_S
     got = None

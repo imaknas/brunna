@@ -204,9 +204,6 @@ class TakeIn(Base):
         self.assertEqual(who.read_answer(self.ws["quiet"], rid)["status"], "refused")
         self.assertIsNone(who.read_answer(self.ws["asker"], ok))   # include: started
         self.assertEqual(start.call_count, 1)
-        with mock.patch.object(hubconf, "reflection_private", return_value={"quiet"}), \
-                mock.patch.object(who, "target", return_value=({"impl": "ollama"}, None)):
-            self.assertIsNone(who.asker_refusal("quiet", {"impl": "ollama"}))
 
     def test_a_link_in_the_folder_is_not_followed(self):
         outside = self.tmp / "outside"
@@ -248,13 +245,55 @@ class TriageCard(Base):
         fake = mock.MagicMock()
         fake.db.return_value = mock.MagicMock()
         for source, ok in (("beta", False), ("brunna", True)):
-            fake.get_message.return_value = {"source": source}
+            fake.get_message.return_value = {"source": source, "to_project": "alpha"}
             with mock.patch.object(m, "hb", return_value=fake):
                 self.assertEqual(m.card_run_allowed(run), ok, source)
-        run.letters = [f"{who.CARD_LETTER}beta-20261130"]   # another project's request: never this one's card
-        fake.get_message.return_value = {"source": "brunna"}
+        fake.get_message.return_value = {"source": "brunna", "to_project": "beta"}   # sent to another project
         with mock.patch.object(m, "hb", return_value=fake):
             self.assertFalse(m.card_run_allowed(run))
+        run.letters = [f"{who.CARD_LETTER}beta-20261130"]   # another project's request: never this one's card
+        fake.get_message.return_value = {"source": "brunna", "to_project": "alpha"}
+        with mock.patch.object(m, "hb", return_value=fake):
+            self.assertFalse(m.card_run_allowed(run))
+
+
+class Edges(Base):
+    def test_a_local_provider_is_the_settings_word_not_its_kind(self):
+        with mock.patch.object(hubconf, "reflection_private", return_value={"quiet"}), \
+                mock.patch.object(hubconf, "get", lambda k, d=None: {"points": {who.POINT: {"provider": "x"}}}
+                                  if k == "llm" else d):
+            self.assertIsNone(who.asker_refusal("quiet", {"impl": "ollama", "conf": {"location": "local"}}))
+            self.assertIsNotNone(who.asker_refusal("quiet", {"impl": "ollama", "conf": {"location": "cloud"}}))
+            self.assertIsNone(who.asker_refusal("asker", {"impl": "anthropic", "conf": {}}))
+
+    def test_a_request_that_breaks_its_handling_is_still_answered(self):
+        with mock.patch.object(who, "handle", side_effect=RuntimeError("x")):
+            rid = self.request("asker", {"question": "q"})
+            who.take_in({"asker": self.ws["asker"]})
+        self.assertEqual(who.read_answer(self.ws["asker"], rid)["status"], "none")
+
+    def test_settling_leaves_an_answer_alone(self):
+        rid = who.new_id()
+        who.write_answer(self.ws["asker"], rid, {"status": "answer", "candidates": [], "owner": True})
+        who._save("calls.json", {rid: {"project": "asker", "ts": time.time() - who.DEAD_S - 1}})
+        who.take_in({"asker": self.ws["asker"]})
+        self.assertEqual(who.read_answer(self.ws["asker"], rid)["status"], "answer")
+        self.assertEqual(who._load("calls.json"), {})
+
+    def test_a_topic_with_a_comma_or_a_bool_index(self):
+        self.assertIsNotNone(who.card_problem("ok", ["a,b"]))
+        got = who.pick({"candidates": [{"card": "c1", "topics": [True, 1]}]},
+                       [("alpha", {"line": "a", "topics": ["t1", "t2"], "ts": 0})], False)
+        self.assertEqual(got["candidates"][0]["matched"], ["t1"])
+
+    def test_the_mcp_tools_become_these_commands(self):
+        import mcp_server as m
+        self.assertEqual(m.mail_args("alpha", "who", {"question": "--decline"}), ["who", "--", "--decline"])
+        self.assertEqual(m.mail_args("alpha", "who", {"wait": "w11300100-aaaaaaaaaaaa"}),
+                         ["who", "--wait=w11300100-aaaaaaaaaaaa"])
+        self.assertEqual(m.mail_args("alpha", "who_card", {"decline": True}), ["who", "--decline"])
+        self.assertEqual(m.mail_args("alpha", "who_card", {"line": "l", "topics": ["a", "b"]}),
+                         ["who", "--card=l", "--topics=a,b"])
 
 
 class CardsJob(Base):

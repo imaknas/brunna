@@ -296,5 +296,6 @@
  "declare this project's card: one line of what it can be asked about": "宣告這個專案的名片：一行說明可以問它什麼",
  "the card's topics, separated by commas": "名片的主題，用逗號分開",
  "this project should not be findable": "這個專案不要被找到",
- "pick up the answer to an earlier request": "拿之前那個請求的回答"
+ "pick up the answer to an earlier request": "拿之前那個請求的回答",
+ "hubbus: cannot write the request into {project}'s folder ({e})": "hubbus:沒辦法把請求寫進 {project} 的資料夾({e})"
 }

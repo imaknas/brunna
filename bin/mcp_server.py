@@ -845,7 +845,8 @@ def card_run_allowed(run: "Run") -> bool:
     try:
         c = hb().db()
         try:
-            return any((r := hb().get_message(c, i)) is not None and r["source"] == hubconf.hub_project() for i in ids)
+            return any((r := hb().get_message(c, i)) is not None and r["source"] == hubconf.hub_project()
+                       and r["to_project"] == run.project for i in ids)
         finally:
             c.close()
     except Exception:   # the bus can't be read: no
