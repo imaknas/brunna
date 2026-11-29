@@ -519,8 +519,9 @@ def _installed_fence(inst: dict) -> list[str]:
     editor would run on opening it. A tree built in the cache and moved out is matched at the rename's other end."""
     import re
     free = "".join(f" (require-not (subpath {q(pathlib.Path(x).resolve())}))" for x in inst["fence_free"])
-    names = "|".join(re.escape(n) for n in inst["fence_names"])
-    files = "|".join(re.escape(n) for n in inst["fence_files"])
+    # in any case: git finds .GIT/HEAD through .git on a case-insensitive file system (review 11-30)
+    names = "|".join(_anycase(re.escape(n)) for n in inst["fence_names"])
+    files = "|".join(_anycase(re.escape(n)) for n in inst["fence_files"])
     return ["; no git dir anywhere it writes, but its cache",
             f'(deny file-write* (require-all (regex #"/({names})(/|$)"){free}))',
             f'(deny file-write* (require-all (regex #"/({files})$") (require-not (vnode-type DIRECTORY)){free}))']

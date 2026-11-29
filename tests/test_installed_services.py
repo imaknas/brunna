@@ -158,7 +158,8 @@ class AddAndRun(Instance):
             with self.subTest(read=path):
                 self.assertEqual(probe("read", path), "REFUSED")
         # Landlock has no git fence (a stated limit, docs/design/service-ecosystem.md 2a): only Seatbelt refuses a .git
-        fenced = [base / "state" / ".git"] if isolation.adapter()[0] == "seatbelt" else []
+        # in any case too: git finds .GIT/HEAD through .git on a case-insensitive file system
+        fenced = [base / "state" / n for n in (".git", ".GIT", "Head")] if isolation.adapter()[0] == "seatbelt" else []
         for path in (code / "x", base / "secrets" / "x", *fenced, self.tmp / "config" / "x",
                      "/tmp/brunna-service-probe"):
             with self.subTest(write=path):

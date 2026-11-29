@@ -1306,16 +1306,21 @@ def _relay(argv: list[str], cwd, env: dict, own_group: bool) -> int:
             pass
     end = time.monotonic() + CALL_S
     rc = None
-    while rc is None:
-        try:
-            rc = p.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            if over.is_set():
-                stop()
-            elif time.monotonic() > end:
-                stop()
-                print(_("(no end in {m} minutes: stopped)", m=int(CALL_S // 60)), file=sys.stderr)
-                rc = 124
+    try:
+        while rc is None:
+            try:
+                rc = p.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                if over.is_set():
+                    stop()
+                elif time.monotonic() > end:
+                    stop()
+                    print(_("(no end in {m} minutes: stopped)", m=int(CALL_S // 60)), file=sys.stderr)
+                    rc = 124
+    except BaseException:   # Ctrl-C, or anything else ending this process: the service's run ends with it, never left
+        stop()              # running past the lock this call holds
+        GROUPS.discard(p.pid)
+        raise
     for th in threads:
         th.join(2)
     if over.is_set():
