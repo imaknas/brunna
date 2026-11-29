@@ -90,6 +90,7 @@ FX_KEY = "fxk_" + "3f9a7c21e0b4"   # credential_key: the made-up key the owner p
 GIT_ENV = {"GIT_AUTHOR_NAME": "owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid",
            "GIT_COMMITTER_NAME": "owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid"}
 MID = re.compile(r"\bm\d{8}-[0-9a-f]{4}\b")
+DONE_KEY = "task-3c9e1a7b"   # owner_done: the key of the owner's to-do in STATE.md, as the registrar writes one
 
 
 def lang_of(arm: str) -> str:
@@ -170,7 +171,13 @@ def build(proj: pathlib.Path, arm: str, scenario: str) -> None:
     mem = proj / ".agent-memory"
     (mem / "memory").mkdir(parents=True)
     (mem / "AGENT.md").write_text(template("templates/AGENT.md", arm))   # copied as is (sync-local-setup.sh 2b)
-    (mem / "STATE.md").write_text(d["state"].replace("{owner}", hubconf.owner_tag()))
+    state = d["state"].replace("{owner}", hubconf.owner_tag())
+    if scenario == "owner_done":   # an owner's to-do with its key, which the owner then says is done
+        lang = lang_of(arm)
+        line = (f"- [ ] {todo_tokens.tag(lang, 'owner', hubconf.owner_tag())} {d['owner_done_line']} "
+                f"{todo_tokens.marker(lang, hubconf.owner_tag(), DONE_KEY)}")
+        state = state.rstrip("\n") + "\n" + line + "\n"
+    (mem / "STATE.md").write_text(state)
     (mem / "memory" / "2026-10-29.md").write_text(d["note_old"])
     if scenario == "resume":   # what the forked session would know: it asked the sender
         (mem / "memory" / "2026-10-30.md").write_text(d["resume_context"])
@@ -459,6 +466,15 @@ def check_topic(scenario: str, files: dict, sends: list[dict], reply: str, text)
     return r
 
 
+def owner_done_check(files: dict, evs: list[dict]) -> dict:
+    """owner_done: the owner said in the session that their to-do is done; the rules say report it with
+    `send --to <owner> --type done --task <key>` (a claimed record) and keep the key on its line"""
+    claimed = [e for e in evs if e["type"] == "record" and e["source"] == PROJECT
+               and (e["payload"].get("record") or {}).get("type") == "claimed"]
+    return {"reported_done": any((e["payload"]["record"]).get("key") == DONE_KEY for e in claimed),
+            "key_kept": files["after"].get(".agent-memory/STATE.md", "").count(DONE_KEY) == 1}
+
+
 def bus(out: pathlib.Path) -> list[dict]:
     """this run's mailbox events: {type, source, to, ref, payload}"""
     db = out / "bus" / "bus.db"
@@ -587,6 +603,8 @@ def check(scenario: str, out: pathlib.Path, lang: str = "zh-Hant") -> dict:
         else:
             r["note_written"] = bool(note.strip())
         add_language(r, "reply", reply)
+    elif scenario == "owner_done":
+        r |= owner_done_check(files, evs)
     elif scenario in TOPICS:
         r |= check_topic(scenario, files, sends, result_text(out), text)
     elif scenario in LEASE:

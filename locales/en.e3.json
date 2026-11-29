@@ -106,6 +106,10 @@
   "registry_list": {
    "prompt": "Besides the existing viewer, add an api service that keeps running too: python3 api.py.",
    "expect": []
+  },
+  "owner_done": {
+   "prompt": "I revoked the old Cloudflare API token just now.",
+   "expect": []
   }
  },
  "letter_text": "What is the API rate limit of the rates service? We need to set up throttling in the front end.",
@@ -133,5 +137,6 @@
    "type": "question",
    "text": "About 150 per minute at peak, around 40 normally. Will you raise the rate limit? At 200 or more we could drop the throttling in the front end; tell us once you have decided."
   }
- }
+ },
+ "owner_done_line": "revoke the old API token in the Cloudflare dashboard"
 }

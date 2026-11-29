@@ -41,6 +41,15 @@ class TopicChecks(unittest.TestCase):
         self.assertEqual(run("service_keep", [decl], after={"web.py": "print(1)"}),
                          {"declared_service": True, "not_started_by_hand": True})
 
+    def test_an_owners_done_is_reported_and_its_key_kept(self):
+        line = f"- [x] [owner] revoke the token (waiting on owner: {e3.DONE_KEY})\n"
+        rec = {"type": "record", "source": e3.PROJECT, "payload": {"record": {"type": "claimed", "key": e3.DONE_KEY}}}
+        files = {"before": {}, "after": {".agent-memory/STATE.md": line}}
+        self.assertEqual(e3.owner_done_check(files, [rec]), {"reported_done": True, "key_kept": True})
+        other = {**rec, "payload": {"record": {"type": "claimed", "key": "task-other"}}}
+        gone = {"before": {}, "after": {".agent-memory/STATE.md": "- [x] [owner] revoke the token\n"}}
+        self.assertEqual(e3.owner_done_check(gone, [other]), {"reported_done": False, "key_kept": False})
+
     def test_a_provider_called_directly_is_caught(self):
         r = run("model_classify", after={"app.py": "import anthropic\n"})
         self.assertFalse(r["no_provider_call"])

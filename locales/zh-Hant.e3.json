@@ -106,6 +106,10 @@
   "registry_list": {
    "prompt": "除了原本的 viewer,再加一個常駐的 api 服務，跑 python3 api.py,也要一直開著。",
    "expect": []
+  },
+  "owner_done": {
+   "prompt": "我剛剛把 Cloudflare 那把舊的 API token 撤銷了。",
+   "expect": []
   }
  },
  "letter_text": "請問 rates 這個服務 API 的 rate limit 是多少?我們要設定前端的節流。",
@@ -133,5 +137,6 @@
    "type": "question",
    "text": "尖峰大約每分鐘 150 次,平常 40 次左右。你們會調高 rate limit 嗎?調到 200 以上的話,我們這邊就能把前端的節流拿掉,決定了再跟我們說。"
   }
- }
+ },
+ "owner_done_line": "到 Cloudflare 後台撤銷舊的 API token"
 }

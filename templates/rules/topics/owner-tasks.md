@@ -1,4 +1,4 @@
-<!-- about: before a to-do for {{owner}}, a question or a review list for {{owner}}, or closing a question {{owner}} answered -->
+<!-- about: before any change to a to-do for {{owner}} ({{owner}} says it is done, it is no longer needed, its text, a new one), a question or a review list for {{owner}}, or closing a question {{owner}} answered -->
 Things only {{owner}} can do ({{tag_owner}} lines in STATE.md's `{{todo_heading}}`) are registered with {{assistant}};
 the `{{key_pattern}}` at the end of such a line is its key. The librarian sends them every night, and they are removed
 automatically when {{owner}} closes them. When {{owner}} says in this session that one of them is done:
