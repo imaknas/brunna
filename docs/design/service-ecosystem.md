@@ -1214,6 +1214,47 @@ thread rewriting the address during the check doesn't change where it connects, 
 and still served, the supervisor killed: no network and no listener of its own; where the probe fails, no network and
 `add` says so.
 
+## Step 10, in detail: a service's earlier data brought in
+
+> r1, 11-30, not reviewed, nothing built. The owner (11-30, from the review service's letter m11300342): a user who
+> ran a service on its own (a clone, its own MCP registration, data in its repository) and then installs it through
+> brunna starts with a second, empty copy of its data, and nothing tells them how to bring the old one in.
+
+**What it is not.** The platform never reads or guesses where a service kept its data, never moves the user's files and
+never hands the service a path outside its own folders: an installed service's sandbox can't read them, and that is
+the point of it. The user names the folder; the platform copies it in; the service reads the copy.
+
+**The command** (`brunna service import <name> <folder> [--yes]`, the owner's terminal only, as `add` is: refused in a
+project's folder or a sandbox):
+
+1. **Checks.** `<name>` is installed and its manifest declares `import: {run: <command>, what: <one line>}` (a new
+   optional manifest field: adding it keeps the interface major); else it says the service has no import and stops.
+   `<folder>` is a folder the owner names (a path, resolved once, never followed through a link at its last part),
+   not inside the platform's own folders, the instance or another project's workspace that is sandboxed.
+2. **What it would copy**, shown before anything happens: the number of files and the size; links, devices, FIFOs and
+   sockets skipped and counted (never followed); at most `IMPORT_MAX` (the service's state cap, `installed_services.CAP`,
+   less what its state holds now); files whose names look like credentials (`policy.credential_names`) skipped and
+   listed, since a service's secrets are set with `brunna service secret`, never copied. The owner confirms (y), or
+   `--yes`.
+3. **The copy**, made by the owner's process into `<service>/state/.import/<id>/`, file by file (`nofollow`), never
+   over an existing file; the service's state lock (`installed_services.lock`, exclusive) held from here to the end,
+   so no call runs against half-imported data.
+4. **The service's import**, under its own sandbox exactly as a call (`sandboxed-run --installed --phase run`, its
+   granted network, no caller but `owner`), with the copy's path relative to its state as its last argument. It reads
+   the copy and writes what it keeps into its state; its output is shown as data, not instructions.
+5. **After**: the copy is removed whatever the import returned (it was a copy), the exit code said, and a line in the
+   service's call log (`calls.jsonl`, the tool `import`). Nothing is undone: the service's import says what it changed.
+
+**For the service's author** (`docs/service-authors.md`): `import` takes a folder that holds what the service kept
+when it ran on its own (its database, uploads), merges it into `BRUNNA_SERVICE_STATE` and says what it did; it runs
+again safely (same rows not added twice) and never reaches for anything outside the folder it is given.
+
+**A kind 1 service** (the owner's own project as a service) has one copy of its data already: the command refuses it.
+
+**Tests**: no import declared → refused; a link in the folder skipped, never followed; a credential-named file skipped
+and listed; over the cap → refused before copying; the copy gone after a failing import; the service sees only its
+state (a path outside it in its argument refused by the platform before it runs); refused in a project's folder.
+
 ## Steps
 
 Each gets its own blind review before it is built.
