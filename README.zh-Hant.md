@@ -13,19 +13,27 @@
 
 <p align="center"><a href="README.md">English</a> · 繁體中文</p>
 
-**很多專案，交給 AI agent 去跑。每個專案都記得自己的事，由你來決定。**
+**放手讓你的 coding agent 自己去做。有風險的事交給 brunna，它會照你定的規則替它們辦；只有你能決定的事，才會回到你手上。**
 
-brunna 在你自己的電腦上，墊在你的 AI coding agent(Claude Code、Codex 等)底下。你的 agent 會把做了什麼、學到
-什麼記下來;每天晚上 brunna 把這些筆記整理進每個專案的目前狀態，再把所有專案裡重要的事收在一起，換了 session
-或換了工具，東西都不會掉。只有你能決定的事，會整理成一份清單回到你手上。
+brunna 裝在你自己的電腦上，墊在你的 AI coding agent(Claude Code、Codex 等)底下，做三件事：
 
-brunna 在 v0.7 以前叫 agent-hub。之前裝的會保留原本的資料夾,兩個指令名稱都能用;見
-[docs/upgrading.md](docs/upgrading.md#from-agent-hub)。
+- **替它們做。** agent 需要做什麼時，會先向 brunna 提出要求；brunna 對照你替那個專案宣告過的內容檢查之後，再由自己
+  去做，像是用它自己的 key 推到 GitHub、用你選的 provider 呼叫模型，或是跑 agent 的沙箱擋住的程式。所以在設成沙箱
+  的專案裡，agent 從頭到尾都拿不到你的 key。
+- **把它們隔開。** 你設成沙箱的專案讀不到其他專案和你的憑證，也讀不到 brunna 自己的資料；它底下的服務、排程工作和
+  測試也一樣。
+- **讓事情持續運轉。** 它會照排程跑工作、讓背景服務一直開著，也會在專案之間傳信、在合併前把關，並且幫你備份。至於
+  每個專案自己記下的筆記，則由 brunna 每晚整理進專案的目前狀態。
+
+而只有你能決定的事，不管是哪個專案提出的，最後都會整理成一份清單，回到你手上。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/loop.zh-Hant-dark.svg">
-  <img src="assets/readme/loop.zh-Hant.svg" alt="agent 記下工作，每晚由 brunna 整理，只有你能決定的事回到你手上，你的回答讓工作接著做下去" width="100%">
+  <img src="assets/readme/loop.zh-Hant.svg" alt="agent 先向 brunna 提出要求;brunna 對照你替那個專案的宣告檢查過後，再由自己去做，所以 agent 拿不到你的 key。只有你能決定的事會回到你手上，而你的回答會再送回那個專案" width="100%">
 </picture>
+
+brunna 在 v0.7 以前叫 agent-hub。之前裝的會保留原本的資料夾,兩個指令名稱都能用;見
+[docs/upgrading.md](docs/upgrading.md#from-agent-hub)。
 
 實際畫面:你自己電腦上的狀態頁。各專案要你回答的問題、要你做的事，新的在前;agent 之間互寄、還沒結的信;
 每晚的工作有沒有跑(專案是虛構的)。
@@ -90,17 +98,28 @@ curl -fsSL https://raw.githubusercontent.com/imaknas/brunna/main/install.sh | sh
 
 ## 它做什麼
 
-**記得**,支援 MCP 的 agent 都行,不需要模型。**自己會跑**,要一個模型,目前大多要 Claude Code。
+- **替它們做。** 設成沙箱的專案要推送時，會透過 `brunna push`：平台先檢查要推出去的內容，確認沒問題之後，再用它
+  自己為那個 repo 準備的 key 推上去。任何專案要呼叫模型，都可以用 `brunna complete`,走的是你選的 provider,而且每次
+  呼叫都會按專案記帳。至於被沙箱擋住的程式(像是 GPU 算圖或 headless 瀏覽器),在 macOS 上則由平台代為執行。平台判斷
+  是誰在要求，看的是請求從哪個資料夾來，而不是請求裡自己寫了什麼。
+- **把它們隔開。** 設成沙箱的專案(`brunna connect` 會問你),它的服務、排程工作和測試都會在作業系統的沙箱裡跑
+  (macOS 用 Seatbelt,Linux 用 Landlock);它的 agent 則在 Claude Code 自己的沙箱裡跑，用的是同一份規則，這份設定就算
+  被改掉，也會被寫回去。宣告過的憑證每天都會檢查，但從不顯示出來;雲端備份要你自己打開，一旦打開就會加密。
+- **自己會跑。** 它有排程器和看門狗，會讓各專案的背景服務持續運作、在別的專案合併時觸發對應的工作，出問題時發出
+  警報，並且提供一個狀態頁。就算筆電睡著了，醒來之後也會把錯過的補跑完。
+- **記得自己的專案。** 筆記放在每個專案旁邊，和程式碼分開。每天晚上，模型會把它們整理進每個專案的目前狀態，再產生
+  一份跨專案的摘要和一份待辦，分成只有你能做的、要先決定的，以及 agent 可以接手的。每週一，還會有一份這週過得怎麼樣
+  的回顧。
+- **專案之間會溝通。** 專案之間可以透過信箱互相寄信;如果有請求一直沒人接，平台就會派 agent 去處理。
+- **你來決定。** 只有你能拍板的事，不管來自哪個專案，都會交給你(或是透過開放的
+  [Principal Handoff](https://doi.org/10.5281/zenodo.23852711) 協定，交給你的個人助理);等你回答之後，再送回原本的專案。
+- **別人做的工具(早期)。** 一個服務其實就是一個 repo,裡面有 MCP server、CLI 和一份小小的 manifest,用
+  `brunna service add` 就能安裝。它會在自己的沙箱裡跑、用你的模型，而它的工具只會開給你允許的專案。不過要注意，它的
+  對外網路目前還沒有限制。[怎麼做一個](docs/service-authors.md)(英文)。
+- **英文或繁體中文**,不管是你看到的，還是 agent 寫的，都可以選。
 
-- **記得自己的專案。** 筆記放在每個專案旁邊，跟程式碼分開;每個專案都有一份目前狀態，事情變了就跟著修正。
-- **早上一眼看完。** 所有專案發生了什麼的摘要，加上一份待辦：只有你能做的、要先決定的、agent 可以接手的。每週一還有一份這週怎麼過的回顧。
-- **你來決定。** 只有你能拍板的事會交給你(或透過開放的 [Principal Handoff](https://doi.org/10.5281/zenodo.23852711)
-  協定交給你的個人助理),你回答後再送回專案。
-- **專案之間會溝通。** 專案之間有信箱;沒人接的請求，平台會派 agent 去處理。
-- **自己會跑。** 排程和看門狗、各專案的背景服務、警報、狀態頁。會睡眠的筆電醒來後會補跑。
-- **專案可以隔開。** 開了 sandbox 的專案(`brunna connect` 會問)讀不到其他專案，也讀不到你的憑證;宣告過的憑證會被檢查、從不顯示;
-  雲端備份要你自己打開，開了就有加密。
-- **英文或繁體中文**,你看到的和 agent 寫的都可以選。
+筆記、信箱和你的清單，只要是支援 MCP 的 agent 都能用，而且不需要模型;但如果要讓它自己跑，就需要一個模型，目前大多還是
+要 Claude Code。
 
 完整功能說明:[docs/features.md](docs/features.md)(英文)。
 
@@ -116,12 +135,12 @@ curl -fsSL https://raw.githubusercontent.com/imaknas/brunna/main/install.sh | sh
 
 ### 各個 agent 能用到什麼
 
-| 你用 | 記得、專案之間能溝通 | 自己會跑 |
-|---|---|---|
-| Claude Code,或 Claude Desktop 的 Code 分頁 | 有 | 有 |
-| Codex | 有 | 每晚整理筆記,要自己選(`brunna llm setup`) |
-| Claude Code 加 Codex | 有，共用 | 有,由 Claude Code 做 |
-| Copilot、Cursor 或其他支援 MCP 的 agent | 有,要自己設定;Copilot 沒實測 | 每晚整理筆記,要自己準備模型 |
+| 你用 | 筆記、信箱、你的清單 | 自己會跑 | 沙箱專案 |
+|---|---|---|---|
+| Claude Code,或 Claude Desktop 的 Code 分頁 | 有 | 有 | 有 |
+| Codex | 有 | 每晚整理筆記,要自己選(`brunna llm setup`) | 還沒有 |
+| Claude Code 加 Codex | 有，共用 | 有,由 Claude Code 做 | 在 Claude Code 裡 |
+| Copilot、Cursor 或其他支援 MCP 的 agent | 有,要自己設定;Copilot 沒實測 | 每晚整理筆記,要自己準備模型 | 沒有 |
 
 ### 有沒有個人助理
 
@@ -155,6 +174,7 @@ AI App 幫你安裝 brunna 的過程中，有些事會直接問你，不經過�
 | 日常指令 | [docs/commands.md](docs/commands.md) |
 | 更新與退回 | [docs/upgrading.md](docs/upgrading.md) |
 | 給任何 agent 用的信箱(MCP) | [docs/mcp.md](docs/mcp.md) |
+| 做一個別人能安裝的服務 | [docs/service-authors.md](docs/service-authors.md) |
 | 無人看管的工作要用的登入(`brunna credentials`) | [docs/credentials.md](docs/credentials.md) |
 | 服務：從 repository 安裝、讓各專案的 agent 呼叫的工具(`brunna service`) | [docs/services.md](docs/services.md)(英文) |
 | 自己做一個服務 | [docs/service-authors.md](docs/service-authors.md)(英文) |

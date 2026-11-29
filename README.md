@@ -13,20 +13,29 @@
 
 <p align="center">English · <a href="README.zh-Hant.md">&#32321;&#39636;&#20013;&#25991;</a></p>
 
-**Many projects, run by AI agents. Each one remembers, and you decide.**
+**Let your coding agents work on their own: brunna does the risky things for them under rules you set, and brings
+you only what you alone can decide.**
 
-brunna sits under your AI coding agents (Claude Code, Codex and others) on a computer you own. Your agents write
-down what they do and learn; every night brunna settles those notes into each project's current state and gathers
-what matters across all your projects, so nothing is lost between sessions or tools. What only you can decide comes
-back to you, as one list.
+brunna runs on a computer you own, under your AI coding agents (Claude Code, Codex and others):
 
-brunna was called agent-hub until v0.7. An install from before keeps its folders and both commands; see
-[docs/upgrading.md](docs/upgrading.md#from-agent-hub).
+- **It does things for them.** An agent asks, and brunna checks the request against what you declared for that
+  project before doing it itself: pushing to GitHub with its own key, calling a model through the provider you chose,
+  or running a program the agent's sandbox blocks. In a project you sandbox, the agent never holds your keys.
+- **It keeps them apart.** A project you sandbox can't read your other projects, your credentials or brunna's own
+  state, and neither can its services, jobs and tests.
+- **It keeps things going.** It runs your schedules and background services, carries mail between projects, guards
+  merges and keeps backups. Each project keeps notes as it works, and every night brunna settles them into the
+  project's current state.
+
+What only you can decide, from any project, comes back to you as one list.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/loop-dark.svg">
-  <img src="assets/readme/loop.svg" alt="Your agents note their work; every night brunna settles it; what only you can decide comes back to you; your answer carries the work on" width="100%">
+  <img src="assets/readme/loop.svg" alt="An agent asks; brunna checks the request against what you declared for that project and does it itself, so the agent never holds your keys; what only you can decide comes back to you, and your answer goes back to the project" width="100%">
 </picture>
+
+brunna was called agent-hub until v0.7. An install from before keeps its folders and both commands; see
+[docs/upgrading.md](docs/upgrading.md#from-agent-hub).
 
 What you see: the status page on your own machine, with every project's open questions and to-dos for you, newest
 first, the mail your agents left each other, and whether the nightly work ran (made-up projects).
@@ -94,21 +103,32 @@ overnight (no digest, no `todo.md`, and each `STATE.md` stays a placeholder) unt
 
 ## What it does
 
-**It remembers**, with any agent that has MCP, and no model needed. **It runs work by itself**, with a model, and today mostly
-with Claude Code.
-
-- **Projects that remember.** Notes live beside each project, apart from its code, and each project keeps a current
-  state that is corrected as things change.
-- **One morning view.** A digest of what happened across all projects, and one to-do list: what only you can do, what
+- **It does things for them.** A project you sandbox pushes through `brunna push`, which checks what would go out
+  and then pushes with the platform's own key for that repo. Any project can call a model with `brunna complete`,
+  through the provider you chose, and each call is counted per project. On macOS, programs a sandbox blocks (a GPU
+  renderer, a headless browser) run through the platform. brunna tells who is asking by the folder a request comes
+  from, never by what the request says.
+- **It keeps them apart.** A project you sandbox (`brunna connect` asks) has its services, jobs and tests run in the
+  operating system's sandbox (Seatbelt on macOS, Landlock on Linux), and its agents run in Claude Code's own sandbox,
+  set from the same rules and put back if anyone changes them. Declared credentials are checked daily and never
+  printed; cloud backup, when you turn it on, is encrypted.
+- **It runs on its own.** A scheduler with a watchdog, each project's background services, jobs that run when another
+  project merges, alerts, and a status page. A laptop that sleeps catches up when it wakes.
+- **Projects that remember.** Notes live beside each project, apart from its code. Every night a model settles them
+  into each project's current state, then writes a digest across all projects and one to-do list: what only you can do, what
   needs a decision first, what an agent can pick up. Every Monday, a review of how your week went.
-- **You decide.** What only you can settle goes to you (or to your personal assistant, through the open
-  [Principal Handoff](https://doi.org/10.5281/zenodo.23852711) protocol) and comes back to the project when you answer.
-- **Projects talk to each other.** A mailbox between projects; a request nobody picks up gets an agent sent to it.
-- **It runs on its own.** A scheduler with a watchdog, each project's background services, alerts, and a status
-  page. A laptop that sleeps catches up when it wakes.
-- **Projects can be kept apart.** A project you sandbox (`brunna connect` asks) can't read the others or your
-  credentials; declared credentials are checked and never printed; cloud backup, when you turn it on, is encrypted.
+- **Projects talk to each other.** They write to each other through a mailbox, and when a request goes unanswered,
+  an agent is sent to handle it.
+- **You decide.** What only you can settle, from any project, goes to you (or to your personal assistant, through the
+  open [Principal Handoff](https://doi.org/10.5281/zenodo.23852711) protocol) and comes back to the project when you
+  answer.
+- **Tools other people make (early).** A service is a repository with an MCP server, a CLI and a small manifest,
+  and it installs with `brunna service add`. It runs in its own sandbox on your models, and its tools are offered
+  only to the projects you allow; its outbound network isn't confined yet. [Making one](docs/service-authors.md).
 - **English or Traditional Chinese**, for what you read and what your agents write.
+
+Notes, the mailbox and your list work with any agent that speaks MCP, and need no model. Running work on its own
+needs a model, and today mostly Claude Code.
 
 Everything it does, in detail: [docs/features.md](docs/features.md).
 
@@ -125,12 +145,12 @@ says what is off and why.
 
 ### What you get, by agent
 
-| You use | Remembers, and projects talk | Runs by itself |
-|---|---|---|
-| Claude Code, or Claude Desktop's Code tab | yes | yes |
-| Codex | yes | the nightly notes, if you choose (`brunna llm setup`) |
-| Claude Code and Codex | yes, shared | yes, through Claude Code |
-| Copilot, Cursor, another agent with MCP | yes, set up by hand; Copilot isn't tested | the nightly notes, with a model of your own |
+| You use | Notes, mailbox, your list | Runs by itself | Sandboxed projects |
+|---|---|---|---|
+| Claude Code, or Claude Desktop's Code tab | yes | yes | yes |
+| Codex | yes | the nightly notes, if you choose (`brunna llm setup`) | not yet |
+| Claude Code and Codex | yes, shared | yes, through Claude Code | in Claude Code |
+| Copilot, Cursor, another agent with MCP | yes, set up by hand; Copilot isn't tested | the nightly notes, with a model of your own | no |
 
 ### With or without a personal assistant
 
@@ -189,6 +209,7 @@ say it's done, then run the same command again.
 | Everyday commands | [docs/commands.md](docs/commands.md) |
 | Updating, and going back | [docs/upgrading.md](docs/upgrading.md) |
 | The mailbox for any agent (MCP) | [docs/mcp.md](docs/mcp.md) |
+| Making a service other people can install | [docs/service-authors.md](docs/service-authors.md) |
 | Sign-ins for unattended jobs (`brunna credentials`) | [docs/credentials.md](docs/credentials.md) |
 | Using it with herdr, and a status line for other tools (`brunna glance`) | [docs/herdr.md](docs/herdr.md) |
 | Services: tools your projects' agents call, installed from a repository (`brunna service`) | [docs/services.md](docs/services.md) |
