@@ -96,8 +96,12 @@ def complete(req, conf) -> CompletionResult:
     reason = data.get("stop_reason")
     stop = {"max_tokens": "length", "refusal": "refused"}.get(reason, "end")
     text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
+    read, wrote = usage.get("cache_read_input_tokens") or 0, usage.get("cache_creation_input_tokens") or 0
+    tokens_in = None if usage.get("input_tokens") is None else usage["input_tokens"] + read + wrote   # the API's is the uncached rest
     return CompletionResult(stop == "end", text=text, stop=stop, error="" if stop == "end" else f"stop_reason={reason}",
-                            input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"))
+                            input_tokens=tokens_in, output_tokens=usage.get("output_tokens"),
+                            cache_read_tokens=read if tokens_in is not None else None,
+                            cache_write_tokens=wrote if tokens_in is not None else None)
 
 
 def health(conf) -> tuple:

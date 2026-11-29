@@ -9,7 +9,10 @@ as before, and this module takes no part):
       "<name>": {"impl": "anthropic | openai | ollama | <a runtime with completion, e.g. claude>",
                  "base_url": "…", "key": {"secret": "<file name in secrets_dir>"} | {"env": "<environment variable>"},
                  "location": "cloud | local",
-                 "models": {"fast": "<name>" | {"name", "context", "price": {"in", "out"}}, …},
+                 "models": {"fast": "<name>" | {"name", "context",
+                                                 "price": {"in", "out", "cache_write"?, "cache_read"?}}, …},
+                       (prices per million tokens; cache_write / cache_read multiply "in" for the input tokens written
+                       to / read from a cache: without them, writes count 1.25 and reads 1.0, never under)
                  "strict": false, "max_tokens_field": "max_tokens"}
     },
     "use": {"fast": "<provider>", "standard": "<provider>", "strong": "<provider>"},   point's model_group → provider
@@ -312,10 +315,11 @@ def record(point: str, target: dict, res, project: str | None = None, run: str |
     cost = res.cost_usd
     price = target.get("price") or {}
     if cost is None and price and res.input_tokens is not None:
-        cost = ((res.input_tokens or 0) * float(price.get("in", 0)) + (res.output_tokens or 0) * float(price.get("out", 0))) / 1e6
+        cost = priced(price, res)
     row = {"ts": usage_log.now(), "point": point,
            "provider": target["provider"], "model": target["model"], "input_tokens": res.input_tokens,
-           "output_tokens": res.output_tokens, "cost_usd": cost, "stop": res.stop, "billing": billing(target)}
+           "output_tokens": res.output_tokens, "cost_usd": cost, "stop": res.stop, "billing": billing(target),
+           **cache_fields(res)}
     if cost is None and entry and entry[2] is not None:
         cost = entry[2]
         row |= {"cost_usd": cost, "cost_assumed": True}
@@ -327,14 +331,32 @@ def record(point: str, target: dict, res, project: str | None = None, run: str |
     return cost
 
 
+def cache_fields(res) -> dict:
+    """The usage row's cache tokens: the parts of input_tokens read from / written to a cache, when the implementation said."""
+    return {k: v for k in ("cache_read_tokens", "cache_write_tokens") if (v := getattr(res, k, None)) is not None}
+
+
+def priced(price: dict, res) -> float:
+    """A request's cost from its tokens: input_tokens is every input token read, so the cached parts come out of it and are
+    priced at their multipliers (the owner's price.cache_write / cache_read; missing: 1.25 and 1.0, never under)."""
+    read, wrote = res.cache_read_tokens or 0, res.cache_write_tokens or 0
+    rest = max((res.input_tokens or 0) - read - wrote, 0)
+    unit = float(price.get("in", 0))
+    return (rest * unit + wrote * unit * float(price.get("cache_write", 1.25)) + read * unit * float(price.get("cache_read", 1.0))
+            + (res.output_tokens or 0) * float(price.get("out", 0))) / 1e6
+
+
 def record_run(point: str, runtime: str, model: str | None, how: str, cost: float | None, stop: str | None,
                project: str | None = None, input_tokens: int | None = None, output_tokens: int | None = None,
-               run: str | None = None, gated: bool = True, reserved: float | None = None) -> None:
+               run: str | None = None, gated: bool = True, reserved: float | None = None,
+               cache_read_tokens: int | None = None, cache_write_tokens: int | None = None) -> None:
     """One row for an agent run (run: what usage_log.begin opened for it): the runtime is the provider, how the adapter says
     it is paid for. gated: one at a strength its project chose, whose cost must be told (unknown_cost_today)."""
     row = {"ts": usage_log.now(), "point": point,
            "provider": runtime, "model": model, "input_tokens": input_tokens, "output_tokens": output_tokens, "cost_usd": cost,
-           "stop": stop, "billing": how}
+           "stop": stop, "billing": how,
+           **{k: v for k, v in (("cache_read_tokens", cache_read_tokens), ("cache_write_tokens", cache_write_tokens))
+              if v is not None}}
     if cost is None and reserved is not None:   # it gave none (its timeout, an unreadable result): what was held for it (spending)
         row |= {"cost_usd": reserved, "cost_assumed": True}
     elif how == "metered" and cost is None and gated:   # e.g. it ran to its timeout: what it spent can't be told (unknown_cost_today)

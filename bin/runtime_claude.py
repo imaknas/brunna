@@ -1751,14 +1751,17 @@ def _used(out, resumed: str | None, before: float | None) -> dict:
     if resumed is None and isinstance(models, dict) and models:
         rows = [m for m in models.values() if isinstance(m, dict)]
         got = [sum(int(_num(m.get(k)) or 0) for m in rows for k in ks)
-               for ks in (("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"), ("outputTokens",))]
+               for ks in (("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"), ("outputTokens",),
+                          ("cacheReadInputTokens",), ("cacheCreationInputTokens",))]
     else:
         u = out.get("usage")
         if not isinstance(u, dict):
             return {"cost_usd": cost}
         got = [sum(int(_num(u.get(k)) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
-               int(_num(u.get("output_tokens")) or 0)]
-    return {"cost_usd": cost, "input_tokens": got[0], "output_tokens": got[1]}
+               int(_num(u.get("output_tokens")) or 0), int(_num(u.get("cache_read_input_tokens")) or 0),
+               int(_num(u.get("cache_creation_input_tokens")) or 0)]
+    return {"cost_usd": cost, "input_tokens": got[0], "output_tokens": got[1], "cache_read_tokens": got[2],
+            "cache_write_tokens": got[3]}
 
 
 def run(task) -> TaskResult:
@@ -4013,16 +4016,18 @@ def complete(req, conf) -> CompletionResult:
                                                                     detail=stderr.strip()[-300:]), runtime_version=version)
     usage = out.get("usage") or {}
     tokens_in = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")) or None
+    cached = {"cache_read_tokens": usage.get("cache_read_input_tokens") or 0,
+              "cache_write_tokens": usage.get("cache_creation_input_tokens") or 0} if tokens_in else {}
     if code != 0 or out.get("is_error"):
         text = str(out.get("result") or stderr.strip())[-300:]
         return CompletionResult(False, stop="error", error=_("exit {code}: {detail}", code=code, detail=text), capped=out.get("subtype") == CAP_STOP,
                                 refused=_refused(out),
                                 input_tokens=tokens_in, output_tokens=usage.get("output_tokens"),
-                                cost_usd=out.get("total_cost_usd"), runtime_version=version)
+                                cost_usd=out.get("total_cost_usd"), runtime_version=version, **cached)
     so = out.get("structured_output")
     return CompletionResult(True, text=json.dumps(so, ensure_ascii=False) if so is not None else str(out.get("result") or ""),
                             stop="end", input_tokens=tokens_in, output_tokens=usage.get("output_tokens"),
-                            cost_usd=out.get("total_cost_usd"), runtime_version=version)
+                            cost_usd=out.get("total_cost_usd"), runtime_version=version, **cached)
 
 
 def health(conf) -> tuple:

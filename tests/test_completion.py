@@ -232,6 +232,28 @@ class Pipeline(Base):
         rows = [json.loads(x) for x in (self.tmp / "usage.jsonl").read_text().splitlines()]
         self.assertEqual(rows[0]["cost_usd"], 10.0)
 
+    def test_cached_tokens_are_priced_at_their_multipliers_and_written_on_the_row(self):
+        """input_tokens is every input token read; the cached parts are priced apart (docs/design/provider-batch.md 0b)."""
+        price = {"in": 1_000_000, "out": 2_000_000}   # 1 input token = $1, 1 output token = $2
+        self.llm["providers"]["f"]["models"]["fast"]["price"] = price
+        res = CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=100, output_tokens=1,
+                               cache_read_tokens=60, cache_write_tokens=20)
+        runtime_fake.set_completions("p", res)
+        self.run_()
+        row = json.loads((self.tmp / "usage.jsonl").read_text().splitlines()[0])
+        self.assertEqual((row["input_tokens"], row["cache_read_tokens"], row["cache_write_tokens"]), (100, 60, 20))
+        self.assertAlmostEqual(row["cost_usd"], 20 + 20 * 1.25 + 60 * 1.0 + 2, msg="no multipliers: writes 1.25, reads 1.0")
+        self.assertAlmostEqual(completion.priced({**price, "cache_write": 1.25, "cache_read": 0.1}, res), 20 + 25 + 6 + 2)
+
+    def test_a_result_without_cache_fields_writes_none_and_prices_as_before(self):
+        self.llm["providers"]["f"]["models"]["fast"]["price"] = {"in": 1_000_000, "out": 0}
+        runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=10))
+        self.run_()
+        row = json.loads((self.tmp / "usage.jsonl").read_text().splitlines()[0])
+        self.assertEqual(row["cost_usd"], 10.0)
+        self.assertNotIn("cache_read_tokens", row)
+        self.assertNotIn("cache_write_tokens", row)
+
     def test_point_override_and_group(self):
         self.llm["points"] = {"p": {"provider": "f", "model": "special"}}
         runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end"))
@@ -486,6 +508,23 @@ class Providers(unittest.TestCase):
         for f in files:
             with self.subTest(f.name):
                 self.assertIsNotNone(acceptable(json.loads(f.read_text())))
+
+    def test_anthropic_input_tokens_count_every_token_read(self):
+        """The API's input_tokens is the uncached rest; ours is all three added (docs/design/provider-batch.md 0b)."""
+        import provider_anthropic
+        s = self.serve(lambda m, p, b: (200, {"content": [{"type": "text", "text": '{"answer":"z"}'}], "stop_reason": "end_turn",
+                                              "usage": {"input_tokens": 5, "cache_read_input_tokens": 100,
+                                                        "cache_creation_input_tokens": 20, "output_tokens": 6}}))
+        r = provider_anthropic.complete(REQ, {"base_url": s.url, "_key": "K"})
+        self.assertEqual((r.input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens), (125, 100, 20, 6))
+
+    def test_openai_cached_tokens_are_part_of_prompt_tokens(self):
+        import provider_openai
+        s = self.serve(lambda m, p, b: (200, {"choices": [{"message": {"content": '{"answer":"x"}'}, "finish_reason": "stop"}],
+                                              "usage": {"prompt_tokens": 50, "completion_tokens": 4,
+                                                        "prompt_tokens_details": {"cached_tokens": 30}}}))
+        r = provider_openai.complete(REQ, {"base_url": s.url, "_key": "K"})
+        self.assertEqual((r.input_tokens, r.cache_read_tokens, r.cache_write_tokens), (50, 30, None))
 
     def test_anthropic_max_tokens_is_truncation(self):
         import provider_anthropic

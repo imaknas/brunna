@@ -51,9 +51,11 @@ def complete(req, conf) -> CompletionResult:
     stop = {"length": "length", "content_filter": "refused"}.get(finish, "end")
     if msg.get("refusal"):
         stop = "refused"
+    details = usage.get("prompt_tokens_details") or {}   # the parts of prompt_tokens read from / written to the cache
     return CompletionResult(stop == "end", text=msg.get("content") or "", stop=stop,
                             error="" if stop == "end" else f"finish_reason={finish}",
-                            input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"))
+                            input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
+                            cache_read_tokens=details.get("cached_tokens"), cache_write_tokens=details.get("cache_write_tokens"))
 
 
 def health(conf) -> tuple:

@@ -266,12 +266,14 @@ class OwnCost(unittest.TestCase):
     def test_a_fresh_run(self):
         out = {"total_cost_usd": 0.5, "modelUsage": {"a": {"inputTokens": 1, "cacheReadInputTokens": 2, "cacheCreationInputTokens": 4, "outputTokens": 8},
                                                      "b": {"inputTokens": 16, "outputTokens": 32}}, "usage": {"input_tokens": 999}}
-        self.assertEqual(rc._used(out, None, None), {"cost_usd": 0.5, "input_tokens": 23, "output_tokens": 40})
+        self.assertEqual(rc._used(out, None, None), {"cost_usd": 0.5, "input_tokens": 23, "output_tokens": 40,
+                                                 "cache_read_tokens": 2, "cache_write_tokens": 4})
 
     def test_a_resumed_run(self):
         out = {"total_cost_usd": 3.0, "modelUsage": {"a": {"inputTokens": 900, "outputTokens": 900}},
                "usage": {"input_tokens": 1, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 4, "output_tokens": 8}}
-        self.assertEqual(rc._used(out, SID, 2.5), {"cost_usd": 0.5, "input_tokens": 7, "output_tokens": 8})
+        self.assertEqual(rc._used(out, SID, 2.5), {"cost_usd": 0.5, "input_tokens": 7, "output_tokens": 8,
+                                                "cache_read_tokens": 2, "cache_write_tokens": 4})
         self.assertIsNone(rc._used(out, SID, None)["cost_usd"], "what it had cost couldn't be read")
         self.assertIsNone(rc._used(out, "", None)["cost_usd"])
         self.assertEqual(rc._used({"total_cost_usd": 0.1}, SID, 2.5)["cost_usd"], 0.0)

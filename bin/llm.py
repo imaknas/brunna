@@ -837,7 +837,8 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
         return fail(key, spec, str(e))
     if res.started:
         completion.record_run(key, name, model, paid, res.cost_usd, res.stop, project, res.input_tokens, res.output_tokens, run,
-                              gated=bool(how), reserved=capped)
+                              gated=bool(how), reserved=capped, cache_read_tokens=res.cache_read_tokens,
+                              cache_write_tokens=res.cache_write_tokens)
         if capped is not None and res.stop == getattr(rt, "CAP_STOP", None):
             spending.note_stop(a.point, what, capped)
     else:

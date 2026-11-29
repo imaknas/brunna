@@ -1641,13 +1641,14 @@ def _events(stdout: str) -> list[dict]:
     return out
 
 
-def _usage(events) -> tuple[int | None, int | None]:
+def _usage(events) -> tuple[int | None, int | None, int | None]:
+    """(input tokens, output tokens, the part of the input read from a cache): what the last turn's usage says."""
     for e in reversed(events):
         if e.get("type") == "turn.completed" and isinstance(e.get("usage"), dict):
             u = e["usage"]
-            return (u.get("input_tokens") if isinstance(u.get("input_tokens"), int) else None,
-                    u.get("output_tokens") if isinstance(u.get("output_tokens"), int) else None)
-    return None, None
+            return tuple(u.get(k) if isinstance(u.get(k), int) else None
+                         for k in ("input_tokens", "output_tokens", "cached_input_tokens"))
+    return None, None, None
 
 
 def _failure(events, stderr: str) -> str:
@@ -1770,12 +1771,12 @@ def complete(req, conf):
     finally:
         end_run_home(home)
         shutil.rmtree(folder, ignore_errors=True)
-    tin, tout = got.get("tokens") or (None, None)
+    tin, tout, cached = got.get("tokens") or (None, None, None)
     if not got["ok"]:
         return CompletionResult(False, stop="error", error=got["error"], input_tokens=tin, output_tokens=tout,
-                                runtime_version=version, started=got.get("started", True))
+                                runtime_version=version, started=got.get("started", True), cache_read_tokens=cached)
     return CompletionResult(True, text=got["text"], stop="end", input_tokens=tin, output_tokens=tout,
-                            runtime_version=version)
+                            runtime_version=version, cache_read_tokens=cached)
 
 
 def health(conf) -> tuple:
@@ -1987,10 +1988,10 @@ def run(task):
                           runtime_version=version, started=False)
     finally:
         end_run_home(home)
-    tin, tout = got.get("tokens") or (None, None)
+    tin, tout, cached = got.get("tokens") or (None, None, None)
     if not got["ok"]:
         return TaskResult(False, error=got["error"], runtime_version=version, input_tokens=tin, output_tokens=tout,
-                          started=got.get("started", True))
+                          started=got.get("started", True), cache_read_tokens=cached)
     structured = None
     if task.output_schema is not None:
         try:
@@ -1998,7 +1999,8 @@ def run(task):
         except ValueError:
             structured = None
     return TaskResult(True, text=got["text"], structured_output=structured, session_id=got.get("thread"),
-                      stop="end", runtime_version=version, input_tokens=tin, output_tokens=tout)
+                      stop="end", runtime_version=version, input_tokens=tin, output_tokens=tout,
+                      cache_read_tokens=cached)
 
 
 # ---------- auth (runtime_ports' auth port) ----------

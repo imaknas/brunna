@@ -737,6 +737,8 @@ class TaskResult(NamedTuple):
     output_tokens: int | None = None
     started: bool = True                 # False: nothing was started, so nothing was used
     refused: str = ""                    # the service refused the login (its status, in fixed words): never the run's own text
+    cache_read_tokens: int | None = None   # the part of input_tokens read from a cache / written to one, when the tool
+    cache_write_tokens: int | None = None  # says (docs/design/provider-batch.md 0b)
 
 
 class CompletionRequest(NamedTuple):
@@ -767,6 +769,8 @@ class CompletionResult(NamedTuple):
     started: bool = True             # False: no request was made (as TaskResult)
     refused: str = ""                # the service refused the login (as TaskResult)
     capped: bool = False             # stopped at the most it may cost (CompletionRequest.max_cost_usd)
+    cache_read_tokens: int | None = None    # the part of input_tokens (every input token the model read) read from a
+    cache_write_tokens: int | None = None   # cache / written to one; None when the implementation can't tell
 
 
 # end = finished normally; length = truncated by length (a retry would truncate the same way, so no retry); refused =

@@ -209,7 +209,8 @@ def rows(log: pathlib.Path, since: str = "") -> list[dict]:
     return out
 
 
-FIELDS = ("ts", "point", "provider", "model", "input_tokens", "output_tokens", "cost_usd", "stop", "billing", "cost_assumed")
+FIELDS = ("ts", "point", "provider", "model", "input_tokens", "output_tokens", "cost_usd", "stop", "billing", "cost_assumed",
+          "cache_read_tokens", "cache_write_tokens")
 
 
 def _when(ts) -> str:
