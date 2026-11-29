@@ -287,6 +287,27 @@ class Pipeline(Base):
         self.run_()
         self.assertEqual(self.rows()[0]["billing"], "subscription")
 
+    def test_a_local_provider_with_a_key_is_not_held(self):
+        self.metered(0.01)
+        self.llm["providers"]["f"]["location"] = "local"
+        runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=10_000))
+        self.run_()
+        self.assertEqual(self.rows()[0]["billing"], "local")
+
+    def test_the_retry_with_the_errors_attached_is_held_again_at_its_own_estimate(self):
+        self.metered(1000)
+        held = []
+        real = spending.reserve
+        def watch(point, provider, model, amount, project=None, keep=True):
+            held.append(amount)
+            return real(point, provider, model, amount, project, keep=keep)
+        runtime_fake.set_completions("p", CompletionResult(True, text='{"nope": 1}', stop="end", input_tokens=1),
+                                     CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=1))
+        with mock.patch.object(spending, "reserve", watch):
+            self.run_()
+        self.assertEqual(len(held), 2)
+        self.assertGreater(held[1], held[0], "the second prompt carries the errors: it is longer")
+
     def test_a_provider_hold_and_a_runtime_reservation_see_each_other(self):
         """One ledger: what a metered runtime has reserved leaves less for a provider's request."""
         est = self.metered(1)
@@ -541,6 +562,21 @@ class Providers(unittest.TestCase):
         provider_anthropic.complete(REQ, {"base_url": s.url, "_key": "K"})
         self.assertIn("output_config", s.requests[2][3])
 
+    def test_a_request_that_could_not_be_sent_was_never_started(self):
+        """Nothing reached the provider (connection refused): nothing billed, so no row and no hold (docs/design/provider-batch.md 0c)."""
+        import socket
+        import provider_anthropic
+        import provider_openai
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()   # nothing listens there now
+        for name, mod, base in (("anthropic", provider_anthropic, f"http://127.0.0.1:{port}"),
+                                ("openai", provider_openai, f"http://127.0.0.1:{port}/v1")):
+            with self.subTest(name):
+                r = mod.complete(REQ, {"base_url": base, "_key": "K"})
+                self.assertEqual((r.ok, r.started), (False, False), r.error)
+
     def test_anthropic_other_400s_are_not_retried(self):
         import provider_anthropic
         s = self.serve(lambda m, p, b: (400, {"error": {"message": "max_tokens: too large"}}))
@@ -571,18 +607,25 @@ class Providers(unittest.TestCase):
                                           "additionalProperties": {"type": "string"}}),
                         ("a reference", {"type": "object", "properties": {"a": {"$ref": "#"}}}),
                         ("oneOf", {"oneOf": [{"type": "string"}, {"type": "integer"}]}),
-                        ("nested open object", {"type": "object", "properties": {"m": {"type": "object"}}})):
+                        ("nested open object", {"type": "object", "properties": {"m": {"type": "object"}}}),
+                        ("objects in allOf", {"allOf": [{"type": "object", "properties": {"a": {}}},
+                                                        {"type": "object", "properties": {"b": {}}}], "required": ["a", "b"]}),
+                        ("required outside properties", {"type": "object", "properties": {"a": {}}, "required": ["a", "z"]})):
             with self.subTest(what):
                 self.assertIsNone(acceptable(s))
 
-    def test_anthropic_every_platform_schema_goes_as_a_format(self):
-        """Pinned: a schema change that sends a platform point to the prompt form shows up here."""
+    def test_anthropic_every_platform_schema_goes_as_a_format_pinned(self):
+        """Pinned (tests/fixtures/anthropic-structured-schemas.json): what is sent for each platform schema. A schema change, or a
+        change to the transform, shows up here."""
         from provider_anthropic import acceptable
         files = sorted((ROOT / "contracts" / "llm").glob("*.schema.json"))
-        self.assertTrue(files)
+        want = json.loads((ROOT / "tests" / "fixtures" / "anthropic-structured-schemas.json").read_text())
+        self.assertEqual(sorted(want), [f.name for f in files])
         for f in files:
             with self.subTest(f.name):
-                self.assertIsNotNone(acceptable(json.loads(f.read_text())))
+                got = acceptable(json.loads(f.read_text()))
+                self.assertIsNotNone(got)
+                self.assertEqual(got, want[f.name])
 
     def test_anthropic_input_tokens_count_every_token_read(self):
         """The API's input_tokens is the uncached rest; ours is all three added (docs/design/provider-batch.md 0b)."""

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import copy
 
-from provider_http import RATE_LIMITED, call, retry_after, schema_in_prompt
+from provider_http import RATE_LIMITED, call, never_sent, retry_after, schema_in_prompt
 from runtime_ports import CompletionResult
 
 DEFAULT_BASE = "https://api.anthropic.com"
@@ -47,7 +47,11 @@ def _fix(s):
             raise _NotAcceptable   # closing it would force {}, which the original accepts: a silently wrong answer
         if s.get("additionalProperties", False) is not False:
             raise _NotAcceptable
+        if not set(s.get("required") or ()) <= set(s["properties"]):
+            raise _NotAcceptable   # closed, a required key it doesn't list could never be given
         out["additionalProperties"] = False
+    if any(isinstance(x, dict) and (x.get("type") == "object" or "properties" in x) for x in s.get("allOf") or ()):
+        raise _NotAcceptable   # objects closed one by one admit together only what each lists: maybe nothing
     for k in ONE:
         if isinstance(s.get(k), dict):
             out[k] = _fix(s[k])
@@ -91,7 +95,7 @@ def complete(req, conf) -> CompletionResult:
     if status in RATE_LIMITED:
         return CompletionResult(False, stop="rate_limited", error=err, retry_after_s=retry_after(headers))
     if status != 200 or not isinstance(data, dict):
-        return CompletionResult(False, stop="error", error=err or f"HTTP {status}")
+        return CompletionResult(False, stop="error", error=err or f"HTTP {status}", started=not never_sent(status, err))
     usage = data.get("usage") or {}
     reason = data.get("stop_reason")
     stop = {"max_tokens": "length", "refusal": "refused"}.get(reason, "end")

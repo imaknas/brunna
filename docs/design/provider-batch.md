@@ -1,6 +1,6 @@
 # Provider batch and prompt caching for the platform's own model calls
 
-Status: design r3 (11-29), not built; r3 after a blind review of r2's step 0 (three blocking findings, all in 0b
+Status: design r3 (11-29), step 0 built 11-29 (its code reviewed blind before merging); r3 after a blind review of r2's step 0 (three blocking findings, all in 0b
 and 0c, taken in). `direction.md` §9 item 1. r1 was reviewed blind the same day by two reviewers
 (the code; the providers' documentation): fourteen findings, eight blocking, all in caching and batch. r2 builds
 step 0 now, and holds caching and batch back with the measurements that would reopen them ("Not now" below).
@@ -34,7 +34,8 @@ a 400 (Anthropic's reference, "forced tool use", Batches included). Change, all 
 - a schema that can't be made acceptable goes in the prompt form (`provider_http.schema_in_prompt`, as the OpenAI
   provider already does): a recursive one; an object that declares `additionalProperties` as true or as a schema; an
   object with no `properties` (closing it would force `{}`, which the original schema accepts: a silently wrong
-  answer). A project's own schemas (`llm.py` passes them through) are treated the same;
+  answer); an object whose `required` names a key it doesn't list; objects joined by `allOf` (closed one by one, they
+  admit together only what each lists). A project's own schemas (`llm.py` passes them through) are treated the same;
 - a 400 that names the output format falls back to the prompt form within the same call, as `provider_openai.py`
   does; nothing is remembered between calls (a refused request costs nothing).
 Fixtures pin the request shape for each platform schema (`contracts/llm/*.schema.json`): which go as a format, which
@@ -64,11 +65,12 @@ and `today_cost` adds up settled rows: open requests aren't seen, so a provider 
 reserves through `spending.reserve`) can pass the budget together. Change, for exactly the calls that are metered
 and not already held (`metered(target) and not on_budget(target)`), and only when a budget is set:
 - before each request, `spending.reserve` (the check and the hold in one step, under its lock) holds an estimate:
-  the request's tokens at `in` (at `in` × 1.25 where the model caches on its own, i.e. `cache_write` is set), plus
-  `max_tokens` at `out`; the retry with the errors attached is longer, so it is estimated again;
+  the request's tokens as if all were written to a cache (at `in` × `cache_write`, 1.25 when unset, as the pricing
+  counts a write), plus `max_tokens` at `out`; the retry with the errors attached is longer, so it is estimated again;
 - settling: a reply with usage settles at its real cost; a provider answer that carries no usage (a 429, an HTTP
-  error) settles at 0, since nothing was billed; only a request that never came back (a timeout, a killed process)
-  settles at the estimate, marked assumed;
+  error) settles at 0, since nothing was billed; a request that never reached the provider (it couldn't connect) was
+  never started, so its row is dropped and the hold released; only a request that never came back (a timeout, a
+  killed process) settles at the estimate, marked assumed;
 - the hold has its own variable in `run`; `capped` and what it drives (`stopped`, `max_cost_usd`, `login_told`,
   `note_stop`) stay the runtime's;
 - the tidy-up's share (`spending.KEEP`) is held back from these calls only when the tidy-up itself is metered (its

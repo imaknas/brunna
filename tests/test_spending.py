@@ -700,3 +700,35 @@ class Asked(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TidyUpMetered(unittest.TestCase):
+    """Whether the tidy-up draws on the budget billed per use (docs/design/provider-batch.md 0c): only then is its share kept
+    back from a provider's requests."""
+
+    def test_a_held_runtime_run_of_it(self):
+        with mock.patch.object(spending, "terms", lambda point, *a, **k: ("claude", "key", 1.0) if point == "librarian-state" else None):
+            self.assertTrue(spending.tidy_up_metered())
+
+    def test_its_completion_version_on_a_metered_provider(self):
+        import completion
+        import llm_ready
+        with mock.patch.object(spending, "terms", lambda *a, **k: None), \
+                mock.patch.object(llm_ready, "declaration", lambda p: {"shape": "completion" if p.endswith("-edits") else "agent"}), \
+                mock.patch.object(completion, "routed", lambda p, s=None: p == "librarian-state-edits"), \
+                mock.patch.object(completion, "resolve", lambda p, s: {"location": "cloud", "conf": {"key": {"env": "K"}}}):
+            self.assertTrue(spending.tidy_up_metered())
+
+    def test_nothing_of_it_metered(self):
+        import completion
+        import llm_ready
+        with mock.patch.object(spending, "terms", lambda *a, **k: None), \
+                mock.patch.object(llm_ready, "declaration", lambda p: {"shape": "agent"}), \
+                mock.patch.object(completion, "routed", lambda p, s=None: False):
+            self.assertFalse(spending.tidy_up_metered())
+
+    def test_what_cant_be_told_keeps_it_back(self):
+        def boom(*a, **k):
+            raise RuntimeError("x")
+        with mock.patch.object(spending, "terms", boom):
+            self.assertTrue(spending.tidy_up_metered())

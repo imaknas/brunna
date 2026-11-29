@@ -68,10 +68,10 @@ def _one_run(*args, **kw) -> dict:
     """rx._one_run, as a usage row of the world's (its tokens; Codex says no cost)."""
     run = usage_log.begin(completion.USAGE, "run", rx.NAME, kw.get("model"), rx.billing("token", {}, True))
     got = rx._one_run(*args, **kw)
-    tin, tout = got.get("tokens") or (None, None)
+    tin, tout, cached = got.get("tokens") or (None, None, None)
     if got.get("started", True):
         completion.record_run("run", rx.NAME, kw.get("model"), rx.billing("token", {}, True), None, "end" if got.get("ok") else "error",
-                              None, tin, tout, run, gated=False)
+                              None, tin, tout, run, gated=False, cache_read_tokens=cached)
     else:
         usage_log.drop(completion.USAGE, run)
     return got
@@ -83,7 +83,8 @@ def _agent_run(task):
     got = rx.run(task)
     if got.started:
         completion.record_run("run", rx.NAME, task.model, rx.billing("token", {}, True), got.cost_usd, "end" if got.ok else "error",
-                              None, got.input_tokens, got.output_tokens, run, gated=False)
+                              None, got.input_tokens, got.output_tokens, run, gated=False,
+                              cache_read_tokens=got.cache_read_tokens, cache_write_tokens=got.cache_write_tokens)
     else:
         usage_log.drop(completion.USAGE, run)
     return got

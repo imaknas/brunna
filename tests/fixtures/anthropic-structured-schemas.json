@@ -1,0 +1,763 @@
+{
+ "consolidate.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "corrections": {
+    "description": "statements in reference/ or STATE.md changed because a newer record overturned or replaced them",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "after": {
+       "description": "what it was changed to (verbatim)",
+       "type": "string"
+      },
+      "before": {
+       "description": "the original statement (verbatim)",
+       "type": "string"
+      },
+      "evidence_file": {
+       "description": "the file it is based on (usually a newer date file)",
+       "type": "string"
+      },
+      "evidence_quote": {
+       "description": "a sentence copied verbatim from evidence_file that shows the change is right",
+       "type": "string"
+      },
+      "file": {
+       "description": "the file changed",
+       "type": "string"
+      }
+     },
+     "required": [
+      "file",
+      "before",
+      "after",
+      "evidence_file",
+      "evidence_quote"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "folded": {
+    "description": "the date files fully consolidated this time, which may be git rm'd (only the ones given this time)",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "destinations": {
+       "description": "the files the content went into (memory/reference/<topic>.md or STATE.md); list one too when the content was already there",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "dropped": {
+       "description": "the content not kept and why (process noise / duplicate / overturned by a newer record), in the content language named in the prompt; an empty string when everything was kept",
+       "type": "string"
+      },
+      "file": {
+       "description": "e.g. memory/2026-09-25.md",
+       "type": "string"
+      }
+     },
+     "required": [
+      "file",
+      "destinations",
+      "dropped"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "kept": {
+    "description": "the date files given this time that cannot be deleted yet, and why",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "file": {
+       "type": "string"
+      },
+      "reason": {
+       "description": "why, in the content language named in the prompt",
+       "type": "string"
+      }
+     },
+     "required": [
+      "file",
+      "reason"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "summary": {
+    "description": "what was done this time, at most three sentences, for a person spot-checking; in the content language named in the prompt",
+    "type": "string"
+   }
+  },
+  "required": [
+   "folded",
+   "kept",
+   "corrections",
+   "summary"
+  ],
+  "type": "object"
+ },
+ "first-look.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "state": {
+    "description": "the whole STATE.md, in the content language named in the prompt",
+    "type": "string"
+   },
+   "summary": {
+    "description": "one or two sentences on what this project is and where it stands (in the content language named in the prompt)",
+    "type": "string"
+   }
+  },
+  "required": [
+   "state",
+   "summary"
+  ],
+  "type": "object"
+ },
+ "lease-handover.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "answered": {
+    "additionalProperties": false,
+    "description": "only when the prompt names a question and the owner confirmed the answer read back to them: its id, and the answer (in the content language named in the prompt)",
+    "properties": {
+     "answer": {
+      "type": "string"
+     },
+     "question": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "question",
+     "answer"
+    ],
+    "type": "object"
+   },
+   "decisions": {
+    "description": "the decisions settled this time and why (in the content language named in the prompt)",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "what": {
+       "type": "string"
+      },
+      "why": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "what",
+      "why"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "ended": {
+    "description": "earlier items (listed in the prompt) this conversation shows have ended, and how it shows it",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "basis": {
+       "type": "string"
+      },
+      "outcome": {
+       "enum": [
+        "done",
+        "not_needed"
+       ]
+      },
+      "ref": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "ref",
+      "outcome",
+      "basis"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "notes_markdown": {
+    "description": "raw notes (markdown) for the project's memory: what was discussed, the decisions, the problems run into; uncertain wording kept (in the content language named in the prompt)",
+    "type": "string"
+   },
+   "open_questions": {
+    "description": "questions with no answer yet, for the owner to answer (in the content language named in the prompt)",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "summary": {
+    "description": "the main points of this conversation, 3–6 sentences (in the content language named in the prompt)",
+    "type": "string"
+   },
+   "tasks_for_owner": {
+    "description": "things only the owner can do (in the content language named in the prompt)",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "due": {
+       "type": "string"
+      },
+      "ref": {
+       "description": "the earlier item this task is, when the prompt lists earlier items",
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "text"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "required": [
+   "summary",
+   "decisions",
+   "open_questions",
+   "tasks_for_owner",
+   "notes_markdown"
+  ],
+  "type": "object"
+ },
+ "librarian-index-edits.schema.json": {
+  "additionalProperties": false,
+  "description": "the completion version of librarian-index (shadow mode): returns a list of edits to index.md outside the roster block, which the platform applies (bin/edits.py)",
+  "properties": {
+   "edits": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "new": {
+       "type": "string"
+      },
+      "old": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "old",
+      "new"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "index_updated": {
+    "type": "boolean"
+   },
+   "relations_found": {
+    "description": "a short account of the cross-project connections found today, in the content language named in the prompt; with no clear connection, say so in a few words",
+    "type": "string"
+   }
+  },
+  "required": [
+   "index_updated",
+   "edits",
+   "relations_found"
+  ],
+  "type": "object"
+ },
+ "librarian-index.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "index_updated": {
+    "description": "whether index.md was edited",
+    "type": "boolean"
+   },
+   "relations_found": {
+    "description": "a short account of the cross-project connections found today, in the content language named in the prompt; with no clear connection, say so in a few words rather than invent one",
+    "type": "string"
+   }
+  },
+  "required": [
+   "index_updated",
+   "relations_found"
+  ],
+  "type": "object"
+ },
+ "librarian-state-edits.schema.json": {
+  "additionalProperties": false,
+  "description": "the completion version of librarian-state (shadow mode): the model has no tools and returns a list of edits to STATE.md, which the platform applies (bin/edits.py)",
+  "properties": {
+   "edits": {
+    "description": "applied in order; each old must be a passage that occurs exactly once in the current STATE.md (newlines included), and new is the text that replaces it (an empty string deletes it)",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "new": {
+       "type": "string"
+      },
+      "old": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "old",
+      "new"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "reason": {
+    "description": "why it changes this (or nothing), for a person spot-checking later; in the content language named in the prompt",
+    "type": "string"
+   },
+   "state_updated": {
+    "description": "whether to change STATE.md; when false, edits is empty",
+    "type": "boolean"
+   },
+   "summary": {
+    "description": "a summary for the cross-project digest, at most three sentences, in the content language named in the prompt",
+    "type": "string"
+   },
+   "worth_digesting": {
+    "description": "whether this time's content is worth putting into the cross-project digest",
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "state_updated",
+   "edits",
+   "worth_digesting",
+   "summary",
+   "reason"
+  ],
+  "type": "object"
+ },
+ "librarian-state.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "reason": {
+    "description": "why this judgement was made (updating STATE.md or not), for a person spot-checking later; in the content language named in the prompt",
+    "type": "string"
+   },
+   "state_updated": {
+    "description": "whether STATE.md was edited this time",
+    "type": "boolean"
+   },
+   "summary": {
+    "description": "a summary for the cross-project digest, at most three sentences, in the content language named in the prompt (when worth_digesting is false, it may briefly say why nothing was updated, or be empty)",
+    "type": "string"
+   },
+   "worth_digesting": {
+    "description": "whether this time's content is worth putting into the cross-project digest; false when it only confirms things work and nothing substantive changed",
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "state_updated",
+   "worth_digesting",
+   "summary",
+   "reason"
+  ],
+  "type": "object"
+ },
+ "librarian-todo-format-edits.schema.json": {
+  "additionalProperties": false,
+  "description": "the completion version of librarian-todo-format: the model has no tools and returns a list of edits that fix only the format of STATE.md's to-do section, which the platform applies (bin/edits.py) and checks again with check-state-todo",
+  "properties": {
+   "edits": {
+    "description": "applied in order; each old must be a passage that occurs exactly once in the current STATE.md (newlines included), and new is the text that replaces it (an empty string deletes it)",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "new": {
+       "type": "string"
+      },
+      "old": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "old",
+      "new"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "reason": {
+    "description": "what was wrong and what the edits change, for a person spot-checking later; in the content language named in the prompt",
+    "type": "string"
+   }
+  },
+  "required": [
+   "edits",
+   "reason"
+  ],
+  "type": "object"
+ },
+ "mailbox-propose.schema.json": {
+  "additionalProperties": false,
+  "description": "the propose version of a mailbox assignment (bin/propose_apply.py): the agent writes only memory notes in a throwaway worktree; the letters to send and the ones to close go here, and the platform sends them",
+  "properties": {
+   "ask_owner": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "text": {
+       "description": "what to ask the owner (which project, what to decide, the options), in the content language named in the prompt",
+       "type": "string"
+      }
+     },
+     "required": [
+      "text"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "deferred": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "description": "the id of one of this assignment's letters, left open on purpose",
+       "type": "string"
+      },
+      "why": {
+       "description": "waits for a code change, or for the owner (asked in ask_owner); in the content language named in the prompt",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "why"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "done": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "note": {
+       "description": "in the content language named in the prompt",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "replies": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "reply_to": {
+       "description": "the id of one of this assignment's letters",
+       "type": "string"
+      },
+      "text": {
+       "description": "in the content language named in the prompt",
+       "type": "string"
+      },
+      "type": {
+       "description": "done; info only when the letter tells you to reply that way",
+       "enum": [
+        "done",
+        "info"
+       ]
+      }
+     },
+     "required": [
+      "reply_to",
+      "type",
+      "text"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "summary": {
+    "description": "one line per letter: the id, how it was handled (in the content language named in the prompt)",
+    "type": "string"
+   }
+  },
+  "required": [
+   "replies",
+   "done",
+   "ask_owner",
+   "summary"
+  ],
+  "type": "object"
+ },
+ "mailbox-route.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "session": {
+    "description": "the label of the one candidate session the letter should go to, as listed (s1, s2…)",
+    "type": "string"
+   }
+  },
+  "required": [
+   "session"
+  ],
+  "type": "object"
+ },
+ "question-check.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "decisions": {
+    "description": "spans of the question that ask the owner to decide, copied exactly",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "defects": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "description": "no_work, no_choice, no_detail, unexplained or no_consequence",
+       "type": "string"
+      },
+      "quote": {
+       "description": "for unexplained and no_consequence: the span, copied exactly",
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "repeats": {
+    "description": "labels of open questions (q1, q2…) this one asks again",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "reviews": {
+    "description": "spans that ask the owner only to look at or know something, copied exactly",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "required": [
+   "decisions",
+   "reviews",
+   "defects",
+   "repeats"
+  ],
+  "type": "object"
+ },
+ "reflect-week.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "fluency": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "dimension": {
+       "description": "the 4D AI fluency framework: one item per dimension",
+       "enum": [
+        "delegation",
+        "description",
+        "discernment",
+        "diligence"
+       ],
+       "type": "string"
+      },
+      "evidence": {
+       "description": "the statistics or summary content it rests on; if they can't carry a judgment, say so (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "level": {
+       "description": "strength: a clear strength the data shows; stable: adequate, nothing notable either way; needs_work: could improve, including a gap the data shows or a practice worth changing",
+       "enum": [
+        "strength",
+        "stable",
+        "needs_work"
+       ],
+       "type": "string"
+      },
+      "observation": {
+       "description": "2 sentences of observation (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "suggestion": {
+       "description": "a concrete practice, 1 sentence (in the content language named in the prompt)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "dimension",
+      "level",
+      "observation",
+      "evidence",
+      "suggestion"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "headline": {
+    "description": "the week in one line, ≤ 30 characters: an image or turn of phrase for what mattered most, a little poetic but true to this week's facts, no numbers (in the content language named in the prompt)",
+    "type": "string"
+   },
+   "insights": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "analysis": {
+       "description": "2–3 sentences of analysis: what pattern shows, and why (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "evidence": {
+       "description": "concrete evidence: statistics or what the summaries say (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "so_what": {
+       "description": "what it means and how to take it, 1 sentence (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "title": {
+       "description": "the insight's conclusion in one sentence, ≤ 22 characters (in the content language named in the prompt)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "title",
+      "analysis",
+      "evidence",
+      "so_what"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "next_week": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "action": {
+       "description": "one thing that can be done as written (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "why": {
+       "description": "which observation it answers, the expected effect (in the content language named in the prompt)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "action",
+      "why"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "projects": {
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "assessment": {
+       "description": "assessment of progress: how far it moved, whether the output matches the effort (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "focus": {
+       "description": "what was worked on this week (with summaries: down to features/decisions; without: the shape of the effort) (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "next": {
+       "description": "the one thing most worth doing next (in the content language named in the prompt)",
+       "type": "string"
+      },
+      "status": {
+       "description": "advancing: moved forward toward its goal; stable: kept at a stable pace, no notable progress or trouble; stuck: blocked, or effort without visible progress; diverging: effort spread over several directions or topics instead of converging on one; wrapping_up: finishing or closing out",
+       "enum": [
+        "advancing",
+        "stable",
+        "stuck",
+        "diverging",
+        "wrapping_up"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "focus",
+      "assessment",
+      "status",
+      "next"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "rhythm": {
+    "additionalProperties": false,
+    "properties": {
+     "analysis": {
+      "description": "2–3 sentences: what the hours, late nights and long stretches mean, and their likely effect on output and on the quality of judgment (in the content language named in the prompt)",
+      "type": "string"
+     },
+     "pattern": {
+      "description": "the most visible rhythm pattern (in the content language named in the prompt)",
+      "type": "string"
+     },
+     "verdict": {
+      "description": "the working rhythm in one sentence (in the content language named in the prompt)",
+      "type": "string"
+     }
+    },
+    "required": [
+     "verdict",
+     "analysis",
+     "pattern"
+    ],
+    "type": "object"
+   },
+   "summary": {
+    "description": "3–4 sentences overall: the week's focus, what got done, the biggest problem (in the content language named in the prompt)",
+    "type": "string"
+   }
+  },
+  "required": [
+   "headline",
+   "summary",
+   "insights",
+   "projects",
+   "rhythm",
+   "fluency",
+   "next_week"
+  ],
+  "type": "object"
+ }
+}

@@ -12,7 +12,7 @@ in {settings} sets `base_url` (default https://api.openai.com/v1). Settings:
 from __future__ import annotations
 
 import i18n
-from provider_http import RATE_LIMITED, call, retry_after, schema_in_prompt
+from provider_http import RATE_LIMITED, call, never_sent, retry_after, schema_in_prompt
 from runtime_ports import CompletionResult
 
 _ = i18n.domain(__file__)
@@ -43,7 +43,8 @@ def complete(req, conf) -> CompletionResult:
     if status in RATE_LIMITED:
         return CompletionResult(False, stop="rate_limited", error=err, retry_after_s=retry_after(headers))
     if status != 200 or not isinstance(data, dict) or not data.get("choices"):
-        return CompletionResult(False, stop="error", error=err or _("no choices in the response (HTTP {status})", status=status))
+        return CompletionResult(False, stop="error", error=err or _("no choices in the response (HTTP {status})", status=status),
+                                started=not never_sent(status, err))
     choice = data["choices"][0]
     msg = choice.get("message") or {}
     usage = data.get("usage") or {}

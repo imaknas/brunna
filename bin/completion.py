@@ -307,11 +307,12 @@ def begin(point: str, target: dict, project: str | None = None, capped: float | 
 
 
 def estimate(target: dict, text: str, schema: dict | None, max_tokens: int) -> float:
-    """What a request to a metered provider is held at before it is sent: its input at the input price (a write to a cache, where
-    the model caches on its own, at 1.25) and all of max_tokens at the output price. Never under what it can bill."""
+    """What a request to a metered provider is held at before it is sent: its input as if all of it were written to a cache (at the
+    owner's cache_write, 1.25 when unset, as priced() counts it) and all of max_tokens at the output price. Never under what it
+    can bill."""
     price = target.get("price") or {}
     tokens_in = request_tokens(text, schema, max_tokens) - max_tokens
-    unit = float(price.get("in", 0)) * (max(float(price.get("cache_write", 1.25)), 1.0) if "cache_write" in price else 1.0)
+    unit = float(price.get("in", 0)) * max(float(price.get("cache_write", 1.25)), 1.0)
     return (tokens_in * unit + max_tokens * float(price.get("out", 0))) / 1e6
 
 

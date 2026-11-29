@@ -39,6 +39,12 @@ def _without(headers: dict, text: str) -> str:
     return text
 
 
+def never_sent(status, err: str) -> bool:
+    """call() made no request at all (it couldn't connect, a header was refused before sending): nothing can have been billed.
+    A timeout is not one of these: the request may have been taken and worked on."""
+    return status is None and "timed out" not in err and "Timeout" not in err
+
+
 RATE_LIMITED = {429, 503, 529}   # too many requests, temporarily overloaded: back off and retry
 
 

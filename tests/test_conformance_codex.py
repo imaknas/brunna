@@ -196,6 +196,32 @@ class Recorded(unittest.TestCase):
                 self.assertEqual(runtime_ports.gated("codex:s2", {**rec, "project": "open"}), [])
 
 
+class OneRunRow(unittest.TestCase):
+    """The conformance wrapper of rx._one_run records its tokens, the cached part included (a three-part tuple since
+    docs/design/provider-batch.md 0b)."""
+
+    def test_the_tokens_reach_the_row(self):
+        import completion
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        log = pathlib.Path(d.name) / "usage.jsonl"
+        with mock.patch.object(completion, "USAGE", log), \
+                mock.patch.object(runtime_codex, "_one_run", lambda *a, **k: {"ok": True, "tokens": (10, 2, 4)}):
+            got = conformance_codex._one_run("conformance", "exe", "folder", "home", [], "Reply with ok.", 5, False, model="m")
+        self.assertTrue(got["ok"])
+        row = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual((row["input_tokens"], row["output_tokens"], row["cache_read_tokens"]), (10, 2, 4))
+
+    def test_a_run_without_usage(self):
+        import completion
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        with mock.patch.object(completion, "USAGE", pathlib.Path(d.name) / "usage.jsonl"), \
+                mock.patch.object(runtime_codex, "_one_run", lambda *a, **k: {"ok": False, "error": "x",
+                                                                            "tokens": runtime_codex._usage([])}):
+            self.assertFalse(conformance_codex._one_run("conformance", "exe", "folder", "home", [], "x", 5, False)["ok"])
+
+
 SID = "01a1d88e-c10f-7642-83bf-9b129ddba5a8"
 UNREAD = (runtime_ports.UNREADABLE, None)
 
