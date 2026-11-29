@@ -73,6 +73,10 @@ user and loads into every session). brunna's notes and that memory hold differen
   or move a key. Before any change to a to-do for {{owner}} ({{owner}} says it is done, this project no longer needs
   it, its text, a new one), a question or a review list for {{owner}}, or closing a question {{owner}} answered in
   this session, read `brunna rules owner-tasks`.
+- **Data kept outside this project's folder, or in an ignored folder inside it** (recordings, datasets, results,
+  weights you trained, a download cache of your own), is backed up by nothing until it is declared: the moment you
+  keep some, read `brunna rules data`. Private data (recordings of a person, personal data) never goes into a repo that
+  is or may become public, ignored or not: it is kept outside the folder and declared.
 
 These instructions live in the gitignored CLAUDE.local.md, not in the shared CLAUDE.md, because they hold this machine's
 own paths and settings. brunna and {{assistant}} are both going open source, so naming them is fine; but **this
@@ -87,5 +91,3 @@ at the moment its line below says, before you act, and again after the conversat
 message that names a topic means: read it now.
 
 {{topic_list}}
-
-<!-- topic: data -->

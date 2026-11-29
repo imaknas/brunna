@@ -71,6 +71,10 @@ user and loads into every session). brunna's notes and that memory hold differen
   or move a key. Before any change to a to-do for Alex (Alex says it is done, this project no longer needs
   it, its text, a new one), a question or a review list for Alex, or closing a question Alex answered in
   this session, read `brunna rules owner-tasks`.
+- **Data kept outside this project's folder, or in an ignored folder inside it** (recordings, datasets, results,
+  weights you trained, a download cache of your own), is backed up by nothing until it is declared: the moment you
+  keep some, read `brunna rules data`. Private data (recordings of a person, personal data) never goes into a repo that
+  is or may become public, ignored or not: it is kept outside the folder and declared.
 
 These instructions live in the gitignored CLAUDE.local.md, not in the shared CLAUDE.md, because they hold this machine's
 own paths and settings. brunna and Assistant are both going open source, so naming them is fine; but **this
@@ -86,6 +90,7 @@ message that names a topic means: read it now.
 
 - `brunna rules capabilities`: when the sandbox blocks a program (a GPU renderer, printing a page to PDF)
 - `brunna rules credentials`: before adding, moving or removing a credential (API key, token, password) this project uses
+- `brunna rules data`: before keeping data outside this project's folder, or in an ignored folder inside it
 - `brunna rules mailbox`: before writing to another project, or handling a letter sent to this one
 - `brunna rules merge`: before merging a worktree into main, pushing, a tag or a release, or rewriting history
 - `brunna rules models`: before code that calls a model, or work that needs an agent reading and editing this project's files
@@ -93,29 +98,6 @@ message that names a topic means: read it now.
 - `brunna rules registry`: before changing this project's registry entry (a manifest.update): its services, jobs, tests, model and agent calls, data or credentials
 - `brunna rules services`: before keeping a program running (a viewer, a webhook, a bot) or running one on a schedule, or using another project's tools
 - `brunna rules tests`: before running this project's tests, or declaring them
-
-## Data outside the project folder (declare it, or it isn't backed up)
-
-The nightly backup never takes whole project folders. **The moment you keep data outside this project's folder, or in
-an ignored folder inside it** (recordings, datasets, results, weights you trained, a download cache of your own),
-declare it in this project's registry entry with a manifest.update (`brunna rules registry`):
-
-    data:
-    - path: ~/<a folder named after this project>/…   # or a folder inside this project's own folder
-      what: one line saying what it is
-      exclude: ["checkpoints/", "**/*.wav"]           # what can be made again; restic patterns, relative to path
-    - path: ~/.cache/<this project>
-      what: downloaded models
-      backup: false
-      why: downloaded again on first use
-
-The rule for what is backed up: a binary that can be made again is not; of models only weights we changed ourselves
-are, and one that can be downloaded again never is; results that took runs to get are data, and are. The path must be
-plainly this project's (inside its folder, or with a folder named after it), never inside another project's or one of
-Alex's own folders. The platform checks every day that each declared folder is there and hasn't ballooned, and
-writes to you about an undeclared folder named after this project. Private data (recordings of a person, personal
-data) never goes into the repo, ignored or not, if the repo is or may become public: keep it outside the folder and
-declare it.
 
 ## Software engineering rules (MUST)
 
