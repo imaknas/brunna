@@ -1255,3 +1255,14 @@ Each gets its own blind review before it is built.
 - Asked of agent-ops-specs (11-28, the owner's go): Transport 0.1 (experimental, pushed; Muninn serves it since
   11-28) and the Program binding (written, then deferred the same day by the owner: no service asks for itself).
   Open: when brunna's bridge moves to Transport.
+- 11-30, from the review service's letter (m11300342), the owner's choices:
+  - another project's tools reach a project only as a service: a line in the rules' core and the detail in the
+    services topic (built 11-30);
+  - a nightly read-only check, `brunna/direct-mcp` (`bin/check-direct-mcp.py`, each tool's settings read by its
+    adapter's `mcp_registrations`): a project's direct registration of a service's MCP server gets a request to consume
+    it instead, one in the user's own scope a task for the owner; the platform never edits those settings (built
+    11-30);
+  - a service a user ran on its own before installing it through brunna starts with fresh data: an import step
+    (`brunna service import <name> <folder>` at the owner's terminal, the service providing an import command) is to
+    be designed and reviewed before it is built;
+  - the platform relays a client's parallel calls to a service in parallel (built 11-30; it relayed them one by one).

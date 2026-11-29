@@ -351,6 +351,25 @@ def user_controls() -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(dirs)), list(dict.fromkeys(files))
 
 
+def mcp_registrations(folders=()) -> dict[str, list[dict] | str]:
+    """Every installed runtime's MCP servers registered in the user's own settings (the optional adapter function
+    mcp_registrations(folders) → [{name, scope, folder, words, cwd, env_values}]): {runtime: list, or why it can't be
+    read}. A runtime whose adapter has no such function is left out: the check says so. Read only."""
+    out: dict[str, list[dict] | str] = {}
+    for name in RUNTIMES:
+        try:
+            fn = getattr(_module(name), "mcp_registrations", None)
+        except Exception:
+            continue
+        if not callable(fn):
+            continue
+        try:
+            out[name] = list(fn(folders))
+        except Exception as e:   # noqa: BLE001
+            out[name] = str(e) or type(e).__name__
+    return out
+
+
 def throwaway_only(name: str | None = None) -> bool:
     return bool(getattr(_module(name or default_name()), "THROWAWAY_ONLY", False))
 

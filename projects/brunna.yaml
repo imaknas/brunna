@@ -217,6 +217,13 @@ jobs:
   max_attempts_per_day: 2
   run: bin/py bin/check-data.py
   found_exit: true
+# another project's MCP server registered directly in a coding agent's settings: the project asked to consume the
+# service instead, the owner told of one in their user's own settings; read only (bin/check-direct-mcp.py)
+- name: direct-mcp
+  at: "08:25"
+  cwd: hub
+  max_attempts_per_day: 2
+  run: bin/py bin/check-direct-mcp.py
 # `brunna who`: projects with no card asked for one (every 30 days), stale cards asked to be checked, cards of projects
 # gone pruned (docs/design/who-to-ask.md)
 - name: who-cards

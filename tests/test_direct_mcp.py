@@ -1,0 +1,117 @@
+"""Another project's MCP server registered directly in a coding agent's settings (bin/check-direct-mcp.py): what counts,
+whom it is told to, and the adapters' readers of each tool's own settings files. Temporary folders only.
+
+    bin/py -m unittest tests.test_direct_mcp
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
+sys.path.insert(0, str(BIN))
+import hubconf  # noqa: E402
+
+loader = importlib.machinery.SourceFileLoader("check_direct_mcp", str(BIN / "check-direct-mcp.py"))
+spec = importlib.util.spec_from_loader("check_direct_mcp", loader)
+cdm = importlib.util.module_from_spec(spec)
+loader.exec_module(cdm)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ws = {p: self.tmp / "ws" / p for p in ("svc", "asker", "other")}
+        for w in self.ws.values():
+            w.mkdir(parents=True)
+        for p in (mock.patch.object(hubconf, "projects", lambda: {k: {} for k in self.ws}),
+                  mock.patch.object(hubconf, "workspace", lambda n: self.ws.get(n))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.roots = {"svc": [self.ws["svc"]]}
+
+    def reg(self, **kw):
+        return {"name": "crucible", "scope": "local", "folder": str(self.ws["asker"]), "words": ["uv"], "cwd": None,
+                "env_values": [], **kw}
+
+
+class Findings(Base):
+    def test_a_path_into_a_services_folder_is_found_wherever_it_is(self):
+        for r in (self.reg(words=["uv", "--directory", str(self.ws["svc"] / "backend"), "run", "x"]),
+                  self.reg(cwd=str(self.ws["svc"])),
+                  self.reg(env_values=[str(self.ws["svc"] / "app.py")])):
+            got = cdm.findings({"claude": [r]}, self.roots)
+            self.assertEqual([(f["project"], f["service"]) for f in got], [("asker", "svc")], r)
+
+    def test_the_services_own_registration_in_its_own_folder_is_its_development(self):
+        r = self.reg(folder=str(self.ws["svc"]), words=["python", str(self.ws["svc"] / "mcp.py")])
+        self.assertEqual(cdm.findings({"claude": [r]}, self.roots), [])
+
+    def test_nothing_inside_a_service_is_nothing(self):
+        r = self.reg(words=["npx", "some-package", str(self.ws["other"] / "x")])
+        self.assertEqual(cdm.findings({"claude": [r]}, self.roots), [])
+
+    def test_the_users_own_scope_has_no_project(self):
+        r = self.reg(scope="user", folder=None, words=["python", str(self.ws["svc"] / "m.py")])
+        got = cdm.findings({"codex": [r]}, self.roots)
+        self.assertEqual([(f["runtime"], f["project"]) for f in got], [("codex", None)])
+
+    def test_a_runtime_whose_settings_cant_be_read_is_skipped(self):
+        self.assertEqual(cdm.findings({"claude": "cannot read it"}, self.roots), [])
+
+
+class Telling(Base):
+    def test_a_project_gets_a_request_the_user_a_task_and_each_once(self):
+        sent = []
+        regs = {"claude": [self.reg(words=["x", str(self.ws["svc"])]),
+                           self.reg(scope="user", folder=None, name="global", words=["x", str(self.ws["svc"])])]}
+        state = self.tmp / "direct-mcp.json"
+        with mock.patch.object(cdm, "STATE", state), \
+                mock.patch.object(cdm, "service_roots", return_value=self.roots), \
+                mock.patch("runtime_ports.mcp_registrations", return_value=regs), \
+                mock.patch("alert._hubbus", side_effect=lambda *a: sent.append(a) or True):
+            cdm.main([])
+            cdm.main([])
+        to = [(a[a.index("--to") + 1], a[a.index("--type") + 1]) for a in sent]
+        self.assertEqual(sorted(to), [("asker", "request"), ("owner", "task")])
+        with mock.patch.object(cdm, "STATE", state), \
+                mock.patch.object(cdm, "service_roots", return_value=self.roots), \
+                mock.patch("runtime_ports.mcp_registrations", return_value={"claude": []}), \
+                mock.patch("alert._hubbus", side_effect=lambda *a: sent.append(a) or True):
+            cdm.main([])
+        self.assertEqual(json.loads(state.read_text()), {}, "a registration that went is forgotten")
+
+
+class Readers(Base):
+    def test_claude_reads_the_user_and_folder_scopes_and_mcp_json(self):
+        import runtime_claude
+        home = self.tmp / "cfg"
+        home.mkdir()
+        (home / ".claude.json").write_text(json.dumps({
+            "mcpServers": {"u": {"command": "python", "args": ["a.py"]}},
+            "projects": {str(self.ws["asker"]): {"mcpServers": {"l": {"command": "uv", "args": ["run"],
+                                                                         "env": {"X": "/p"}}}}}}))
+        (self.ws["other"] / ".mcp.json").write_text(json.dumps({"mcpServers": {"p": {"command": "node"}}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}):
+            got = runtime_claude.mcp_registrations([str(self.ws["other"])])
+        self.assertEqual(sorted((r["name"], r["scope"]) for r in got), [("l", "local"), ("p", "project"), ("u", "user")])
+        self.assertEqual(next(r for r in got if r["name"] == "l")["env_values"], ["/p"])
+
+    def test_codex_reads_its_config(self):
+        import runtime_codex
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex" / "config.toml").write_text('[mcp_servers.c]\ncommand = "uv"\nargs = ["run", "x"]\n')
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.tmp / "codex")}):
+            got = runtime_codex.mcp_registrations()
+        self.assertEqual(got[0]["words"], ["uv", "run", "x"])
+
+
+if __name__ == "__main__":
+    unittest.main()

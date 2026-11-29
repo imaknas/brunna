@@ -1606,6 +1606,32 @@ def _names(d) -> list[str]:
     return list(servers) if isinstance(servers, dict) else []
 
 
+def mcp_registrations(folders=()) -> list[dict]:
+    """runtime_ports.mcp_registrations: the MCP servers registered in the user's settings, each as {name, scope (user |
+    local | project), folder (the folder a local or project one is for, else None), words (command and args), cwd,
+    env_values}: ~/.claude.json's user and per-folder (local) servers, and .mcp.json in each of folders. Read only;
+    ValueError when a file can't be read."""
+    out = []
+
+    def add(servers, scope, folder):
+        for name, d in (servers or {}).items():
+            if not isinstance(d, dict):
+                continue
+            words = [str(d.get("command") or ""), *[str(a) for a in d.get("args") or [] if isinstance(a, (str, int))]]
+            out.append({"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
+                        "cwd": str(d.get("cwd") or "") or None,
+                        "env_values": [str(v) for v in (d.get("env") or {}).values() if isinstance(v, str)]})
+    top = _json_file(_user_config_file())
+    add(top.get("mcpServers"), "user", None)
+    for folder, proj in (top.get("projects") or {}).items():
+        if isinstance(proj, dict):
+            add(proj.get("mcpServers"), "local", folder)
+    for f in folders:
+        d = _json_file(pathlib.Path(f) / ".mcp.json")
+        add(d.get("mcpServers"), "project", str(f))
+    return out
+
+
 MANAGED_MCP = (pathlib.Path("/Library/Application Support/ClaudeCode/managed-mcp.json"),
                pathlib.Path("/etc/claude-code/managed-mcp.json"))
 

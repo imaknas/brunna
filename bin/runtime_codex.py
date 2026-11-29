@@ -107,6 +107,28 @@ def codex_home() -> pathlib.Path:
     return pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex").expanduser()
 
 
+def mcp_registrations(folders=()) -> list[dict]:
+    """runtime_ports.mcp_registrations: the user's config.toml [mcp_servers.<name>] (command, args, cwd, env), all of
+    them user scope (Codex has no per-folder servers). Read only; ValueError when the file can't be read."""
+    import tomllib
+    f = codex_home() / "config.toml"
+    try:
+        d = tomllib.loads(f.read_text())
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read {f}: {e}") from None
+    out = []
+    for name, s in (d.get("mcp_servers") or {}).items():
+        if not isinstance(s, dict):
+            continue
+        words = [str(s.get("command") or ""), *[str(a) for a in s.get("args") or [] if isinstance(a, (str, int))]]
+        out.append({"name": str(name), "scope": "user", "folder": None, "words": [w for w in words if w],
+                    "cwd": str(s.get("cwd") or "") or None,
+                    "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)]})
+    return out
+
+
 def credential_paths() -> dict:
     """Its whole home: the login (auth.json), and every project's conversations (runtime_ports.credential_paths, asked
     whether or not Codex is installed: ALWAYS_PROTECTED). The default ~/.codex always, and a $CODEX_HOME elsewhere where
