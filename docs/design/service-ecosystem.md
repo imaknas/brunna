@@ -1039,6 +1039,11 @@ never in the agent's JSON.
 
 ## Step 9, in detail: Linux egress, the same as macOS
 
+> r4, 11-29, after r3's check. Blocking: a source route set on the socket (`IP_OPTIONS` LSRR/SSRR, `IPV6_RTHDR`)
+> sends even the supervisor's connect to 127.0.0.1 out to its first hop, a one-way channel: the filter refuses those
+> options. Also: the supervisor's `no_new_privs`, the filter installed with `seccomp(2)`, a zombie leader, the
+> supervisor's own connect bounded.
+>
 > r3, 11-29, after r2's blind review. Blocking: nested Landlock domains intersect, so a supervisor that "writes
 > nothing" left the child unable to write: the supervisor's ruleset handles only TCP bind, with no rule; and the new
 > filter refused the `prctl` that installs today's: one merged filter, installed once. Also: only a listener-making
@@ -1067,14 +1072,15 @@ only after the owner changes a kernel setting is a special case of its own.
 **The shape: a supervisor for `connect`.** `sandboxed-run --installed` on Linux decides first whether it can (the
 probe below; if not, the no-network filter, never today's), then:
 
-1. **It restricts itself** with a Landlock ruleset that handles only TCP bind and has no rule (it binds nothing),
+1. **It restricts itself** (`no_new_privs` first, which Landlock needs) with a Landlock ruleset that handles only TCP bind and has no rule (it binds nothing),
    and makes itself a subreaper (`PR_SET_CHILD_SUBREAPER`: a double-forked daemon stays its descendant, which Yama's
    ptrace rule needs). Nested domains intersect, so a supervisor's ruleset that limited files would limit the
    child's files too; this one limits nothing the child needs, while still giving the child a domain nested under
    the supervisor's, which is what lets the supervisor read it (Landlock's ptrace rule). It handles no `connect`
    either: its own connect to the proxy must work.
-2. **It forks.** The child sets `no_new_privs`, installs its one seccomp filter (today's rules and the ones below,
-   merged: `restrict()` is split so it doesn't install a second), sends the listener to the parent over a stream
+2. **It forks.** The child sets `no_new_privs`, installs its one seccomp filter with `seccomp(2)` (today's rules and the
+   ones below, merged: `restrict()` is split so it doesn't install a second; `prctl(PR_SET_SECCOMP)` can't pass the
+   listener flags), sends the listener to the parent over a stream
    socket pair made first, closes its own copies of both and every descriptor but 0–2, applies the service's
    Landlock plan (nested; it also handles TCP connect, allowing only the proxy port: a second wall) and execs. Every
    process the service starts inherits it all.
@@ -1089,6 +1095,11 @@ probe below; if not, the no-network filter, never today's), then:
 - `listen()` refused (installed services bind nothing, and a `listen` without `bind` auto-binds a port on every
   address, past Landlock's bind rule);
 - `MSG_FASTOPEN` refused on `sendto`, `sendmsg` and `sendmmsg` (a connect without `connect`);
+- `setsockopt` of a source route refused: `IP_OPTIONS` (on IPv4 and IPv6 sockets), `IPV6_RTHDR`, `IPV6_2292RTHDR` and
+  `IPV6_2292PKTOPTIONS` (which can carry one). With an LSRR/SSRR option or a routing header the kernel routes a connect
+  to 127.0.0.1 through its first hop, the author's host, and the SYN carries up to nine chosen addresses: the check is
+  on the address, the route is the socket's. Neither needs `CAP_NET_RAW`; the supervisor clearing them before its
+  connect wouldn't do, since another thread can set them again in between;
 - `seccomp()` with `SECCOMP_FILTER_FLAG_NEW_LISTENER` refused (its flags are an argument the filter reads). While the
   supervisor's listener is attached the kernel already refuses a second (`EBUSY`); if the service killed the
   supervisor, a listener of its own would win the tie between equal actions (newest first) and let its connects
@@ -1108,7 +1119,8 @@ default sockets), the family matching the socket's (the proxy binds only `127.0.
 process could bind that port first); an `AF_UNSPEC` connect (a disconnect) is refused. It then takes the caller's
 socket (`pidfd_getfd`; a thread with a file table of its own may hand it another of the service's TCP sockets, which
 still only reaches the proxy), checks it is TCP (`SO_DOMAIN`, `SO_TYPE`, `SO_PROTOCOL`), connects it itself to its
-own copy of the address, closes its copy, checks the notification again and returns the result as the caller would have had it (`EINPROGRESS` for a non-blocking socket;
+own copy of the address (bounded at 10 seconds whatever the socket's own blocking mode, so a stalled proxy can't hold
+every worker), closes its copy, checks the notification again and returns the result as the caller would have had it (`EINPROGRESS` for a non-blocking socket;
 `EISCONN`/`EALREADY` after a restarted call mapped as measured). Anything else gets `EACCES`. It never lets the kernel
 go on with the caller's arguments (`SECCOMP_USER_NOTIF_FLAG_CONTINUE` would check one address and connect another).
 Considered: `SECCOMP_IOCTL_NOTIF_ADDFD` (the supervisor's own connected socket in place of the caller's) avoids
@@ -1117,12 +1129,13 @@ Considered: `SECCOMP_IOCTL_NOTIF_ADDFD` (the supervisor's own connected socket i
 **The probe** (`isolation`'s Linux conformance, run by `add`, `doctor` and the adapter's guarantees) runs the shipped
 path end to end in the shipped order: one real connect through a test proxy, and each refusal above (a direct
 connect, UDP, SCTP, `listen`, a datagram pair's `sendto`, a second listener after the supervisor is killed, a
-non-dumpable caller). It reads
+non-dumpable caller, a source-routed connect). It reads
 Yama's `ptrace_scope` (2 or 3 refuses a parent's `pidfd_getfd`). The kernel floor is already the adapter's (Landlock
 ABI 4: 6.7), which has every feature this uses.
 
 **What it can't help.** A process that makes itself non-dumpable (`PR_SET_DUMPABLE` 0, or one exec'd from a file
-it can't read) can't be read or have its socket taken: its connects fail, so it has no network (closed, not open; the
+it can't read), or a thread whose group leader has exited (a zombie leader has no memory or file table to read),
+can't be read or have its socket taken: its connects fail, so it has no network (closed, not open; the
 guide says so and the probe checks it). On kernels before 6.12 (Landlock ABI below 6) the service can signal the
 supervisor, same user, and kill it: it then has no network; from 6.12 Landlock's signal scope stops that. A local
 process that binds the proxy's port while the proxy restarts would receive what the service sends; the platform's
@@ -1144,7 +1157,8 @@ macOS); the Linux test container (Docker's default seccomp profile may gate `pid
 `CAP_SYS_PTRACE`: if so, the container tests the no-network path and the real path runs on a real Ubuntu).
 
 **Tests**: a direct connection to a local server on another port refused, the proxy port reached, UDP, raw and SCTP
-sockets refused, `listen` refused, a datagram socket pair refused, `MSG_FASTOPEN` refused on all three calls, a second
+sockets refused, `listen` refused, a datagram socket pair refused, `MSG_FASTOPEN` refused on all three calls, a source route
+(IPv4 option, IPv6 routing header) refused before a connect and after one, a second
 thread rewriting the address during the check doesn't change where it connects, a double-forked grandchild confined
 and still served, the supervisor killed: no network and no listener of its own; where the probe fails, no network and
 `add` says so.
