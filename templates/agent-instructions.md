@@ -41,6 +41,8 @@ user and loads into every session). brunna's notes and that memory hold differen
 
 <!-- topic: credentials -->
 
+<!-- topic: registry -->
+
 <!-- topic: data -->
 
 <!-- topic: capabilities -->

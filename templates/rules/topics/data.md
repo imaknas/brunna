@@ -3,7 +3,7 @@
 
 The nightly backup never takes whole project folders. **The moment you keep data outside this project's folder, or in
 an ignored folder inside it** (recordings, datasets, results, weights you trained, a download cache of your own),
-declare it in this project's registry entry with a manifest.update, as above:
+declare it in this project's registry entry with a manifest.update (`brunna rules registry`):
 
     data:
     - path: ~/<a folder named after this project>/…   # or a folder inside this project's own folder

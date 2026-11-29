@@ -9,5 +9,6 @@
 - The tiers declared for `merge` are run by `brunna merge-branch` after its rebase, so there is no need to run them
   yourself just before merging. Write your memory note and your report before you call it, not after: it blocks
   while the tests run.
-- A project with no declared tests has none run at merge. Declaring them is a registry change (`manifest.update`,
-  below): `tests: [{tier, run, when, paths?, jobs?}]`, `code`, `inputs` (docs/design/test-waiting.md B1 in brunna).
+- A project with no declared tests has none run at merge. Declaring them is a registry change (a manifest.update,
+  `brunna rules registry`): `tests: [{tier, run, when, paths?, jobs?}]`, `code`, `inputs`
+  (docs/design/test-waiting.md B1 in brunna).

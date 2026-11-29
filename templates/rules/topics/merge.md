@@ -8,7 +8,8 @@ directly to main:
 
     brunna merge-branch --note "what you did"
 
-The note is read by no one as a question: something for {{owner}} to decide is asked on its own, before merging (below).
+The note is read by no one as a question: something for {{owner}} to decide is asked on its own, before merging
+(`brunna rules owner-tasks`).
 
 It rebases onto main, runs this project's tests, fast-forwards main and records a completion report; **it does not
 push** (pushing waits until {{owner}} says so). In a sandboxed project, push with `brunna push [<branch>]` from this

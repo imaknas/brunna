@@ -1961,6 +1961,11 @@ def cmd_apply_updates() -> int:
                      (hub,)).fetchall()
     hubbus = [sys.executable, str(hubconf.ROOT / "bin" / "hubbus")]
 
+    def not_applied(errors: str) -> str:   # the letter ends with the topic that says how (rules-on-demand.md)
+        import prompts
+        return (_("manifest.update was not applied; the registry is unchanged:\n- {errors}", errors=errors) + "\n"
+                + prompts.rules_hint("registry"))
+
     def reply(to, mid, text, note):
         subprocess.run([*hubbus, "send", "--from", hub, "--to", to, "--reply-to", mid, "--type", "info", "--text", said(text)],
                        capture_output=True)
@@ -1980,7 +1985,7 @@ def cmd_apply_updates() -> int:
             why = _("{hub}'s own registry entry is its file in the platform repo ({file}): change it with a "
                     "commit; a manifest.update doesn't reach it", hub=sender,
                     file=hubconf.platform_registry().relative_to(hubconf.ROOT))
-            reply(sender, mid, _("manifest.update was not applied; the registry is unchanged:\n- {errors}", errors=why),
+            reply(sender, mid, not_applied(why),
                   _("returned: {errors}", errors=why[:200]))
             print(_("{sender}: manifest.update {mid} returned ({n} {n:problem|problems})", sender=sender, mid=mid, n=1))
             continue
@@ -1988,7 +1993,7 @@ def cmd_apply_updates() -> int:
         if not f.exists() and (now := former.get(sender)):   # a second entry beside the project's own
             why = _("{sender} is a former name of {now}: the entry is {now}'s, changed by a manifest.update sent "
                     "as {now}", sender=sender, now=now)
-            reply(sender, mid, _("manifest.update was not applied; the registry is unchanged:\n- {errors}", errors=why),
+            reply(sender, mid, not_applied(why),
                   _("returned: {errors}", errors=why[:200]))
             print(_("{sender}: manifest.update {mid} returned ({n} {n:problem|problems})", sender=sender, mid=mid, n=1))
             continue
@@ -2002,7 +2007,7 @@ def cmd_apply_updates() -> int:
         except Exception as e:   # noqa: BLE001 (an entry the owner left unreadable, a structure too deep)
             new, errs = None, [_("the platform couldn't apply it ({error}); write to brunna", error=f"{type(e).__name__}: {e}"[:200])]
         if errs:
-            reply(sender, mid, _("manifest.update was not applied; the registry is unchanged:\n- {errors}", errors="\n- ".join(errs)),
+            reply(sender, mid, not_applied("\n- ".join(errs)),
                   _("returned: {errors}", errors="; ".join(errs)[:200]))
             print(_("{sender}: manifest.update {mid} returned ({n} {n:problem|problems})", sender=sender, mid=mid, n=len(errs)))
             continue

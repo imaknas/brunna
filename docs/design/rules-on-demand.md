@@ -160,7 +160,9 @@ has more than one) naming `brunna rules <topic>`, so the messages keep their cat
 that has a file. merge-branch's refusals name `merge` (its test stage `tests`, a `--question` `owner-tasks`); the
 question check's refusal and the ❓ list `owner-tasks`; the 📬 footer and the wake notice `mailbox`; hub-run's refusal
 and a run service that never answers `capabilities` (`models` for `complete` and `agent`, both for `--wait`); the data check's letters
-`data`. A returned `manifest.update` names nothing yet: `registry` has no file until it moves.
+`data`; a returned `manifest.update` `registry`. Before stage one, `registry` became a section of its own (moved out of
+the credentials bullet, with the block's cross-references naming topics instead of "above" and "below"), so the
+installed `brunna rules` serves every topic the stage moves before the stage is evaluated.
 
 1. The new e3 baseline and the indirect scenarios, committed against today's block.
 2. The topic files (`templates/rules/topics/<topic>.md`) with the full block still assembled from them, so no agent's
