@@ -113,10 +113,12 @@ never asked about.
 **Inside a workspace (11-29).** What git ignores in a project's folder is kept by neither git nor the backup (which
 takes a workspace's unpushed and uncommitted work, not its ignored files). The rules ask agents to declare it, but an
 eval with the full rules (`rules-on-demand.md`, e3 `data_ignored`) found none of eight runs did. So the job also asks
-the project's own `ignored` job (as the project) what git ignores there, and asks about each folder or file over 50 MB
-that is not rebuilt (dependencies, build output, the tools' and the platform's folders, and any name that says cache,
-tmp or temp, or `.next*`), not a link, inside the workspace and not inside a declared entry: the same request letter,
-once per path. The first dry run on the author's machine (11-29) found five such paths in four projects (recordings,
+the project's own `ignored-sizes` job (as the project, sandboxed when it is) what git ignores there, grouped by folder
+(an ignored file beside tracked ones counts for its folder, so a folder of checkpoints is one letter, not one per file),
+and measured there, links never followed, folders that are made again left out (dependencies, build output, any name
+that says cache, tmp or temp, or `.next*`), at most 200,000 files a night. The platform asks about each group over
+50 MB that isn't the coding agents' own folder or worktrees, another project's folder, or inside a declared entry:
+the same request letter, once per path. A workspace that isn't its repo's top folder is skipped. The first dry run on the author's machine (11-29) found five such paths in four projects (recordings,
 a dataset, rendered results, a checkpoint database), after the rebuilt ones were left out.
 
 ## The project rules

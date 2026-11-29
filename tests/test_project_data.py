@@ -226,60 +226,142 @@ class Check(Base):
             self.assertEqual(cd.candidates(projects, declared), [], "a declared folder isn't asked about")
 
 
+def load_job():
+    spec = importlib.util.spec_from_file_location("project_git_job", ROOT / "bin" / "project-git-job.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class IgnoredSizes(unittest.TestCase):
+    """The project's own job (project-git-job.py ignored-sizes): what git ignores, grouped by folder, measured as the
+    project, links never followed."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ws = self.tmp / "ws"
+        self.ws.mkdir()
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        self.git = lambda *a: subprocess.run(["git", "-C", str(self.ws), *a], env=env, check=True, capture_output=True)
+        self.git("init", "-q")
+
+    def put(self, rel, n=10):
+        f = self.ws / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * n)
+
+    def sizes(self, least=15):
+        import io
+        import contextlib
+        import json
+        job = load_job()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(job.op_ignored_sizes(str(self.ws), str(least), json.dumps(["node_modules", ".venv"]),
+                                                  r"(^|[._-])(cache|tmp)([._-]|$)"), 0)
+        return {x["path"]: x["bytes"] for x in json.loads(buf.getvalue())}
+
+    def test_files_beside_a_tracked_one_count_once_for_their_folder(self):
+        """A folder with a tracked .gitkeep lists its ignored files one by one: one entry per folder, not per file
+        (else one letter per checkpoint, and a new one each night)."""
+        (self.ws / ".gitignore").write_text("*.pt\nlogs/\n")
+        self.put("ck/.gitkeep", 0)
+        self.git("add", ".gitignore", "ck/.gitkeep")
+        self.put("ck/a.pt")
+        self.put("ck/b.pt")
+        self.put("logs/x.log", 20)
+        self.assertEqual(self.sizes(), {"ck": 20, "logs": 20})
+
+    def test_many_small_files_add_up(self):
+        (self.ws / ".gitignore").write_text("*.wav\n")
+        self.put("README", 1)
+        self.git("add", ".gitignore", "README")
+        for i in range(4):
+            self.put(f"rec/{i}.wav", 5)
+        self.assertEqual(self.sizes(), {"rec": 20})
+
+    def test_made_again_and_links_are_left_out(self):
+        (self.ws / ".gitignore").write_text("node_modules/\nexp/\nimg_cache/\nlink\n*.mp4\n")
+        self.put("out/pexels_cache/.keep", 0)
+        self.git("add", ".gitignore", "out/pexels_cache/.keep")
+        self.put("out/pexels_cache/a.mp4", 100)   # beside a tracked file: its group is the folder, which is a cache
+        self.put("node_modules/a.js", 100)
+        self.put("exp/.venv/lib.so", 100)   # a folder made again inside an ignored one doesn't count
+        self.put("exp/result.bin", 10)
+        self.put("img_cache/a.png", 100)
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "big").write_bytes(b"x" * 100)
+        (self.ws / "link").symlink_to(outside)
+        self.assertEqual(self.sizes(least=5), {"exp": 10})
+
+    def test_a_folder_inside_a_bigger_repo_says_nothing(self):
+        inner = self.ws / "sub"
+        inner.mkdir()
+        (self.ws / ".gitignore").write_text("*.bin\n")
+        self.git("add", ".gitignore")
+        (inner / "a.bin").write_bytes(b"x" * 100)
+        import io
+        import contextlib
+        import json
+        job = load_job()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            job.op_ignored_sizes(str(inner), "5", "[]", "^$")
+        self.assertEqual(json.loads(buf.getvalue()), [])
+
+
 class Ignored(Base):
-    """What git ignores inside a workspace, over the threshold and not rebuilt, is asked about (e3 11-29: agents with the
-    full rules declared none of it)."""
+    """The platform's side: the job's answer read as data, the tools', other projects' and declared folders left out,
+    one letter per path."""
 
     def setUp(self):
         super().setUp()
         self.ws = self.home / "workspace" / "voice"
         self.ws.mkdir(parents=True)
 
-    def big(self, rel, n=10):
-        f = self.ws / rel
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(b"x" * n)
-        return f
-
-    def found(self, ignored, projects=None, entries=()):
+    def found(self, answer, projects=None, entries=(), tools=()):
         cd = load_check()
         projects = projects or {"voice": self.doc()}
-        with mock.patch.object(cd, "ASK_MIN", 5), \
-                mock.patch("project_git.data", return_value=ignored) as job:
+        with mock.patch("project_git.data", side_effect=lambda project, *a: answer if project == "voice" else []) as job, \
+                mock.patch("policy.protect", return_value=[{"name": t, "tree": True} for t in tools]), \
+                mock.patch("worktrees._agent_folders", return_value=[]):
             out = cd.ignored_candidates(projects, list(entries))
         return out, job
 
-    def test_an_ignored_results_folder_and_a_big_file_are_asked_about(self):
-        self.big("results/run1.json")
-        self.big("rates.db")
-        out, job = self.found(["results", "rates.db"])
-        self.assertEqual(sorted(out), sorted([("voice", (self.ws / "results").resolve()),
-                                              ("voice", (self.ws / "rates.db").resolve())]))
-        self.assertEqual(job.call_args.args[0], "voice", "the list comes from the project's own job")
+    def test_what_the_job_found_is_asked_about(self):
+        out, job = self.found([{"path": "results", "bytes": 60 << 20}, {"path": "rates.db", "bytes": 70 << 20}])
+        self.assertEqual(out, [("voice", self.ws.resolve() / "results"), ("voice", self.ws.resolve() / "rates.db")])
+        self.assertEqual((job.call_args.args[0], job.call_args.args[2]), ("voice", "ignored-sizes"))
 
-    def test_rebuilt_small_linked_escaping_and_declared_ones_are_not(self):
-        self.big("node_modules/x/a.js")
-        self.big("backend/.venv/lib/a.so")
-        self.big("small/a", n=2)
-        for scratch in ("output/pexels_cache/a.mp4", ".transcribe-tmp/a.wav", "frontend/.next-e2e/a.js", "game/.godot/a.bin"):
-            self.big(scratch)
-        self.big("kept/a.bin")
-        outside = self.home / "elsewhere"
-        outside.mkdir()
-        (outside / "a.bin").write_bytes(b"x" * 10)
-        (self.ws / "linked").symlink_to(outside)
-        declared = pd.entries({"voice": self.doc(data=[{"path": "~/workspace/voice/kept", "what": "results"}])})
-        out, _job = self.found(["node_modules", "backend/.venv", "small", "linked", "../elsewhere", "kept",
-                                "output/pexels_cache", ".transcribe-tmp", "frontend/.next-e2e", "game/.godot"],
-                               projects={"voice": self.doc(data=[{"path": "~/workspace/voice/kept", "what": "results"}])},
-                               entries=declared)
+    def test_tools_other_projects_and_declared_ones_are_not(self):
+        projects = {"voice": self.doc(data=[{"path": "~/workspace/voice/kept", "what": "results"}]),
+                    "inner": {"name": "inner", "paths": {"workspace": "~/workspace/voice/inner"}}}
+        (self.ws / "inner").mkdir()
+        declared = pd.entries({"voice": projects["voice"]})
+        answer = [{"path": p, "bytes": 60 << 20} for p in (".tool/worktrees/x", "inner/data", "kept", "kept/sub")]
+        answer += [{"path": "small", "bytes": 1}, {"path": "../escape", "bytes": 60 << 20}, {"path": "/abs", "bytes": 60 << 20},
+                   "junk", {"path": 3, "bytes": 1}]
+        out, _job = self.found(answer, projects=projects, entries=declared, tools=(".tool",))
         self.assertEqual(out, [])
 
+    def test_a_folder_holding_a_declared_one_is_still_asked_about(self):
+        projects = {"voice": self.doc(data=[{"path": "~/workspace/voice/runs/kept", "what": "results"}])}
+        declared = pd.entries(projects)
+        out, _job = self.found([{"path": "runs", "bytes": 60 << 20}], projects=projects, entries=declared)
+        self.assertEqual(out, [("voice", self.ws.resolve() / "runs")])
+
     def test_a_project_whose_job_fails_is_skipped_and_said(self):
+        import io
+        import contextlib
         import project_git
         cd = load_check()
-        with mock.patch("project_git.data", side_effect=project_git.Unavailable("refused")):
+        buf = io.StringIO()
+        with mock.patch("project_git.data", side_effect=project_git.Unavailable("refused")), \
+                mock.patch("worktrees._agent_folders", return_value=[]), contextlib.redirect_stdout(buf):
             self.assertEqual(cd.ignored_candidates({"voice": self.doc()}, []), [])
+        self.assertIn("refused", buf.getvalue())
 
     def test_the_platforms_own_project_is_never_scanned(self):
         cd = load_check()
@@ -287,6 +369,24 @@ class Ignored(Base):
                 mock.patch.object(cd.hubconf, "hub_project", return_value="voice"):
             cd.ignored_candidates({"voice": self.doc()}, [])
         job.assert_not_called()
+
+    def test_main_sends_the_ignored_text_once_per_path(self):
+        import json
+        cd = load_check()
+        state = self.tmp / "state.json"
+        sent = []
+        path = self.ws.resolve() / "results"
+        with mock.patch.object(cd, "STATE", state), mock.patch.object(cd.hubconf, "projects", return_value={"voice": self.doc()}), \
+                mock.patch.object(cd.backup, "owner_included", return_value=[]), \
+                mock.patch.object(cd, "candidates", return_value=[]), \
+                mock.patch.object(cd, "ignored_candidates", return_value=[("voice", path)]), \
+                mock.patch.object(cd.alert, "open_keys", return_value=[]), \
+                mock.patch.object(cd.alert, "_hubbus", side_effect=lambda *a: sent.append(a) or True):
+            cd.main([])
+            cd.main([])
+        self.assertEqual(len(sent), 1, "asked once")
+        self.assertIn(cd.ask_ignored_text("voice", path), sent[0])
+        self.assertIn(str(path), json.loads(state.read_text())["asked"])
 
 
 class Scan(Base):

@@ -51,7 +51,8 @@ NEVER_SCAN = set(project_data.DENY_HOME) | {"Pictures", "Music", "Movies", "Publ
 # what git ignores in a workspace that is made again, never asked about (a name anywhere on the path)
 REBUILT = {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox",
            "dist", "build", ".next", ".nuxt", "target", ".gradle", ".turbo", ".parcel-cache", ".cache", "coverage",
-           "htmlcov", ".agent-memory", ".DS_Store", ".idea", ".vscode", ".godot"}
+           "htmlcov", ".agent-memory", ".DS_Store", ".idea", ".vscode", ".godot", ".terraform", "Pods", ".dart_tool",
+           ".svelte-kit", "obj", ".build", "DerivedData", "_build", ".expo"}   # matched in any case
 # a name that says it is a cache or scratch (pexels_cache, .transcribe-tmp, .next-e2e): made again, never asked about
 REBUILT_NAME = re.compile(r"(^|[._-])(cache|caches|tmp|temp)([._-]|$)|^\.next([._-]|$)", re.I)
 
@@ -119,14 +120,17 @@ def candidates(projects: dict, entries: list) -> list[tuple[str, pathlib.Path]]:
 
 
 def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib.Path]]:
-    """(project, path) for what git ignores inside a project's workspace, over ASK_MIN, not rebuilt and not declared.
-    The list comes from the project's own job (project_git, as the project); sizes are read here without following a
-    link, and only for paths that stay inside the workspace."""
+    """(project, path) for what git ignores inside a project's workspace, grouped by folder, over ASK_MIN of what isn't
+    made again, and not the coding agents' own folders, another project's folder or a declared entry. Listed and
+    measured by the project's own job (project_git, as the project, sandboxed when it is); only the answer is read here,
+    as untrusted data."""
     import policy
     import project_git
+    import worktrees
     declared = [pathlib.Path(os.path.realpath(e.path)) for e in entries if e.path]
     # the coding agents' own folders (each protected runtime's control files, named by its adapter): theirs, never data
     tools = {pathlib.PurePosixPath(c["name"]).parts[0] for c in policy.protect() if c.get("name")}
+    folders = {n: [pathlib.Path(os.path.realpath(f)) for f in project_data._own_folders(n, d)] for n, d in projects.items()}
     out = []
     for name, doc in sorted(projects.items()):
         ws = (doc.get("paths") or {}).get("workspace")
@@ -135,34 +139,34 @@ def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib
         root = pathlib.Path(os.path.realpath(hubconf.path(ws)))
         if not root.is_dir():
             continue
+        others = [f for n, fs in folders.items() if n != name for f in fs if root in f.parents]
+        others += [pathlib.Path(os.path.realpath(f)) for f in worktrees._agent_folders(root)]   # the tools' worktrees
         try:
-            ignored = project_git.strs(project_git.data(name, root, "ignored", root))
+            found = project_git.data(name, root, "ignored-sizes", root, str(ASK_MIN), json.dumps(sorted(REBUILT)),
+                                     REBUILT_NAME.pattern)
         except project_git.Unavailable as e:
             print(_("{project}: what git ignores there couldn't be listed: {why}", project=name, why=e))
             continue
-        for rel in ignored:
+        for item in found if isinstance(found, list) else []:
+            rel = item.get("path") if isinstance(item, dict) else None
+            if not isinstance(rel, str) or not isinstance(item.get("bytes"), int) or item["bytes"] <= ASK_MIN:
+                continue
             parts = pathlib.PurePosixPath(rel).parts
-            if not parts or ".." in parts or parts[0] in tools \
-                    or any(p in REBUILT or REBUILT_NAME.search(p) for p in parts):
+            if not parts or rel.startswith("/") or ".." in parts or parts[0] in tools:
                 continue
-            p = root / rel
-            if p.is_symlink() or not (p.is_dir() or p.is_file()):
+            path = pathlib.Path(os.path.normpath(root / rel))
+            if any(path == x or x in path.parents for x in others + declared):
                 continue
-            real = pathlib.Path(os.path.realpath(p))
-            if root not in real.parents or any(real == d or d in real.parents or real in d.parents for d in declared):
-                continue
-            big = (p.lstat().st_size if p.is_file() else project_data.size(real, [], cap=ASK_MIN)) > ASK_MIN
-            if big:
-                out.append((name, real))
+            out.append((name, path))
     return out
 
 
 def ask_ignored_text(project: str, path: pathlib.Path) -> str:
-    return _("The platform found {path} (over 50 MB) in {project}'s folder. Git ignores it, so neither git nor the nightly "
-             "backup keeps it. If it can't be made again, declare it in your registry entry's data: (path, what, and the "
-             "exclude patterns of what can be made again) with a manifest.update; if all of it can be downloaded or "
-             "made again, declare it with backup: false and a why. Until then nothing keeps it. If it isn't yours or "
-             "is already handled, reply saying so.", path=path, project=project)
+    return _("The platform found over 50 MB of files that git ignores at {path} in {project}'s folder, so neither git nor "
+             "the nightly backup keeps them. If they can't be made again, declare them in your registry entry's data: "
+             "(path, what, and the exclude patterns of what can be made again) with a manifest.update; if all of it can "
+             "be downloaded or made again, declare it with backup: false and a why. Until then nothing keeps them. If "
+             "they aren't yours or are already handled, reply saying so.", path=path, project=project)
 
 
 def ask_text(project: str, path: pathlib.Path) -> str:

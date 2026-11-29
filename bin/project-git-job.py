@@ -22,6 +22,13 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           5; clean: git says so, untracked files included whatever the config shows, and
                                           none hidden
   ignored <worktree>                      JSON [ignored entries]: a folder with nothing else in it as one entry
+  ignored-sizes <ws> <least> <names> <pattern>
+                                          JSON [{path, bytes}]: what git ignores in <ws>, grouped by folder (an ignored
+                                          file beside tracked ones counts for its folder), measured here (links never
+                                          followed, at most IGNORED_ENTRIES files in all), each group over <least>
+                                          bytes. <names> (JSON list) and <pattern> (a regex) name what is made again:
+                                          an entry whose own name or whose group's folder name matches is left
+                                          out, and so is a folder so named met on the way. Nothing when <ws> isn't its repo's top folder
   worktree-add <repo> <path>              a detached worktree of HEAD at <path>; prints its HEAD
   worktree-remove <repo> <path> [--force]
                                           without --force, refused when the worktree isn't clean (as `worktrees` says)
@@ -232,6 +239,71 @@ def op_ignored(wt: str) -> int:
         sys.stderr.write(f"git status: {os.fsdecode(r.stderr).strip()[-300:]}\n")
         return 1
     return emit([e[3:].rstrip("/") for e in _z(r) if e.startswith("!! ")])
+
+
+IGNORED_ENTRIES = 200_000   # files looked at in all by one ignored-sizes: a tree of millions of empty files ends here
+
+
+def _ignored_bytes(path: str, made_again, left: list[int]) -> int:
+    """Bytes of regular files at path (a file, or a folder walked without following a link), folders that are made
+    again left out; left[0] counts down the files it may still look at."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return 0
+    if stat.S_ISREG(st.st_mode):
+        left[0] -= 1
+        return st.st_size
+    if not stat.S_ISDIR(st.st_mode):
+        return 0
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        dirnames[:] = [d for d in dirnames if not made_again(d)]
+        for f in filenames:
+            left[0] -= 1
+            if left[0] <= 0:
+                return total
+            try:
+                fst = os.lstat(os.path.join(dirpath, f))
+            except OSError:
+                continue
+            if stat.S_ISREG(fst.st_mode):
+                total += fst.st_size
+    return total
+
+
+def op_ignored_sizes(ws: str, least: str, made: str, pattern: str) -> int:
+    root = os.path.realpath(ws)
+    if os.path.realpath(out(ws, "rev-parse", "--show-toplevel").strip() or "/nonexistent") != root:
+        return emit([])   # a folder inside a bigger repo, or none: its paths wouldn't be this folder's
+    names_, rx = {n.lower() for n in json.loads(made)}, re.compile(pattern, re.I)
+    made_again = lambda name: name.lower() in names_ or bool(rx.search(name))  # noqa: E731
+    r = git(ws, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=traditional", env=LOOK, text=False)
+    if r.returncode != 0:
+        sys.stderr.write(f"git status: {os.fsdecode(r.stderr).strip()[-300:]}\n")
+        return 1
+    groups: dict[str, list[str]] = {}
+    for e in _z(r):
+        if not e.startswith("!! "):
+            continue
+        rel = e[3:].rstrip("/")
+        parts = rel.split("/")
+        if not rel or rel.startswith("/") or ".." in parts or made_again(parts[-1]):
+            continue
+        full = os.path.join(root, rel)
+        folder = os.path.isdir(full) and not os.path.islink(full)
+        key = rel if folder else (os.path.dirname(rel) or rel)   # a file beside tracked ones counts for its folder
+        if made_again(os.path.basename(key)):   # its folder says it is made again (output/pexels_cache/a.mp4)
+            continue
+        groups.setdefault(key, []).append(rel)
+    left, found = [IGNORED_ENTRIES], []
+    for key, rels in sorted(groups.items()):
+        n = sum(_ignored_bytes(os.path.join(root, rel), made_again, left) for rel in rels)
+        if n > int(least):
+            found.append({"path": key, "bytes": n})
+        if left[0] <= 0:
+            break
+    return emit(found)
 
 
 def op_worktree_add(repo: str, path: str) -> int:
@@ -829,7 +901,7 @@ def op_test_runs(repo: str, since: str) -> int:
     return emit(keep[-MAX_RUNS:])
 
 
-OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "worktrees": op_worktrees, "ignored": op_ignored, "worktree-add": op_worktree_add,
+OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add,
        "worktree-remove": op_worktree_remove, "worktree-plan": op_worktree_plan, "session-worktree": op_session_worktree,
        "session-worktree-undo": op_session_worktree_undo, "session-worktree-remove": op_session_worktree_remove, "branch-delete": op_branch_delete, "remove-dep": op_remove_dep,
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,
