@@ -411,17 +411,81 @@ class Providers(unittest.TestCase):
         s2 = self.serve(lambda m, p, b: (429, {"error": "slow down"}))
         self.assertEqual(provider_openai.complete(REQ, {"base_url": s2.url}).stop, "rate_limited")
 
-    def test_anthropic_uses_a_tool_for_structure(self):
+    def test_anthropic_asks_for_a_format_never_a_forced_tool(self):
+        """The newer models refuse a forced tool choice with a 400 (docs/design/provider-batch.md 0a)."""
         import provider_anthropic
-        s = self.serve(lambda m, p, b: (200, {"content": [{"type": "tool_use", "name": "output", "input": {"answer": "z"}}],
-                                              "stop_reason": "tool_use", "usage": {"input_tokens": 5, "output_tokens": 6}}))
+        s = self.serve(lambda m, p, b: (200, {"content": [{"type": "text", "text": '{"answer":"z"}'}],
+                                              "stop_reason": "end_turn", "usage": {"input_tokens": 5, "output_tokens": 6}}))
         r = provider_anthropic.complete(REQ, {"base_url": s.url, "_key": "K"})
         self.assertEqual(json.loads(r.text), {"answer": "z"})
         _, path, headers, body = s.requests[0]
         self.assertEqual(path, "/v1/messages")
         self.assertEqual({k.lower(): v for k, v in headers.items()}["x-api-key"], "K")
         self.assertEqual(body["max_tokens"], 50)
-        self.assertEqual(body["tool_choice"], {"type": "tool", "name": "output"})
+        self.assertNotIn("tool_choice", body)
+        self.assertNotIn("tools", body)
+        fmt = body["output_config"]["format"]
+        self.assertEqual((fmt["type"], fmt["schema"]["additionalProperties"]), ("json_schema", False))
+        self.assertEqual(body["messages"][0]["content"], "hi")
+
+    def test_anthropic_a_refused_format_goes_in_the_prompt_in_the_same_call(self):
+        import provider_anthropic
+        def h(m, p, b):
+            if "output_config" in b:
+                return 400, {"type": "error", "error": {"type": "invalid_request_error",
+                                                        "message": "output_config.format: schema not supported"}}
+            return 200, {"content": [{"type": "text", "text": '{"answer":"y"}'}], "stop_reason": "end_turn"}
+        s = self.serve(h)
+        r = provider_anthropic.complete(REQ, {"base_url": s.url, "_key": "K"})
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(len(s.requests), 2)
+        self.assertIn("JSON schema", s.requests[1][3]["messages"][0]["content"])
+        # nothing is remembered: the next call asks for the format again
+        provider_anthropic.complete(REQ, {"base_url": s.url, "_key": "K"})
+        self.assertIn("output_config", s.requests[2][3])
+
+    def test_anthropic_other_400s_are_not_retried(self):
+        import provider_anthropic
+        s = self.serve(lambda m, p, b: (400, {"error": {"message": "max_tokens: too large"}}))
+        r = provider_anthropic.complete(REQ, {"base_url": s.url, "_key": "K"})
+        self.assertEqual((r.ok, r.stop, len(s.requests)), (False, "error", 1))
+
+    def test_anthropic_schema_made_acceptable(self):
+        from provider_anthropic import acceptable
+        s = {"type": "object", "required": ["pattern"], "properties": {
+            "pattern": {"type": "string", "minLength": 1, "pattern": "^a"},      # a property called pattern stays
+            "n": {"type": "integer", "minimum": 0},
+            "xs": {"type": "array", "minItems": 3, "maxItems": 5,
+                   "items": {"type": "object", "properties": {"a": {"type": "string"}}}}}}
+        got = acceptable(s)
+        self.assertEqual(set(got["properties"]), {"pattern", "n", "xs"})
+        self.assertEqual(got["properties"]["pattern"], {"type": "string"})
+        self.assertEqual(got["properties"]["n"], {"type": "integer"})
+        self.assertEqual(got["properties"]["xs"]["items"]["additionalProperties"], False)
+        self.assertNotIn("minItems", got["properties"]["xs"])
+        self.assertEqual(got["additionalProperties"], False)
+        self.assertEqual(s["properties"]["n"], {"type": "integer", "minimum": 0}, "the caller's schema is untouched")
+
+    def test_anthropic_schemas_that_go_in_the_prompt(self):
+        from provider_anthropic import acceptable
+        for what, s in (("an open object", {"type": "object"}),
+                        ("extras allowed", {"type": "object", "properties": {"a": {}}, "additionalProperties": True}),
+                        ("extras typed", {"type": "object", "properties": {"a": {}},
+                                          "additionalProperties": {"type": "string"}}),
+                        ("a reference", {"type": "object", "properties": {"a": {"$ref": "#"}}}),
+                        ("oneOf", {"oneOf": [{"type": "string"}, {"type": "integer"}]}),
+                        ("nested open object", {"type": "object", "properties": {"m": {"type": "object"}}})):
+            with self.subTest(what):
+                self.assertIsNone(acceptable(s))
+
+    def test_anthropic_every_platform_schema_goes_as_a_format(self):
+        """Pinned: a schema change that sends a platform point to the prompt form shows up here."""
+        from provider_anthropic import acceptable
+        files = sorted((ROOT / "contracts" / "llm").glob("*.schema.json"))
+        self.assertTrue(files)
+        for f in files:
+            with self.subTest(f.name):
+                self.assertIsNotNone(acceptable(json.loads(f.read_text())))
 
     def test_anthropic_max_tokens_is_truncation(self):
         import provider_anthropic
