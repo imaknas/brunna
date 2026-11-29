@@ -36,8 +36,8 @@
   "bin/policy.py": 1
  },
  "public-docs": {
-  "README.md": 7,
-  "README.zh-Hant.md": 6
+  "README.md": 8,
+  "README.zh-Hant.md": 7
  },
  "instance-path": {
   "bin/config-check": 5

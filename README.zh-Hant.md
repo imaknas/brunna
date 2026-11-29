@@ -114,14 +114,27 @@ curl -fsSL https://raw.githubusercontent.com/imaknas/brunna/main/install.sh | sh
 - **你來決定。** 只有你能拍板的事，不管來自哪個專案，都會交給你(或是透過開放的
   [Principal Handoff](https://doi.org/10.5281/zenodo.23852711) 協定，交給你的個人助理);等你回答之後，再送回原本的專案。
 - **別人做的工具(早期)。** 一個服務其實就是一個 repo,裡面有 MCP server、CLI 和一份小小的 manifest,用
-  `brunna service add` 就能安裝。它會在自己的沙箱裡跑、用你的模型，而它的工具只會開給你允許的專案。不過要注意，它的
-  對外網路目前還沒有限制。詳見[服務](docs/services.md)和[怎麼做一個](docs/service-authors.md)(都是英文)。
+  `brunna service add` 就能安裝。它會在自己的沙箱裡跑、用你的模型，而它的工具只會開給你允許的專案。在 macOS 上，它只連得到
+  自己宣告過的主機;不過在 Linux 上，它的對外網路目前還沒有限制。詳見下面的[服務](#服務)。
 - **英文或繁體中文**,不管是你看到的，還是 agent 寫的，都可以選。
 
 筆記、信箱和你的清單，只要是支援 MCP 的 agent 都能用，而且不需要模型;但如果要讓它自己跑，就需要一個模型，目前大多還是
 要 Claude Code。
 
 完整功能說明:[docs/features.md](docs/features.md)(英文)。
+
+## 服務
+
+服務是 brunna 從 repository 安裝、放在自己的沙箱裡執行的工具;裝好之後，你允許的專案裡的 agent 就能呼叫它
+([服務怎麼運作](docs/services.md),英文)。目前為 brunna 做好的服務有:
+
+| 服務 | 它做什麼 | 怎麼加 |
+|---|---|---|
+| [The Crucible](https://github.com/imaknas/the-crucible) | 同時問 OpenAI、Anthropic、Google 和 xAI 的模型同一個問題，再把它們的回答綜合、互相審查和查核，或是讓它們辯論 | `brunna service add the-crucible` |
+
+`add` 在安裝任何東西之前，會先列出這個服務要什麼(模型、secret、會連到哪些主機)。如果想自己做一個，請看
+[docs/service-authors.md](docs/service-authors.md)(英文);沒列在這裡的服務，可以在 GitHub 上用 `brunna-service`
+這個 topic 找到，再用它的網址加進來。
 
 ## 可以搭配
 

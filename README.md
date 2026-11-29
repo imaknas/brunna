@@ -124,14 +124,27 @@ overnight (no digest, no `todo.md`, and each `STATE.md` stays a placeholder) unt
   answer.
 - **Tools other people make (early).** A service is a repository with an MCP server, a CLI and a small manifest,
   and it installs with `brunna service add`. It runs in its own sandbox on your models, and its tools are offered
-  only to the projects you allow; its outbound network isn't confined yet. [Services](docs/services.md), and
-  [making one](docs/service-authors.md).
+  only to the projects you allow. On macOS it reaches only the hosts it declares; on Linux its outbound network isn't
+  confined yet. See [Services](#services) below.
 - **English or Traditional Chinese**, for what you read and what your agents write.
 
 Notes, the mailbox and your list work with any agent that speaks MCP, and need no model. Running work on its own
 needs a model, and today mostly Claude Code.
 
 Everything it does, in detail: [docs/features.md](docs/features.md).
+
+## Services
+
+A service is a tool that brunna installs from its repository and runs in its own sandbox; once it is added, agents in
+the projects you allow can call it ([how services work](docs/services.md)). Services built for brunna so far:
+
+| Service | What it does | Add it |
+|---|---|---|
+| [The Crucible](https://github.com/imaknas/the-crucible) | Asks OpenAI, Anthropic, Google and xAI models the same question side by side, then synthesizes, reviews and checks their answers, or has them debate | `brunna service add the-crucible` |
+
+`add` shows what a service asks for (models, secrets, the hosts it reaches) before anything is installed. To make one
+of your own, see [docs/service-authors.md](docs/service-authors.md); services that aren't listed here can be found
+by the GitHub topic `brunna-service` and added by their URL.
 
 ## Works with
 
