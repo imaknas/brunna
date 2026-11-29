@@ -1,6 +1,6 @@
 # A project's rules: a short core always, the procedures on demand
 
-Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), the stages not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
+Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), stage one moved (11-30), the rest not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
 against Claude Code's and Codex's documentation): five blocking findings; r2 built the platform's own command first and
 put skills off. r2's blind review: four blocking findings (leases, ignored data folders, two topics without a trigger,
 the leaked-credential rule), all taken in; r3's: two (a `capabilities` core line the text relied on but didn't
@@ -172,6 +172,17 @@ installed `brunna rules` serves every topic the stage moves before the stage is 
 4. Stage one, topics with a synchronous trigger or a core line at the moment of acting: `services`, `models`,
    `capabilities`, `registry`, `merge`, `tests`. Then `credentials`, `mailbox`, `owner-tasks`, `multi-agent-review`. `data` last.
    Each behind its scenarios.
+   Stage one, as moved (11-30): the template's core says, in "Working in this project", what the six topics carried
+   that applies with no trigger, and lists the moved topics with when to read each (`{{topic_list}}`, filled from the
+   topics without an include line); the block went from about 21 KB to 15 KB (the template alone). e3 took three
+   rounds, eight runs per arm and scenario (service_keep, model_classify, cap_denial, registry_list, commit, ask_hub,
+   note). Round one: model_classify fell to 4/8, two runs because the core had dropped "when several sessions write at
+   once" from working in a worktree (the agents made one and wrote the code there; put back) and two because the check
+   missed a call written as an argument list (fixed). Round two: ask_hub fell to 5/8: agents that had read `services`
+   saw that nothing gave a job's fields and that the script didn't exist, and stopped; several that went on guessed a
+   cron field the registry refuses. The topic now gives a job's fields (on main first, so both arms had them). Round
+   three, old arm at fe6dcd4f: every scenario equal, service_keep better (6/8 declared against 3/8), the positive
+   control 8/8 on both.
 5. A week after each stage: the session records (`bin/sessions.py`) counted for topic reads, and the evals read again.
    Reads can be counted; a missed procedure can't, so the next stage moves only on the evals.
 
