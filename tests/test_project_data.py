@@ -310,16 +310,45 @@ class IgnoredSizes(unittest.TestCase):
         self.put("sub/sub/a.bin", 100)
         self.assertEqual(self.answer(least=5, ws=self.ws / "sub"), {"found": [], "capped": False})
 
-    def test_new_run_folders_join_their_parents_group(self):
-        """runs/r1/ and runs/r2/ beside a tracked file: one group, so a new run is no new letter."""
+    def test_new_run_folders_join_their_top_folders_group(self):
+        """runs/r1/ and runs/r2/ beside a tracked file: one group, so a new run is no new letter; a file at the top is
+        its own."""
         (self.ws / ".gitignore").write_text("runs/*/\n*.pt\n")
         self.put("runs/README", 1)
         self.git("add", ".gitignore", "runs/README")
         self.put("runs/r1/a.bin")
         self.put("runs/r2/a.bin")
-        self.put("a.pt")
-        self.put("b.pt")
-        self.assertEqual(self.sizes(), {"runs": 20, ".": 20})
+        self.put("a.pt", 20)
+        self.assertEqual(self.sizes(), {"runs": 20, "a.pt": 20})
+
+    def test_the_group_never_moves_as_files_are_added(self):
+        """git lists a folder whole or file by file depending on what else is in it: the group stays the top folder."""
+        (self.ws / ".gitignore").write_text("*.pt\n")
+        self.put("models/x.txt", 1)
+        self.git("add", ".gitignore", "models/x.txt")
+        self.put("models/ck/a.pt", 20)
+        self.assertEqual(self.sizes(), {"models": 20})
+        self.put("models/ck/notes.md", 1)   # untracked: git now lists models/ck/a.pt on its own
+        self.assertEqual(self.sizes(), {"models": 20})
+
+    def test_runs_that_each_track_a_config_are_one_group_and_add_up(self):
+        (self.ws / ".gitignore").write_text("*.pt\n")
+        self.put("exp/r1/config.yaml", 1)
+        self.put("exp/r2/config.yaml", 1)
+        self.git("add", ".gitignore", "exp")
+        self.put("exp/r1/a.pt", 10)
+        self.put("exp/r2/a.pt", 10)
+        self.assertEqual(self.sizes(least=15), {"exp": 20}, "each run under the threshold, together over it")
+
+    def test_the_cap_holds_inside_a_group_listed_file_by_file(self):
+        (self.ws / ".gitignore").write_text("*.pt\n")
+        self.put("ck/.gitkeep", 0)
+        self.git("add", ".gitignore", "ck/.gitkeep")
+        for i in range(50):
+            self.put(f"ck/{i}.pt", 1)
+        got = self.answer(least=0, cap=5)
+        self.assertTrue(got["capped"])
+        self.assertLess(got["found"][0]["bytes"], 50)
 
     def test_a_folder_made_again_higher_up_leaves_its_entries_out(self):
         (self.ws / ".gitignore").write_text("dist/assets/\n")
@@ -346,6 +375,13 @@ class IgnoredSizes(unittest.TestCase):
         self.assertEqual(self.answer(skip=["data/raw"])["found"], [{"path": "data", "bytes": 20}])
         (self.ws / ".gitignore").write_text("data/\n")
         self.assertEqual(self.answer(least=5, skip=["data/raw", "data/new"])["found"], [], "a folder ignored whole")
+
+    def test_a_declared_file_is_not_counted(self):
+        (self.ws / ".gitignore").write_text("data/\n")
+        self.git("add", ".gitignore")
+        self.put("data/db.sqlite", 100)
+        self.put("data/other.bin", 20)
+        self.assertEqual(self.answer(skip=["data/db.sqlite"])["found"], [{"path": "data", "bytes": 20}])
 
     def test_the_first_group_turns_each_night(self):
         (self.ws / ".gitignore").write_text("a/\nb/\n")
@@ -375,9 +411,9 @@ class Ignored(Base):
         return out, job
 
     def test_what_the_job_found_is_asked_about(self):
-        out, job = self.found({"found": [{"path": "results", "bytes": 60 << 20}, {"path": ".", "bytes": 70 << 20}],
+        out, job = self.found({"found": [{"path": "results", "bytes": 60 << 20}, {"path": "rates.db", "bytes": 70 << 20}],
                                "capped": False})
-        self.assertEqual(out, [("voice", self.ws.resolve() / "results"), ("voice", self.ws.resolve())])
+        self.assertEqual(out, [("voice", self.ws.resolve() / "results"), ("voice", self.ws.resolve() / "rates.db")])
         self.assertEqual((job.call_args.args[0], job.call_args.args[2]), ("voice", "ignored-sizes"))
 
     def test_tools_other_projects_and_declared_ones_are_not(self):
@@ -388,8 +424,12 @@ class Ignored(Base):
         answer = [{"path": p, "bytes": 60 << 20} for p in (".tool/worktrees/x", "inner/data", "kept", "kept/sub")]
         answer += [{"path": "small", "bytes": 1}, {"path": "../escape", "bytes": 60 << 20}, {"path": "/abs", "bytes": 60 << 20},
                    "junk", {"path": 3, "bytes": 1}]
-        out, _job = self.found({"found": answer}, projects=projects, entries=declared, tools=(".tool",))
+        answer += [{"path": ".", "bytes": 60 << 20}, {"path": "a/b", "bytes": 60 << 20}]   # the job answers top names only
+        out, job = self.found({"found": answer}, projects=projects, entries=declared, tools=(".tool",))
         self.assertEqual(out, [])
+        import json
+        sent_skip = json.loads(next(c.args[-1] for c in job.call_args_list if c.args[0] == "voice"))
+        self.assertTrue({".tool", "inner", "kept"} <= set(sent_skip), sent_skip)
         self.assertEqual(self.found(answer)[0], [], "an answer that isn't the job's shape is nothing")
 
     def test_a_folder_holding_a_declared_one_is_still_asked_about(self):

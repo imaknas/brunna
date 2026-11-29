@@ -114,13 +114,14 @@ never asked about.
 takes a workspace's unpushed and uncommitted work, not its ignored files). The rules ask agents to declare it, but an
 eval with the full rules (`rules-on-demand.md`, e3 `data_ignored`) found none of eight runs did. So the job also asks
 the project's own `ignored-sizes` job (as the project, sandboxed when it is) what git ignores there, grouped by the
-folder it sits in (a run's folder or a file counts for its parent, so `runs/r1/` and `runs/r2/` are one group and a
-new run is no new letter; a folder ignored whole at the top is its own group, the top's ignored files are one), and
-measured there: links never followed, anything with a name that is made again on its path left out (dependencies,
-build output, any name that says cache, tmp or temp, or `.next*`), what the platform names left out before grouping
-(declared data, the coding agents' folders and worktrees, other projects' folders), at most 200,000 files and folders
-a night, starting from a different group each night. The platform asks about each group over 50 MB, at most three
-new letters per project a night, once per path. A workspace that isn't its repo's top folder is skipped. The first dry run on the author's machine (11-29) found five such paths in four projects (recordings,
+workspace's top folder it is under (git lists a folder whole or file by file depending on what else is in it, which
+changes as files are added, so only the top folder is a group that never moves: new runs or checkpoints anywhere
+under `models/` stay the `models` letter already sent; a file at the top is its own), and measured there: links
+never followed, anything with a name that is made again on its path left out (dependencies, build output, any name
+that says cache, tmp or temp, or `.next*`), what the platform names left out before grouping (declared data, files
+or folders; the coding agents' folders and worktrees; other projects' folders), at most 200,000 files and folders a
+night, starting from a different group each night. The platform asks about each group over 50 MB, at most three new
+letters per project a night, once per path; the agent then declares the parts inside it that matter. A workspace that isn't its repo's top folder is skipped. The first dry run on the author's machine (11-29) found five such paths in four projects (recordings,
 a dataset, rendered results, a checkpoint database), after the rebuilt ones were left out.
 
 ## The project rules

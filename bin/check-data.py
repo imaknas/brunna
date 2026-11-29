@@ -160,9 +160,9 @@ def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib
             if not isinstance(rel, str) or not isinstance(item.get("bytes"), int) or item["bytes"] <= ASK_MIN:
                 continue
             parts = pathlib.PurePosixPath(rel).parts
-            if rel != "." and (not parts or rel.startswith("/") or ".." in parts or parts[0] in tools):
+            if len(parts) != 1 or parts[0] in ("..", ".") or parts[0] in tools:   # the job answers top-level names only
                 continue
-            path = pathlib.Path(os.path.normpath(root / rel)) if rel != "." else root
+            path = root / parts[0]
             if any(path == x or x in path.parents for x in others + declared):
                 continue
             out.append((name, path))

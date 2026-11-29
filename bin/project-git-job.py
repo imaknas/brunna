@@ -24,9 +24,9 @@ readable. Nothing here decides anything for the platform; the caller treats the 
   ignored <worktree>                      JSON [ignored entries]: a folder with nothing else in it as one entry
   ignored-sizes <ws> <least> <names> <pattern> <start> <skip>
                                           JSON {found: [{path, bytes}], capped}: what git ignores in <ws>, grouped by
-                                          the folder it sits in (a run's folder or a file counts for its parent, so new
-                                          ones join the same group; a folder ignored whole at the top is its own; the
-                                          top's ignored files are "."), measured here (links never followed, at most
+                                          the top folder of <ws> it is under (however git lists it, which changes as
+                                          files are added: a group never moves), a file at the top on its own;
+                                          measured here (links never followed, at most
                                           IGNORED_ENTRIES files and folders in all, the groups taken from the <start>-th
                                           on, round), each group over <least> bytes. <names> (JSON list) and <pattern>
                                           (a regex) name what is made again: an entry with such a name anywhere on its
@@ -256,6 +256,8 @@ def _ignored_bytes(path: str, made_again, left: list[int], skip: tuple[str, ...]
         st = os.lstat(path)
     except OSError:
         return 0
+    if path in skip:
+        return 0
     if stat.S_ISREG(st.st_mode):
         left[0] -= 1
         return st.st_size
@@ -271,6 +273,8 @@ def _ignored_bytes(path: str, made_again, left: list[int], skip: tuple[str, ...]
             left[0] -= 1
             if left[0] <= 0:
                 return total
+            if os.path.join(dirpath, f) in skip:   # a declared file
+                continue
             try:
                 fst = os.lstat(os.path.join(dirpath, f))
             except OSError:
@@ -300,21 +304,21 @@ def op_ignored_sizes(ws: str, least: str, made: str, pattern: str, start: str = 
         parts = rel.split("/")
         if not rel or rel.startswith("/") or ".." in parts or any(made_again(p) for p in parts) or left_out(rel):
             continue
-        full = os.path.join(root, rel)
-        folder = os.path.isdir(full) and not os.path.islink(full)
-        parent = os.path.dirname(rel)
-        # the folder it sits in: runs/r1/ and runs/r2/ are one group, and so are ck/a.pt and ck/b.pt; a folder ignored
-        # whole at the top is its own, the top's ignored files are "."
-        key = parent or (rel if folder else ".")
-        groups.setdefault(key, []).append(rel)
+        # the top folder it is under: git lists a folder whole or file by file depending on what else is in it, which
+        # changes as files are added, so only the top folder is a group that never moves; a file at the top is its own
+        groups.setdefault(parts[0], []).append(rel)
     keys = sorted(groups)
     if keys:
         n0 = int(start) % len(keys)
         keys = keys[n0:] + keys[:n0]   # a different first group each night, so a cap never leaves the same ones out
     left, found = [IGNORED_ENTRIES], []
+    skip_paths = tuple(os.path.join(root, s) for s in skipped)
     for key in keys:
-        n = sum(_ignored_bytes(os.path.join(root, rel), made_again, left, tuple(os.path.join(root, s) for s in skipped))
-                for rel in groups[key])
+        n = 0
+        for rel in groups[key]:
+            if left[0] <= 0:
+                break
+            n += _ignored_bytes(os.path.join(root, rel), made_again, left, skip_paths)
         if n > int(least):
             found.append({"path": key, "bytes": n})
         if left[0] <= 0:
