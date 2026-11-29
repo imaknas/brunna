@@ -42,6 +42,7 @@ _ = i18n.domain(__file__)
 STATE = hubconf.STATE / "project-data.json"
 GB = 1 << 30
 ASK_MIN = 50 << 20
+ASK_PER_NIGHT = 3   # new letters about ignored data per project a night: a project can't have itself sent thousands
 KEEP_DAYS = 30
 SCAN_PARENTS = ("", ".cache", ".local/share")
 DOWNLOAD_CACHES = (".cache/huggingface", ".ollama", ".cache/uv", ".cache/pip", ".npm", ".cache/torch")
@@ -141,20 +142,27 @@ def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib
             continue
         others = [f for n, fs in folders.items() if n != name for f in fs if root in f.parents]
         others += [pathlib.Path(os.path.realpath(f)) for f in worktrees._agent_folders(root)]   # the tools' worktrees
+        # left out by the job before it groups: else a folder holding declared data would be asked about for it
+        skip = sorted({str(x.relative_to(root)) for x in others + declared if root in x.parents} | tools)
         try:
-            found = project_git.data(name, root, "ignored-sizes", root, str(ASK_MIN), json.dumps(sorted(REBUILT)),
-                                     REBUILT_NAME.pattern)
+            got = project_git.data(name, root, "ignored-sizes", root, str(ASK_MIN), json.dumps(sorted(REBUILT)),
+                                   REBUILT_NAME.pattern, str(datetime.date.today().toordinal()), json.dumps(skip))
         except project_git.Unavailable as e:
             print(_("{project}: what git ignores there couldn't be listed: {why}", project=name, why=e))
             continue
+        got = got if isinstance(got, dict) else {}
+        if got.get("capped") is True:
+            print(_("{project}: too many files git ignores to measure in one night; the rest is measured on later nights",
+                    project=name))
+        found = got.get("found")
         for item in found if isinstance(found, list) else []:
             rel = item.get("path") if isinstance(item, dict) else None
             if not isinstance(rel, str) or not isinstance(item.get("bytes"), int) or item["bytes"] <= ASK_MIN:
                 continue
             parts = pathlib.PurePosixPath(rel).parts
-            if not parts or rel.startswith("/") or ".." in parts or parts[0] in tools:
+            if rel != "." and (not parts or rel.startswith("/") or ".." in parts or parts[0] in tools):
                 continue
-            path = pathlib.Path(os.path.normpath(root / rel))
+            path = pathlib.Path(os.path.normpath(root / rel)) if rel != "." else root
             if any(path == x or x in path.parents for x in others + declared):
                 continue
             out.append((name, path))
@@ -241,9 +249,14 @@ def main(argv: list[str]) -> int:
         del sizes[k]
     found = [(p, x, ask_text) for p, x in candidates(projects, entries)]
     found += [(p, x, ask_ignored_text) for p, x in ignored_candidates(projects, entries)]
+    new_ignored: dict[str, int] = {}
     for project, path, text in found:
         if str(path) in asked:
             continue
+        if text is ask_ignored_text:
+            new_ignored[project] = new_ignored.get(project, 0) + 1
+            if new_ignored[project] > ASK_PER_NIGHT:
+                continue   # the rest on the next nights
         print(_("{project}: undeclared data that looks like its: {path}", project=project, path=path))
         if not dry:
             lid = "data-ask-" + hashlib.sha1(str(path).encode()).hexdigest()[:12]

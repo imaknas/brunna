@@ -251,16 +251,22 @@ class IgnoredSizes(unittest.TestCase):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"x" * n)
 
-    def sizes(self, least=15):
+    def answer(self, least=15, start=0, ws=None, cap=None, skip=()):
         import io
         import contextlib
         import json
         job = load_job()
+        if cap is not None:
+            job.IGNORED_ENTRIES = cap
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            self.assertEqual(job.op_ignored_sizes(str(self.ws), str(least), json.dumps(["node_modules", ".venv"]),
-                                                  r"(^|[._-])(cache|tmp)([._-]|$)"), 0)
-        return {x["path"]: x["bytes"] for x in json.loads(buf.getvalue())}
+            self.assertEqual(job.op_ignored_sizes(str(ws or self.ws), str(least),
+                                                  json.dumps(["node_modules", ".venv", "dist"]),
+                                                  r"(^|[._-])(cache|tmp)([._-]|$)", str(start), json.dumps(list(skip))), 0)
+        return json.loads(buf.getvalue())
+
+    def sizes(self, least=15, start=0):
+        return {x["path"]: x["bytes"] for x in self.answer(least, start)["found"]}
 
     def test_files_beside_a_tracked_one_count_once_for_their_folder(self):
         """A folder with a tracked .gitkeep lists its ignored files one by one: one entry per folder, not per file
@@ -297,19 +303,57 @@ class IgnoredSizes(unittest.TestCase):
         self.assertEqual(self.sizes(least=5), {"exp": 10})
 
     def test_a_folder_inside_a_bigger_repo_says_nothing(self):
-        inner = self.ws / "sub"
-        inner.mkdir()
+        """git names paths from the repo's top: without the check, sub/sub/a.bin would be measured as sub's."""
         (self.ws / ".gitignore").write_text("*.bin\n")
         self.git("add", ".gitignore")
-        (inner / "a.bin").write_bytes(b"x" * 100)
-        import io
-        import contextlib
-        import json
-        job = load_job()
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            job.op_ignored_sizes(str(inner), "5", "[]", "^$")
-        self.assertEqual(json.loads(buf.getvalue()), [])
+        self.put("sub/a.bin", 100)
+        self.put("sub/sub/a.bin", 100)
+        self.assertEqual(self.answer(least=5, ws=self.ws / "sub"), {"found": [], "capped": False})
+
+    def test_new_run_folders_join_their_parents_group(self):
+        """runs/r1/ and runs/r2/ beside a tracked file: one group, so a new run is no new letter."""
+        (self.ws / ".gitignore").write_text("runs/*/\n*.pt\n")
+        self.put("runs/README", 1)
+        self.git("add", ".gitignore", "runs/README")
+        self.put("runs/r1/a.bin")
+        self.put("runs/r2/a.bin")
+        self.put("a.pt")
+        self.put("b.pt")
+        self.assertEqual(self.sizes(), {"runs": 20, ".": 20})
+
+    def test_a_folder_made_again_higher_up_leaves_its_entries_out(self):
+        (self.ws / ".gitignore").write_text("dist/assets/\n")
+        self.put("dist/.gitkeep", 0)
+        self.git("add", ".gitignore", "dist/.gitkeep")
+        self.put("dist/assets/big.js", 100)
+        self.assertEqual(self.sizes(least=5), {})
+
+    def test_folders_count_toward_the_cap_and_a_cap_is_said(self):
+        (self.ws / ".gitignore").write_text("empty/\n")
+        self.git("add", ".gitignore")
+        for i in range(50):
+            (self.ws / "empty" / f"d{i}").mkdir(parents=True)
+        (self.ws / "empty" / "d0" / "f").write_bytes(b"x")
+        self.assertTrue(self.answer(least=0, cap=5)["capped"])
+
+    def test_what_the_platform_names_is_left_out_before_grouping(self):
+        """Declared data, another project's or the tools' folder: not counted for the folder that holds it."""
+        (self.ws / ".gitignore").write_text("data/*/\n")
+        self.put("data/README", 1)
+        self.git("add", ".gitignore", "data/README")
+        self.put("data/raw/a.bin", 100)
+        self.put("data/new/a.bin", 20)
+        self.assertEqual(self.answer(skip=["data/raw"])["found"], [{"path": "data", "bytes": 20}])
+        (self.ws / ".gitignore").write_text("data/\n")
+        self.assertEqual(self.answer(least=5, skip=["data/raw", "data/new"])["found"], [], "a folder ignored whole")
+
+    def test_the_first_group_turns_each_night(self):
+        (self.ws / ".gitignore").write_text("a/\nb/\n")
+        self.git("add", ".gitignore")
+        self.put("a/x", 20)
+        self.put("b/x", 20)
+        self.assertEqual([x["path"] for x in self.answer(start=0)["found"]], ["a", "b"])
+        self.assertEqual([x["path"] for x in self.answer(start=1)["found"]], ["b", "a"])
 
 
 class Ignored(Base):
@@ -331,8 +375,9 @@ class Ignored(Base):
         return out, job
 
     def test_what_the_job_found_is_asked_about(self):
-        out, job = self.found([{"path": "results", "bytes": 60 << 20}, {"path": "rates.db", "bytes": 70 << 20}])
-        self.assertEqual(out, [("voice", self.ws.resolve() / "results"), ("voice", self.ws.resolve() / "rates.db")])
+        out, job = self.found({"found": [{"path": "results", "bytes": 60 << 20}, {"path": ".", "bytes": 70 << 20}],
+                               "capped": False})
+        self.assertEqual(out, [("voice", self.ws.resolve() / "results"), ("voice", self.ws.resolve())])
         self.assertEqual((job.call_args.args[0], job.call_args.args[2]), ("voice", "ignored-sizes"))
 
     def test_tools_other_projects_and_declared_ones_are_not(self):
@@ -343,13 +388,14 @@ class Ignored(Base):
         answer = [{"path": p, "bytes": 60 << 20} for p in (".tool/worktrees/x", "inner/data", "kept", "kept/sub")]
         answer += [{"path": "small", "bytes": 1}, {"path": "../escape", "bytes": 60 << 20}, {"path": "/abs", "bytes": 60 << 20},
                    "junk", {"path": 3, "bytes": 1}]
-        out, _job = self.found(answer, projects=projects, entries=declared, tools=(".tool",))
+        out, _job = self.found({"found": answer}, projects=projects, entries=declared, tools=(".tool",))
         self.assertEqual(out, [])
+        self.assertEqual(self.found(answer)[0], [], "an answer that isn't the job's shape is nothing")
 
     def test_a_folder_holding_a_declared_one_is_still_asked_about(self):
         projects = {"voice": self.doc(data=[{"path": "~/workspace/voice/runs/kept", "what": "results"}])}
         declared = pd.entries(projects)
-        out, _job = self.found([{"path": "runs", "bytes": 60 << 20}], projects=projects, entries=declared)
+        out, _job = self.found({"found": [{"path": "runs", "bytes": 60 << 20}]}, projects=projects, entries=declared)
         self.assertEqual(out, [("voice", self.ws.resolve() / "runs")])
 
     def test_a_project_whose_job_fails_is_skipped_and_said(self):
@@ -387,6 +433,22 @@ class Ignored(Base):
         self.assertEqual(len(sent), 1, "asked once")
         self.assertIn(cd.ask_ignored_text("voice", path), sent[0])
         self.assertIn(str(path), json.loads(state.read_text())["asked"])
+
+    def test_at_most_a_few_new_letters_a_night_per_project(self):
+        cd = load_check()
+        sent = []
+        many = [("voice", self.ws.resolve() / f"r{i}") for i in range(10)]
+        with mock.patch.object(cd, "STATE", self.tmp / "state.json"), \
+                mock.patch.object(cd.hubconf, "projects", return_value={"voice": self.doc()}), \
+                mock.patch.object(cd.backup, "owner_included", return_value=[]), \
+                mock.patch.object(cd, "candidates", return_value=[]), \
+                mock.patch.object(cd, "ignored_candidates", return_value=many), \
+                mock.patch.object(cd.alert, "open_keys", return_value=[]), \
+                mock.patch.object(cd.alert, "_hubbus", side_effect=lambda *a: sent.append(a) or True):
+            cd.main([])
+            self.assertEqual(len(sent), cd.ASK_PER_NIGHT)
+            cd.main([])
+            self.assertEqual(len(sent), 2 * cd.ASK_PER_NIGHT, "the rest on the next nights")
 
 
 class Scan(Base):
