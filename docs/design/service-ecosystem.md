@@ -890,7 +890,9 @@ the profile's last network rule is the localhost allow.
 > by the job); `notify` tells the owner once per release, as a notice (an alert would be re-sent daily), and `update
 > <name>` takes it; identity() case-folds before `.git` comes off and knows `ssh.github.com`, a trailing dot and
 > percent-escapes; the withdrawal pass runs before a broken listings file stops the updates; `brunna mcp`'s timer
-> survives a bad read; a fetch's last error is kept for doctor; init's line is never on the agent's path; the
+> survives a bad read; a fetch's last error is kept for doctor; a lifted keep is ended by the withdrawal pass, for every
+> entry, pinned ones too (a keep left behind would let a later unsafe withdrawal run unasked), and one service's
+> failure never stops the job's other checks; init's line is never on the agent's path; the
 > workflow validates a pull request changing only withdrawn.yaml and runs nothing on macOS for one changing more.
 > `SERVICE_WITHDRAWN_REMOTE` (another repository to read, or `-` for none) is for tests; only who sets the update
 > job's environment can set it.

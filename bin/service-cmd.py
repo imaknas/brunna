@@ -370,6 +370,8 @@ def _add(url: str, ref: str | None, yes: bool, allow_local: bool, stage: pathlib
          scratch: bool = False, notify: bool = False) -> int:
     """want: the catalog's name, which the manifest's must be. scratch: brunna service check's throwaway instance (no
     secrets asked, nothing committed, no assistant told)."""
+    if notify and not (ref and svc.release(ref)):
+        return err(_("not added: --notify follows release tags, and {ref} isn't one", ref=ref or "HEAD"))
     say(_("Fetching {url} …", url=url))
     follow, tags, expect = "none", {}, None
     if ref and svc.release(ref):   # follows release tags only when the remote says it is one
@@ -476,16 +478,8 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
             return None   # the withdrawal pass says so, once
         return [_("{name} was withdrawn as {reason} ({why}): not updated", name=name, reason=w["reason"],
                   why=w["why"] or w["since"])]
-    if entry.get("keep") and not (w and w["reason"] == "unsafe"):
-        with svc.lock(name):   # its withdrawal is lifted: the keep ends, and it follows again
-            now = svc.entries().get(name)
-            if now is not None and now.get("keep"):
-                now.pop("keep")
-                _write_entry(now)
-                entry = now
-        _commit(name, f"feat(services): {name} no longer kept: its withdrawal was lifted")
-    elif auto and entry.get("keep"):
-        return None   # kept although withdrawn: never updated automatically
+    if auto and entry.get("keep"):
+        return None   # kept although withdrawn: never updated automatically (the withdrawal pass ends a lifted keep)
     try:
         rel, problems, every = _release_tags(url, allow_local)
     except service_fetch.FetchError as e:
@@ -623,7 +617,10 @@ def cmd_update(args: list[str]) -> int:
         _sight_listings()
         names = {n for n, e in svc.entries().items() if e.get("follow") in ("tags", "notify")}
         for name in sorted(names):
-            problems = update_one(name, auto=True)
+            try:   # one service's failure never stops the others' checks
+                problems = update_one(name, auto=True)
+            except Exception as e:   # noqa: BLE001
+                problems = [_("its update failed: {why}", why=e)]
             if problems is None:
                 continue
             for p in problems:
@@ -666,13 +663,32 @@ def _tell_release(name: str, tag: str) -> None:
     if not isinstance(told, dict) or told.get(name) == tag:
         return
     import alert
-    alert._hubbus("send", "--from", hubconf.hub_project(), "--to", "owner", "--type", "info", "--text",
-                  _("{ref} of the service {name} is out (out three days): brunna service update {name} takes it",
-                    ref=tag, name=name))
+    if not alert._hubbus("send", "--from", hubconf.hub_project(), "--to", "owner", "--type", "info", "--text",
+                         _("{ref} of the service {name} is out (out three days): brunna service update {name} takes it",
+                           ref=tag, name=name)):
+        return   # not sent: told again tomorrow
     told[name] = tag
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(told))
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(told))
+    except OSError:
+        pass
     say(_("{name}: told you of {ref}", name=name, ref=tag))
+
+
+def _end_keep(name: str) -> None:
+    """A keep whose withdrawal is lifted ends (every entry, pinned ones too); busy or unwritable: tried again tomorrow."""
+    try:
+        with svc.lock(name, wait=5):
+            now = svc.entries().get(name)
+            if now is None or not now.get("keep"):
+                return
+            now.pop("keep")
+            _write_entry(now)
+    except (svc.Locked, OSError):
+        return
+    _commit(name, f"feat(services): {name} no longer kept: its withdrawal was lifted")
+    say(_("{name} is no longer kept: its withdrawal was lifted", name=name))
 
 
 def _withdrawals_pass() -> bool | str:
@@ -691,6 +707,8 @@ def _withdrawals_pass() -> bool | str:
     withdrawn = {}
     for name, e in svc.entries().items():
         w = service_withdrawn.of(e, ws)
+        if e.get("keep") and not (w and w["reason"] == "unsafe"):
+            _end_keep(name)   # its withdrawal was lifted: kept no longer, so a new one asks again
         if not w:
             continue
         withdrawn[name] = w

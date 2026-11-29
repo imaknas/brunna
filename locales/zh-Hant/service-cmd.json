@@ -139,5 +139,7 @@
  "{name}: told you of {ref}": "{name}:已經通知你 {ref}",
  "{name} runs at {commit} and isn't updated while kept; the keep ends when its withdrawal is lifted": "{name} 會以 {commit} 繼續跑，保留期間不會更新;撤銷解除時，保留也會跟著結束",
  "not added: --notify follows release tags, and {ref} isn't one": "沒有加入:--notify 要跟著 release tag,而 {ref} 不是",
- "its release tags can't be listed: {why}": "列不出它的 release tag:{why}"
+ "its release tags can't be listed: {why}": "列不出它的 release tag:{why}",
+ "{name} is no longer kept: its withdrawal was lifted": "{name} 不再保留：它的撤銷已經解除",
+ "its update failed: {why}": "它的更新失敗了:{why}"
 }

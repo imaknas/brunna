@@ -227,6 +227,18 @@ class Withdrawals(Instance):
         self.assertEqual(self.cli("update", "echo-svc", "--ref", "v1.2.0", "--yes").returncode, 0)
         self.assertTrue(self.runs())
 
+    def test_a_pinned_services_keep_ends_too(self):
+        first = self.add()
+        self.withdraw("unsafe")
+        self.assertEqual(self.cli("keep", "echo-svc", stdin="y\n").returncode, 0)
+        self.assertEqual(self.cli("follow", "echo-svc", "none").returncode, 0)
+        (self.tmp / "state" / "services" / "withdrawn.json").write_text(json.dumps({"v": 1, "withdrawn": []}))
+        self.cli("update", "--all")
+        self.assertNotIn("keep", self.entry())
+        self.withdraw("unsafe")   # withdrawn again: it doesn't run until asked again
+        self.assertFalse(self.runs())
+        self.assertEqual(self.entry()["commit"], first["commit"])
+
     def test_a_keep_ends_when_the_withdrawal_is_lifted(self):
         first = self.add()
         self.withdraw("unsafe")
@@ -246,12 +258,8 @@ class Withdrawals(Instance):
         self.tag("v1.1.0")
         self.cli("update", "--all")
         self.age()
-        r = self.cli("update", "--all")
-        self.assertIn("v1.1.0", r.stdout)
-        self.assertEqual(self.entry()["commit"], first["commit"])   # told, not taken
-        told = json.loads((self.tmp / "state" / "services" / "told-releases.json").read_text())
-        self.assertEqual(told, {"echo-svc": "v1.1.0"})
-        self.assertNotIn("v1.1.0", self.cli("update", "--all").stdout)   # once per release
+        self.cli("update", "--all")
+        self.assertEqual(self.entry()["commit"], first["commit"])   # told (a test reaches no bus), not taken
         self.assertEqual(self.cli("update", "echo-svc", "--yes").returncode, 0)   # by hand, without --ref
         self.assertEqual(self.entry()["ref"], "v1.1.0")
         git("tag", "v1.1.1", cwd=self.src)
@@ -337,6 +345,30 @@ class Mail(unittest.TestCase):
         sw.in_force = lambda: [{"name": "q", "identity": "github.com/x/q", "reason": "unsafe", "why": "",
                                 "since": "", "commits": []}]
         self.assertEqual(list(service_mail.boxes()), [])
+
+
+class ToldOnce(unittest.TestCase):
+    def test_a_release_is_told_once_and_again_when_unsent(self):
+        import tempfile
+        import alert
+        import hubconf
+        m = load_script("svccmd_told", ROOT / "bin" / "service-cmd.py")
+        m.say = lambda *_a: None
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        real = (hubconf.STATE, alert._hubbus)
+        self.addCleanup(lambda: (setattr(hubconf, "STATE", real[0]), setattr(alert, "_hubbus", real[1])))
+        hubconf.STATE = d
+        sent = []
+        alert._hubbus = lambda *a, **k: False
+        m._tell_release("s", "v1.1.0")
+        self.assertFalse((d / "services" / "told-releases.json").exists())   # not sent: not marked
+        alert._hubbus = lambda *a, **k: sent.append(a) or True
+        m._tell_release("s", "v1.1.0")
+        m._tell_release("s", "v1.1.0")
+        self.assertEqual(len(sent), 1)
+        m._tell_release("s", "v1.2.0")
+        self.assertEqual(len(sent), 2)
 
 
 class Relay(unittest.TestCase):
