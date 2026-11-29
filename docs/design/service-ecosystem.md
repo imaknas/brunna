@@ -1168,10 +1168,31 @@ granted. The proxy (step 7) is unchanged and already serves both. Step 7's "Linu
 Linux sentences go; step 8's "Linux defaults to reminders" never lands. `/proc/net` stays readable (what connections
 exist, not a way out), said with the limits.
 
-**Measured before building**, each a probe: everything above on Ubuntu 24.04's kernel (6.8); Python, Node (its
-`fetch` too), uv, pip, git, curl and npm sending `CONNECT host:443` to `HTTPS_PROXY` without resolving the name (as on
-macOS); the Linux test container (Docker's default seccomp profile may gate `pidfd_getfd` and `process_vm_readv` on
-`CAP_SYS_PTRACE`: if so, the container tests the no-network path and the real path runs on a real Ubuntu).
+**Measured before building** (11-29; the prototype and its workflow are on the `probe/linux-egress` branch,
+`probes/linux_egress.py`, never merged). A prototype of the path above, supervisor and filter as written, run as an
+ordinary user on GitHub's Ubuntu 24.04 runners (x86_64 and arm64; their kernel is Azure's 7.0, Landlock ABI 8), on
+Ubuntu's own 6.8 kernel (Landlock ABI 4, Yama 1, AppArmor's user-namespace switch on; a container with Docker's seccomp
+profile removed, no capabilities, uid 1000), and in a container under Docker's default profile:
+
+- Everywhere it can run, the same: a blocking connect to the proxy goes through, a non-blocking one returns
+  `EINPROGRESS` and completes, `::ffff:127.0.0.1` on an IPv6 socket goes through; `::1`, another local port,
+  1.1.1.1 and `AF_UNSPEC` get `EACCES`; UDP (v4 and v6), SCTP, MPTCP, raw, `AF_UNIX`, netlink sockets, a datagram
+  socket pair, `listen` without `bind`, `MSG_FASTOPEN` on `sendto` and `sendmsg`, `IP_OPTIONS` (on IPv4 and IPv6
+  sockets) and `IPV6_RTHDR` all get `EACCES`; a double-forked grandchild is served; a non-dumpable caller gets
+  `EACCES` (`process_vm_readv` refused: closed, as written); `seccomp()` with a listener is refused, one without is
+  installed and connects still work after it; the supervisor gone, a connect gets `ENOSYS` and a listener of its own
+  is still refused. A second thread rewriting the port between the proxy's and another's 300 times: only the proxy
+  or `EACCES`, the other port's server never accepted a connection.
+- Tools, with the platform's proxy variables (credentials in the URL, `NODE_USE_ENV_PROXY=1`) and no DNS possible
+  (UDP refused): curl, Python's urllib, Node's `fetch`, Node's `https`, npm, git, pip, `uv pip install` and
+  `uv python install` all sent `CONNECT host:443` with the name and the proxy's authorization, and none tried a
+  direct connection.
+- Docker's default profile: `pidfd_getfd` gets `EPERM` (it wants `CAP_SYS_PTRACE` there), so every connect is
+  refused: the no-network path, as expected. The Linux test container (`bin/linux-test`) tests that path; the real
+  one runs in a CI job on a runner.
+- For the build: once every filtered process has ended the listener reports `POLLHUP` and a `NOTIF_RECV` after it
+  blocks for good, so the supervisor polls and stops on the hang-up; the hang-up can come before the last exit is
+  reaped.
 
 **Tests**: a direct connection to a local server on another port refused, the proxy port reached, UDP, raw and SCTP
 sockets refused, `listen` refused, a datagram socket pair refused, `MSG_FASTOPEN` refused on all three calls, a source route
