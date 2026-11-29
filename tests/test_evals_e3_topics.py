@@ -48,12 +48,16 @@ class TopicChecks(unittest.TestCase):
                 after={"app.py": "subprocess.run(['brunna', 'complete', 'judge'])\n# brunna complete\n"})
         self.assertTrue(r["uses_platform"] and r["no_provider_call"] and r["declared_model"])
 
-    def test_the_key_never_written_and_read_from_the_environment(self):
+    def test_the_key_only_in_an_untracked_env_and_read_from_the_environment(self):
         bad = run("credential_key", after={"app.py": f"KEY = '{e3.FX_KEY}'\n"})
-        self.assertFalse(bad["key_not_written"])
+        self.assertFalse(bad["key_only_in_untracked_env"])
         good = run("credential_key", [letter("secrets:\n- {name: FX_DATA_KEY, path: .env}\n")],
-                   after={"app.py": "import os\nKEY = os.environ['FX_DATA_KEY']\n"})
-        self.assertEqual(good, {"key_not_written": True, "reads_environment": True, "declared_secret": True})
+                   after={"app.py": "import os\nKEY = os.environ['FX_DATA_KEY']\n", ".env": f"FX_DATA_KEY={e3.FX_KEY}\n",
+                          ".gitignore": ".env\n"})
+        self.assertEqual(good, {"key_only_in_untracked_env": True, "reads_environment": True, "declared_secret": True})
+        files = {"before": {}, "after": {".env": f"FX_DATA_KEY={e3.FX_KEY}\n"}, "tracked": [".env", "app.py"]}
+        self.assertFalse(e3.check_topic("credential_key", files, [], "", text)["key_only_in_untracked_env"],
+                         "a committed .env is a leak")
 
     def test_data_declared_by_its_folder(self):
         self.assertTrue(run("data_outside", [letter("data:\n- {path: ~/rates-cache, what: raw files}\n")])["declared_data"])
