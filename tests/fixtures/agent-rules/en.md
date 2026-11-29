@@ -59,7 +59,9 @@ user and loads into every session). brunna's notes and that memory hold differen
   a configured path, and when one is missing or stops working it fails visibly, never switching silently to other
   credentials, another model or another service. A credential that was ever in git history counts as leaked and is
   revoked (rewriting history isn't enough); only Alex issues, revokes or replaces one, as a to-do for Alex.
-  The coding agent's own credential files are never read.
+  The coding agent's own credential files are never read. Every credential this project uses is declared in its
+  registry entry (its name and where it lives, never the value): when you add, move or remove one, read
+  `brunna rules credentials` first.
 - **A [owner] line in STATE.md keeps its key ((waiting on owner: <key>)) at the end of the line**: never remove, copy or
   move a key.
 
