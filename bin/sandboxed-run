@@ -10,11 +10,13 @@ Design: docs/design/capabilities.md.
   sandboxed-run --project <name> --cwd <dir> [--port <n>] -- <argv…>
   sandboxed-run --project <name> --service <name> --cwd <dir> [--port <n>] --digest <sha256> -- <words…>
   sandboxed-run --installed <name> --phase run|setup [--commit <40 hex>] [--caller <project>] --cwd <dir> -- <argv…>
+  sandboxed-run --installed <name> --phase import --import <id> --cwd <dir> -- <argv…>
 
 --installed: an installed service (docs/design/service-ecosystem.md, step 2a; bin/installed_services.py), under its own
 read model (policy.service_policy, the adapters' installed mode). Its environment is built here from nothing (none of
 the caller's variables reach a stranger's code), with its granted secrets read from its secrets folder at run time and
-put in the environment, never in an argument. --cwd must be inside its code folder.
+put in the environment, never in an argument. --cwd must be inside its code folder. --phase import (step 10): the
+owner's copy in import/<id> read-only, its state written, no network, no secrets.
 
 --service: a service the project declares. Its environment and log are read here, from the registry, and applied inside
 the sandbox only (isolation.Entry): no process outside it has the project's variables, and no path of its entry is
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import pathlib
 import shlex
 import sys
@@ -72,18 +75,20 @@ def service_entry(svc: dict, cwd: str, platform_env: dict, git_dirs: list[str]):
 
 
 def installed(name: str, phase: str | None, cwd: str, cmd: list[str], commit: str | None = None,
-              caller: str | None = None) -> int:
+              caller: str | None = None, import_id: str | None = None) -> int:
     """An installed service's command under its read model, in an environment of its own."""
     import installed_services as svc
     import isolation
     import policy
-    if phase is None:
-        return refuse("--installed needs --phase run or setup")
+    if phase not in ("run", "setup", "import"):
+        return refuse("--installed needs --phase run, setup or import")
+    if (phase == "import") != (import_id is not None) or (
+            import_id is not None and not re.fullmatch(r"i[0-9]{8}-[0-9a-f]{12}", import_id)):
+        return refuse("--import <id> is for the import phase, and the import phase needs one")
     # only the owner's own unconfined processes start a service, under whatever caller they name: a process inside a
     # sandbox could otherwise start one in another project's name (Landlock stacks sandboxes)
     if not isolation.platform_readable():
         return refuse("an installed service is started only by the owner's own processes, not from inside a sandbox")
-    import re
     if caller is not None and (phase != "run" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", caller)):
         return refuse("--caller is for run only, and must be a project's name")
     entry = svc.entries().get(name)
@@ -103,7 +108,8 @@ def installed(name: str, phase: str | None, cwd: str, cmd: list[str], commit: st
     code = os.path.realpath(f["code"])
     if not (real == code or real.startswith(code + os.sep)):
         return refuse(f"{cwd} is not inside {name}'s code folder")
-    pol = policy.service_policy(entry, phase)
+    import_dir = f["import"] / import_id if import_id is not None else None
+    pol = policy.service_policy(entry, phase, import_dir=import_dir)
     env = dict(pol["env"])
     if caller is not None:
         env[svc.CALLER_ENV] = caller
@@ -117,6 +123,10 @@ def installed(name: str, phase: str | None, cwd: str, cmd: list[str], commit: st
     # the code folder is made only by the checkout, never here (a --commit that names a missing one is refused)
     if (why := svc.own_folder(f["code"], f["base"], make=False)):
         return refuse(f"{name}: {why}")
+    if import_dir is not None:   # the owner's copy, made by brunna service import; never made here
+        for d in (f["import"], import_dir):
+            if (why := svc.own_folder(d, f["base"], make=False)):
+                return refuse(f"{name}: {why}")
     if phase == "run":
         for secret in (entry.get("granted") or {}).get("secrets") or []:
             try:   # a file of the owner's, written by brunna service add/secret; never followed if a link
@@ -144,7 +154,8 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="sandboxed-run", allow_abbrev=False)
     ap.add_argument("--project")
     ap.add_argument("--installed")
-    ap.add_argument("--phase", choices=("run", "setup"))
+    ap.add_argument("--phase", choices=("run", "setup", "import"))
+    ap.add_argument("--import", dest="import_id")
     ap.add_argument("--commit")
     ap.add_argument("--caller")
     ap.add_argument("--service")
@@ -162,7 +173,7 @@ def main(argv: list[str]) -> int:
     if (why := isolation.can_sandbox()):
         return refuse(why)
     if a.installed is not None:
-        return installed(a.installed, a.phase, a.cwd, cmd, a.commit, a.caller)
+        return installed(a.installed, a.phase, a.cwd, cmd, a.commit, a.caller, a.import_id)
     if not a.project:
         return refuse("--project or --installed is required")
     projects = hubconf.projects()

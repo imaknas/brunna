@@ -3,6 +3,7 @@ service added from a local repository, set up and run under its own read model (
 from __future__ import annotations
 
 import json
+from unittest import mock
 import os
 import pathlib
 import shutil
@@ -81,6 +82,10 @@ sleep) sleep "$2";;
 flood) head -c 20000000 /dev/zero | tr '\\0' x;;
 bigfile) head -c 20000000 /dev/zero > "$BRUNNA_SERVICE_STATE/big" && echo WROTE;;
 swap) if rm -rf "$2" 2>/dev/null && ln -s "$3" "$2" 2>/dev/null; then echo "SWAPPED"; else echo "REFUSED"; fi;;
+importdata) mkdir -p "$BRUNNA_SERVICE_STATE/imported" && cp -R "$2/." "$BRUNNA_SERVICE_STATE/imported/" && echo "IMPORTED";
+  if (echo x > "$2/planted") 2>/dev/null; then echo "WROTE-THE-COPY"; fi
+  env | grep -i -c "_proxy=" | sed 's/^/proxies=/'; echo "key=${ECHO_KEY:-none}"
+  ;;
 esac
 """
 DRIVER = """import importlib.util, sys
@@ -844,6 +849,75 @@ class EgressLinux(Instance):
             self.assertIn("it can reach only:", out)
         else:
             self.assertIn("it has no network on this machine:", out)
+
+
+class Import(Instance):
+    """Step 10: what a service kept on its own, brought into its state."""
+
+    def add_v2(self, run="sh cli.sh importdata"):
+        (self.src / "brunna-service.yaml").write_text(MANIFEST.replace("v: 1\n", "v: 2\n", 1) +
+                                                     f'import: {{run: "{run}", what: "its old data"}}\n')
+        git("commit", "-qam", "v2", cwd=self.src)
+        r = self.cli("add", str(self.src), "--yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def old(self) -> pathlib.Path:
+        # outside the test's instance: its temp folder is under the instance's secrets, which is never imported from
+        top = pathlib.Path(tempfile.mkdtemp(dir="/tmp" if os.path.isdir("/tmp") else None))
+        self.addCleanup(shutil.rmtree, top, ignore_errors=True)
+        d = top / "old-data"
+        (d / "uploads").mkdir(parents=True)
+        (d / "db.sqlite").write_text("rows")
+        (d / "uploads" / "a.png").write_text("png")
+        (d / ".env").write_text("KEY=secret")
+        (d / ".git").mkdir()
+        (d / ".git" / "config").write_text("[core]")
+        (d / "link").symlink_to(self.tmp / "config")
+        return d
+
+    def test_brought_in_through_a_copy_it_only_reads(self):
+        self.add_v2()
+        r = self.cli("import", "echo-svc", str(self.old()), "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("IMPORTED", r.stdout)
+        self.assertNotIn("WROTE-THE-COPY", r.stdout)   # the copy is read-only to it
+        self.assertIn("proxies=0", r.stdout)            # no network
+        self.assertIn("key=none", r.stdout)             # no secrets
+        state = self.tmp / "services" / "echo-svc" / "state" / "imported"
+        self.assertEqual(sorted(str(p.relative_to(state)) for p in state.rglob("*")),
+                         ["db.sqlite", "uploads", "uploads/a.png"])   # no .env, no .git, no link
+        self.assertEqual(list((self.tmp / "services" / "echo-svc" / "import").iterdir()), [], "the copy is gone")
+
+    def test_a_failing_import_still_removes_the_copy(self):
+        self.add_v2(run="false")
+        r = self.cli("import", "echo-svc", str(self.old()), "--yes")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("half merged", r.stdout + r.stderr)
+        self.assertEqual(list((self.tmp / "services" / "echo-svc" / "import").iterdir()), [])
+
+    def test_refused_without_an_import_or_for_a_protected_folder(self):
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
+        r = self.cli("import", "echo-svc", str(self.old()), "--yes")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no import", r.stdout + r.stderr)
+
+    def test_a_protected_folder_in_any_spelling(self):
+        import service_import as si
+        with mock.patch.object(si, "protected", return_value=[self.tmp / "config"]):
+            self.assertIsNotNone(si.problem(self.tmp / "config"))
+            self.assertIsNotNone(si.problem(self.tmp))                       # holds it
+            self.assertIsNotNone(si.problem(self.tmp / "config" / "projects"))   # inside it
+            if sys.platform == "darwin":   # a case-insensitive file system: another spelling is the same folder
+                self.assertIsNotNone(si.problem(str(self.tmp / "CONFIG")))
+        self.assertIsNotNone(si.problem(pathlib.Path.home()))
+
+    def test_the_v1_reader_refuses_v2(self):
+        import minischema
+        doc = {"v": 2, "name": "ab", "what": "x", "interface": 1, "cli": {"run": "a"}, "mcp": {"run": "b"},
+               "import": {"run": "c", "what": "d"}}
+        import service_manifest
+        self.assertTrue(minischema.errors(json.loads(service_manifest.SCHEMA.read_text()), doc))
+        self.assertEqual(service_manifest.problems(doc), [])
 
 
 class Names(unittest.TestCase):

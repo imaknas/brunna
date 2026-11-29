@@ -1,0 +1,12 @@
+{
+ "more than {n} folders deep": "資料夾超過 {n} 層深",
+ "{path} inside it is a folder that is never imported from": "裡面的 {path} 是不能匯入的資料夾",
+ "{path} changed while it was read": "{path} 在讀取期間變了",
+ "more than {n} files": "超過 {n} 個檔案",
+ "more than {gb:.1f} GB": "超過 {gb:.1f} GB",
+ "{folder} is not the folder that was shown": "{folder} 不是剛才列出來的那個資料夾",
+ "{folder} can't be read ({err})": "讀不到 {folder}({err})",
+ "{folder} is not a folder": "{folder} 不是資料夾",
+ "{folder} is, or holds, your home folder: name the folder the service kept its data in": "{folder} 就是、或包含你的家目錄：請指定服務存放資料的那個資料夾",
+ "{folder} overlaps {path}, which is never imported from (copy the service's data out to a folder of its own first)": "{folder} 跟 {path} 重疊，那裡不能匯入(請先把服務的資料複製到一個獨立的資料夾)"
+}

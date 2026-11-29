@@ -1,6 +1,7 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """A service's manifest, `brunna-service.yaml` at its repository's root (docs/design/service-ecosystem.md; contract
-contracts/service-manifest.v1.schema.json): the schema, plus what a schema can't say.
+contracts/service-manifest.v1.schema.json, and v2 beside it, which adds import): the schema of the manifest's own v,
+plus what a schema can't say.
 
   - data paths are relative to the service's state folder: no leading /, no ~, no .. step, no glob, bracket, brace
     or control character, and no two entries where one is inside the other;
@@ -29,7 +30,10 @@ import names  # noqa: E402
 _ = i18n.domain(__file__)
 
 FILE = "brunna-service.yaml"
-SCHEMA = pathlib.Path(__file__).resolve().parent.parent / "contracts" / "service-manifest.v1.schema.json"
+CONTRACTS = pathlib.Path(__file__).resolve().parent.parent / "contracts"
+SCHEMA = CONTRACTS / "service-manifest.v1.schema.json"
+# v2 adds import (step 10); each manifest is checked against the schema of its own v, an unknown v against v1's
+SCHEMAS = {1: SCHEMA, 2: CONTRACTS / "service-manifest.v2.schema.json"}
 MODEL_POINT = re.compile(r"[a-z0-9][a-z0-9-]{0,47}\Z")   # registry.MODEL_POINT (registry imports too much to share)
 PLAIN = re.compile(r"[^\x00-\x1f\x7f()\[\]{}*?]+\Z")
 # every spelling of the platform's own variables (names.py: the new prefix, and the two old ones)
@@ -106,7 +110,8 @@ def _rel_problem(raw: str) -> str | None:
 
 def problems(doc) -> list[str]:
     """Every problem with a parsed manifest; empty = valid."""
-    errs = minischema.errors(json.loads(SCHEMA.read_text()), doc)
+    v = doc.get("v") if isinstance(doc, dict) and not isinstance(doc.get("v"), bool) else None
+    errs = minischema.errors(json.loads(SCHEMAS.get(v, SCHEMA).read_text()), doc)
     if not isinstance(doc, dict):
         return errs
     for name in (doc.get("models") or {}) if isinstance(doc.get("models"), dict) else ():

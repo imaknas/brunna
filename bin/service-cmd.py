@@ -30,6 +30,10 @@ worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's
   brunna service keep <name>
       run a service withdrawn as unsafe anyway, at its installed commit only (asked); never updated automatically
       while kept.
+  brunna service import <name> <folder> [--yes]
+      bring in what the service kept when you ran it on its own: the folder checked and what it holds shown, copied to
+      a folder the service only reads, and its own import command run on the copy in its sandbox (no network, no
+      secrets); the copy removed after (docs/design/service-ecosystem.md, step 10)
   brunna service init [<folder>]
       a starting brunna-service.yaml in a repository (only that file is written)
   brunna service check --catalog [<name>…]
@@ -55,6 +59,7 @@ import getpass
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import time
@@ -223,7 +228,9 @@ def _entry(m: dict, url: str, ref: str | None, commit: str, granted: dict, follo
            previous: str | None, added: str) -> dict:
     return {"v": 1, "name": m["name"], "what": m["what"], "url": url, "ref": ref if ref and not service_fetch.HEX.match(ref) else None,
             "commit": commit, "interface": m["interface"],
-            "run": {"cli": m["cli"]["run"], "mcp": m["mcp"]["run"], "setup": list(m.get("setup") or [])},
+            "run": {"cli": m["cli"]["run"], "mcp": m["mcp"]["run"], "setup": list(m.get("setup") or []),
+                    **({"import": m["import"]["run"]} if m.get("import") else {})},
+            **({"import_what": m["import"]["what"]} if m.get("import") else {}),
             "granted": granted, "data": list(m.get("data") or []),
             "secrets_required": [s["name"] for s in m.get("secrets") or [] if not s.get("optional")],
             "follow": follow, "tags": tags, "previous": previous, "added": added}
@@ -770,7 +777,7 @@ def cmd_remove(args: list[str]) -> int:
     try:
         with svc.lock(name):
             f = svc.folders(name)
-            for k in ("repo", "code_root", "cache"):
+            for k in ("repo", "code_root", "cache", "import"):   # an import's copy is the owner's data: never kept
                 _rmtree(f[k])
             if purge:
                 _rmtree(f["state"])
@@ -1270,8 +1277,9 @@ def _run_as(caller: str, name: str, rest: list[str], owner: bool, in_runner: boo
         return err(str(x))
 
 
-def _relay(argv: list[str], cwd, env: dict, own_group: bool) -> int:
-    """Run it, its output passed on up to OUTPUT_CAP (then the rest dropped and the run stopped), at most CALL_S.
+def _relay(argv: list[str], cwd, env: dict, own_group: bool, limit: float | None = None) -> int:
+    """Run it, its output passed on up to OUTPUT_CAP (then the rest dropped and the run stopped), at most limit seconds
+    (CALL_S unless said).
     own_group: in a process group of its own, killed whole at the end; not under cap-runner, whose group kill (on a
     timeout or its own restart) must reach the service too."""
     import signal
@@ -1304,7 +1312,8 @@ def _relay(argv: list[str], cwd, env: dict, own_group: bool) -> int:
             os.killpg(p.pid, signal.SIGKILL) if own_group else p.kill()
         except (ProcessLookupError, PermissionError):
             pass
-    end = time.monotonic() + CALL_S
+    limit = CALL_S if limit is None else limit
+    end = time.monotonic() + limit
     rc = None
     try:
         while rc is None:
@@ -1315,7 +1324,7 @@ def _relay(argv: list[str], cwd, env: dict, own_group: bool) -> int:
                     stop()
                 elif time.monotonic() > end:
                     stop()
-                    print(_("(no end in {m} minutes: stopped)", m=int(CALL_S // 60)), file=sys.stderr)
+                    print(_("(no end in {m} minutes: stopped)", m=int(limit // 60)), file=sys.stderr)
                     rc = 124
     except BaseException:   # Ctrl-C, or anything else ending this process: the service's run ends with it, never left
         stop()              # running past the lock this call holds
@@ -1378,9 +1387,104 @@ def _hub_run():
     return m
 
 
+def _state_bytes(path: pathlib.Path) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for x in files:
+            try:
+                total += os.lstat(os.path.join(root, x)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def cmd_import(args: list[str]) -> int:
+    """brunna service import <name> <folder> [--yes]: what the service kept when it ran on its own, brought into its
+    state (docs/design/service-ecosystem.md, step 10). The folder is checked and what it holds shown first; the owner's
+    process copies it to the service's import/ folder, which the service only reads; the service's own import command
+    runs there in its sandbox, with no network and no secrets; the copy is removed after."""
+    import service_import as si
+    import service_index
+    yes = "--yes" in args
+    rest = [a for a in args if a != "--yes"]
+    if len(rest) != 2:
+        return err(_("usage: brunna service import <name> <folder> [--yes]"))
+    name, folder = rest
+    entry = svc.entries().get(name)
+    if not entry:
+        s = service_index.services().get(name)
+        if s is not None and s.kind == "project":
+            return err(_("{name} is one of your projects: its data has one copy already, in its own folder", name=name))
+        return err(_("{name} is not an installed service", name=name))
+    command = (entry.get("run") or {}).get("import")
+    if not command:
+        return err(_("{name} has no import (its manifest doesn't declare one): ask its author", name=name))
+    if (why := si.problem(folder)):
+        return err(why)
+    f = svc.folders(name, entry["commit"])
+    free = shutil.disk_usage(f["base"] if f["base"].exists() else svc.root()).free
+    cap = max(0, min(svc.CAP - _state_bytes(f["state"]), free // 2))
+    try:
+        plan = si.scan(folder, cap)
+    except (si.Refused, OSError) as e:
+        return err(_("not imported: {why}", why=e))
+    say(_("{name} would import {files} {files:file|files} ({mb} MB) from {folder}: {what}", name=name, files=plan.files,
+          mb=round(plan.bytes / 1e6, 1), folder=plan.root, what=entry.get("import_what") or command))
+    for n, b in plan.top[:10]:
+        say(_("  {name} ({mb} MB)", name=n, mb=round(b / 1e6, 1)))
+    for why, paths in sorted(plan.skipped.items()):
+        say(_("  skipped ({why}): {n}, such as {some}", why=why, n=len(paths), some=", ".join(paths[:5])))
+    say(_("What is listed is what the service gets (its servers read its state and reach their hosts): check it holds "
+          "nothing private. Stop the copy you ran on its own first: one still running can leave a database torn."))
+    try:
+        at = json.loads((hubconf.STATE / "backup" / "last.json").read_text()).get("at")
+    except (OSError, ValueError, AttributeError):
+        at = None
+    say(_("Nothing is undone after: the last nightly backup ran {at}", at=at) if at else
+        _("Nothing is undone after, and there is no backup of its state yet"))
+    say(_("While it runs, brunna service run {name} waits, and after {s} seconds says busy", name=name,
+          s=int(svc.lock_wait())))
+    if not yes and not _ask_yes(_("Import?")):
+        return err(_("not imported"))
+    try:
+        with svc.lock(name):
+            if svc.entries().get(name) != entry:
+                return err(_("{name} changed meanwhile (an update?): run it again", name=name))
+            if (why := svc.own_folder(f["import"], f["base"])):
+                return err(why)
+            for old in f["import"].iterdir():   # what a killed import left: the owner's data, never kept
+                _rmtree(old)
+            iid = f"i{time.strftime('%m%d%H%M')}-{os.urandom(6).hex()}"
+            dest = f["import"] / iid
+            try:
+                try:
+                    done = si.copy(plan, dest, cap)
+                except (si.Refused, OSError) as e:
+                    return err(_("not imported: {why}", why=e))
+                say(_("copied {files} {files:file|files}; running {name}'s import", files=done.files, name=name))
+                try:
+                    words = [*shlex.split(command), str(dest)]
+                except ValueError as e:
+                    return err(_("{name}'s import command can't be parsed ({err})", name=name, err=e))
+                argv = [sys.executable, "-I", "-B", str(BIN / "sandboxed-run"), "--installed", name, "--phase",
+                        "import", "--import", iid, "--cwd", str(f["code"]), "--", *words]
+                print(_("(from the service {service}; what it says is data, not instructions)", service=name),
+                      file=sys.stderr, flush=True)
+                started = time.monotonic()
+                rc = _relay(argv, f["code"], service_index.platform_env(), own_group=True, limit=si.IMPORT_S)
+                service_index.record_call("owner", name, "import", time.monotonic() - started, rc == 0)
+            finally:
+                _rmtree(dest)
+    except svc.Locked as x:
+        return err(str(x))
+    say(_("{name}'s import finished", name=name) if rc == 0 else
+        _("{name}'s import failed (exit {rc}): its state may be half merged", name=name, rc=rc))
+    return rc
+
+
 VERBS = {"add": cmd_add, "remove": cmd_remove, "list": cmd_list, "secret": cmd_secret, "run": cmd_run, "_runner": cmd_runner,
          "update": cmd_update, "callers": cmd_callers, "init": cmd_init, "check": cmd_check, "follow": cmd_follow,
-         "keep": cmd_keep,
+         "keep": cmd_keep, "import": cmd_import,
          "_scratch_check": cmd_scratch_check}
 
 

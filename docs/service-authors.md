@@ -70,6 +70,33 @@ Rules beyond the shape:
 
 The schema is [contracts/service-manifest.v1.schema.json](../contracts/service-manifest.v1.schema.json).
 
+### Bringing in data kept before (`v: 2`)
+
+A user who ran your service on its own, before installing it through brunna, has data your installed copy can't see.
+Declare an import and they can bring it in:
+
+```yaml
+v: 2
+import:
+  run: uv run review import-data --yes --format json   # the copy's path is added as its last argument
+  what: "the conversations, votes and saved cases from a copy used on its own"
+```
+
+`brunna service import <name> <folder>`, at the user's terminal, checks the folder they name, shows what it holds and
+asks; copies it (links, `.git`, files that look like credentials left out) to a folder your code can only read; then runs
+your `import.run` in your sandbox with that folder's path last, `BRUNNA_SERVICE_STATE` as usual, **no network and no
+secrets**, for at most 30 minutes, and removes the copy after. Your import:
+
+- reads only the folder it is given, and writes what it keeps into `BRUNNA_SERVICE_STATE`;
+- takes no prompt (the user was asked: put your own `--yes` in `run`), and says what it did;
+- is safe to run again (the same rows not added twice, or refused when the state already holds data), and safe beside
+  other calls: your MCP servers keep running during an import, so write to a temporary file and rename, and refuse
+  writes while you import (a marker file beside the database, for one);
+- is never undone by the platform: a failure may leave the state half merged.
+
+The schema is [contracts/service-manifest.v2.schema.json](../contracts/service-manifest.v2.schema.json); a brunna that
+reads only v1 refuses a `v: 2` manifest, so keep `v: 1` until you need `import`.
+
 ## Start and check
 
 ```bash

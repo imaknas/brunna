@@ -654,37 +654,43 @@ def service_tools() -> dict[str, list[pathlib.Path]]:
     return {"files": files, "dirs": dirs, "path": [*path, pathlib.Path("/usr/bin"), pathlib.Path("/bin")]}
 
 
-def service_policy(entry: dict, phase: str, index: dict | None = None) -> dict:
+def service_policy(entry: dict, phase: str, index: dict | None = None, import_dir: pathlib.Path | None = None) -> dict:
     """What an installed service runs under (phase run or setup): the policy dict the adapters' installed mode reads,
     plus write (its writable folders), read (readable, not writable) and env (its whole environment: nothing of the
     caller's). A stranger's code: an allow-list of reads (the adapters add the system's own folders), not a
     sandboxed project's read-most-of-the-disk.
       run    write state/ and cache/; read code/<commit>/ and the tools
       setup  write code/<commit>/ and cache/; read the tools; no state, no secrets
+      import write state/ and cache/; read code/<commit>/, import_dir (the owner's copy, under import/, which no phase
+             writes) and the tools; no network at all, no proxy, no secrets (docs/design/service-ecosystem.md, step 10)
     Its secrets are not here: the launcher adds them to env at run time (never into an argument)."""
     import installed_services as svc
-    if phase not in ("run", "setup"):
+    if phase not in ("run", "setup", "import"):
         raise ValueError(phase)
+    if (phase == "import") != (import_dir is not None):
+        raise ValueError("import_dir is for the import phase, and the import phase needs one")
     name = entry["name"]
     f = svc.folders(name, entry["commit"])
     index = index or {"projects": hubconf.projects()}
     base = policy(name, {"name": name, "enforce": {"sandbox": True}}, index)
     tools = service_tools()
-    write = [f["state"], f["cache"]] if phase == "run" else [f["code"], f["cache"]]
-    read = [f["code"]] if phase == "run" else []
-    env = {"PATH": os.pathsep.join(str(p) for p in tools["path"]), "HOME": str(f["home"] if phase == "run" else f["cache"] / "home"),
+    runs = phase in ("run", "import")   # its state, home and code: as a run has them
+    write = [f["state"], f["cache"]] if runs else [f["code"], f["cache"]]
+    read = [f["code"], *([import_dir] if import_dir else [])] if runs else []
+    env = {"PATH": os.pathsep.join(str(p) for p in tools["path"]), "HOME": str(f["home"] if runs else f["cache"] / "home"),
            "TMPDIR": str(f["tmp"]), "LANG": os.environ.get("LANG") or "en_US.UTF-8",
            "XDG_CACHE_HOME": str(f["cache"]), "UV_PYTHON_PREFERENCE": "only-managed",
            # its code is read-only at run time: compiled Python goes to its cache, or every start compiles again
            "PYTHONPYCACHEPREFIX": str(f["cache"] / "pycache"),
            **{k: str(f["cache"] / v) for k, v in CACHE_ENV.items()}}
-    if phase == "run":
+    if runs:
         env[svc.STATE_ENV] = str(f["state"])
         env[svc.CALLER_ENV] = "owner"   # from the owner's terminal; step 3 sets the consuming project
     import isolation
     # its way out (step 7), where the adapter confines a service to it (macOS; Linux where its connect supervisor's probe
     # passes, step 9); elsewhere it has no network at all
-    proxy = svc.proxy_endpoint(name, phase) if isolation.egress_proxied() else None
+    # (an import never: it reads a local copy, and the owner's old data should not leave with it)
+    proxy = svc.proxy_endpoint(name, phase) if phase != "import" and isolation.egress_proxied() else None
     if proxy:
         url = f"http://{name}:{proxy['token']}@127.0.0.1:{proxy['port']}"
         for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
@@ -700,7 +706,8 @@ def service_policy(entry: dict, phase: str, index: dict | None = None) -> dict:
                           "tool_dirs": tools["dirs"], "fence_names": list(GIT_FENCE_NAMES),
                           "fence_files": list(GIT_FENCE_FILES), "fence_free": [f["cache"]],
                           "roots": [f["base"], f["state"], f["home"], f["cache"], f["tmp"], f["cache"] / "home",
-                                    f["code_root"], f["code"]],
+                                    f["code_root"], f["code"], *([f["import"], import_dir] if import_dir else [])],
                           "proxy_port": proxy["port"] if proxy else None},
-            "network": list((entry.get("granted") or {}).get("network") or []) if phase == "run"
-            else sorted({*SETUP_HOSTS, *((entry.get("granted") or {}).get("network") or [])}), "local_bind": False}
+            "network": [] if phase == "import" else list((entry.get("granted") or {}).get("network") or [])
+            if phase == "run" else sorted({*SETUP_HOSTS, *((entry.get("granted") or {}).get("network") or [])}),
+            "local_bind": False}

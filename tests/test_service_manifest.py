@@ -48,7 +48,7 @@ class Manifest(unittest.TestCase):
         self.bad(doc)
 
     def test_field_shapes(self):
-        cases = [("name", "Has-Caps"), ("name", "a"), ("interface", 0), ("interface", "2"), ("v", 2),
+        cases = [("name", "Has-Caps"), ("name", "a"), ("interface", 0), ("interface", "2"), ("v", 3),
                  ("principal", "yes"), ("cli", {"run": "a", "port": 1}), ("mcp", {"run": "a\nrm -rf ~"}),
                  ("setup", ["ok", ""]), ("network", ["127.0.0.1"]), ("network", ["https://api.example.com"]),
                  ("models", {"judge": {"tier": "huge"}}), ("models", {"Judge": {"tier": "fast"}}),

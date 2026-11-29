@@ -49,7 +49,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,47}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 SECRET = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 TOP = {"v", "name", "url", "ref", "commit", "interface", "run", "granted", "added", "data", "secrets_required",
-       "follow", "tags", "previous", "callers", "what", "keep"}
+       "follow", "tags", "previous", "callers", "what", "keep", "import_what"}
 GRANTED = {"models", "secrets", "principal", "network"}
 FOLLOW = ("tags", "notify", "none")
 RELEASE = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
@@ -73,7 +73,9 @@ def folders(name: str, commit: str | None = None) -> dict[str, pathlib.Path]:
     base = root() / name
     out = {"base": base, "repo": base / "repo.git", "code_root": base / "code", "cache": base / "cache",
            "state": base / "state", "secrets": base / "secrets", "home": base / "state" / "home",
-           "tmp": base / "cache" / "tmp"}
+           "tmp": base / "cache" / "tmp",
+           # brunna service import's copies (step 10): written by the owner's process only, read by the import phase
+           "import": base / "import"}
     if commit:
         out["code"] = base / "code" / commit
     return out
@@ -100,10 +102,13 @@ def entry_problems(doc, stem: str | None = None) -> list[str]:
     if not isinstance(doc.get("interface"), int) or isinstance(doc.get("interface"), bool) or doc["interface"] < 1:
         errs.append(_("interface must be a whole number from 1"))
     run = doc.get("run")
-    if not (isinstance(run, dict) and set(run) <= {"cli", "mcp", "setup"} and all(
+    if not (isinstance(run, dict) and set(run) <= {"cli", "mcp", "setup", "import"} and all(
             isinstance(run.get(k), str) and run[k] for k in ("cli", "mcp"))
-            and isinstance(run.get("setup", []), list) and all(isinstance(c, str) and c for c in run.get("setup", []))):
-        errs.append(_("run must be {{cli, mcp, setup}}: commands"))
+            and isinstance(run.get("setup", []), list) and all(isinstance(c, str) and c for c in run.get("setup", []))
+            and (isinstance(run.get("import"), str) and run["import"] if "import" in run else True)):
+        errs.append(_("run must be {{cli, mcp, setup, import}}: commands"))
+    if "import_what" in doc and not (isinstance(doc["import_what"], str) and doc["import_what"]):
+        errs.append(_("import_what must be a line of text"))
     g = doc.get("granted")
     if not isinstance(g, dict) or set(g) - GRANTED:
         errs.append(_("granted must be a mapping of models, secrets, principal, network"))

@@ -19,6 +19,13 @@ let a project use it: its registry entry's `consumes: [{contract: service, from:
 session can send that as a `manifest.update`), and, for a sandboxed project, `brunna service callers <service>
 <project>`. The project's next session has the service's tools.
 
+## Data from before
+
+Used a service on its own before adding it here? Its installed copy starts with fresh data. If it declares an import,
+`brunna service import <name> <folder>` brings the old data in: the folder (where it kept its data, never your whole
+home) is checked and what it holds shown first, a copy is made that the service can only read, and the service's own
+import runs on it in its sandbox, with no network. Stop the old copy first. Nothing is undone after.
+
 ## New releases
 
 A service added at a release tag follows its author's releases. How, per service (`brunna service follow <name>`):

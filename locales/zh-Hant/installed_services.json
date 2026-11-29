@@ -11,7 +11,6 @@
  "ref must be a tag or branch name, or null": "ref 要是 tag 或分支名稱，或 null",
  "commit must be 40 hex characters": "commit 要是 40 個十六進位字元",
  "interface must be a whole number from 1": "interface 要是從 1 起的整數",
- "run must be {{cli, mcp, setup}}: commands": "run 要是 {{cli, mcp, setup}}:指令",
  "the platform's name": "平台的名稱",
  "a module's name": "模組的名稱",
  "an address of the owner or the assistant": "owner 或助理的地址",
@@ -36,5 +35,7 @@
  "callers must be a list of project names": "callers 要是專案名稱的清單",
  "a removed service's name, kept: its records to the owner stay under it": "已移除服務的名稱，保留不再用：它給 owner 的紀錄還掛在這個名稱下",
  "follow must be tags, notify or none": "follow 只能是 tags、notify 或 none",
- "keep must be 40 hex characters": "keep 要是 40 個十六進位字元"
+ "keep must be 40 hex characters": "keep 要是 40 個十六進位字元",
+ "run must be {{cli, mcp, setup, import}}: commands": "run 要是 {{cli, mcp, setup, import}}:指令",
+ "import_what must be a line of text": "import_what 要是一行文字"
 }
