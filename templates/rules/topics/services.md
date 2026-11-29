@@ -7,6 +7,9 @@ to start it**. Declare it in this project's registry entry under `services:` (`n
 `brunna send --to brunna --type manifest.update` (`brunna rules registry` says how). That letter is internal to
 the platform and **needs no approval from {{owner}}**: once it validates, the platform creates the service within 15
 minutes (`brunna status <project>` shows it).
+A job is `{name, run, at: "08:00" | every: 15m, days?: [mon, …], timeout?: 20m, cwd?: workspace}`: `at` (local time)
+or `every`, never a cron line; `run` starts in the project's runtime folder, or in its workspace with `cwd: workspace`.
+Declare it even before the script it runs exists, and say so.
 In a sandboxed project, services and jobs run sandboxed too: they can write only the project's own folders, can't read
 other projects, credentials or the Keychain, and may listen only on the declared `local_port`, accepting local
 connections only. Making it reachable from other machines (a VPN, a tunnel) is still done by hand on the brunna side:
