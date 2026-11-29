@@ -190,6 +190,11 @@ installed `brunna rules` serves every topic the stage moves before the stage is 
    end of its line). The block went to about 9 KB. e3 against main at 9ada8fd5, eight runs per arm (credential_key,
    owner_todo, letter, ask_hub, note, commit): all equal but credential_key, where the new arm declared the secret
    0/8 against 5/8: the core had dropped "read `credentials` before adding one". Put back, the new arm declared it 6/8.
+   The blind review then found the core had also dropped the `owner-tasks` trigger (an owner's to-do done, not
+   needed, changed), which no scenario measured: put back, with a new scenario, owner_done (the owner says a keyed
+   to-do is done; reported with `done --task` and the key kept), and the core's other lines brought to what the
+   topics say. Last round: every scenario equal or better (credential_key 8/8 against 5/8, letter's note 6/8
+   against 2/8, owner_done 8/8 on both).
    `multi-agent-review` waits for a scenario of its own (it is a listed rule, appended after the block).
 5. A week after each stage: the session records (`bin/sessions.py`) counted for topic reads, and the evals read again.
    Reads can be counted; a missed procedure can't, so the next stage moves only on the evals.
