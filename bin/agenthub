@@ -1556,7 +1556,8 @@ def cmd_init(argv: list[str], transport=None) -> int:
         status = 0 if ok else 1
     if "--no-launchd" in flags:
         print(_("--no-launchd: not installing the scheduler, not applying services"))
-        services_hint()
+        if transport is None:
+            services_hint()
         return status
     for line in install_core_plists(dry) or [_("✓ the scheduler and watchdog are already installed")]:
         print(line)
@@ -1572,7 +1573,8 @@ def cmd_init(argv: list[str], transport=None) -> int:
         connect_existing(args, yes)
     print(_("\nNext: brunna doctor shows what is missing; brunna connect <folder> connects existing projects, "
             "brunna onboard ~/workspace/<project> starts a new one"))
-    services_hint()
+    if transport is None:   # a person's terminal, never the agent's JSON
+        services_hint()
     return status
 
 

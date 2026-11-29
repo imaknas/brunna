@@ -64,8 +64,9 @@ def valid() -> bool:
     """Whether the listings file reads and validates (an unreadable one updates nothing)."""
     import yaml
     try:
-        return not problems(yaml.safe_load(FILE.read_text()))
-    except (OSError, yaml.YAMLError):
+        doc = yaml.safe_load(FILE.read_text())
+        return not problems(doc) and not withdrawn_clashes(doc, service_withdrawn.in_force())
+    except (OSError, yaml.YAMLError, service_withdrawn.Unreadable):
         return False
 
 

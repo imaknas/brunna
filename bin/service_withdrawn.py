@@ -60,11 +60,13 @@ def identity(url: str) -> str:
         if not m:
             return u.lower()
         host, path = m.group(1), m.group(2)
-    host = host.lower().removeprefix("www.")
-    path = path.strip("/")
-    path = path.removesuffix(".git").rstrip("/")
+    host = host.lower().rstrip(".").removeprefix("www.")
+    if host == "ssh.github.com":   # GitHub's ssh over port 443
+        host = "github.com"
+    path = urllib.parse.unquote(path).strip("/")
     if host == "github.com":
-        path = path.casefold()
+        path = path.casefold()   # before .git comes off: B.GIT is b.git
+    path = path.removesuffix(".git").rstrip("/")
     return f"{host}/{path}"
 
 
@@ -145,7 +147,16 @@ def fetched() -> list[dict]:
     ws = doc.get("withdrawn") if isinstance(doc, dict) else None
     if not isinstance(ws, list):
         raise Unreadable(_("the fetched withdrawals can't be read: {why}", why="no list"))
-    return [w for w in ws if isinstance(w, dict) and isinstance(w.get("identity"), str)]
+    out = []
+    for w in ws:   # as parse() made them, but a copy edited by hand is read as carefully
+        if not (isinstance(w, dict) and isinstance(w.get("identity"), str) and isinstance(w.get("name"), str)):
+            continue
+        out.append({"name": w["name"], "url": str(w.get("url") or ""), "identity": w["identity"],
+                    "reason": w.get("reason") if w.get("reason") in REASONS else "unsafe",
+                    "why": str(w.get("why") or ""), "since": str(w.get("since") or ""),
+                    "commits": [c for c in (w.get("commits") if isinstance(w.get("commits"), list) else [])
+                                if isinstance(c, str) and COMMIT.match(c)]})
+    return out
 
 
 def in_force() -> list[dict]:
@@ -201,7 +212,23 @@ def refused_url(url: str, commit: str | None = None) -> str | None:
 
 # ---------- fetching the remote's newest release ----------
 
+def fetch_record() -> pathlib.Path:
+    return hubconf.STATE / "services" / "withdrawn-fetch.json"
+
+
 def fetch() -> str | None:
+    """fetch_once(), its outcome kept ({at, error}) for doctor."""
+    why = fetch_once()
+    try:
+        f = fetch_record()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "error": why}))
+    except OSError:
+        pass
+    return why
+
+
+def fetch_once() -> str | None:
     """Read catalog/withdrawn.yaml at the newest release of the platform's own remote (the one brunna upgrade
     follows), shallow, in a throwaway repository, and keep it as the last good copy. None: done (or nothing to do here,
     a development checkout); else why not, and the last good copy stays."""
@@ -292,7 +319,14 @@ def doctor_lines() -> list[tuple[str, str, str]]:
             stale = datetime.datetime.now() - at > datetime.timedelta(days=3)
         except (OSError, ValueError, KeyError, TypeError):
             at, stale = None, True
-        if stale:
+        try:
+            last = json.loads(fetch_record().read_text()).get("error")
+        except (OSError, ValueError, AttributeError):
+            last = None
+        if stale and last:
+            out.append(("warn", _("services: the withdrawals weren't fetched in three days: {why}", why=last),
+                        _("brunna upgrade") if "upgrade" in str(last) else _("brunna run brunna/service-updates")))
+        elif stale:
             out.append(("warn", _("services: the withdrawals weren't fetched in three days (last: {when})",
                                   when=at.isoformat(timespec="minutes") if at else _("never")),
                         _("brunna run brunna/service-updates")))

@@ -28,5 +28,7 @@
  "brunna run brunna/service-updates": "brunna run brunna/service-updates",
  "services: {name} was withdrawn as unsafe ({why}); you keep running it": "服務:{name} 已被撤銷為不安全({why});你選擇繼續跑它",
  "services: {name} was withdrawn as unsafe ({why}): it no longer runs": "服務:{name} 已被撤銷為不安全({why}):它不會再跑",
- "never": "從來沒有"
+ "never": "從來沒有",
+ "services: the withdrawals weren't fetched in three days: {why}": "服務：三天沒抓到撤銷清單了:{why}",
+ "brunna upgrade": "brunna upgrade"
 }

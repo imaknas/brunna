@@ -19,6 +19,11 @@ import service_withdrawn as sw  # noqa: E402
 from test_installed_services import Instance, git  # noqa: E402
 
 
+def subprocess_out(argv, cwd) -> str:
+    import subprocess
+    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
 def load_script(name: str, path: pathlib.Path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(name, loader)
@@ -31,6 +36,8 @@ class Identity(unittest.TestCase):
     def test_one_repository_whatever_its_address(self):
         same = ["https://github.com/A/B.git", "https://github.com/a/b", "git@github.com:a/b", "git@github.com:A/B.git",
                 "ssh://git@github.com:22/a/b/", "https://user@www.github.com/a/b.git/", "https://github.com:443/a/b"]
+        same += ["https://github.com/a/B.GIT", "ssh://git@ssh.github.com:443/a/b", "https://github.com./a/b",
+                 "https://github.com/a/%62"]
         self.assertEqual({sw.identity(u) for u in same}, {"github.com/a/b"})
         # off GitHub the path keeps its case; another repository is another identity
         self.assertNotEqual(sw.identity("https://example.com/A/B"), sw.identity("https://example.com/a/b"))
@@ -207,6 +214,32 @@ class Withdrawals(Instance):
         self.assertEqual(self.cli("update", "echo-svc", "--ref", "v1.3.0", "--yes").returncode, 0)
         self.assertEqual(self.entry()["ref"], "v1.3.0")
 
+    def test_only_some_commits_withdrawn_it_moves_to_a_clean_release(self):
+        first = self.add()
+        self.tag("v1.1.0")
+        bad = subprocess_out(["git", "rev-parse", "HEAD"], self.src)
+        self.withdraw("unsafe", url="https://github.com/elsewhere/x", commits=[first["commit"], bad])
+        self.assertFalse(self.runs())
+        r = self.cli("update", "echo-svc", "--ref", "v1.1.0", "--yes")   # a withdrawn commit: refused before its fetch
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unsafe", r.stderr)
+        self.tag("v1.2.0")
+        self.assertEqual(self.cli("update", "echo-svc", "--ref", "v1.2.0", "--yes").returncode, 0)
+        self.assertTrue(self.runs())
+
+    def test_a_keep_ends_when_the_withdrawal_is_lifted(self):
+        first = self.add()
+        self.withdraw("unsafe")
+        self.assertEqual(self.cli("keep", "echo-svc", stdin="y\n").returncode, 0)
+        self.assertEqual(self.entry()["keep"], first["commit"])
+        (self.tmp / "state" / "services" / "withdrawn.json").write_text(json.dumps({"v": 1, "withdrawn": []}))
+        self.tag("v1.1.0")
+        self.cli("update", "--all")
+        self.assertNotIn("keep", self.entry())
+        self.age()
+        self.cli("update", "--all")
+        self.assertEqual(self.entry()["ref"], "v1.1.0")   # it follows again
+
     def test_follow_by_notice(self):
         first = self.add("--notify")
         self.assertEqual(self.entry()["follow"], "notify")
@@ -214,9 +247,15 @@ class Withdrawals(Instance):
         self.cli("update", "--all")
         self.age()
         r = self.cli("update", "--all")
-        self.assertIn("v1.1.0", r.stderr)
+        self.assertIn("v1.1.0", r.stdout)
         self.assertEqual(self.entry()["commit"], first["commit"])   # told, not taken
-        self.assertEqual(self.cli("update", "echo-svc", "--ref", "v1.1.0", "--yes").returncode, 0)
+        told = json.loads((self.tmp / "state" / "services" / "told-releases.json").read_text())
+        self.assertEqual(told, {"echo-svc": "v1.1.0"})
+        self.assertNotIn("v1.1.0", self.cli("update", "--all").stdout)   # once per release
+        self.assertEqual(self.cli("update", "echo-svc", "--yes").returncode, 0)   # by hand, without --ref
+        self.assertEqual(self.entry()["ref"], "v1.1.0")
+        git("tag", "v1.1.1", cwd=self.src)
+        self.assertEqual(self.cli("update", "echo-svc", "--ref", "v1.1.1", "--yes").returncode, 0)
         self.assertEqual(self.entry()["follow"], "notify")   # still told after a take by hand
         self.assertEqual(self.cli("follow", "echo-svc", "tags").returncode, 0)
         self.assertEqual(self.entry()["follow"], "tags")
@@ -252,6 +291,54 @@ class Withdrawals(Instance):
         self.assertEqual(json.loads((self.tmp / "state" / "services" / "withdrawn.json").read_text())["tag"], "v9.9.10")
 
 
+class InForce(unittest.TestCase):
+    def test_merged_by_repository_the_stronger_wins_and_the_checkout_stays(self):
+        url = "https://github.com/x/a"
+        local = [{"name": "a", "url": url, "identity": sw.identity(url), "reason": "unmaintained", "why": "l",
+                  "since": "s", "commits": []}]
+        fetched = [{"name": "a", "url": url, "identity": sw.identity(url), "reason": "unsafe", "why": "f",
+                    "since": "s", "commits": ["b" * 40]}]
+        real = (sw.local, sw.fetched)
+        self.addCleanup(lambda: (setattr(sw, "local", real[0]), setattr(sw, "fetched", real[1])))
+        sw.local, sw.fetched = (lambda: local), (lambda: fetched)
+        (w,) = sw.in_force()
+        self.assertEqual((w["reason"], w["commits"]), ("unsafe", ["b" * 40]))
+        sw.fetched = lambda: []   # a later fetch lifting what it added: the checkout's own stays
+        self.assertEqual([w["reason"] for w in sw.in_force()], ["unmaintained"])
+
+    def test_a_hand_edited_fetched_copy(self):
+        import tempfile
+        import hubconf
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        real = hubconf.STATE
+        self.addCleanup(setattr, hubconf, "STATE", real)
+        hubconf.STATE = d
+        (d / "services").mkdir()
+        (d / "services" / "withdrawn.json").write_text(json.dumps({"withdrawn": [
+            {"name": "a", "identity": "github.com/x/a", "reason": "weird", "commits": "notalist"}, {"x": 1}]}))
+        (w,) = sw.fetched()
+        self.assertEqual((w["reason"], w["commits"]), ("unsafe", []))
+
+
+class Mail(unittest.TestCase):
+    def test_a_withdrawn_service_puts_no_questions(self):
+        import installed_services
+        import service_mail
+        entries = {"q": {"name": "q", "url": "https://github.com/x/q", "commit": "c" * 40,
+                         "granted": {"principal": True}}}
+        real = (installed_services.entries, service_mail.records_on, sw.in_force)
+        self.addCleanup(lambda: (setattr(installed_services, "entries", real[0]),
+                                 setattr(service_mail, "records_on", real[1]), setattr(sw, "in_force", real[2])))
+        installed_services.entries = lambda: entries
+        service_mail.records_on = lambda: True
+        sw.in_force = lambda: []
+        self.assertEqual(list(service_mail.boxes()), ["q"])
+        sw.in_force = lambda: [{"name": "q", "identity": "github.com/x/q", "reason": "unsafe", "why": "",
+                                "since": "", "commits": []}]
+        self.assertEqual(list(service_mail.boxes()), [])
+
+
 class Relay(unittest.TestCase):
     def test_a_withdrawn_service_is_stopped_at_its_next_call(self):
         import service_tools
@@ -270,6 +357,28 @@ class Relay(unittest.TestCase):
         self.assertTrue(res["isError"])
         self.assertTrue(Child.stopped)
         self.assertNotIn("x__t", s.routes)
+        self.assertTrue(s.call("x__t", {})["isError"])   # gone since: said, no KeyError
+
+    def test_the_timer_stops_one_and_survives_a_bad_read(self):
+        import service_tools
+
+        class Child:
+            stopped = False
+
+            def stop(self):
+                self.stopped = True
+        s = service_tools.Services("p", None)
+        a, b = Child(), Child()
+        s.children = {"a": a, "b": b}
+        s.routes = {"a__t": ("a", "t"), "b__t": ("b", "t")}
+
+        def withdrawn(name):
+            if name == "a":
+                raise OSError("a bad read")
+            return "b was withdrawn"
+        s._withdrawn = withdrawn
+        s._recheck_once()
+        self.assertEqual((a.stopped, b.stopped, sorted(s.routes)), (False, True, ["a__t"]))
 
 
 class CheckCatalog(unittest.TestCase):

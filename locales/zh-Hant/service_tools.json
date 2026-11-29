@@ -9,5 +9,6 @@
  "{service}: didn't start ({why}); see {log}": "{service}:沒有啟動({why});看 {log}",
  "{service}'s server has stopped and didn't start again ({why})": "{service} 的伺服器停了，也沒能再啟動({why})",
  "(no tools)": "(沒有工具)",
- "{service}: its tool {tool} isn't served (its description or input schema is too long)": "{service}:它的工具 {tool} 沒有提供(說明或輸入 schema 太長)"
+ "{service}: its tool {tool} isn't served (its description or input schema is too long)": "{service}:它的工具 {tool} 沒有提供(說明或輸入 schema 太長)",
+ "{tool} is no longer served": "{tool} 已經不再提供"
 }

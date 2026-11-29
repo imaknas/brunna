@@ -25,7 +25,7 @@ A service added at a release tag follows its author's releases. How, per service
 - `tags` (the default): the daily update job takes a new release on its own once it has been out three days (its tag
   naming the same commit all that time). The wait leaves time to withdraw a bad release before anyone installs it,
   for instance one pushed from an author's account someone else got into.
-- `notify`: you are told of each new release; `brunna service update <name>` takes it.
+- `notify`: you are told once of each new release (out three days); `brunna service update <name>` takes it.
 - `none`: it stays where it is.
 
 `brunna service update <name>` always takes what you ask at once. An update that asks for more than you granted (a
@@ -59,13 +59,14 @@ Every listed service is checked again each week at its newest release, and its G
 
 `catalog/withdrawn.yaml`: services taken off the catalog, never deleted from it (a withdrawn name or repository isn't
 listed again). Your platform reads it every day from brunna's newest release, so a withdrawal reaches you without an
-upgrade. A withdrawal names a repository (whatever address you added it from) and may name bad commits.
+upgrade. A withdrawal names a repository (whatever address you added it from) or only some bad commits (then the
+service may still move to a release that isn't one of them).
 
 - `unmaintained` (its repository gone or archived, or its check failing week after week): it keeps running as it is
   and is no longer updated.
 - `unsafe` (found doing harm, or its author's account taken over): it no longer runs, you are told, and `add` refuses
   it. `brunna service remove <name>` removes it; `brunna service keep <name>` runs that commit anyway (asked, and
-  never updated while kept).
+  never updated while kept; the keep ends when the withdrawal is lifted).
 
 `brunna doctor` lists a withdrawn service you have. **To report a service** that does something it shouldn't: an issue
 in brunna's repository, saying which service, which release, and what it did.

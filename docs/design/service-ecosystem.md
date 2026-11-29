@@ -880,6 +880,21 @@ the profile's last network rule is the localhost allow.
 
 ## Step 8, in detail: the catalog once others list services
 
+> **Built 11-29** (`bin/service_withdrawn.py`, `bin/service_releases.py`, `catalog/withdrawn.yaml` and contract
+> `service-withdrawn.v1`, `brunna service follow` / `keep` / `check --catalog`, `.github/workflows/catalog.yml`,
+> the line in `init`, doctor's services rows; tests in `tests/test_service_withdrawn.py`). After its blind code review
+> (two reviewers): blocking, `add <name>` fell back to GitHub's release date, which a release keeps when its tag is
+> moved, so a moved tag went straight in: the fallback is gone, and with no sighting old enough add says the age isn't
+> known. Also: a keep ends when its withdrawal is lifted (the update job clears it; before, it stopped updates for
+> good); a withdrawal naming only some commits lets the service move to a release that isn't one of them (by hand and
+> by the job); `notify` tells the owner once per release, as a notice (an alert would be re-sent daily), and `update
+> <name>` takes it; identity() case-folds before `.git` comes off and knows `ssh.github.com`, a trailing dot and
+> percent-escapes; the withdrawal pass runs before a broken listings file stops the updates; `brunna mcp`'s timer
+> survives a bad read; a fetch's last error is kept for doctor; init's line is never on the agent's path; the
+> workflow validates a pull request changing only withdrawn.yaml and runs nothing on macOS for one changing more.
+> `SERVICE_WITHDRAWN_REMOTE` (another repository to read, or `-` for none) is for tests; only who sets the update
+> job's environment can set it.
+
 > r4, 11-29, after r3's check. Blocking: `add <name>` had no age to go by (nothing had seen a service not yet
 > installed): the update job now records the sightings of every listing too, and `add` says plainly what it took.
 > Also: a fetched withdrawal is lifted only by a later release's file (an entry deleted there, by the maintainer);
@@ -960,15 +975,14 @@ so releases every day don't stall it; what a young one asks beyond the grants is
 attacker's release on a taken-over account then reaches no install that follows tags before it can be withdrawn.
 The job records the sightings of every catalog listing as well as the installed ones (one `ls-remote` each a day), so
 `brunna service add <name>` takes the newest release seen three days, and says when a newer one is younger. When it
-has no such sighting (an instance set up today), it takes the newest release where the host says when it was
-published (GitHub's release date, which the author doesn't write) if that is three days back, and otherwise the newest
-tag, saying plainly that its age isn't known: the owner is at the terminal and decides. `--ref`, and the owner's
+has no such sighting (an instance set up today), it takes the newest tag, saying plainly that its age isn't known: the
+owner is at the terminal and decides. (GitHub's release date isn't used: a release keeps it when its tag is moved.) `--ref`, and the owner's
 `brunna service update <name>`, take what is asked at once; for a branch, whose commit isn't known before the fetch,
 the check in `sandboxed-run` at setup is the one that refuses a withdrawn commit.
 
 **Following, or being told.** A service's `follow` is `tags` (the default, on every OS: new releases taken as
-above), `notify` (the update job takes nothing and tells the owner once per new release, `service-update:<name>`,
-for `brunna service update <name>`), or `none` (pinned). `brunna service follow <name> tags|notify|none` (the
+above), `notify` (the update job takes nothing and tells the owner once per new release, three days old, as a
+notice, for `brunna service update <name>`), or `none` (pinned). `brunna service follow <name> tags|notify|none` (the
 owner's terminal) sets it; `add --notify` installs with it. No OS has a default of its own (step 9).
 
 **One check, every path.** Whether a service may run is one function, `service_index.withdrawal(entry)` (the
@@ -987,8 +1001,8 @@ withdrawals". The withdrawal pass is a loop of its own over every entry, pinned 
 own clean-up (`update --all`'s, over the entries that follow tags, closes only `service-update:` keys).
 
 **`keep`.** `brunna service keep <name>` (the owner's terminal) records the installed commit in the entry: that commit
-runs although `unsafe`; the service is then never updated automatically, and only the owner's `update --ref` clears
-it. `doctor` lists every kept `unsafe` service.
+runs although `unsafe`; the service is then never updated automatically; the keep ends when the withdrawal is lifted
+(the update job clears it) or the service moves to another commit. `doctor` lists every kept `unsafe` service.
 
 **Checked by machine.** `brunna service check --catalog [<name>…]` checks listed services (all, or those named) at
 their newest release tag, a line each, non-zero if any fails; a plain argument stays a folder or a URL. It also

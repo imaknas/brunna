@@ -128,9 +128,16 @@ class Services:
     def _recheck_loop(self) -> None:
         while True:
             time.sleep(RECHECK_S)
-            for name in list(self.children):
-                if (why := self._withdrawn(name)):
-                    self._stop_service(name, why)
+            self._recheck_once()
+
+    def _recheck_once(self) -> None:
+        for name in list(self.children):
+            try:
+                why = self._withdrawn(name)
+            except Exception:   # noqa: BLE001 (one bad read never ends the timer; the next call asks again)
+                continue
+            if why:
+                self._stop_service(name, why)
 
     def _route(self, name: str, child) -> None:
         import service_index
@@ -180,11 +187,15 @@ class Services:
 
     def call(self, served: str, args: dict, client=None) -> dict:
         """The tools/call result to send back (the service's, with a note in front)."""
-        name, own = self.routes[served]
+        with self.lock:
+            route = self.routes.get(served)
+            child = self.children.get(route[0]) if route else None
+        if route is None or child is None:
+            return _error(_("{tool} is no longer served", tool=served))
+        name, own = route
         if (why := self._withdrawn(name)):   # before each call, and before starting it again
             self._stop_service(name, why)
             return _error(why)
-        child = self.children[name]
         if not child.alive():   # stopped since: started again once
             child.stop()
             again = self._child(self.wanted[name])

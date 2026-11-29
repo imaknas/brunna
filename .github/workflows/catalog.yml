@@ -51,10 +51,11 @@ jobs:
               names = sorted(now)
           print("names=" + json.dumps(names))
           PY
-  # a runner that can't sandbox fails here, not as every service failing
+  # both files validated (a pull request changing only withdrawn.yaml lists no service), and a runner that can't
+  # sandbox fails here, not as every service failing; on a pull request, only once it changes nothing but the catalog
   sandbox:
-    needs: listings
-    if: needs.listings.outputs.names != '[]'
+    needs: [listings, only-the-catalog]
+    if: always() && needs.listings.result == 'success' && needs.only-the-catalog.result != 'failure'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,11 +63,11 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with: {enable-cache: false}
       - run: bin/setup-python
-      - run: bin/py -m unittest tests.test_sandboxed_services.Conformance tests.test_installed_services.Egress
+      - run: bin/py -m unittest tests.test_service_withdrawn.Reading tests.test_sandboxed_services.Conformance tests.test_installed_services.Egress
         env: {AGENT_HUB_LANG_UI: en}
   check:
     needs: [listings, sandbox]
-    if: needs.listings.outputs.names != '[]'
+    if: always() && needs.sandbox.result == 'success' && needs.listings.outputs.names != '[]'
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:

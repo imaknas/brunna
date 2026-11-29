@@ -3,9 +3,9 @@
 A release is taken automatically only once the update job has seen its tag name the same commit for WAIT_DAYS: each
 (tag, commit) pair's first sighting is kept in <state>/services/sightings.json, {identity: {tag: {commit, first}}}
 (the tag's own date is the author's to write); a tag that moves starts again. The job records the installed services'
-and every catalog listing's, so `add <name>` has ages too. Where there is no sighting, GitHub's release date (written
-by GitHub, not the author) stands in for a GitHub repository. Also the repository's GitHub id, for the catalog's
-check. Standard library only (and the platform's modules).
+and every catalog listing's, so `add <name>` has ages too; with none old enough, add says the age isn't known (GitHub's
+release date isn't used: a release keeps its date when its tag is moved to another commit). Also the repository's
+GitHub id, for the catalog's check. Standard library only (and the platform's modules).
 """
 from __future__ import annotations
 
@@ -75,7 +75,10 @@ def seen_since(url: str, tag: str, commit: str) -> datetime.datetime | None:
 
 def old_enough(url: str, tag: str, commit: str, days: int = WAIT_DAYS) -> bool:
     first = seen_since(url, tag, commit)
-    return first is not None and _now() - first >= datetime.timedelta(days=days)
+    try:
+        return first is not None and _now() - first >= datetime.timedelta(days=days)
+    except TypeError:   # a time without its zone (the file edited by hand): not old enough
+        return False
 
 
 def _github(url: str) -> tuple[str, str] | None:
@@ -98,21 +101,6 @@ def _api(path: str, timeout: float = 15) -> tuple[int, dict | None]:
         return e.code, None
     except (urllib.error.URLError, OSError, ValueError):
         return 0, None
-
-
-def published(url: str, tag: str) -> datetime.datetime | None:
-    """When GitHub says the release of this tag was published (GitHub writes it, not the author); None off GitHub, for
-    a tag with no release, or when GitHub can't be asked."""
-    gh = _github(url)
-    if not gh:
-        return None
-    status, doc = _api(f"/repos/{gh[0]}/{gh[1]}/releases/tags/{urllib.request.quote(tag, safe='')}")
-    if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("published_at"), str):
-        return None
-    try:
-        return datetime.datetime.fromisoformat(doc["published_at"].replace("Z", "+00:00"))
-    except ValueError:
-        return None
 
 
 def github_id(url: str) -> tuple[int | None, str | None]:
