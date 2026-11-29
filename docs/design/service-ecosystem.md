@@ -1039,50 +1039,88 @@ never in the agent's JSON.
 
 ## Step 9, in detail: Linux egress, the same as macOS
 
-> r1, 11-29, before its blind review. The owner (11-29): Linux's behavior must not be a special case. Step 7 left a
-> service's outbound open on Linux (Landlock limits `connect` by port, not address, so a hostile author listening on
-> every port of their own host gets out) and step 8's first answer was to make Linux's updates reminders only; instead
-> Linux gets the same confinement as macOS, and both follow tags the same way.
+> r2, 11-29, after its blind review. Blocking: the supervisor restricted itself after the fork, so Landlock's ptrace
+> rule (a tracer reaches only domains nested in its own) refused its own reads: it now restricts before the fork and
+> the child nests under it; a child that kills the supervisor could install a listener of its own and answer itself:
+> the child's filter refuses `seccomp` and `PR_SET_SECCOMP`; `listen()` without `bind()` auto-binds past Landlock: it is
+> refused; SCTP (and MPTCP, SMC) connect without `connect`: the protocol is allow-listed; a datagram socket pair could
+> `sendto` any local datagram socket (the journal, syslog): only stream and seqpacket pairs. Also: `sendmmsg`, a
+> subreaper, `127.0.0.1` only, the notification order, a thread per notification, the child closing its copies.
+>
+> r1, 11-29. The owner (11-29): Linux's behavior must not be a special case. Step 7 left a service's outbound open on
+> Linux (Landlock limits `connect` by port, not address, so a hostile author listening on every port of their own host
+> gets out) and step 8's first answer was to make Linux's updates reminders only; instead Linux gets the same
+> confinement as macOS, and both follow tags the same way.
 
 **Why not a network namespace.** An empty network namespace with one way out to the proxy is the obvious shape, but it
 needs an unprivileged user namespace, and Ubuntu 24.04 refuses those by default
 (`kernel.apparmor_restrict_unprivileged_userns=1`, measured 10-31: `bin/landlock.py`'s header). A design that works
 only after the owner changes a kernel setting is a special case of its own.
 
-**The shape: a supervisor for `connect`.** `sandboxed-run --installed` on Linux forks before it restricts anything:
+**The shape: a supervisor for `connect`.** `sandboxed-run --installed` on Linux decides first whether it can (the
+probe below; if not, the no-network filter, never today's), then:
 
-- **The child** installs, before Landlock and its exec, a seccomp filter that (on top of today's: no `AF_UNIX`
-  sockets, no io_uring, no foreign architecture) refuses every socket but TCP over IPv4/IPv6 (`socket()`'s domain and
-  type are integer arguments a filter reads directly: UDP, raw, packet and netlink sockets are refused outright, so no
-  DNS and no datagram leaves), refuses `MSG_FASTOPEN` on `sendto`/`sendmsg` (a connect without `connect`), and sends
-  `connect` to a supervisor (`SECCOMP_RET_USER_NOTIF`; the listener is handed to the parent over a socket pair made
-  first). Every process the service starts inherits it.
-- **The parent**, the supervisor, restricts itself too (Landlock: it reads nothing it doesn't need and writes nothing)
-  and answers each `connect`: it copies the address out of the caller's memory once (`process_vm_readv`), allows only
-  `127.0.0.1` or `::1` at the service's own proxy port for this phase, takes the caller's socket (`pidfd_getfd`),
-  connects it itself to its own copy of that address and returns the result (`EINPROGRESS` for a non-blocking socket,
-  as the caller would have had); anything else gets `EACCES`. It never lets the kernel go on with the caller's
-  arguments (`SECCOMP_USER_NOTIF_FLAG_CONTINUE` would check one address and connect another, since another thread can
-  change it in between). It ends when the last process under the filter has.
+1. **It restricts itself** with Landlock (reads only what the supervisor needs, writes nothing) and makes itself a
+   subreaper (`PR_SET_CHILD_SUBREAPER`: a double-forked daemon stays its descendant, which Yama's ptrace rule needs).
+   Doing this before the fork puts the child's domain under the supervisor's, which is what lets it read the child.
+2. **It forks.** The child installs the seccomp filter, sends the listener to the parent over a stream socket pair
+   made first, closes its own copies of both, then applies the service's Landlock plan (nested) and execs. Every
+   process the service starts inherits it all.
+3. **The parent supervises** until the last process under the filter has ended.
 
-Measured or to be measured before building (each a conformance probe): the filter and supervisor on Ubuntu 24.04's
-kernel (6.8) and the oldest kernel the Linux adapter supports; `pidfd_getfd` under Yama `ptrace_scope=1` (a parent on
-its child); Python, Node, uv, curl and npm sending `CONNECT host:443` to `HTTPS_PROXY` without resolving the name first
-(measured on macOS in step 7); and the Linux test container (Docker's default seccomp profile and `pidfd_getfd`).
+**The child's filter**, on top of today's (no `AF_UNIX` sockets, no io_uring, no foreign architecture or x32):
 
-**Where it can't run** (an older kernel, a container refusing user notifications or `pidfd_getfd`): the service gets
-no network at all, run and setup alike, as on macOS when the proxy isn't running; `add` says so before anything is
-installed, and `doctor` says why. Never outbound left open.
+- `socket()` only `AF_INET`/`AF_INET6`, with the type exactly `SOCK_STREAM` once `SOCK_NONBLOCK`/`SOCK_CLOEXEC` are
+  masked off, and the protocol 0 or `IPPROTO_TCP` (so no UDP, raw, packet, netlink, SCTP, MPTCP or SMC socket: no
+  DNS and no datagram leaves); `socketpair()` only `AF_UNIX` with `SOCK_STREAM` or `SOCK_SEQPACKET` (a datagram pair
+  could `sendto` any local datagram socket, the journal's or syslog's among them);
+- `listen()` refused (installed services bind nothing, and a `listen` without `bind` auto-binds a port on every
+  address, past Landlock's bind rule);
+- `MSG_FASTOPEN` refused on `sendto`, `sendmsg` and `sendmmsg` (a connect without `connect`);
+- `seccomp()` and `prctl(PR_SET_SECCOMP)` refused, so nothing under it can add a listener of its own (one that would
+  win the tie between equal actions, newest first, and let its own connects through) if it killed the supervisor;
+  with the supervisor gone, `connect` fails (the kernel answers a listener-less notification with `ENOSYS`): at most it
+  takes its own network away;
+- `connect` → the supervisor (`SECCOMP_RET_USER_NOTIF`, `SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV`).
+
+**The supervisor**, a thread per notification (a blocking caller's connect blocks only its own): it opens the caller
+by its thread group (`pidfd_open`; a thread's own pidfd needs 6.9) and checks the notification is still valid
+(`SECCOMP_IOCTL_NOTIF_ID_VALID`), copies the address once (`process_vm_readv`, its length capped at
+`sockaddr_storage`), and allows only `127.0.0.1` at the service's own proxy port for this phase (the proxy binds only
+there: on `::1` another local process could bind that port first). It then takes the caller's socket (`pidfd_getfd`),
+checks it is TCP (`SO_DOMAIN`, `SO_TYPE`, `SO_PROTOCOL`), connects it itself to its own copy of the address, checks the
+notification again and returns the result as the caller would have had it (`EINPROGRESS` for a non-blocking socket;
+`EISCONN`/`EALREADY` after a restarted call mapped as measured). Anything else gets `EACCES`. It never lets the kernel
+go on with the caller's arguments (`SECCOMP_USER_NOTIF_FLAG_CONTINUE` would check one address and connect another).
+Considered: `SECCOMP_IOCTL_NOTIF_ADDFD` (the supervisor's own connected socket in place of the caller's) avoids
+`pidfd_getfd` but drops the caller's socket options and still needs to read the address.
+
+**The probe** (`isolation`'s Linux conformance, run by `add`, `doctor` and the adapter's guarantees) runs the shipped
+path end to end in the shipped order: one real connect through a test proxy, and each refusal above (a direct
+connect, UDP, SCTP, `listen`, a datagram pair's `sendto`, a second listener after the supervisor is killed). It reads
+Yama's `ptrace_scope` (2 or 3 refuses a parent's `pidfd_getfd`). The kernel floor is already the adapter's (Landlock
+ABI 4: 6.7), which has every feature this uses.
+
+**Where it can't run** (Yama at 2 or 3, a container refusing user notifications, `pidfd_getfd` or `process_vm_readv`):
+the service gets no network at all, run and setup alike, as on macOS when the proxy isn't running; `add` says so
+before anything is installed, and `doctor` says why. Never outbound left open.
 
 **What changes elsewhere.** The Linux adapter declares `service-egress-proxied` where the probe passes, so `add`'s
 confirmation, `docs/services.md` and the catalog say one thing for both: a service reaches only the hosts it was
 granted. The proxy (step 7) is unchanged and already serves both. Step 7's "Linux is not confined" and the guide's
-Linux sentences go; step 8's "Linux defaults to reminders" never lands.
+Linux sentences go; step 8's "Linux defaults to reminders" never lands. `/proc/net` stays readable (what connections
+exist, not a way out), said with the limits.
 
-**Tests** (the Linux container, and the probe on a real Ubuntu 24.04): a service's direct connection to a local server
-on another port refused, its proxy port reached, a UDP socket and a raw socket refused, `MSG_FASTOPEN` refused, a
-second thread rewriting the address during the supervisor's check doesn't change where it connects, a grandchild
-process confined as well; where the probe fails, no network and `add` says so.
+**Measured before building**, each a probe: everything above on Ubuntu 24.04's kernel (6.8); Python, Node (its
+`fetch` too), uv, pip, git, curl and npm sending `CONNECT host:443` to `HTTPS_PROXY` without resolving the name (as on
+macOS); the Linux test container (Docker's default seccomp profile may gate `pidfd_getfd` and `process_vm_readv` on
+`CAP_SYS_PTRACE`: if so, the container tests the no-network path and the real path runs on a real Ubuntu).
+
+**Tests**: a direct connection to a local server on another port refused, the proxy port reached, UDP, raw and SCTP
+sockets refused, `listen` refused, a datagram socket pair refused, `MSG_FASTOPEN` refused on all three calls, a second
+thread rewriting the address during the check doesn't change where it connects, a double-forked grandchild confined
+and still served, the supervisor killed: no network and no listener of its own; where the probe fails, no network and
+`add` says so.
 
 ## Steps
 
