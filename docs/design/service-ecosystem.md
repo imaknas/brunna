@@ -1216,6 +1216,13 @@ and still served, the supervisor killed: no network and no listener of its own; 
 
 ## Step 10, in detail: a service's earlier data brought in
 
+> Built 11-30 (`bin/service_import.py`, `brunna service import`; manifest v2). From the code's blind review: the
+> folder's root opened once and every check, the scan and the copy tied to that open folder's identity (a folder
+> swapped for a link to the secrets between the check and the scan was copied); only what was shown is copied, each
+> entry still the one shown, each file no further than its size when shown, written whole; every entry counts against
+> the cap, not files alone, and the walk has a time limit; colliding names each skipped; SIGHUP ends an import as
+> SIGTERM does. Left: `service check` running the import on an empty and a tiny folder.
+
 > r3, 11-30, after r2's blind review; nothing built. Blocking in r2: the overlap check by path, which a folder named in
 > another case passes on macOS (a case-insensitive file system: `~/.Brunna/secrets`): folders are compared by identity.
 > Also: the import runs under the lock already held (a second, shared lock in the same process waits on the first), in

@@ -1419,29 +1419,39 @@ def cmd_import(args: list[str]) -> int:
     command = (entry.get("run") or {}).get("import")
     if not command:
         return err(_("{name} has no import (its manifest doesn't declare one): ask its author", name=name))
-    if (why := si.problem(folder)):
-        return err(why)
     f = svc.folders(name, entry["commit"])
-    free = shutil.disk_usage(f["base"] if f["base"].exists() else svc.root()).free
-    cap = max(0, min(svc.CAP - _state_bytes(f["state"]), free // 2))
+
+    def room() -> int:
+        free = shutil.disk_usage(f["base"] if f["base"].exists() else svc.root()).free
+        return max(0, min(svc.CAP - _state_bytes(f["state"]), free // 2))
+    cap = room()
+    try:   # the folder opened once: what is checked, scanned and shown is that open folder, whatever its name says later
+        fd, _st, real = si.open_root(folder)
+    except OSError as e:
+        return err(_("not imported: {why}", why=e.strerror or e))
     try:
-        plan = si.scan(folder, cap)
+        if (why := si.problem(fd, real)):
+            return err(why)
+        plan = si.scan(fd, real, cap)
     except (si.Refused, OSError) as e:
         return err(_("not imported: {why}", why=e))
+    finally:
+        os.close(fd)
     say(_("{name} would import {files} {files:file|files} ({mb} MB) from {folder}: {what}", name=name, files=plan.files,
           mb=round(plan.bytes / 1e6, 1), folder=plan.root, what=entry.get("import_what") or command))
     for n, b in plan.top[:10]:
         say(_("  {name} ({mb} MB)", name=n, mb=round(b / 1e6, 1)))
     for why, paths in sorted(plan.skipped.items()):
-        say(_("  skipped ({why}): {n}, such as {some}", why=why, n=len(paths), some=", ".join(paths[:5])))
+        say(_("  skipped ({why}): {n}, such as {some}", why=why, n=plan.counts.get(why, len(paths)),
+              some=", ".join(paths[:5])))
     say(_("What is listed is what the service gets (its servers read its state and reach their hosts): check it holds "
           "nothing private. Stop the copy you ran on its own first: one still running can leave a database torn."))
     try:
         at = json.loads((hubconf.STATE / "backup" / "last.json").read_text()).get("at")
     except (OSError, ValueError, AttributeError):
         at = None
-    say(_("Nothing is undone after: the last nightly backup ran {at}", at=at) if at else
-        _("Nothing is undone after, and there is no backup of its state yet"))
+    say(_("Nothing is undone after: the last nightly backup ran {at} (it takes a service's state while that is under "
+          "{gb} GB)", at=at, gb=svc.CAP >> 30) if at else _("Nothing is undone after, and there is no backup yet"))
     say(_("While it runs, brunna service run {name} waits, and after {s} seconds says busy", name=name,
           s=int(svc.lock_wait())))
     if not yes and not _ask_yes(_("Import?")):
@@ -1450,6 +1460,17 @@ def cmd_import(args: list[str]) -> int:
         with svc.lock(name):
             if svc.entries().get(name) != entry:
                 return err(_("{name} changed meanwhile (an update?): run it again", name=name))
+            try:   # the folder again, under the lock: still the one shown, still allowed
+                fd, st, real = si.open_root(plan.root)
+            except OSError as e:
+                return err(_("not imported: {why}", why=e.strerror or e))
+            try:
+                if (st.st_dev, st.st_ino) != plan.ident or (why := si.problem(fd, real)):
+                    return err(why if (st.st_dev, st.st_ino) == plan.ident else
+                               _("{folder} is not the folder that was shown", folder=plan.root))
+            finally:
+                os.close(fd)
+            cap = min(cap, room())
             if (why := svc.own_folder(f["import"], f["base"])):
                 return err(why)
             for old in f["import"].iterdir():   # what a killed import left: the owner's data, never kept
@@ -1462,6 +1483,9 @@ def cmd_import(args: list[str]) -> int:
                 except (si.Refused, OSError) as e:
                     return err(_("not imported: {why}", why=e))
                 say(_("copied {files} {files:file|files}; running {name}'s import", files=done.files, name=name))
+                for why, paths in sorted(done.skipped.items()):
+                    say(_("  not copied ({why}): {n}, such as {some}", why=why, n=done.counts.get(why, len(paths)),
+                          some=", ".join(paths[:5])))
                 try:
                     words = [*shlex.split(command), str(dest)]
                 except ValueError as e:
@@ -1498,6 +1522,7 @@ def main(argv: list[str]) -> int:
         return err(guard())   # check grants nothing and touches nothing live: an agent's session may run it too
     import signal
     signal.signal(signal.SIGTERM, _on_term)
+    signal.signal(signal.SIGHUP, _on_term)   # the terminal closed: as a stop (a service's run, an import, end with it)
     return VERBS[argv[0]](argv[1:])
 
 

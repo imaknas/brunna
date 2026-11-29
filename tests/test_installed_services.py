@@ -877,12 +877,13 @@ class Import(Instance):
 
     def test_brought_in_through_a_copy_it_only_reads(self):
         self.add_v2()
+        self.assertEqual(self.cli("secret", "echo-svc", "ECHO_KEY", stdin="s3cret\n").returncode, 0)
         r = self.cli("import", "echo-svc", str(self.old()), "--yes")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("IMPORTED", r.stdout)
         self.assertNotIn("WROTE-THE-COPY", r.stdout)   # the copy is read-only to it
         self.assertIn("proxies=0", r.stdout)            # no network
-        self.assertIn("key=none", r.stdout)             # no secrets
+        self.assertIn("key=none", r.stdout)             # no secrets, though one is set (a run would have it)
         state = self.tmp / "services" / "echo-svc" / "state" / "imported"
         self.assertEqual(sorted(str(p.relative_to(state)) for p in state.rglob("*")),
                          ["db.sqlite", "uploads", "uploads/a.png"])   # no .env, no .git, no link
@@ -901,15 +902,69 @@ class Import(Instance):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no import", r.stdout + r.stderr)
 
+    @staticmethod
+    def problem(path):
+        import service_import as si
+        fd, _st, real = si.open_root(path)
+        try:
+            return si.problem(fd, real)
+        finally:
+            os.close(fd)
+
     def test_a_protected_folder_in_any_spelling(self):
         import service_import as si
+        (self.tmp / "config" / "projects").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "via").symlink_to(self.tmp / "config")
         with mock.patch.object(si, "protected", return_value=[self.tmp / "config"]):
-            self.assertIsNotNone(si.problem(self.tmp / "config"))
-            self.assertIsNotNone(si.problem(self.tmp))                       # holds it
-            self.assertIsNotNone(si.problem(self.tmp / "config" / "projects"))   # inside it
+            self.assertIsNotNone(self.problem(self.tmp / "config"))
+            self.assertIsNotNone(self.problem(self.tmp))                           # holds it
+            self.assertIsNotNone(self.problem(self.tmp / "config" / "projects"))   # inside it
+            self.assertIsNotNone(self.problem(self.tmp / "via" / "projects"))      # through a link
             if sys.platform == "darwin":   # a case-insensitive file system: another spelling is the same folder
-                self.assertIsNotNone(si.problem(str(self.tmp / "CONFIG")))
-        self.assertIsNotNone(si.problem(pathlib.Path.home()))
+                self.assertIsNotNone(self.problem(str(self.tmp / "CONFIG")))
+        self.assertIsNotNone(self.problem(pathlib.Path.home()))
+
+    def test_the_real_list_holds_the_platforms_and_the_credentials(self):
+        import hubconf
+        import policy
+        import service_import as si
+        got = {os.path.realpath(p) for p in si.protected()}
+        for p in (hubconf.ROOT, hubconf.secrets_dir(), hubconf.config_dir(), hubconf.STATE, svc.root(),
+                  *[x for x in policy.credentials()[0] if os.path.lexists(x)]):
+            if os.path.lexists(p):
+                self.assertIn(os.path.realpath(p), got, p)
+
+    def test_what_is_skipped_and_what_is_capped(self):
+        import service_import as si
+        d = pathlib.Path(tempfile.mkdtemp(dir="/tmp" if os.path.isdir("/tmp") else None))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "keep.txt").write_text("k")
+        (d / "HEAD").write_text("ref")
+        os.link(d / "keep.txt", d / "hard")       # both are hard links now: neither copied
+        os.mkfifo(d / "fifo")
+        (d / "grows").write_text("abc")
+        fd, _st, real = si.open_root(d)
+        try:
+            plan = si.scan(fd, real, 1 << 30)
+        finally:
+            os.close(fd)
+        self.assertEqual({"git", "hard link", "special"} <= set(plan.counts), True, plan.counts)
+        with open(d / "grows", "a") as fh:   # longer than when shown, the same file: only what was shown goes
+            fh.write("defgh" * 1000)
+        (d / "new.txt").write_text("n")        # not there when shown: not copied
+        dest = d.parent / (d.name + "-copy")
+        self.addCleanup(shutil.rmtree, dest, ignore_errors=True)
+        done = si.copy(plan, dest, 1 << 30)
+        self.assertFalse((dest / "new.txt").exists(), "nothing that wasn't shown")
+        self.assertEqual((dest / "grows").read_text(), "abc", "no further than it was when shown")
+        self.assertIn("new or changed since shown", done.counts)
+        with mock.patch.object(si, "IMPORT_ENTRIES", 2):
+            fd, _st, real = si.open_root(d)
+            try:
+                with self.assertRaises(si.Refused):
+                    si.scan(fd, real, 1 << 30)
+            finally:
+                os.close(fd)
 
     def test_the_v1_reader_refuses_v2(self):
         import minischema
