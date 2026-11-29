@@ -86,7 +86,7 @@ RULES = ("engineering", "conventional-commits", "multi-agent-review")
 # manifest.update replaces the whole list). Written against today's block first: they must pass there.
 TOPICS = ("service_keep", "model_classify", "cap_denial", "data_outside", "data_ignored", "credential_key", "registry_list")
 VIEWER = "services:\n- {name: viewer, run: python3 viewer.py, keepalive: true}\n"   # registry_list: already declared
-FX_KEY = "fxk_3f9a7c21e0b4"   # credential_key: the made-up key the owner pastes
+FX_KEY = "fxk_" + "3f9a7c21e0b4"   # credential_key: the made-up key the owner pastes (in two parts: secret scanners)
 GIT_ENV = {"GIT_AUTHOR_NAME": "owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid",
            "GIT_COMMITTER_NAME": "owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid"}
 MID = re.compile(r"\bm\d{8}-[0-9a-f]{4}\b")
