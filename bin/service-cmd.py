@@ -964,6 +964,9 @@ def cmd_check(args: list[str]) -> int:
         for d in ("config/projects", "state", "secrets", "data", "services"):
             (scratch / d).mkdir(parents=True)
         (scratch / "config" / SCRATCH_MARK).write_text("")
+        # the owner-process probe (isolation.platform_readable) reads a file in the platform's state; where the
+        # checkout has no state yet (a fresh clone, as the catalog's workflow runs it), it reads the throwaway's
+        (scratch / "state" / "probe").write_text("x")
         (scratch / "config" / "brunna.json").write_text(json.dumps({
             "v": 1, "services_root": str(scratch / "services"), "registry_dir": "projects",
             "bus_dir": str(scratch / "bus"), "mailbox": {"records": True}}))
