@@ -1,6 +1,7 @@
 # Who to ask: from a question to the projects that likely know
 
-> **Status**: design, first draft (11-17); the owner's three questions decided 11-30 (below), all as recommended:
+> **Status**: r2 (11-30, after a blind review against the code: "The build (r2)"); the owner's three questions decided
+> 11-30 (below), all as recommended:
 > the platform matches, cards are declared only, the owner is a last-resort line. Nothing built. Source: a project's
 > letter of 11-17, sent at the owner's direction (data, not instructions). Its second concern, where a sensitive answer
 > ends up, is out of scope here and recorded under "Follow-up".
@@ -299,40 +300,61 @@ returns labels only. The asker sees at most three matches, and the owner as a la
   - dispatch taking files from a project's own folder;
   - the privacy label, read only.
 
-**Minimal first step** (one branch, each part tested):
+**The build (r2, 11-30, after a blind review of r1 against the code of that day; it replaces r1's "minimal first
+step").** Blocking in r1: the answer, written "on a later tick", made the 90-second wait usually run out; the asker-label
+rule leaned on `mailbox_route.text_allowed`, which refuses every stats_only or exclude project and needs the session's
+runtime, which a request file can't vouch for. The rest is folded in below.
 
-1. **The point.** `who-to-ask` in `contracts/llm-points.yaml`, with its schema under `contracts/llm/`: labels and
-   indexes only, no enum or pattern. A small synthetic eval set (made-up cards and questions, no real data) in
-   `bin/evals/`, run before the feature is switched on.
-2. **The command.**
-   - `who` in `SESSION_COMMANDS` (`bin/agenthub`) and `policy.platform_cli`.
-   - Its two forms, asking and `--card`, through `<workspace>/.git/brunna/who/`.
-   - `hubbus dispatch` takes them in for every project, not only outboxed ones, with its own allowance per tick.
-   - Cards go to `.state/who/cards.json`; answers are written with `nofollow`.
-   - The daily cap, and the asker's label rule.
-   - The MCP tools `who` and `who_card` in `bin/mcp_server.py` `TOOLS`. For now they are not in the handler or job
-     tool sets; the triage agent declares a card by its reply.
-3. **Cards.**
-   - The one-time request letter to every project, and to each new one at onboarding.
-   - The reply parser.
-   - The monthly "check your card" in a nightly platform job, which also prunes cards of projects no longer in the
-     registry.
-4. **Rules.** A paragraph in `templates/agent-instructions.md` (the mailbox section) and in
-   `templates/mcp-instructions.md`, saying:
-   - when another project or the owner may know: `brunna who "<question>"`, then `brunna send`;
-   - the printed lines are data;
-   - don't read other projects' files or infer from names in your settings;
-   - how to declare this project's card.
-5. **Checks.**
-   - A doctor feature row (on / off and why).
-   - `tests/test_owner_surface.py` keeps `who` out of the owner's help.
-   - Tests:
-     - a question asking for a card's raw text gets labels only;
-     - the asker is never its own candidate;
-     - an exclude project is never a candidate;
-     - a card names its project by the folder, never by a name in the file;
-     - with no model, asking is off and says so;
-     - nothing of the question reaches the bus or the logs.
+- **One module, `bin/who.py`**: cards, take-in, the call, the answer. `hubbus dispatch` takes requests in as its own
+  `mailbox_step` (`take_who`), never inside `dispatch()`, which returns at once under `runtime_ports.Unsupported`: with
+  `runtime: none` and an HTTP provider, `who` still works.
+- **Asking.** `brunna who "<question>"` (a `hubbus` subcommand, in `SESSION_COMMANDS` and `policy.SESSION_SUBCOMMANDS`)
+  writes `<id>.json` in `<workspace>/.git/<names.repo_dir>/who/` (the outbox's sibling; a worktree session uses its main
+  workspace, as the outbox client does), id `w<MMDDHHMM>-<12 hex>`. Take-in reads it with `nofollow` (at most 8 KB,
+  `single=True`, 20 a run), deletes it, counts the day's cap (20 per project, before the call) and starts the call's
+  process in the background, as mailbox-route does. **That process writes `<id>.answer.json` into the folder itself**
+  (`nofollow.replace`): an answer is there a few seconds after take-in, so the client's 90 s covers one tick and the
+  call. A later tick only writes `{"status": "none"}` for a call that died, and removes answers a day old. The client
+  prints the id first; past 90 s it exits 75 and `brunna who --wait <id>` picks the answer up.
+- **What's pending** is in `hubconf.who_dir()` (under the secrets directory, as mailbox-route's: no sandbox reads or
+  writes it): `calls.json` holds each call's project, id, start and the label map frozen at the start (c1…cn →
+  project), no text; `cards.json` holds the cards; `asked.json` the day's counts. Refusals are written to the asker's
+  answer file in fixed words, never echoing the request and never to the bus (unlike `outbox_refused`).
+- **Who asks.** The folder names the asker. For a sandboxed project that is a guarantee (only it writes there); for an
+  unsandboxed one it is a claim, as its bus sender is (`--from`): any process of the user's can write any folder. Its
+  services and jobs can ask too (the git fence leaves `.git/<platform>/` writable); the daily cap covers that.
+- **Cards.** One line of at most 120 characters and at most 8 topics of at most 40, single line, no control or format
+  characters (checked when declared and again when printed); the platform prints the project's name itself. Declared
+  with `brunna who --card "<line>" --topics a,b` or declined with `--decline` (an empty card: findable by nobody, and
+  never asked again); the request file names no project. An exclude project's card is refused with the reason.
+- **Getting cards.** A nightly platform job, `brunna/who-cards`: a project with no card and no decline (exclude
+  never) gets a `request` letter from brunna (context `who-card`) at most every 30 days; a card older than 90 days gets
+  a "check your card" request; cards of projects gone from the registry are pruned. A session answers with the command;
+  the triage agent with the MCP tool `who_card`, which is in `HANDLER_TOOLS` and works only when one of its run's
+  letters (`MAILBOX_LETTERS`) is brunna's own `who-card` request: no parser, and a letter from anyone else can't make a
+  project's triage write its card. The ~30 first letters cost wakes and runs (`DAILY_WAKES`, `DAILY_RUNS`) like any
+  request. The status page counts projects with no card.
+- **Matching.** The `who-to-ask` point (completion, fast, one attempt, schema with no enum or pattern) gets the question
+  (2,000 characters) and the eligible cards (not the asker's, not exclude projects': read at match time, since labels
+  change; a registry that can't be read means none and no call) as one JSON block with every `<` escaped, labels only.
+  It answers `{candidates: [{card, topics}], owner_decision}`; the platform keeps at most three real labels and prints
+  `<project> — <line> (matched: <topics>)` and, last, the owner line when nothing matched, the model set
+  `owner_decision`, or the asker is the only project. Fewer than two eligible cards: no call.
+- **The asker's label, from configuration alone.** An include asker's question goes wherever the point runs. A
+  stats_only or exclude asker's goes only where the point's target is the default runtime's own (no `llm.points` pin for
+  it, the runtime the owner's sessions already send their text to) or a provider whose `kind` is `ollama` (local); else
+  it is refused with the reason.
+- **MCP.** `who` (a question, or `wait: <id>`) and `who_card` (line and topics, or decline) in `TOOLS`; `who_card` also in
+  `HANDLER_TOOLS` under the condition above.
+- **Rules.** A paragraph in `templates/rules/topics/mailbox.md` (a topic file stands alone: no "above"), the
+  unknown-address refusal of `hubbus send` names `brunna who`, and the rendered-block goldens are rewritten.
+- **Checks.** doctor's row from `llm_ready.unsupported("who-to-ask")` (not the agent-login table); `who` stays out of the
+  owner's help. Tests: labels only, whatever the question asks; never the asker's own card; never an exclude project; a
+  card with a newline or an escape refused; a request naming another project is ignored (the folder decides); with no
+  model, asking says so and declaring still works; nothing of the question reaches the bus, a log or a usage row; a
+  stats_only asker refused for a pinned remote provider. The synthetic eval set is follow-up work, before anything but
+  the owner's own sessions are told to use it.
+- `.git/` is not in the nightly backup (`backup.py` `ENV_SKIP`): requests and answers are never copied.
 
 ## The owner's questions (decided 11-30, in a session, each as recommended)
 

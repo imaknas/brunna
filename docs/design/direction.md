@@ -289,7 +289,8 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   page in its folder with `brunna pdf`; the platform's chrome-headless-shell under a profile of its own (no network,
   reads only the folder and the renderer, no other program). Left: Mach and IOKit denied by default with a measured
   allowlist, and whether names resolve through another system service.
-- **Who to ask** (`who-to-ask.md`, design 11-17, not built; the owner's three questions are open). A session with a
+- **Who to ask** (`who-to-ask.md`, design 11-17, r2 11-30 after a blind review; the owner's three questions decided
+  11-30, as recommended; being built). A session with a
   question that spans projects knows how to send but not whom to send to. Recommended:
   - per-project cards, each written by its own project's agent on a platform request and held by the platform;
   - a `who-to-ask` judgment point that returns labels only;
