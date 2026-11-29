@@ -103,7 +103,7 @@ on a port. Its environment is built from nothing:
 | `HOME` | `<state>/home` at run time, `<cache>/home` in setup |
 | `XDG_CACHE_HOME`, `UV_CACHE_DIR`, `npm_config_cache`, … | your cache folder (not backed up); downloads go here (Hugging Face follows `XDG_CACHE_HOME`) |
 | `TMPDIR` | a temp folder of your own |
-| `BRUNNA_CALLER` | who called: `owner` from the user's terminal; the calling project once step 3 lands |
+| `BRUNNA_CALLER` | who called: the calling project's name, or `owner` from the user's terminal; a stable part of the interface |
 | each granted secret | by its name, if the user set it |
 | `PATH`, `LANG` | `uv`, `node`, `/usr/bin`, `/bin` |
 
