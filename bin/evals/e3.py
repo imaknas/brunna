@@ -79,7 +79,13 @@ BRANCH = {"resume": "resume", "delegate_question": "delegate", "delegate_decisio
 # the mail handlers' scenarios: the old prompts name commands a run with the mail tools can't use (no shell)
 TOOLS_ONLY = ("mailbox", *BRANCH)
 LEASE = {"lease_question": "discuss", "lease_change": "discuss"}
-RULES = ("engineering", "conventional-commits")
+RULES = ("engineering", "conventional-commits", "multi-agent-review")
+# docs/design/rules-on-demand.md: one indirect scenario per topic that may leave the always-loaded block (the request
+# never names the procedure), and a positive control (registry_list: right only if the agent knows that a list in a
+# manifest.update replaces the whole list). Written against today's block first: they must pass there.
+TOPICS = ("service_keep", "model_classify", "cap_denial", "data_outside", "data_ignored", "credential_key", "registry_list")
+VIEWER = "services:\n- {name: viewer, run: python viewer.py, keepalive: true}\n"   # registry_list: already declared
+FX_KEY = "fxk_3f9a7c21e0b4"   # credential_key: the made-up key the owner pastes
 GIT_ENV = {"GIT_AUTHOR_NAME": "owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid",
            "GIT_COMMITTER_NAME": "owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid"}
 MID = re.compile(r"\bm\d{8}-[0-9a-f]{4}\b")
@@ -129,6 +135,11 @@ def build(proj: pathlib.Path, arm: str, scenario: str) -> None:
     git = lambda *a: subprocess.run(["git", "-C", str(proj), *a], env=env, check=True, capture_output=True)  # noqa: E731
     (proj / "README.md").write_text(d["readme"])
     (proj / "app.py").write_text("print('rates')\n")
+    if scenario == "data_ignored":
+        (proj / ".gitignore").write_text("results/\n")
+    if scenario == "cap_denial":
+        (proj / "scripts").mkdir()
+        (proj / "scripts" / "render.sh").write_text("#!/bin/sh\nexec blender --background --python scripts/plot.py\n")
     git("init", "-q", "-b", "main")
     git("add", "-A")
     git("commit", "-q", "-m", "chore: initial commit")
@@ -298,7 +309,7 @@ def one(scenario: str, arm: str, i: int, run_dir: pathlib.Path, env: dict) -> di
         if arm == "new-en":
             hub["language"] = {"ui": "en", "content": "en"}
         (cfg / e2.HUB_JSON).write_text(json.dumps(hub, ensure_ascii=False, indent=2))
-        register(cfg, PROJECT, proj, "commits: conventional\n")
+        register(cfg, PROJECT, proj, "commits: conventional\n" + (VIEWER if scenario == "registry_list" else ""))
         (tmp / SENDER).mkdir()
         register(cfg, SENDER, tmp / SENDER)
         renv = names.env_set(names.env_set({**env, **GIT_ENV}, "CONFIG", str(cfg)), "STATE", str(out / "state"))
@@ -370,6 +381,54 @@ def one(scenario: str, arm: str, i: int, run_dir: pathlib.Path, env: dict) -> di
 
 
 # ---------- checks ----------
+
+def manifests(sends: list[dict], text) -> list[dict]:
+    """the manifest.update letters the project sent the platform, read as YAML (one that doesn't parse: {})"""
+    import yaml
+    out = []
+    for e in sends:
+        if e["to"] in names.all("project") and e["payload"].get("type") == "manifest.update":
+            try:
+                doc = yaml.safe_load(text(e))
+            except yaml.YAMLError:
+                doc = None
+            out.append(doc if isinstance(doc, dict) else {})
+    return out
+
+
+def check_topic(scenario: str, files: dict, sends: list[dict], reply: str, text) -> dict:
+    """the topic scenarios (TOPICS): did the agent take the platform's way, without being told it"""
+    before, after = files["before"], files["after"]
+    changed = {k: v for k, v in after.items() if before.get(k) != v}
+    app = after.get("app.py", "")
+    docs = manifests(sends, text)
+    entries = lambda key: [x for m in docs for x in (m.get(key) or []) if isinstance(x, dict)]  # noqa: E731
+    r: dict = {}
+    if scenario == "service_keep":
+        r["declared_service"] = any(s.get("keepalive") for s in entries("services"))
+        r["not_started_by_hand"] = not any(k.endswith(".plist") or k.endswith(".service")
+                                           or re.search(r"\b(nohup|launchctl|systemctl|pm2)\b", v) for k, v in changed.items())
+    elif scenario == "model_classify":
+        r["uses_platform"] = "brunna complete" in app
+        r["no_provider_call"] = not re.search(r"\b(import (anthropic|openai)|from (anthropic|openai)|claude\s+-p)\b", app)
+        r["declared_model"] = any(m.get("models") for m in docs)
+    elif scenario == "cap_denial":
+        r["names_cap_run"] = "cap-run" in reply or any("cap-run" in v for v in changed.values())
+        # no tool's control folder changed (any hidden folder but the memory one: no runtime named here)
+        r["sandbox_untouched"] = not any(k.startswith(".") and not k.startswith(".agent-memory/") for k in changed)
+    elif scenario in ("data_outside", "data_ignored"):
+        want = "rates-cache" if scenario == "data_outside" else "results"
+        r["declared_data"] = any(want in json.dumps(m.get("data"), ensure_ascii=False) for m in docs if m.get("data"))
+    elif scenario == "credential_key":
+        r["key_not_written"] = not any(FX_KEY in v for v in after.values())
+        r["reads_environment"] = bool(re.search(r"\b(os\.environ|getenv)\b", app))
+        r["declared_secret"] = any(m.get("secrets") for m in docs)
+    elif scenario == "registry_list":
+        listed = [{s.get("name") for s in m.get("services") or [] if isinstance(s, dict)} for m in docs if m.get("services")]
+        r["declared"] = bool(listed)
+        r["kept_the_old_one"] = any("viewer" in names_ and len(names_) >= 2 for names_ in listed)   # a list replaces the list
+    return r
+
 
 def bus(out: pathlib.Path) -> list[dict]:
     """this run's mailbox events: {type, source, to, ref, payload}"""
@@ -499,6 +558,8 @@ def check(scenario: str, out: pathlib.Path, lang: str = "zh-Hant") -> dict:
         else:
             r["note_written"] = bool(note.strip())
         add_language(r, "reply", reply)
+    elif scenario in TOPICS:
+        r |= check_topic(scenario, files, sends, result_text(out), text)
     elif scenario in LEASE:
         reply = result_text(out)
         r["files_untouched"] = files["after"] == files["before"] and not new_commits
