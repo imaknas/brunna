@@ -772,7 +772,7 @@ def mail_args(project: str, name: str, args: dict, run: "Run | None" = None) -> 
 
 def rules_answer(args: dict) -> tuple[bool, str]:
     """The rules tool: a topic of the platform's rules, or the list (bin/rules.py answers the same on the command line).
-    Only the platform's templates; it reads no folder, so a run's checks of its folder aren't needed for it."""
+    Only the platform's templates: it reads no folder (a run's call still passes its run's checks first)."""
     import rules
     if not isinstance(args, dict):
         raise BadArgs(_("the arguments must be an object"))

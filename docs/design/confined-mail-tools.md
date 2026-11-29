@@ -137,7 +137,8 @@ requests and questions as the project to any project, and the send is a channel 
 
 **Which tools**, constants in `mcp_server.py` that `llm.py` reads:
 
-- a mail handler (`letters_env`) gets `inbox`, `show`, `thread`, `send`, `done`, `ask_owner` and `note`;
+- a mail handler (`letters_env`) gets `inbox`, `show`, `thread`, `send`, `done`, `ask_owner` and `note`, and the
+  read-only `rules` (a topic of the project rules, `rules-on-demand.md`);
 - a job with `mail: true` gets **only the sending tools, for new letters**: `send` and `ask_owner`, and `note` when its
   rules already write notes. Its `send` has no `reply_to` and no `question` field, and its types are `request`,
   `question`, `info` and `progress` (no `done`, no `drop`). Not `inbox`, `show`, `thread` or `done`: with no letters of

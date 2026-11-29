@@ -44,7 +44,7 @@ RULE_NAME = re.compile(r"[a-z0-9-]+")   # a rule in templates/rules/<name>.md, a
 # block carries it with an include line; a topic file's first line says when to read it, and the block leaves it out
 TOPICS = "templates/rules/topics"
 INCLUDE = re.compile(r"^<!-- topic: ([a-z0-9-]+) -->$", re.M)
-ABOUT = re.compile(r"\A<!-- about: (.*?) -->\n", re.S)
+ABOUT = re.compile(r"\A<!-- about: ([^\n]*?) -->\n")   # the first line only, never further
 LANGUAGE_NAMES = {"zh-Hant": "Traditional Chinese (zh-Hant)", "en": "English"}
 # the to-do block's token set per content language (bin/todo_tokens.py); key_marker's {owner} and {key} are filled
 # per use
