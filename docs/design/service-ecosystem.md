@@ -1058,7 +1058,7 @@ never in the agent's JSON.
 
 > Built 11-29 (`bin/landlock_egress.py`; `landlock.exec_installed`; the CI job `test-linux-egress` runs it on a real
 > Ubuntu runner, since Docker's default profile refuses `pidfd_getfd` and `bin/linux-test` takes the no-network path;
-> `BRUNNA_LINUX_TEST_DOCKER_OPTS="--security-opt seccomp=unconfined"` runs the supervised path there). From the code's
+> `LINUX_TEST_DOCKER_OPTS="--security-opt seccomp=unconfined"` runs the supervised path there). From the code's
 > blind review: an interface binding (`SO_BINDTODEVICE`, `SO_BINDTOIFINDEX`) skips the loopback route, so the
 > supervisor's connect to 127.0.0.1 would leave by that interface, as a source route does: refused; socket pairs
 > `AF_UNIX` only; the probe asked lazily (`isolation.egress_proxied`, only the installed services' paths), never

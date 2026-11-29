@@ -17,11 +17,11 @@ docker build -q -t agent-hub-linux-test -f "$hub/tests/linux/Dockerfile" "$hub/t
 args=("$@"); [ ${#args[@]} -gt 0 ] || args=(discover -s tests)
 # the tests' temp folder outside the system's, as an install's are (in its private temp area): every sandbox may read
 # /tmp, and the sandbox tests probe that the fake hub's state they put in their temp folder can't be read from inside
-# BRUNNA_LINUX_TEST_DOCKER_OPTS: more options for docker run, e.g. "--security-opt seccomp=unconfined" to run the
+# LINUX_TEST_DOCKER_OPTS: more options for docker run, e.g. "--security-opt seccomp=unconfined" to run the
 # installed services' connect supervisor (Docker's default profile refuses what it needs: those tests then take the
 # no-network path)
 # shellcheck disable=SC2086
-docker run --rm --init ${BRUNNA_LINUX_TEST_DOCKER_OPTS:-} -v "$work/src:/src:ro" -e AGENT_HUB_PYTHON=/usr/local/bin/python3 \
+docker run --rm --init ${LINUX_TEST_DOCKER_OPTS:-} -v "$work/src:/src:ro" -e AGENT_HUB_PYTHON=/usr/local/bin/python3 \
   -e GIT_AUTHOR_NAME=t -e GIT_AUTHOR_EMAIL=t@t -e GIT_COMMITTER_NAME=t -e GIT_COMMITTER_EMAIL=t@t agent-hub-linux-test sh -c '
   cp -r /src /tmp/hub && cd /tmp/hub && git init -q -b main && git add -A && git commit -qm linux-test &&
   mkdir -m 700 "$HOME/tmp" && export TMPDIR="$HOME/tmp" && exec /usr/local/bin/python3 -m unittest "$@"' _ "${args[@]}"
