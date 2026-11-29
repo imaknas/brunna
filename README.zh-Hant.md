@@ -115,7 +115,7 @@ curl -fsSL https://raw.githubusercontent.com/imaknas/brunna/main/install.sh | sh
   [Principal Handoff](https://doi.org/10.5281/zenodo.23852711) 協定，交給你的個人助理);等你回答之後，再送回原本的專案。
 - **別人做的工具(早期)。** 一個服務其實就是一個 repo,裡面有 MCP server、CLI 和一份小小的 manifest,用
   `brunna service add` 就能安裝。它會在自己的沙箱裡跑、用你的模型，而它的工具只會開給你允許的專案。不過要注意，它的
-  對外網路目前還沒有限制。[怎麼做一個](docs/service-authors.md)(英文)。
+  對外網路目前還沒有限制。詳見[服務](docs/services.md)和[怎麼做一個](docs/service-authors.md)(都是英文)。
 - **英文或繁體中文**,不管是你看到的，還是 agent 寫的，都可以選。
 
 筆記、信箱和你的清單，只要是支援 MCP 的 agent 都能用，而且不需要模型;但如果要讓它自己跑，就需要一個模型，目前大多還是
@@ -174,7 +174,6 @@ AI App 幫你安裝 brunna 的過程中，有些事會直接問你，不經過�
 | 日常指令 | [docs/commands.md](docs/commands.md) |
 | 更新與退回 | [docs/upgrading.md](docs/upgrading.md) |
 | 給任何 agent 用的信箱(MCP) | [docs/mcp.md](docs/mcp.md) |
-| 做一個別人能安裝的服務 | [docs/service-authors.md](docs/service-authors.md) |
 | 無人看管的工作要用的登入(`brunna credentials`) | [docs/credentials.md](docs/credentials.md) |
 | 服務：從 repository 安裝、讓各專案的 agent 呼叫的工具(`brunna service`) | [docs/services.md](docs/services.md)(英文) |
 | 自己做一個服務 | [docs/service-authors.md](docs/service-authors.md)(英文) |

@@ -124,7 +124,8 @@ overnight (no digest, no `todo.md`, and each `STATE.md` stays a placeholder) unt
   answer.
 - **Tools other people make (early).** A service is a repository with an MCP server, a CLI and a small manifest,
   and it installs with `brunna service add`. It runs in its own sandbox on your models, and its tools are offered
-  only to the projects you allow; its outbound network isn't confined yet. [Making one](docs/service-authors.md).
+  only to the projects you allow; its outbound network isn't confined yet. [Services](docs/services.md), and
+  [making one](docs/service-authors.md).
 - **English or Traditional Chinese**, for what you read and what your agents write.
 
 Notes, the mailbox and your list work with any agent that speaks MCP, and need no model. Running work on its own
@@ -209,7 +210,6 @@ say it's done, then run the same command again.
 | Everyday commands | [docs/commands.md](docs/commands.md) |
 | Updating, and going back | [docs/upgrading.md](docs/upgrading.md) |
 | The mailbox for any agent (MCP) | [docs/mcp.md](docs/mcp.md) |
-| Making a service other people can install | [docs/service-authors.md](docs/service-authors.md) |
 | Sign-ins for unattended jobs (`brunna credentials`) | [docs/credentials.md](docs/credentials.md) |
 | Using it with herdr, and a status line for other tools (`brunna glance`) | [docs/herdr.md](docs/herdr.md) |
 | Services: tools your projects' agents call, installed from a repository (`brunna service`) | [docs/services.md](docs/services.md) |
