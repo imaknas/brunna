@@ -66,7 +66,7 @@ class Base(unittest.TestCase):
         f = d / "server.json"
         if tools is None:
             tools = (["send", "ask_owner", "note"] if point == "agent-job-confined"
-                     else ["inbox", "show", "thread", "send", "done", "ask_owner", "note"])
+                     else ["inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules"])
         body = {"project": project, "point": point, "tools": tools, **({"letters": letters} if letters is not None else {}),
                 **extra}
         f.write_text(json.dumps(body))
@@ -129,7 +129,7 @@ class RunFile(Base):
 
     def test_the_tools_are_the_points(self):
         _, tools, _ = self.serve(self.run_file(letters=["m1"]), [])
-        self.assertEqual(set(tools), {"inbox", "show", "thread", "send", "done", "ask_owner", "note"})
+        self.assertEqual(set(tools), {"inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules"})
         _, tools, res = self.serve(self.run_file(point="agent-job-confined", tools=["send", "ask_owner"]),
                                    [("inbox", {}), ("ack", {"ids": ["m1"]}), ("note", {"text": "x"})])
         self.assertEqual(set(tools), {"send", "ask_owner"})

@@ -454,7 +454,10 @@ lives in an adapter and only reinforces: without the vendor's feature everything
    blind reviews). The rules block every project's session reads whole is about 27 KB (some 7,000 tokens); a core of
    every rule that applies without a trigger stays, and the procedures become topics reached through the platform's own
    `brunna rules <topic>` (and an MCP tool), named by the platform's messages at the moment of need. Skills only if
-   e3 shows the command missed more often than the full block; each stage moves behind its e3 scenarios.
+   e3 shows the command missed more often than the full block; each stage moves behind its e3 scenarios. Built:
+   step 1 (e3's baseline and scenarios against today's block) and step 2 (the topic files, the block assembled from
+   them byte for byte, `brunna rules`, the MCP `rules` tool and the mail handlers' copy, the lease carrying moved
+   topics). Next: step 3, the platform's messages naming their topics.
 3. **Distribution through the vendors' channels.** brunna's MCP server and those skills as a Claude Code plugin and a
    Codex plugin (the Claude Code mod's marketplace is a start), and services listed in the MCP Registry, saying that
    brunna runs them confined.

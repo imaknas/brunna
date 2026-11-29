@@ -119,6 +119,8 @@ owner(你本人;不是專案 session 的指令):
 專案的 session 用的(規則檔裡寫的就是這些;權限規則只放行這幾個,不放行上面的管理指令):
   brunna send | inbox | show | ack | pass | done | thread | open-questions | review …   = 專案信箱(bin/hubbus 同名的子指令)
   brunna manifest          這個資料夾所屬專案的登記,manifest.update 合併上去的那份(唯讀;= bin/hubbus manifest)
+  brunna rules [<主題>]    平台給這個專案 agent 的規則裡的一項程序;不給主題就列出所有主題，以及各在什麼時候讀
+                        (= bin/rules.py;docs/design/rules-on-demand.md)
   brunna merge-branch …    = bin/merge-branch(平行 session 的合併閘門)
   brunna test [--tier T] [--when M] [--force] [--rev R | --index]
                         = bin/test-runner.py:在匯出的 tree 跑專案宣告的測試層,記錄過的通過直接沿用

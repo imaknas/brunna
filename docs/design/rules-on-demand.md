@@ -1,6 +1,6 @@
 # A project's rules: a short core always, the procedures on demand
 
-Status: design r4 (11-29), not built. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
+Status: design r4 (11-29); steps 1 and 2 built (11-29), the rest not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
 against Claude Code's and Codex's documentation): five blocking findings; r2 built the platform's own command first and
 put skills off. r2's blind review: four blocking findings (leases, ignored data folders, two topics without a trigger,
 the leaked-credential rule), all taken in; r3's: two (a `capabilities` core line the text relied on but didn't
@@ -146,6 +146,15 @@ The gate is `bin/evals/e3.py` (a headless `agent-job` in a throwaway project, th
    rules and the platform's triggers, not by the eval; the design says so rather than claim more.
 
 ## Order of work
+
+As built in step 2: each topic is `templates/rules/topics/<topic>.md`, its first line `<!-- about: … -->` saying when
+to read it (the listing's and, later, the core's line), left out wherever the procedure is carried; the template names
+each where the block carries it with a line `<!-- topic: <name> -->` (`prompts.INCLUDE`), and an include without its
+file is an error, never a gap. A stage moves a topic by taking its include line out of the template: the lease then
+gets it (`prompts.moved_topics`). `owner-tasks` is everything addressed to the owner, in the order the template had it:
+to-dos, questions, the review list, closing an answered question (asking a question is not a mailbox procedure: the
+question check's refusal names both topics). `registry` stays inside `credentials` until the first topic that points to
+it moves, as above. The optional rules (`engineering`, `multi-agent-review`, …) are topics as they are.
 
 1. The new e3 baseline and the indirect scenarios, committed against today's block.
 2. The topic files (`templates/rules/topics/<topic>.md`) with the full block still assembled from them, so no agent's

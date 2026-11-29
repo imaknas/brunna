@@ -39,7 +39,12 @@ _ = i18n.domain(__file__)
 
 DIR = hubconf.ROOT / "templates" / "prompts"
 PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
-RULE_NAME = re.compile(r"[a-z0-9-]+")   # a rule in templates/rules/<name>.md
+RULE_NAME = re.compile(r"[a-z0-9-]+")   # a rule in templates/rules/<name>.md, a topic in TOPICS/<name>.md
+# the rules block's procedures, one file per topic (docs/design/rules-on-demand.md): the template names each where the
+# block carries it with an include line; a topic file's first line says when to read it, and the block leaves it out
+TOPICS = "templates/rules/topics"
+INCLUDE = re.compile(r"^<!-- topic: ([a-z0-9-]+) -->$", re.M)
+ABOUT = re.compile(r"\A<!-- about: (.*?) -->\n", re.S)
 LANGUAGE_NAMES = {"zh-Hant": "Traditional Chinese (zh-Hant)", "en": "English"}
 # the to-do block's token set per content language (bin/todo_tokens.py); key_marker's {owner} and {key} are filled
 # per use
@@ -101,18 +106,69 @@ def listed_rules(rules_file: pathlib.Path, project: dict | None) -> list[str]:
     return listed
 
 
+def _here(rel: str) -> str | None:
+    p = hubconf.ROOT / rel
+    return p.read_text() if p.exists() else None
+
+
+def _topic_text(name: str, read: Callable[[str], str | None]) -> str | None:
+    """A topic's procedure as the block carries it: its file without the about line, unfilled."""
+    text = read(f"{TOPICS}/{name}.md")
+    return None if text is None else ABOUT.sub("", text, count=1).strip("\n")
+
+
+def _expand(template: str, read: Callable[[str], str | None]) -> str:
+    """The template with each include line replaced by its topic's procedure. A topic named that has no file is an
+    error: a part of the rules silently gone is the one thing this layout must never do."""
+    def one(m: re.Match) -> str:
+        text = _topic_text(m.group(1), read)
+        if text is None:
+            raise FileNotFoundError(f"templates/agent-instructions.md includes {m.group(1)!r}, which has no file under {TOPICS}")
+        return text
+    return INCLUDE.sub(one, template)
+
+
+def topics() -> dict[str, str]:
+    """Every topic `brunna rules` serves, with when to read it (unfilled): the procedures under TOPICS (their about
+    line), then the optional rules (templates/rules/<name>.md, their heading). docs/design/rules-on-demand.md."""
+    out = {}
+    for p in sorted((hubconf.ROOT / TOPICS).glob("*.md")):
+        m = ABOUT.match(p.read_text())
+        out[p.stem] = m.group(1).strip() if m else ""
+    for p in sorted((hubconf.ROOT / "templates" / "rules").glob("*.md")):
+        first = p.read_text().lstrip("\n").split("\n", 1)[0]
+        out.setdefault(p.stem, first.lstrip("#").strip())
+    return out
+
+
+def topic(name: str, *, lang: str | None = None) -> str | None:
+    """One topic, filled: a procedure under TOPICS or an optional rule, or None when there is no such topic. Only the
+    platform's templates: nothing a project or a letter writes reaches it."""
+    if not RULE_NAME.fullmatch(name or ""):
+        return None
+    text = _topic_text(name, _here)
+    if text is None:
+        text = _here(f"templates/rules/{name}.md")
+    return None if text is None else fill(text.strip("\n"), lang=lang)
+
+
+def moved_topics() -> list[str]:
+    """The procedures the rules block no longer carries (no include line for them in the template): a run that loads
+    the block but can't run `brunna rules` (a lease) gets these with its own instructions."""
+    included = set(INCLUDE.findall(_here("templates/agent-instructions.md") or ""))
+    return [p.stem for p in sorted((hubconf.ROOT / TOPICS).glob("*.md")) if p.stem not in included]
+
+
 def agent_rules(rules: list[str], *, read: Callable[[str], str | None] | None = None,
                 lang: str | None = None) -> tuple[str, list[str]]:
     """The platform's rules for a project's agents, what sync-local-setup.sh puts between the rules file's
-    agent-hub:begin/end markers: templates/agent-instructions.md without its title (the first two lines), then each
-    templates/rules/<name>.md listed, filled. Returns (text, the listed names that have no file).
+    agent-hub:begin/end markers: templates/agent-instructions.md without its title (the first two lines), each of its
+    include lines replaced by that topic's procedure (TOPICS), then each templates/rules/<name>.md listed, filled.
+    Returns (text, the listed names that have no file).
     read(<path under the hub root>) -> its text, or None when there is no such file (default: this checkout; an eval
     passes an older version's)."""
-    def here(rel: str) -> str | None:
-        p = hubconf.ROOT / rel
-        return p.read_text() if p.exists() else None
-    read = read or here
-    body = "\n".join(read("templates/agent-instructions.md").splitlines()[2:]).strip("\n")
+    read = read or _here
+    body = _expand("\n".join(read("templates/agent-instructions.md").splitlines()[2:]), read).strip("\n")
     missing = []
     for name in rules:
         text = read(f"templates/rules/{name}.md")

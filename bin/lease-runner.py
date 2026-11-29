@@ -157,6 +157,13 @@ HINT_SERVICES = """
   the project's session declares it under services: in its registry entry (a manifest.update to agent-hub, internal
   to the platform, no owner approval needed) and the platform runs it as a service."""
 
+# The procedures the project's rules file no longer carries (prompts.moved_topics, docs/design/rules-on-demand.md):
+# a lease loads the rules file but can't run `brunna rules` (no shell in discuss, every command asked in work), so it
+# gets them here, whole. Filled once, as the topics are; none while the rules file still carries every one.
+HINT_TOPICS = """
+
+The procedures below are part of this project's rules; its rules file names them without their text:"""
+
 # A lease opened about a question (create's question): the header and the steps, filled; the question itself goes between
 # them as it was sent, never through prompts.fill (its text is the project's, and could hold a placeholder)
 HINT_QUESTION = """
@@ -450,6 +457,8 @@ def preamble(project: str, mode: str = "discuss", question: dict | None = None) 
         text += HINT_IDEA
     text = prompts.fill(text, capabilities=", ".join(caps), hub_run=hubconf.ROOT / "bin" / "hub-run",
                         purpose=doc.get("purpose", ""))
+    if (moved := prompts.moved_topics()):
+        text += HINT_TOPICS + "".join("\n\n" + prompts.topic(n) for n in moved)
     return text + question_preamble(question) if question else text
 
 

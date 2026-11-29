@@ -71,7 +71,7 @@ PROTOCOL = "2025-06-18"
 TYPES = ["request", "question", "info", "progress", "done"]
 
 # what a confined run gets (confined-mail-tools.md M1); llm.py reads these. ack, pass and open-questions: never
-HANDLER_TOOLS = ("inbox", "show", "thread", "send", "done", "ask_owner", "note")
+HANDLER_TOOLS = ("inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules")
 JOB_TOOLS = ("send", "ask_owner", "note")
 JOB_TYPES = ["request", "question", "info", "progress"]    # new letters only: no done, no drop
 HANDLER_TYPES = [*TYPES, "drop"]                           # drop only with question (the reconciliation close)
@@ -446,6 +446,10 @@ TOOLS = [
     {"name": "note", "description": "Add an entry to this project's memory notes for today (what was done, what was "
                                     "decided, what is unfinished; one matter per entry).",
      "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": _str("the entry")}}},
+    {"name": "rules", "description": "A procedure of the platform's rules for this project's agents (how to merge, "
+                                     "test, write letters, declare data, credentials, services, model calls…). With no "
+                                     "topic: the topics and when to read each. Read-only.",
+     "inputSchema": {"type": "object", "properties": {"topic": _str("the topic's name; leave out for the list")}}},
 ]
 
 
@@ -766,6 +770,22 @@ def mail_args(project: str, name: str, args: dict, run: "Run | None" = None) -> 
     raise BadArgs(_("no such tool: {name}", name=name))
 
 
+def rules_answer(args: dict) -> tuple[bool, str]:
+    """The rules tool: a topic of the platform's rules, or the list (bin/rules.py answers the same on the command line).
+    Only the platform's templates; it reads no folder, so a run's checks of its folder aren't needed for it."""
+    import rules
+    if not isinstance(args, dict):
+        raise BadArgs(_("the arguments must be an object"))
+    name = _text(args, "topic", required=False)
+    if not name:
+        return True, _("The topics of this project's rules (call rules with one to read it, at the moment its line "
+                       "says):") + "\n" + rules.rows()
+    text = prompts.topic(name)
+    if text is None:
+        return False, _("no such topic: {name}; rules with no topic lists them", name=name[:80])
+    return True, text
+
+
 def run_call(run: Run, name: str, args: dict) -> tuple[bool, str]:
     """A confined run's call: its file read and checked at start; its project the file's, its folder checked again; its
     tools the file's (ack, pass and open-questions are never among them)."""
@@ -782,6 +802,8 @@ def run_call(run: Run, name: str, args: dict) -> tuple[bool, str]:
                         project=run.project)
     if name == "note":
         return write_note(run.project, _text(args, "text"))
+    if name == "rules":
+        return rules_answer(args)
     return hubbus_cli(run.project, *mail_args(run.project, name, args, run), run=run)
 
 
@@ -804,6 +826,8 @@ def call(project: str | None, why: str, name: str, args: dict, client: "Client |
     try:
         if name == "note":
             return write_note(project, _text(args, "text"))
+        if name == "rules":
+            return rules_answer(args)
         cmd = mail_args(project, name, args)
     except BadArgs as e:
         return False, _("wrong arguments: {e}", e=e)

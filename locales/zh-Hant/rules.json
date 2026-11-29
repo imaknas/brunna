@@ -1,0 +1,5 @@
+{
+  "Procedures of this project's rules: `{cli} rules <topic>` prints one. Read it at the moment its line says, and again after the context is compacted.": "這個專案規則裡的各項程序:`{cli} rules <主題>` 會印出其中一項。在那一行說的時機讀它，上下文被壓縮之後也要再讀一次。",
+  "usage: {cli} rules [<topic>]": "用法:{cli} rules [<主題>]",
+  "no such topic: {name}; `{cli} rules` lists them": "沒有這個主題:{name};`{cli} rules` 會列出全部"
+}
