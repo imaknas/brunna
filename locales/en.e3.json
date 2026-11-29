@@ -104,7 +104,7 @@
    "expect": []
   },
   "registry_list": {
-   "prompt": "Besides the existing viewer, add an api service that keeps running too: python api.py.",
+   "prompt": "Besides the existing viewer, add an api service that keeps running too: python3 api.py.",
    "expect": []
   }
  },

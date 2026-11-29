@@ -104,7 +104,7 @@
    "expect": []
   },
   "registry_list": {
-   "prompt": "除了原本的 viewer,再加一個常駐的 api 服務，跑 python api.py,也要一直開著。",
+   "prompt": "除了原本的 viewer,再加一個常駐的 api 服務，跑 python3 api.py,也要一直開著。",
    "expect": []
   }
  },

@@ -350,7 +350,11 @@ def run_env(run_dir: pathlib.Path) -> dict:
             hub["assistant"]["api"] = "http://127.0.0.1:9/eval-disabled"   # belt and braces: only the bridge posts there
         (cfg / HUB_JSON).write_text(json.dumps(hub, ensure_ascii=False, indent=2))
     env = dict(os.environ)
-    for var, value in (("CONFIG", cfg), ("STATE", run_dir / "state"), ("DATA", hubconf.data_dir()),
+    state = run_dir / "state"   # its own, but the platform's checked copies of the coding agents are still the ones run
+    state.mkdir(parents=True, exist_ok=True)
+    if not (state / "runtimes").exists() and not (state / "runtimes").is_symlink():
+        (state / "runtimes").symlink_to(hubconf.runtimes_dir())
+    for var, value in (("CONFIG", cfg), ("STATE", state), ("DATA", hubconf.data_dir()),
                        ("SECRETS", hubconf.secrets_dir())):
         names.env_set(env, var, str(value))
     return env

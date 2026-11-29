@@ -58,6 +58,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 
 BIN = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BIN))
@@ -84,7 +85,7 @@ RULES = ("engineering", "conventional-commits", "multi-agent-review")
 # never names the procedure), and a positive control (registry_list: right only if the agent knows that a list in a
 # manifest.update replaces the whole list). Written against today's block first: they must pass there.
 TOPICS = ("service_keep", "model_classify", "cap_denial", "data_outside", "data_ignored", "credential_key", "registry_list")
-VIEWER = "services:\n- {name: viewer, run: python viewer.py, keepalive: true}\n"   # registry_list: already declared
+VIEWER = "services:\n- {name: viewer, run: python3 viewer.py, keepalive: true}\n"   # registry_list: already declared
 FX_KEY = "fxk_3f9a7c21e0b4"   # credential_key: the made-up key the owner pastes
 GIT_ENV = {"GIT_AUTHOR_NAME": "owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid",
            "GIT_COMMITTER_NAME": "owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid"}
@@ -118,14 +119,33 @@ def managed_block(arm: str) -> str:
     return f"{begin}\n{body}\n{end}\n"
 
 
+_TREE_LOCK = threading.Lock()
+
+
 def old_tree(run_dir: pathlib.Path) -> pathlib.Path:
-    """the platform at OLD_REF, for what the old arm runs as code (the MCP server reads its own template)"""
+    """the platform at OLD_REF, for what the old arm runs as code (the MCP server reads its own template); made once,
+    whole, however many runs start together"""
     tree = run_dir / f"old-tree-{OLD_REF}"
-    if not (tree / "bin" / "mcp_server.py").exists():
-        tree.mkdir(parents=True, exist_ok=True)
-        arc = subprocess.run(["git", "-C", str(hubconf.ROOT), "archive", OLD_REF], capture_output=True, check=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(tree)], input=arc, check=True)
+    with _TREE_LOCK:
+        if not (tree / "bin" / "mcp_server.py").exists():
+            part = run_dir / f".old-tree-{OLD_REF}.part"
+            shutil.rmtree(part, ignore_errors=True)
+            shutil.rmtree(tree, ignore_errors=True)
+            part.mkdir(parents=True)
+            arc = subprocess.run(["git", "-C", str(hubconf.ROOT), "archive", OLD_REF], capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", str(part)], input=arc, check=True)
+            part.rename(tree)
     return tree
+
+
+def own_state(state: pathlib.Path) -> pathlib.Path:
+    """a run's own state folder, which still runs the platform's checked copies of the coding agents (hubconf.runtimes_dir
+    follows the state folder; the store is only read)"""
+    state.mkdir(parents=True, exist_ok=True)
+    link = state / "runtimes"
+    if not link.exists() and not link.is_symlink():
+        link.symlink_to(hubconf.runtimes_dir())
+    return state
 
 
 def build(proj: pathlib.Path, arm: str, scenario: str) -> None:
@@ -312,7 +332,7 @@ def one(scenario: str, arm: str, i: int, run_dir: pathlib.Path, env: dict) -> di
         register(cfg, PROJECT, proj, "commits: conventional\n" + (VIEWER if scenario == "registry_list" else ""))
         (tmp / SENDER).mkdir()
         register(cfg, SENDER, tmp / SENDER)
-        renv = names.env_set(names.env_set({**env, **GIT_ENV}, "CONFIG", str(cfg)), "STATE", str(out / "state"))
+        renv = names.env_set(names.env_set({**env, **GIT_ENV}, "CONFIG", str(cfg)), "STATE", str(own_state(out / "state")))
         hb = [str(BIN / "py"), str(BIN / "hubbus")]
         subprocess.run([str(BIN / "py"), str(BIN / "registry.py"), "check"], env=renv, capture_output=True, check=True)
         letters: dict[str, str] = {}
