@@ -563,7 +563,8 @@ MAIL_SUBCOMMANDS = ("send", "inbox", "show", "ack", "done", "thread", "open-ques
 # manifest: a session reads its own project's registry entry (hubbus cmd_manifest), read-only
 # push: a session asks the platform to push (docs/design/platform-push.md); the command still runs in its sandbox
 # rules: a procedure of the platform's rules, from its templates only (bin/rules.py, docs/design/rules-on-demand.md)
-SESSION_SUBCOMMANDS = (*MAIL_SUBCOMMANDS, "pass", "manifest", "rules", "merge-branch", "test", "cap-run", "complete", "agent", "pdf", "push",
+# who: which projects likely know about a question, and this project's card (bin/who.py, docs/design/who-to-ask.md)
+SESSION_SUBCOMMANDS = (*MAIL_SUBCOMMANDS, "pass", "manifest", "who", "rules", "merge-branch", "test", "cap-run", "complete", "agent", "pdf", "push",
                        "service run")   # a service's CLI (docs/design/service-ecosystem.md, step 5); add/remove stay the owner's
 
 

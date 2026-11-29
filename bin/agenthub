@@ -2013,6 +2013,14 @@ def cmd_doctor(argv: list[str]) -> int:
     import service_withdrawn
     for level, what, fix in service_withdrawn.doctor_lines():   # installed services withdrawn (step 8)
         add(level, what, fix)
+    import llm_ready
+    import who
+    if (why := llm_ready.unsupported(who.POINT)):
+        add("info", _("brunna who is off: {why}", why=why), "")
+    else:
+        missing = who.without_card()
+        add("ok", _("brunna who: {n} {n:project|projects} without a card yet (asked by the nightly who-cards job)",
+                    n=len(missing)) if missing else _("brunna who: every project has a card or declined one"), "")
     import installed_services
     import isolation
     if installed_services.entries() and not isolation.egress_proxied():
@@ -3014,7 +3022,7 @@ def cmd_push_setup(argv: list[str]) -> int:
 # subcommands for project sessions (any coding agent): the same list as policy.platform_cli() (the permission rules
 # allow only these)
 SESSION_COMMANDS = {**{c: ("hubbus", c) for c in ("send", "inbox", "show", "ack", "pass", "done", "thread", "open-questions",
-                                                   "review", "manifest")},
+                                                   "review", "manifest", "who")},
                     "merge-branch": ("merge-branch", None), "test": ("test-runner.py", None), "rules": ("rules.py", None),
                     "cap-run": ("hub-run", None),
                     "complete": ("hub-run", "--complete"), "agent": ("hub-run", "--agent"), "pdf": ("hub-run", "--pdf")}

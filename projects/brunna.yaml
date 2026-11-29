@@ -217,6 +217,13 @@ jobs:
   max_attempts_per_day: 2
   run: bin/py bin/check-data.py
   found_exit: true
+# `brunna who`: projects with no card asked for one (every 30 days), stale cards asked to be checked, cards of projects
+# gone pruned (docs/design/who-to-ask.md)
+- name: who-cards
+  at: "08:20"
+  cwd: hub
+  max_attempts_per_day: 2
+  run: bin/py bin/who.py --cards-job
 # installed services that follow release tags: a newer one set up beside and swapped in; one that asks for more, a moved
 # tag or a failing setup is an alert (docs/design/service-ecosystem.md, step 2b)
 - name: service-updates

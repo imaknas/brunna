@@ -314,6 +314,20 @@ points:
     # a label of the candidates it listed; anything else, or no answer in two ticks, and the most recently active session
     # gets it
     on_failure: default
+  who-to-ask:
+    caller: "bin/who.py (hubbus dispatch takes `brunna who` requests in; the call runs in the background, through llm.answer)"
+    shape: completion
+    model_group: fast
+    purpose: "a session's question that crosses projects: which projects' cards (each written by its project to be shown) likely know (docs/design/who-to-ask.md)"
+    # Its input is a question any project can ask and cards projects wrote: one request a call, labels and topic numbers
+    # back (a schema with no enum or pattern), the platform prints the stored words. llm.answer prints and publishes
+    # nothing; a call with no answer is answered "none" in fixed words
+    tools: ""
+    output: {format: json, schema: llm/who-to-ask.schema.json}
+    max_tokens: 300
+    max_attempts: 1
+    timeout_s: 60
+    on_failure: default
   question-check:
     caller: "bin/hubbus send (a question or task to the owner from a session, through llm.answer), bin/cap-runner.py for a sandboxed project's session (bin/question_check.py)"
     shape: completion

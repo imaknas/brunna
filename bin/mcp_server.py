@@ -71,7 +71,8 @@ PROTOCOL = "2025-06-18"
 TYPES = ["request", "question", "info", "progress", "done"]
 
 # what a confined run gets (confined-mail-tools.md M1); llm.py reads these. ack, pass and open-questions: never
-HANDLER_TOOLS = ("inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules")
+# who_card: only in a run started by the platform's own request for this project's card (card_run_allowed)
+HANDLER_TOOLS = ("inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules", "who_card")
 JOB_TOOLS = ("send", "ask_owner", "note")
 JOB_TYPES = ["request", "question", "info", "progress"]    # new letters only: no done, no drop
 HANDLER_TYPES = [*TYPES, "drop"]                           # drop only with question (the reconciliation close)
@@ -446,6 +447,18 @@ TOOLS = [
     {"name": "note", "description": "Add an entry to this project's memory notes for today (what was done, what was "
                                     "decided, what is unfinished; one matter per entry).",
      "inputSchema": {"type": "object", "required": ["text"], "properties": {"text": _str("the entry")}}},
+    {"name": "who", "description": "Which projects likely know about a question that crosses projects (each project's own "
+                                   "card about itself, matched by the platform; the owner as a last resort). Then ask "
+                                   "with send. With wait: pick up the answer to an earlier request.",
+     "inputSchema": {"type": "object", "properties": {"question": _str("the question, in full sentences"),
+                                                      "wait": _str("the id of an earlier request whose answer to pick up")}}},
+    {"name": "who_card", "description": "Declare this project's card for who: one line of what it can be asked about "
+                                        "and its topics (shown as written to any project that asks, so nothing private), "
+                                        "or decline to be findable.",
+     "inputSchema": {"type": "object", "properties": {"line": _str("one line, at most 120 characters"),
+                                                      "topics": {"type": "array", "items": {"type": "string"},
+                                                                 "description": "at most 8 topics, topics not facts"},
+                                                      "decline": {"type": "boolean", "description": "true: not findable"}}}},
     {"name": "rules", "description": "A procedure of the platform's rules for this project's agents (how to merge, "
                                      "test, write letters, declare data, credentials, services, model calls…). With no "
                                      "topic: the topics and when to read each. Read-only.",
@@ -703,6 +716,17 @@ def mail_args(project: str, name: str, args: dict, run: "Run | None" = None) -> 
         raise BadArgs(_("the arguments must be an object"))
     if name == "inbox":
         return ["inbox", f"--project={project}"]
+    if name == "who":
+        if args.get("wait"):
+            return ["who", f"--wait={_text(args, 'wait')}"]
+        return ["who", "--", _text(args, "question")]
+    if name == "who_card":
+        if args.get("decline") is True:
+            return ["who", "--decline"]
+        topics = args.get("topics") or []
+        if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
+            raise BadArgs(_("topics must be a list of strings"))
+        return ["who", f"--card={_text(args, 'line')}", f"--topics={','.join(topics)}"]
     if name == "manifest":   # hubbus reads the project from the folder it runs in (call() checks it is the project's)
         return ["manifest"]
     if name == "manifest_update":
@@ -804,7 +828,28 @@ def run_call(run: Run, name: str, args: dict) -> tuple[bool, str]:
         return write_note(run.project, _text(args, "text"))
     if name == "rules":
         return rules_answer(args)
+    if name == "who_card" and not card_run_allowed(run):
+        return False, _("this run may declare the project's card only when it handles the platform's own request for "
+                        "it")
     return hubbus_cli(run.project, *mail_args(run.project, name, args, run), run=run)
+
+
+def card_run_allowed(run: "Run") -> bool:
+    """A run's who_card works only when one of its letters is the platform's own request for this project's card (its
+    id who-card-<project>-…, sent by the platform): any project's letter can start a handler, and none may make a
+    project's triage write its card."""
+    import who
+    ids = [i for i in run.letters or [] if isinstance(i, str) and i.startswith(f"{who.CARD_LETTER}{run.project}-")]
+    if not ids:
+        return False
+    try:
+        c = hb().db()
+        try:
+            return any((r := hb().get_message(c, i)) is not None and r["source"] == hubconf.hub_project() for i in ids)
+        finally:
+            c.close()
+    except Exception:   # the bus can't be read: no
+        return False
 
 
 def call(project: str | None, why: str, name: str, args: dict, client: "Client | None" = None,

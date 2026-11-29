@@ -333,7 +333,7 @@ runtime, which a request file can't vouch for. The rest is folded in below.
   the triage agent with the MCP tool `who_card`, which is in `HANDLER_TOOLS` and works only when one of its run's
   letters (`MAILBOX_LETTERS`) is brunna's own `who-card` request: no parser, and a letter from anyone else can't make a
   project's triage write its card. The ~30 first letters cost wakes and runs (`DAILY_WAKES`, `DAILY_RUNS`) like any
-  request. The status page counts projects with no card.
+  request. `brunna doctor` counts projects with no card.
 - **Matching.** The `who-to-ask` point (completion, fast, one attempt, schema with no enum or pattern) gets the question
   (2,000 characters) and the eligible cards (not the asker's, not exclude projects': read at match time, since labels
   change; a registry that can't be read means none and no call) as one JSON block with every `<` escaped, labels only.
@@ -342,7 +342,7 @@ runtime, which a request file can't vouch for. The rest is folded in below.
   `owner_decision`, or the asker is the only project. Fewer than two eligible cards: no call.
 - **The asker's label, from configuration alone.** An include asker's question goes wherever the point runs. A
   stats_only or exclude asker's goes only where the point's target is the default runtime's own (no `llm.points` pin for
-  it, the runtime the owner's sessions already send their text to) or a provider whose `kind` is `ollama` (local); else
+  it, the runtime the owner's sessions already send their text to) or a provider whose `impl` is `ollama` (local); else
   it is refused with the reason.
 - **MCP.** `who` (a question, or `wait: <id>`) and `who_card` (line and topics, or decline) in `TOOLS`; `who_card` also in
   `HANDLER_TOOLS` under the condition above.

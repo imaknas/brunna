@@ -1,0 +1,39 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "candidates",
+  "owner_decision"
+ ],
+ "properties": {
+  "candidates": {
+   "type": "array",
+   "description": "the cards that likely know, most likely first (at most three)",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "card",
+     "topics"
+    ],
+    "properties": {
+     "card": {
+      "type": "string",
+      "description": "the card's label, as listed (c1, c2\u2026)"
+     },
+     "topics": {
+      "type": "array",
+      "description": "the numbers (1, 2\u2026) of the card's topics the question touches",
+      "items": {
+       "type": "integer"
+      }
+     }
+    }
+   }
+  },
+  "owner_decision": {
+   "type": "boolean",
+   "description": "true when the question is about what the owner wants or should decide"
+  }
+ }
+}

@@ -220,6 +220,12 @@ def session_addresses_dir() -> pathlib.Path:
     return secrets_dir() / "sessions"
 
 
+def who_dir() -> pathlib.Path:
+    """What `brunna who` keeps (bin/who.py): the projects' cards, the calls under way (no text), the day's counts. Under
+    the secrets directory, which every sandbox is denied both ways, as mailbox-route's."""
+    return secrets_dir() / "who"
+
+
 def mailbox_route_dir() -> pathlib.Path:
     """What mailbox-route's calls leave (bin/mailbox_route.py): which letters were asked about, when, and the session each
     call picked. Under the secrets directory, which every sandbox is denied both ways: when a project's sessions were asked

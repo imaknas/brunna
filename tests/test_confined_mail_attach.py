@@ -68,7 +68,7 @@ class Attach(unittest.TestCase):
         self.assertIsNone(why)
         [s] = task.servers
         self.assertEqual(s.id, RID)
-        self.assertEqual(set(s.tools), {"inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules"})
+        self.assertEqual(set(s.tools), {"inbox", "show", "thread", "send", "done", "ask_owner", "note", "rules", "who_card"})
         self.assertEqual(s.args[-2:], ("--run", str(self.run_dir / "server.json")))
         body = json.loads((self.run_dir / "server.json").read_text())
         self.assertEqual((body["project"], body["point"], body["letters"], body["chain"], body["depth"]),

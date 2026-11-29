@@ -14,6 +14,8 @@ that agent opens in a project folder can:
 | `ask_owner` | Ask the owner something they have to decide, with the options and the default this project proceeds on while it waits |
 | `note` | Add an entry to this project's memory note for today |
 | `manifest` | This project's registry entry, as a `manifest.update` is merged onto it (read-only; = `brunna manifest`) |
+| `who` | Which projects likely know about a question that crosses projects: their own cards, matched by the platform, the owner as a last resort (= `brunna who`; `wait` picks up a late answer) |
+| `who_card` | Declare this project's card for `who`, or decline to be findable (= `brunna who --card/--decline`) |
 | `manifest_update` | Change it: the fields that change, as YAML, sent to the platform as a `manifest.update` (= `brunna send --type manifest.update`); the platform's reply comes by letter |
 
 It is the same implementation as the command line `brunna inbox|show|thread|send|ack|pass|done|manifest`
