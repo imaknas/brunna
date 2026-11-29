@@ -1331,7 +1331,7 @@ def footer() -> str:
              "someone else by the platform after {minutes} minutes, after {busy} minutes while this session is busy with "
              "other work); `brunna pass <id>` if one held for this session (`brunna inbox` says so) isn't yours; someone else's "
              "ack ends the matter. Leave what has nothing to do with the current work.", minutes=TAKE_TIMEOUT_MIN,
-             busy=BUSY_HOLD_MIN)
+             busy=BUSY_HOLD_MIN) + "\n" + prompts.rules_hint("mailbox")
 
 
 # ---------- hook ----------
@@ -1433,7 +1433,7 @@ def questions_note(c, project, texts: bool = True) -> str | None:
                owner=OWNER, n=len(qs), assistant=ASSISTANT, alias=OWNER_ALIAS)]
     lines += [f"- [{q['id']}] {q['ts'][5:16].replace('T', ' ')}" + (f" {q['text'][:120]}{assumed(q)}" if texts else "")
               for q in qs[-5:] if texts or (EVENT_ID.match(q["id"] or "") and len(q["id"]) <= NOTICE_ID_MAX)]
-    return "\n".join(lines)
+    return "\n".join([*lines, prompts.rules_hint("owner-tasks")])
 
 
 def reconcile_questions(c, now=None) -> list:
@@ -2675,7 +2675,8 @@ def wake_notice(proj: str, rows: list) -> str:
              "`--from {project}` when this session is in another folder.",
              n=len(rows), project=proj, owner=OWNER,
              senders=_(" from {who}", who=_(", ").join(senders)) if senders else "",
-             ids=f" ({_(', ').join(ids[:NOTICE_IDS])}{_(', …') if len(ids) > NOTICE_IDS else ''})" if ids else "")
+             ids=f" ({_(', ').join(ids[:NOTICE_IDS])}{_(', …') if len(ids) > NOTICE_IDS else ''})" if ids else "") \
+        + "\n" + prompts.rules_hint("mailbox")
 
 
 def letters_notice(proj: str, rows: list, old=()) -> str:

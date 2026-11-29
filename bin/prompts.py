@@ -33,6 +33,7 @@ from typing import Callable
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
+import names  # noqa: E402
 import todo_tokens  # noqa: E402
 
 _ = i18n.domain(__file__)
@@ -157,6 +158,17 @@ def moved_topics() -> list[str]:
     the block but can't run `brunna rules` (a lease) gets these with its own instructions."""
     included = set(INCLUDE.findall(_here("templates/agent-instructions.md") or ""))
     return [p.stem for p in sorted((hubconf.ROOT / TOPICS).glob("*.md")) if p.stem not in included]
+
+
+def rules_hint(*names_: str) -> str:
+    """The line a platform message ends with when it meets an agent at the moment it needs a procedure: which topics to
+    read, by the command that prints them (docs/design/rules-on-demand.md, "Triggers the platform writes"). A sentence of
+    its own, so the messages it ends keep their catalog entries."""
+    unknown = [n for n in names_ if not (hubconf.ROOT / TOPICS / f"{n}.md").exists()]
+    if unknown or not names_:
+        raise KeyError(f"no such topic: {', '.join(unknown) or '(none named)'}")
+    cli = names.current("cli")
+    return _("How it is done here: {commands}.", commands=_(", ").join(f"`{cli} rules {n}`" for n in names_))
 
 
 def agent_rules(rules: list[str], *, read: Callable[[str], str | None] | None = None,

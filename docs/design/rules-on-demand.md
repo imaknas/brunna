@@ -1,6 +1,6 @@
 # A project's rules: a short core always, the procedures on demand
 
-Status: design r4 (11-29); steps 1 and 2 built (11-29), the rest not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
+Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), the stages not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
 against Claude Code's and Codex's documentation): five blocking findings; r2 built the platform's own command first and
 put skills off. r2's blind review: four blocking findings (leases, ignored data folders, two topics without a trigger,
 the leaked-credential rule), all taken in; r3's: two (a `capabilities` core line the text relied on but didn't
@@ -155,6 +155,13 @@ gets it (`prompts.moved_topics`). `owner-tasks` is everything addressed to the o
 to-dos, questions, the review list, closing an answered question (asking a question is not a mailbox procedure: the
 question check's refusal names both topics). `registry` stays inside `credentials` until the first topic that points to
 it moves, as above. The optional rules (`engineering`, `multi-agent-review`, …) are topics as they are.
+
+As built in step 3: each message ends with `prompts.rules_hint(<topic>…)`, a sentence (its own line where the message
+has more than one) naming `brunna rules <topic>`, so the messages keep their catalog entries; it names only a topic
+that has a file. merge-branch's refusals name `merge` (its test stage `tests`, a `--question` `owner-tasks`); the
+question check's refusal and the ❓ list `owner-tasks`; the 📬 footer and the wake notice `mailbox`; hub-run's refusal
+and a run service that never answers `capabilities` (`models` for `complete` and `agent`); the data check's letters
+`data`. A returned `manifest.update` names nothing yet: `registry` has no file until it moves.
 
 1. The new e3 baseline and the indirect scenarios, committed against today's block.
 2. The topic files (`templates/rules/topics/<topic>.md`) with the full block still assembled from them, so no agent's

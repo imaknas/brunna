@@ -38,6 +38,7 @@ import backup  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import project_data  # noqa: E402
+import prompts  # noqa: E402
 
 _ = i18n.domain(__file__)
 
@@ -176,7 +177,8 @@ def ask_ignored_text(project: str, path: pathlib.Path) -> str:
              "the nightly backup keeps them. If they can't be made again, declare them in your registry entry's data: "
              "(path, what, and the exclude patterns of what can be made again) with a manifest.update; if all of it can "
              "be downloaded or made again, declare it with backup: false and a why. Until then nothing keeps them. If "
-             "they aren't yours or are already handled, reply saying so.", path=path, project=project)
+             "they aren't yours or are already handled, reply saying so.", path=path, project=project) \
+        + "\n" + prompts.rules_hint("data")
 
 
 def ask_text(project: str, path: pathlib.Path) -> str:
@@ -184,7 +186,7 @@ def ask_text(project: str, path: pathlib.Path) -> str:
              "yours, declare it in your registry entry's data: (path, what, and either the exclude patterns of what "
              "can be made again, or backup: false with a why if all of it can be downloaded or made again), with a "
              "manifest.update. Until then the nightly backup doesn't take it. If it isn't yours, reply saying so.",
-             path=path, project=project)
+             path=path, project=project) + "\n" + prompts.rules_hint("data")
 
 
 def main(argv: list[str]) -> int:

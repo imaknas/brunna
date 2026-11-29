@@ -49,6 +49,7 @@ exit 125
 --- stderr
 hub-run: job 20261031-120000-abcdef (capability gpu); if this call is interrupted, the job keeps running: reattach with `hub-run --wait 20261031-120000-abcdef`
 hub-run: the platform's run service is not running (nobody picked the request up in 30 s), so the request was withdrawn. Tell the user that brunna's cap-runner service is not running
+hub-run: How it is done here: `brunna rules capabilities`.
 === queued, then done
 exit 3
 --- stdout
@@ -66,6 +67,7 @@ exit 126
 --- stdout
 --- stderr
 hub-run: request rejected: cwd ../x
+hub-run: How it is done here: `brunna rules capabilities`.
 === lost with a reason
 exit 125
 --- stdout

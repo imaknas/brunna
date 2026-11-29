@@ -3,11 +3,13 @@ $ <HUB>/bin/merge-branch
 --- stdout
 --- stderr
 merge-branch: you are on main; run this in your own branch/worktree (the main checkout is for merging)
+How it is done here: `brunna rules merge`.
 
 $ <HUB>/bin/merge-branch
 [exit 1]
 --- stdout
 ✗ empty: feature is the same as main; nothing to merge
+How it is done here: `brunna rules merge`.
 --- stderr
 
 $ <HUB>/bin/merge-branch
@@ -15,6 +17,7 @@ $ <HUB>/bin/merge-branch
 --- stdout
 --- stderr
 merge-branch: the worktree has uncommitted changes; commit (or discard) them before merging
+How it is done here: `brunna rules merge`.
 
 $ <HUB>/bin/merge-branch
 [exit 1]
@@ -22,6 +25,7 @@ $ <HUB>/bin/merge-branch
 ✗ commit-titles: these commit titles are not Conventional Commits (registry: commits: conventional):
 <SHA> Update stuff: not in the Conventional Commits format. Format: <type>[(<scope>)][!]: <description>, where type is feat / fix / perf / refactor / test / docs / build / ci / chore / revert; e.g. `fix(hubbus): dispatch no longer retries on an unsupported runtime`
 — fix the titles (e.g. `git rebase --exec` or commit again) and run again
+How it is done here: `brunna rules merge`.
 --- stderr
 
 $ <HUB>/bin/merge-branch
@@ -30,6 +34,7 @@ $ <HUB>/bin/merge-branch
 ✗ tests: `brunna test --when merge` failed:
 ✗ demo/full failed in <SECS>s; complete output: <TMP>/ws/demo/.git/worktrees/wt/brunna/test-output/<STAMP>-demo-full.log
 $ false
+How it is done here: `brunna rules tests`.
 --- stderr
 
 $ <HUB>/bin/merge-branch

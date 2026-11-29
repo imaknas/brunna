@@ -135,6 +135,35 @@ class Tool(unittest.TestCase):
             self.assertFalse(self.m.run_call(run, "rules", {})[0])
 
 
+class Triggers(unittest.TestCase):
+    """Each platform message that meets an agent at the moment it needs a procedure names the topic (step 3). Those
+    the i18n goldens pin (merge-branch, hub-run, the mailbox's footer) are not repeated here."""
+
+    def test_the_hint_names_only_topics_that_exist(self):
+        self.assertIn("`", prompts.rules_hint("merge", "tests"))
+        for bad in ((), ("no-such-topic",), ("multi-agent-review",)):   # an optional rule isn't a procedure topic
+            with self.subTest(bad=bad), self.assertRaises(KeyError):
+                prompts.rules_hint(*bad)
+
+    def test_the_mailbox_notices(self):
+        hb = load("hubbus_rules", "hubbus")
+        self.assertIn(prompts.rules_hint("mailbox"), hb.wake_notice("demo", []))
+        self.assertIn(prompts.rules_hint("mailbox"), hb.footer())
+        q = {"id": "m11300000-abcd", "ts": "2026-11-30T00:00:00Z", "text": "which one?", "project": "demo"}
+        with mock.patch.object(hb, "open_questions", return_value=[q]):
+            self.assertTrue(hb.questions_note(None, "demo").endswith(prompts.rules_hint("owner-tasks")))
+
+    def test_a_refused_question(self):
+        import question_check
+        out = question_check.explain(question_check.Verdict(False, ["Nothing says what the work is."]), ["brunna", "send"])
+        self.assertTrue(out.endswith(prompts.rules_hint("owner-tasks")))
+
+    def test_the_data_checks_letters(self):
+        cd = load("check_data_rules", "check-data.py")
+        for text in (cd.ask_text("demo", pathlib.Path("/x")), cd.ask_ignored_text("demo", pathlib.Path("/x"))):
+            self.assertTrue(text.endswith(prompts.rules_hint("data")))
+
+
 class Lease(unittest.TestCase):
     def test_a_lease_carries_the_topics_the_block_doesnt(self):
         m = load("lease_runner_rules", "lease-runner.py")

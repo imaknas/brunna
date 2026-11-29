@@ -458,7 +458,7 @@ lives in an adapter and only reinforces: without the vendor's feature everything
    e3 shows the command missed more often than the full block; each stage moves behind its e3 scenarios. Built:
    step 1 (e3's baseline and scenarios against today's block) and step 2 (the topic files, the block assembled from
    them byte for byte, `brunna rules`, the MCP `rules` tool and the mail handlers' copy, the lease carrying moved
-   topics). Next: step 3, the platform's messages naming their topics.
+   topics) and step 3 (the platform's messages name their topics). Next: the e3 runs of stage one.
 3. **Distribution through the vendors' channels.** brunna's MCP server and those skills as a Claude Code plugin and a
    Codex plugin (the Claude Code mod's marketplace is a start), and services listed in the MCP Registry, saying that
    brunna runs them confined.

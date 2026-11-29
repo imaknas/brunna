@@ -46,6 +46,7 @@ exit 125
 --- stderr
 hub-run: 工作 20261031-120000-abcdef(能力 gpu);這次呼叫被中斷的話,工作照跑,用 `hub-run --wait 20261031-120000-abcdef` 接回
 hub-run: 平台的代跑服務沒在跑(30 秒沒人接手),請求已撤回;請告訴使用者(brunna 的 cap-runner)
+hub-run: 這裡的做法:`brunna rules capabilities`。
 === queued, then done
 exit 3
 --- stdout
@@ -63,6 +64,7 @@ exit 126
 --- stdout
 --- stderr
 hub-run: 請求被拒絕:cwd ../x
+hub-run: 這裡的做法:`brunna rules capabilities`。
 === lost with a reason
 exit 125
 --- stdout

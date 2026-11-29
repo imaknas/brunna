@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
+import prompts  # noqa: E402
 
 _ = i18n.domain(__file__)
 
@@ -370,5 +371,5 @@ def explain(v: Verdict, command: list[str]) -> str:
     out = [_("Not sent: the owner, reading it later without this session's context, couldn't answer it as written."),
            *(f"- {line}" for line in v.lines), "", _("Fix it and send again, or add --as-is \"why\" to send it as it is "
                                                       "(through MCP: as_is). As it was sent:"),
-           "  " + " ".join(shlex.quote(c) for c in command)]
+           "  " + " ".join(shlex.quote(c) for c in command), "", prompts.rules_hint("owner-tasks")]
     return "\n".join(out)

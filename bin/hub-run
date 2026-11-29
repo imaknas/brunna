@@ -48,6 +48,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import names  # noqa: E402
+import prompts  # noqa: E402  the topic a refusal names (rules_hint)
 
 _ = i18n.domain(__file__)
 
@@ -143,7 +144,9 @@ class Tail:
             self.out.flush()
 
 
-def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False) -> int:
+def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False, topic: str = "capabilities") -> int:
+    """Print the job's output as it comes and return its exit code. A refusal, or a run service that never picks the
+    request up, ends with the topic of the project rules that says how it is done (models for a model or agent call)."""
     req = ws / ".hub-run" / "requests" / f"{job_id}.json"
     job = ws / ".hub-run" / "jobs" / job_id
     tails = [Tail(job / "stdout", sys.stdout.buffer), Tail(job / "stderr", sys.stderr.buffer)]
@@ -164,6 +167,7 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False) -> 
                     continue  # just got picked up
                 say(_("the platform's run service is not running (nobody picked the request up in {secs:g} s), so the "
                       "request was withdrawn. Tell the user that brunna's cap-runner service is not running", secs=PICKUP_S))
+                say(prompts.rules_hint(topic))
                 return 125
             time.sleep(0.3)
             continue
@@ -185,6 +189,7 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False) -> 
             return int(st.get("exit", 1))
         if state == "rejected":
             say(_("request rejected: {reason}", reason=st.get('reason', '')))
+            say(prompts.rules_hint("models" if st.get("kind") in ("complete", "agent") else topic))
             return 126
         if state == "lost":
             say(st.get("reason", _("the job was lost")))
@@ -228,11 +233,11 @@ def main() -> int:
             say(_("the prompt (stdin) is empty"))
             return 2
         if a.complete:
-            return follow(ws, submit_complete(ws, a.complete, prompt, schema), pickup=True)
+            return follow(ws, submit_complete(ws, a.complete, prompt, schema), pickup=True, topic="models")
         job_id = submit_complete(ws, a.agent, prompt, schema, kind="agent")
         say(_("job {job_id} (agent {name}); if this call is interrupted, the agent keeps running: reattach with "
               "`{cli} cap-run --wait {job_id}`", job_id=job_id, name=a.agent, cli=names.current("cli")))
-        return follow(ws, job_id, pickup=True, agent=True)
+        return follow(ws, job_id, pickup=True, agent=True, topic="models")
     if not a.cap or not cmd:
         say(_("usage: hub-run --cap <capability> [--timeout seconds] -- <command…>, or hub-run --wait <id>"))
         return 2
