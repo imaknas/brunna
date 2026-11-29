@@ -880,6 +880,12 @@ the profile's last network rule is the localhost allow.
 
 ## Step 8, in detail: the catalog once others list services
 
+> r4, 11-29, after r3's check. Blocking: `add <name>` had no age to go by (nothing had seen a service not yet
+> installed): the update job now records the sightings of every listing too, and `add` says plainly what it took.
+> Also: a fetched withdrawal is lifted only by a later release's file (an entry deleted there, by the maintainer);
+> withdrawals that can't be read refuse nothing new but update nothing; a file whose `v` isn't 1 is kept from, not
+> used; the withdrawal pass is its own loop with its own alert keys.
+>
 > r3, 11-29, after r2's blind review. Blocking: the three days counted a tag, not the commit it named (moved before it
 > was taken, it went straight in): now a (tag, commit) pair; and older installs would read a newer release's catalog,
 > whose listings they reject whole: withdrawals are now a file and contract of their own, read tolerantly. Also: the
@@ -938,9 +944,12 @@ brunna's own remote (the one `brunna upgrade` follows and already trusts, `upgra
 hooks off, a size cap, removed after), and from it only `catalog/withdrawn.yaml` (aliases refused), kept as the last
 good copy in `<state>/services/withdrawn.json`; a failed fetch keeps the last good one. The withdrawals in force are
 the installed checkout's and that copy's, the stronger reason winning for one repository: the fetched copy can add
-withdrawals and lift what an earlier fetch added, never one the installed checkout carries, and lists nothing. A
+withdrawals and lift what an earlier fetch added, never one the installed checkout carries, and lists nothing. Only
+the maintainer lifts a withdrawal (one made by mistake, or a repository its author has back), by deleting its entry
+in a release: the rule "never deleted" binds the pull requests of others. A
 security withdrawal goes out as a patch release at once, so it reaches every install following brunna's remote within
-a day, whether or not its owner upgrades. `updates.check: false` turns the fetch off with the release check; `doctor`
+a day, whether or not its owner upgrades. A fetched file whose `v` isn't 1 isn't used (the last good copy stays, and `doctor` says brunna needs an
+upgrade to read it). `updates.check: false` turns the fetch off with the release check; `doctor`
 then says withdrawals arrive only with upgrades. A checkout that follows no releases (a development one, the author's
 included) reads its own file only; a fork's remote gives withdrawals only when its maintainer releases.
 
@@ -949,8 +958,13 @@ name that same commit for three days (each (tag, commit) pair's first sighting i
 is the author's to write): a tag that moves before it is taken starts again. It takes the newest release that old,
 so releases every day don't stall it; what a young one asks beyond the grants is said only once it is old enough. An
 attacker's release on a taken-over account then reaches no install that follows tags before it can be withdrawn.
-`brunna service add <name>` takes the newest release three days old too (and says when a newer one is younger);
-`--ref`, and the owner's `brunna service update <name>`, take what is asked at once.
+The job records the sightings of every catalog listing as well as the installed ones (one `ls-remote` each a day), so
+`brunna service add <name>` takes the newest release seen three days, and says when a newer one is younger. When it
+has no such sighting (an instance set up today), it takes the newest release where the host says when it was
+published (GitHub's release date, which the author doesn't write) if that is three days back, and otherwise the newest
+tag, saying plainly that its age isn't known: the owner is at the terminal and decides. `--ref`, and the owner's
+`brunna service update <name>`, take what is asked at once; for a branch, whose commit isn't known before the fetch,
+the check in `sandboxed-run` at setup is the one that refuses a withdrawn commit.
 
 **One check, every path.** Whether a service may run is one function, `service_index.withdrawal(entry)` (the
 withdrawals in force, by identity and commit). It is enforced where every run of a service's code ends,
@@ -962,8 +976,10 @@ withdraws its open questions. A `brunna mcp` already serving it checks again bef
 stopped server, and every ten minutes, and stops the server when it is withdrawn; a call already running ends within
 its 900 seconds. The update job's pass over every entry (pinned ones too) alerts
 the owner once per withdrawn service, under `service-withdrawn:<name>` (not a platform key: the owner's to act on).
-When the catalog can't be read or isn't valid, nothing is updated and `doctor` says so (it never reads as "no
-withdrawals").
+When the withdrawals can't be read (the checkout's file broken, the last good copy unreadable), services already
+installed keep running as they are but nothing is updated or added, and `doctor` says so: it never reads as "no
+withdrawals". The withdrawal pass is a loop of its own over every entry, pinned ones too, with its own keys and its
+own clean-up (`update --all`'s, over the entries that follow tags, closes only `service-update:` keys).
 
 **`keep`.** `brunna service keep <name>` (the owner's terminal) records the installed commit in the entry: that commit
 runs although `unsafe`; the service is then never updated automatically, and only the owner's `update --ref` clears
