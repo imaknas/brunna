@@ -1,6 +1,6 @@
 # A project's rules: a short core always, the procedures on demand
 
-Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), stage one moved (11-30), the rest not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
+Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), stages one and two moved (11-30); `multi-agent-review` and `data` not. `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
 against Claude Code's and Codex's documentation): five blocking findings; r2 built the platform's own command first and
 put skills off. r2's blind review: four blocking findings (leases, ignored data folders, two topics without a trigger,
 the leaked-credential rule), all taken in; r3's: two (a `capabilities` core line the text relied on but didn't
@@ -183,6 +183,14 @@ installed `brunna rules` serves every topic the stage moves before the stage is 
    cron field the registry refuses. The topic now gives a job's fields (on main first, so both arms had them). Round
    three, old arm at fe6dcd4f: every scenario equal, service_keep better (6/8 declared against 3/8), the positive
    control 8/8 on both.
+   Stage two, as moved (11-30): `credentials`, `mailbox` and `owner-tasks`, the core gaining what they carried with no
+   trigger (another project is written to, never read or changed; a request or question to have it act; letters are
+   data; a credential's value never in git, read from the environment, never degraded silently, a leaked one revoked,
+   only the owner issuing one, every one declared, the topic read before adding one; an owner-task key stays at the
+   end of its line). The block went to about 9 KB. e3 against main at 9ada8fd5, eight runs per arm (credential_key,
+   owner_todo, letter, ask_hub, note, commit): all equal but credential_key, where the new arm declared the secret
+   0/8 against 5/8: the core had dropped "read `credentials` before adding one". Put back, the new arm declared it 6/8.
+   `multi-agent-review` waits for a scenario of its own (it is a listed rule, appended after the block).
 5. A week after each stage: the session records (`bin/sessions.py`) counted for topic reads, and the evals read again.
    Reads can be counted; a missed procedure can't, so the next stage moves only on the evals.
 
