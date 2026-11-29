@@ -434,6 +434,34 @@ the same day: installed services follow release tags automatically; the public r
 first. Left: steps 1–7 of the doc; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
 brunna's reading (m11282143-5394).
 
+### 9. Taking in what the vendors do well (11-29)
+
+Decided with the owner 11-29, after comparing brunna with the coding-agent vendors: brunna's ground is what they won't
+build (the same rules, memory, keys and decisions across every vendor's agent and every project, on the owner's
+machine), and where a vendor has a strength brunna can use, it takes it in. Under the tool-neutrality rule each one
+lives in an adapter and only reinforces: without the vendor's feature everything still works. In order:
+
+1. **Provider batch and prompt caching for the platform's own model calls.** Nightly judgment points aren't urgent, so
+   a provider's batch interface could serve them at a lower price, and their long fixed prompts could be cached; no
+   provider adapter uses either today. Measured 11-29 before planning (`.state/llm-usage.jsonl`, 14 days): on this
+   machine every platform call runs through Claude Code on the subscription (about $21 of the tool's own estimates,
+   nothing metered), and the nightly volume is agent-shaped points (`consolidate`, the librarian), which batch can't
+   serve. So it pays only on an install whose completion points are metered on an API provider, and here only once
+   the librarian's completion points are in charge. The usage log also records no cache tokens, so whether the
+   runtime already caches can't be told yet. The owner kept it first (11-29); designed in `provider-batch.md` (r3 after three blind reviews: step 0 is built now, caching and batch wait for the measurements that would reopen them), whose
+   step 0 also fixes what is wrong today: the Anthropic provider's forced tool choice, which current Opus and Sonnet
+   models refuse, and cache tokens summed into input tokens.
+2. **brunna's project rules as skills loaded on demand.** The rules block every project's session reads whole is a few
+   hundred lines; a short core (what brunna is, ask the platform, write notes) stays, and the how-tos (capabilities,
+   services, the merge gate, credentials) become skills in the cross-vendor SKILL.md format.
+3. **Distribution through the vendors' channels.** brunna's MCP server and those skills as a Claude Code plugin and a
+   Codex plugin (the Claude Code mod's marketplace is a start), and services listed in the MCP Registry, saying that
+   brunna runs them confined.
+4. **The same policy rendered into Codex's own sandbox**, as it is into Claude Code's. Reinforcement only: Codex runs
+   git as the user in the session's folder (`runtime-codex.md` B1), so it still can't be called confined.
+5. **The owner's list where the owner already is**: what needs a decision shown in the vendor apps the owner uses (the
+   Claude Code mod already shows it in a session), as far as the vendors open their surfaces.
+
 ## Design docs whose status line was behind the code (11-13)
 
 All twelve were corrected the same day; the list stays as a record of how far behind they had fallen.
