@@ -81,8 +81,11 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with: {enable-cache: false}
       - run: bin/setup-python
-      # a fresh clone has no platform state: the owner-process probe (isolation.platform_readable) needs a file in it
-      - run: mkdir -p .state && echo x > .state/probe
+      # a fresh clone has no platform state: the owner-process probe (isolation.platform_readable) needs a file in it;
+      # and a service's sandbox finds uv where an install has it (~/.local/bin), not in the action's tool cache
+      - run: |
+          mkdir -p .state && echo x > .state/probe
+          mkdir -p ~/.local/bin && cp "$(command -v uv)" ~/.local/bin/uv
       # the name is the pull request's text: given as a variable, never pasted into the script
       - run: bin/py bin/service-cmd.py check --catalog "$SERVICE"
         env: {AGENT_HUB_LANG_UI: en, SERVICE: "${{ matrix.service }}"}
