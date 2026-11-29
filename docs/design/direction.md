@@ -427,9 +427,9 @@ backup and the secrets check), and step 3a (unsandboxed projects call services' 
 session of the owner's). Step 3b (sandboxed projects, by name in a service's callers) built and used
 from a sandboxed project's session the same day. Step 4 built 11-29, experimental (against the Program binding's text at
 agent-ops-specs `8c2a9d4`, which stays on hold until a real service asks the owner on its own). Steps 5 (a session runs a service's CLI), 6 (init, check, the catalog) and 7 (a service's outbound only through
-the platform's proxy, on macOS; Linux not confined) built 11-29. The review service, v1.1.0, listed 11-29. Step 8 (the catalog once others list services: withdrawals fetched daily, three days before a release, follow by notice, a weekly check in brunna's repository) built 11-29. Left: step 9 (Linux egress the same as macOS, without a user namespace: a seccomp supervisor for `connect`; the owner
-wants no Linux special case, 11-29; designed, r4 after three rounds of blind review; measured 11-29 on Ubuntu 24.04's 6.8
-and GitHub's runners, everything as designed: next is building it). Decided
+the platform's proxy, on macOS; Linux not confined) built 11-29. The review service, v1.1.0, listed 11-29. Step 8 (the catalog once others list services: withdrawals fetched daily, three days before a release, follow by notice, a weekly check in brunna's repository) built 11-29. Step 9 (Linux egress the same as macOS, without a user namespace: a seccomp supervisor for `connect`; the owner
+wants no Linux special case, 11-29; designed, r4 after three rounds of blind review; measured on Ubuntu 24.04's 6.8 and
+GitHub's runners) built 11-29: no Linux special case is left. Decided
 the same day: installed services follow release tags automatically; the public review service is the only public one
 first. Left: steps 1–7 of the doc; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
 brunna's reading (m11282143-5394).

@@ -35,7 +35,7 @@ would follow it):
 - **the user's models**: `brunna complete <name>` at a tier, paid from what the user set up, so the service asks for no
   API key of its own when any good model will do;
 - **a sandbox** for its files: a stranger's code can't read the user's projects, credentials or the platform's state
-  (outbound network is not confined yet, see "Confinement");
+  and its outbound network only to the hosts it names, on macOS and Linux (steps 7 and 9);
 - **credentials and data looked after**: declared secrets checked daily, declared data backed up (project-data.md);
 - **jobs and events**: nightly work, or a run when another project merges (event-jobs.md);
 - **being used**: every project's agent sessions on the machine see the service's tools and can call them;
@@ -839,7 +839,8 @@ catalog validates (names unique, each URL https), `add <name>` resolves from it.
 
 **What it adds.** On macOS, an installed service reaches only the hosts it was granted (`granted.network`, the
 manifest's `network`, shown at add), through a platform proxy; its setup reaches only the package registries. On
-Linux nothing changes: outbound stays open, and add and the services list say "not confined".
+Linux nothing changed at first: outbound stayed open, and add said "not confined" (until step 9, which confines
+Linux the same way and gives a service no network where it can't).
 
 **The proxy** (`bin/service-proxy.py`, a platform service in brunna's registry entry, kept running). One listening
 socket on `127.0.0.1` per installed service and phase (run, setup); port and a token per socket in
@@ -868,7 +869,7 @@ running yet), the profile allows no network at all (fails closed); render-servic
 down. The proxy never binds a port the registry gives a project's service (`expose.local_port`).
 
 **Granting.** Add's confirmation takes its network line from the adapter's guarantees: on macOS "it can reach only:
-…", on Linux "outbound network is not confined". An update asking for a new host already waits for the owner (2b).
+…" (Linux too since step 9; where it can't be done, "it has no network on this machine: <why>"). An update asking for a new host already waits for the owner (2b).
 
 **The catalog.** Others' services may be listed once this is built; the list says the confinement is macOS's.
 
@@ -1055,6 +1056,18 @@ never in the agent's JSON.
 
 ## Step 9, in detail: Linux egress, the same as macOS
 
+> Built 11-29 (`bin/landlock_egress.py`; `landlock.exec_installed`; the CI job `test-linux-egress` runs it on a real
+> Ubuntu runner, since Docker's default profile refuses `pidfd_getfd` and `bin/linux-test` takes the no-network path;
+> `BRUNNA_LINUX_TEST_DOCKER_OPTS="--security-opt seccomp=unconfined"` runs the supervised path there). From the code's
+> blind review: an interface binding (`SO_BINDTODEVICE`, `SO_BINDTOIFINDEX`) skips the loopback route, so the
+> supervisor's connect to 127.0.0.1 would leave by that interface, as a source route does: refused; socket pairs
+> `AF_UNIX` only; the probe asked lazily (`isolation.egress_proxied`, only the installed services' paths), never
+> raising, a timeout not cached for the boot; the listener closed however the supervisor stops (a connect then gets
+> `ENOSYS`, never waits); the service ending, or stopped, takes every process below the supervisor with it (a
+> subreaper sees them all); the 10-second bound holds unless the service clears `O_NONBLOCK` on its own socket
+> meanwhile, which holds up only its own workers; the child's Landlock connect rule is a port-only backstop, never
+> reached while the filter holds.
+
 > r4, 11-29, after r3's check. Blocking: a source route set on the socket (`IP_OPTIONS` LSRR/SSRR, `IPV6_RTHDR`)
 > sends even the supervisor's connect to 127.0.0.1 out to its first hop, a one-way channel: the filter refuses those
 > options. Also: the supervisor's `no_new_privs`, the filter installed with `seccomp(2)`, a zombie leader, the
@@ -1231,7 +1244,7 @@ Each gets its own blind review before it is built.
    (`unmaintained`, `unsafe`) by repository and commit, fetched daily from brunna's newest release, a new release
    taken after three days, one run check, the check workflow in brunna's repository, the line in `init`.
 9. **Linux egress, the same as macOS**: a seccomp supervisor for `connect`, no UDP or raw sockets, no network where it
-   can't run.
+   can't run. Built 11-29.
 
 ## Decided by the owner (11-28), and open
 
