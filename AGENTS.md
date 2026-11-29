@@ -13,9 +13,22 @@ machine.
 
 ## What this is
 
-brunna is a cross-project system for memory tracking + scheduling + a registry of projects and services. This file
-gives any session working here a starting index; the details are in each script's header comment and are not repeated
-here. Design documents are in `docs/design/`.
+brunna is a self-hosted platform for one owner's coding-agent projects. Its organising rule: **the agent proposes, the
+platform checks and acts**. Each project (and each installed service) is a declaration in the registry, with the fields
+that decide what it may reach belonging to the owner. Against that declaration the platform:
+
+- **does the risky things for the agents**: pushing (`brunna push`), model calls (`brunna complete`), programs a sandbox
+  blocks (`cap-run`, `pdf`), services' tools (`brunna mcp`). Who asks is told by the folder a request comes from, never by
+  what it says;
+- **keeps them apart**: sandboxed projects and installed services run in the OS sandbox, and the agent's own sandbox
+  settings are rendered from the same policy;
+- **keeps work going**: the scheduler and services, the mailbox between projects, the merge gate, each project's notes
+  settled nightly into its STATE.md, backups;
+- **brings the owner only what the owner alone can decide**, as one list, from any project or service.
+
+Other people's tools join as services (`docs/design/service-ecosystem.md`). Memory tracking, where brunna started, is
+now one of the built-ins. This file gives any session working here a starting index; the details are in each script's
+header comment and are not repeated here. Design documents are in `docs/design/`.
 
 What a deployment looks like: **one machine runs the hub** (called "the hub machine" below: the scheduler, the
 services, the memory bare repos and the projects' development copies are all on it; brunna.json `hosts.server` is its ssh

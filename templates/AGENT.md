@@ -1,8 +1,8 @@
 # Agent rules
 
-> The entry point to this memory tracking system is brunna's `AGENTS.md` (`brunna doctor` prints where the hub is;
-> infrastructure-level things: directory conventions, which machine does what, the scheduling/consolidating agents are
-> all found there). The project's own design documents are in the project's own README/docs, not here.
+> This is the memory part of brunna, the platform this project runs on; its entry point is brunna's `AGENTS.md`
+> (`brunna doctor` prints where the hub is; infrastructure-level things: directory conventions, which machine does
+> what, the scheduling/consolidating agents are all found there). The project's own design documents are in the project's own README/docs, not here.
 
 ## Sync discipline
 

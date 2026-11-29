@@ -1,8 +1,12 @@
 # CLAUDE.md
 
-## brunna memory tracking
+## brunna
 
-This project is part of a cross-project memory tracking system (details in `.agent-memory/AGENT.md`).
+This project runs on brunna, the platform on this machine that does the risky things for agents (pushing, model calls,
+programs a sandbox blocks, other projects' services) under rules {{owner}} sets, keeps projects apart, keeps work going,
+and brings {{owner}} what only {{owner}} can decide. So when you need something your project isn't given, ask the
+platform through the commands below rather than looking for a key or a way around it. Its memory part (the notes you
+write, settled nightly into `STATE.md`) is described in `.agent-memory/AGENT.md`.
 
 **Write in {{content_language}}** everything you write for {{owner}} or the platform: memory notes, letters and replies
 (`brunna send`, `brunna done --note`), the note and question of `brunna merge-branch`, and to-dos for {{owner}}.

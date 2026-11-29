@@ -25,7 +25,7 @@ that day; they are listed at the end.
 | 10-31 | One project = one git repo is a special case of a general model; build the final architecture, no workarounds | `projects-and-repos.md` §8 |
 | 10-31 | Take what competitors do better | `competitive-gaps.md` |
 | 11-01 | Three tiers for agents: the CLI and MCP for all, a per-tool adapter only where it adds something | `mailbox-runtimes.md` |
-| 11-01 | Memory across projects comes first in how brunna is described; an always-on machine is optional | `newcomer-path.md` "Positioning" |
+| 11-01 | ~~Memory across projects comes first in how brunna is described~~ (replaced 11-29, below); an always-on machine is optional | `newcomer-path.md` "Positioning" |
 | 11-01 | The owner pushes main; users upgrade only to release tags | CONTRIBUTING.md |
 | 11-02 | The name is brunna; machines that already exist keep what can't be renamed | `rename-brunna.md` |
 | 11-03 | Conversation statistics come from a neutral record of every agent's sessions, not from adapters | AGENTS.md (`bin/sessions.py`) |
@@ -38,6 +38,7 @@ that day; they are listed at the end.
 | 11-16 | brunna never uses the owner's GitHub authority without saying so and an explicit yes; nobody answering is `none` plus a to-do | `platform-push.md` "11-16: the owner is asked before their GitHub login is used" |
 | 11-24 | Old code never writes the live registry index; a long-running platform service moves to the new code by itself once the commit is landed and nothing is in flight, and the platform says when one doesn't | `service-code.md` |
 | 11-25 | A newer release is said where the user already looks, a security release also by one alert; nothing upgrades by itself and no agent is told to | `bin/upgrade.py` header, `docs/install.md` |
+| 11-29 | brunna is described by what it does for agents: it does the risky things for them under the owner's rules (the agent proposes, the platform checks and acts), keeps them apart, keeps work going, and brings the owner only what the owner alone can decide; memory is one of the built-ins, services are other people's tools on the same terms. Three blind reviews of the code, all self-descriptions removed, reached this independently. "Operating system" is an analogy for explaining, never the category | README, `docs/features.md`, AGENTS.md "What this is", the rules file's opening |
 
 **Order of the coding-agent adapters** (decided across 10-29, 11-01 and 11-08; no other doc has it whole):
 
