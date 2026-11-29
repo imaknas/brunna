@@ -901,7 +901,9 @@ while (my $l = <STDIN>) {
       {name=>"die", description=>"exits", inputSchema=>{type=>"object"}}]}}) }
   elsif ($me eq "tools/call") {
     my $n = $m->{params}{name};
-    if ($n eq "slow") { sleep 3 }
+    if ($n eq "slow") {   # answered by a child of its own, as a server that serves calls in parallel does
+      if (fork() == 0) { sleep 3; out({jsonrpc=>"2.0", id=>$id, result=>{content=>[{type=>"text", text=>"slept"}]}}); exit 0 }
+      next }
     if ($n eq "die") { exit 1 }
     if ($n eq "asks") { out({jsonrpc=>"2.0", id=>"s1", method=>"sampling/createMessage", params=>{}}); my $r = <STDIN>; }
     print "not json\n";
@@ -1008,12 +1010,27 @@ class Consumers(Instance):
     def test_parallel_calls_run_in_parallel(self):
         import time
         self.register()
-        start = time.monotonic()
-        out = self.session(["echo-svc__slow"] * 4)   # 3 s each, sent at once
-        took = time.monotonic() - start
-        self.assertEqual(sorted(m["id"] for m in out if 10 <= (m.get("id") or 0) < 20), [10, 11, 12, 13])
-        # one after another would take 12 s at least, before the server even starts
-        self.assertLess(took, 11, "four 3-second calls answered together, not one after another")
+        e = {**self.env}
+        e.pop("CLAUDECODE", None)
+        p = subprocess.Popen([sys.executable, str(ROOT / "bin" / "mcp_server.py")], cwd=self.ws, env=e, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.kill)
+        msgs = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+        msgs += [{"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call", "params": {"name": "echo-svc__slow",
+                                                                                     "arguments": {}}} for i in range(4)]
+        p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs))
+        p.stdin.close()
+        at = {}
+        for line in p.stdout:
+            m = json.loads(line) if line.strip().startswith("{") else {}
+            if 10 <= (m.get("id") or 0) < 20:
+                at[m["id"]] = time.monotonic()
+        p.wait(timeout=60)
+        p.stdout.close()
+        self.assertEqual(sorted(at), [10, 11, 12, 13])
+        # four 3-second calls one after another answer 3 s apart; together, within moments of each other
+        self.assertLess(max(at.values()) - min(at.values()), 2.5)
 
     def test_a_ping_is_answered_during_a_long_call(self):
         self.register()
