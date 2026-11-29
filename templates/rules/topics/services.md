@@ -1,4 +1,4 @@
-<!-- about: before keeping a program running (a viewer, a webhook, a bot) or running one on a schedule -->
+<!-- about: before keeping a program running (a viewer, a webhook, a bot) or running one on a schedule, or using another project's tools -->
 ## Long-running programs and ports (the platform runs them as services)
 
 For something that should keep running (a viewer, a webhook, a bot) or run on a schedule, **don't give {{owner}} commands
@@ -14,3 +14,11 @@ In a sandboxed project, services and jobs run sandboxed too: they can write only
 other projects, credentials or the Keychain, and may listen only on the declared `local_port`, accepting local
 connections only. Making it reachable from other machines (a VPN, a tunnel) is still done by hand on the brunna side:
 write to brunna with the service and port. Before declaring it, you can test the server on 127.0.0.1 in your session.
+
+**Using another project's tools.** Another project's (or an installed service's) tools reach this project only as a
+service the platform runs: declare `consumes: [{contract: service, from: <service>, v: <its interface>}]` in this
+project's registry entry (a `manifest.update`), and the service's own entry must name this project among its `callers`
+(that is {{owner}}'s to set: ask with a `request` to brunna). The tools then appear in this project's `brunna mcp` as
+`<service>__<tool>`, and `brunna service run <service> -- …` runs its command line; the platform tells the service which
+project calls (so its costs are this project's). Never register that project's MCP server in your coding agent's
+settings, or run its code from its folder: that skips who may call it, and the service can't tell who called.

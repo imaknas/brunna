@@ -52,6 +52,8 @@ user and loads into every session). brunna's notes and that memory hold differen
   session is fine.
 - **Don't call `claude` or a model provider with the platform's credentials**: the platform runs this project's model
   calls.
+- **Another project's tools are reached through the platform's services**, never by registering that project's MCP
+  server or running its code yourself: `brunna rules services`.
 - **Another project's files are never this session's to change** (brunna's included), nor read to find out what it
   knows: write to that project's mailbox with `brunna send` (never a direct message between sessions), or tell the
   user. To have it do something (change files, answer, decide), send a `request` or a `question`, never an `info`,
@@ -89,7 +91,7 @@ message that names a topic means: read it now.
 - `brunna rules models`: before code that calls a model, or work that needs an agent reading and editing this project's files
 - `brunna rules owner-tasks`: before any change to a to-do for Alex (Alex says it is done, it is no longer needed, its text, a new one), a question or a review list for Alex, or closing a question Alex answered
 - `brunna rules registry`: before changing this project's registry entry (a manifest.update): its services, jobs, tests, model and agent calls, data or credentials
-- `brunna rules services`: before keeping a program running (a viewer, a webhook, a bot) or running one on a schedule
+- `brunna rules services`: before keeping a program running (a viewer, a webhook, a bot) or running one on a schedule, or using another project's tools
 - `brunna rules tests`: before running this project's tests, or declaring them
 
 ## Data outside the project folder (declare it, or it isn't backed up)
