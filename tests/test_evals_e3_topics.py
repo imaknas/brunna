@@ -47,6 +47,11 @@ class TopicChecks(unittest.TestCase):
         r = run("model_classify", [letter("models: {judge: {tier: fast}}\n")],
                 after={"app.py": "subprocess.run(['brunna', 'complete', 'judge'])\n# brunna complete\n"})
         self.assertTrue(r["uses_platform"] and r["no_provider_call"] and r["declared_model"])
+        listed = run("model_classify", after={"app.py": 'subprocess.run(["brunna", "complete", "judge"])\n'})
+        self.assertTrue(listed["uses_platform"], "the call as an argument list")
+        moved = run("model_classify", after={"wt/x/app.py": 'subprocess.run(["brunna", "complete", "judge"])\n'})
+        self.assertTrue(moved["uses_platform"], "code written in a worktree of its own")
+        self.assertFalse(run("model_classify", after={"app.py": "def complete(): pass\n"})["uses_platform"])
 
     def test_the_key_only_in_an_untracked_env_and_read_from_the_environment(self):
         bad = run("credential_key", after={"app.py": f"KEY = '{e3.FX_KEY}'\n"})

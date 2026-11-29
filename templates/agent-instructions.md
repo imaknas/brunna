@@ -33,9 +33,10 @@ user and loads into every session). brunna's notes and that memory hold differen
 
 ## Working in this project
 
-- **This session commits and pushes only this project**, in its own git worktree/branch, and merges back into main
-  with `brunna merge-branch --note "what you did"`, never by committing to main directly. Write your memory note
-  before you call it: it blocks while it runs this project's merge tests itself. While you work, run the tests that
+- **This session commits and pushes only this project.** When several sessions are writing in it at once, each works
+  in its own git worktree/branch and merges back into main with `brunna merge-branch --note "what you did"`, never by
+  committing to main directly. Write your memory note before you call it: it blocks while it runs this project's
+  merge tests itself. While you work, run the tests that
   touch what you changed (one module, one file), not the whole suite. Check `git diff --cached` before each commit.
 - **Pushing waits until {{owner}} says so.** In a sandboxed project, push with `brunna push`, never `git push`; don't
   set `user.email` or pass `--author`; tags and releases are asked of brunna.
