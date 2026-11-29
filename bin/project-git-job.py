@@ -273,7 +273,7 @@ def _ignored_bytes(path: str, made_again, left: list[int], skip: tuple[str, ...]
             left[0] -= 1
             if left[0] <= 0:
                 return total
-            if os.path.join(dirpath, f) in skip:   # a declared file
+            if os.path.join(dirpath, f) in skip or made_again(f):   # a declared file, or one made again
                 continue
             try:
                 fst = os.lstat(os.path.join(dirpath, f))
@@ -292,7 +292,8 @@ def op_ignored_sizes(ws: str, least: str, made: str, pattern: str, start: str = 
     made_again = lambda name: name.lower() in names_ or bool(rx.search(name))  # noqa: E731
     skipped = [s.strip("/") for s in json.loads(skip) if isinstance(s, str) and s.strip("/")]
     left_out = lambda rel: any(rel == s or rel.startswith(s + "/") for s in skipped)  # noqa: E731
-    r = git(ws, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=traditional", env=LOOK, text=False)
+    r = git(ws, "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=normal",
+            "--ignored=traditional", env=LOOK, text=False)
     if r.returncode != 0:
         sys.stderr.write(f"git status: {os.fsdecode(r.stderr).strip()[-300:]}\n")
         return 1

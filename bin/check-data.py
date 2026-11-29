@@ -9,11 +9,13 @@
     under ~, ~/.cache or ~/.local/share, or one level down in a plain folder of ~, over 50 MB, inside no workspace,
     runtime, declared entry, backup.include entry or platform folder. That project gets one request letter per path,
     asked once. Shared download caches (Hugging Face, Ollama, uv, pip, npm) are downloads, never asked about.
-  - undeclared data inside a workspace: what git ignores there (the project's own `ignored` job, run as the project),
-    a folder or file over 50 MB, not a rebuilt one (REBUILT: dependencies, build output, caches, the tools' and the
-    platform's own folders), not a link, not inside a declared entry. Neither git nor the nightly backup keeps it, so
-    the project is asked the same way, once per path. Agents rarely declare it on their own (e3, 11-29: 0 of 8 runs
-    with the full rules did), so the platform looks.
+  - undeclared data inside a workspace: what git ignores there, listed, grouped by the workspace's top folder it is
+    under (a group that never moves as files are added; a file at the top on its own) and measured by the project's
+    own `ignored-sizes` job, as the project. Left out: anything with a name made again on its path (REBUILT,
+    REBUILT_NAME), links, and what the platform names (declared data, the coding agents' folders and worktrees, other
+    projects' folders). Each group over 50 MB gets the same kind of request letter, once per path, at most
+    ASK_PER_NIGHT new ones per project a night. Neither git nor the nightly backup keeps such data, and agents rarely
+    declare it on their own (e3, 11-29: 0 of 8 runs with the full rules did), so the platform looks.
 Whether last night's backup ran is the backup's own alert, not this one's.
 Problems go to each project through alert.once (key project-data:<project>, routed to the project first); exit
 alert.FOUND (4) when some were found and delivered, 1 when they couldn't be.

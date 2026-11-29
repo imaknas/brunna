@@ -381,6 +381,7 @@ class IgnoredSizes(unittest.TestCase):
         self.git("add", ".gitignore")
         self.put("data/db.sqlite", 100)
         self.put("data/other.bin", 20)
+        self.put("data/x.tmp", 100)   # a name made again, met in the walk
         self.assertEqual(self.answer(skip=["data/db.sqlite"])["found"], [{"path": "data", "bytes": 20}])
 
     def test_the_first_group_turns_each_night(self):
@@ -421,7 +422,8 @@ class Ignored(Base):
                     "inner": {"name": "inner", "paths": {"workspace": "~/workspace/voice/inner"}}}
         (self.ws / "inner").mkdir()
         declared = pd.entries({"voice": projects["voice"]})
-        answer = [{"path": p, "bytes": 60 << 20} for p in (".tool/worktrees/x", "inner/data", "kept", "kept/sub")]
+        answer = [{"path": p, "bytes": 60 << 20} for p in (".tool", "inner", ".tool/worktrees/x", "inner/data", "kept",
+                                                            "kept/sub")]
         answer += [{"path": "small", "bytes": 1}, {"path": "../escape", "bytes": 60 << 20}, {"path": "/abs", "bytes": 60 << 20},
                    "junk", {"path": 3, "bytes": 1}]
         answer += [{"path": ".", "bytes": 60 << 20}, {"path": "a/b", "bytes": 60 << 20}]   # the job answers top names only
