@@ -156,6 +156,8 @@ AI App 幫你安裝 brunna 的過程中，有些事會直接問你，不經過�
 | 更新與退回 | [docs/upgrading.md](docs/upgrading.md) |
 | 給任何 agent 用的信箱(MCP) | [docs/mcp.md](docs/mcp.md) |
 | 無人看管的工作要用的登入(`brunna credentials`) | [docs/credentials.md](docs/credentials.md) |
+| 服務：從 repository 安裝、讓各專案的 agent 呼叫的工具(`brunna service`) | [docs/services.md](docs/services.md)(英文) |
+| 自己做一個服務 | [docs/service-authors.md](docs/service-authors.md)(英文) |
 | 每個部分的設計 | [docs/design/](docs/design) |
 | 跟其他系統共用的介面 | [contracts/](contracts) |
 | 參與開發(人和 agent) | [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md) |

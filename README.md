@@ -191,6 +191,8 @@ say it's done, then run the same command again.
 | The mailbox for any agent (MCP) | [docs/mcp.md](docs/mcp.md) |
 | Sign-ins for unattended jobs (`brunna credentials`) | [docs/credentials.md](docs/credentials.md) |
 | Using it with herdr, and a status line for other tools (`brunna glance`) | [docs/herdr.md](docs/herdr.md) |
+| Services: tools your projects' agents call, installed from a repository (`brunna service`) | [docs/services.md](docs/services.md) |
+| Making a service of your own | [docs/service-authors.md](docs/service-authors.md) |
 | How each part is designed | [docs/design/](docs/design) |
 | Interfaces shared with other systems | [contracts/](contracts) |
 | Working on brunna itself (people and agents) | [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) |

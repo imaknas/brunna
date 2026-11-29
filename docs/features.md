@@ -15,6 +15,11 @@
 - **The owner's to-dos, by an open protocol.** What only you can do (a `STATE.md` to-do line tagged with your name) is
   registered with your personal assistant or the built-in owner inbox and kept in step both ways, following
   [Principal Handoff](https://doi.org/10.5281/zenodo.23852711), a published spec with conformance tests.
+- **Services.** A program with a CLI and an MCP server, installed from its repository (`brunna service add`), set up
+  and run in a sandbox made for a stranger's code, kept up to date with its release tags, its data backed up. A
+  project that consumes it calls its tools from its agent sessions through `brunna mcp`, or its CLI with `brunna
+  service run`; on macOS it reaches only the hosts it was granted, through the platform's proxy. A project of yours
+  can be a service too ([`docs/services.md`](services.md), [`docs/service-authors.md`](service-authors.md)).
 - **Sign-ins for unattended jobs.** A scheduled job that needs a service you sign in to (a remote MCP server, or an API
   key) gets brunna's own grant for it, kept in the secrets folder and given only to that job's connection to that
   service, never to the agent or your Keychain. A to-do tells you when to run `brunna credentials grant`

@@ -158,6 +158,23 @@ the repo can move the tag, since GitHub's release create has no compare-and-swap
 release directly can do that; a tag ruleset on the repo that restricts updating and deleting tags closes it.
 
 
+## Services
+
+```bash
+brunna service list --available            # the catalog
+brunna service add <url | name>            # shows what it asks for, then installs it in its sandbox
+brunna service callers <name> <project>…   # who may call it (a sandboxed project only when named)
+brunna service run <name> -- <args…>       # its CLI, as you or as the folder's project
+brunna service update <name>               # by hand; new release tags are taken every night
+brunna service secret <name> <SECRET>      # a key it asked for (the value on stdin)
+brunna service remove <name> [--purge]
+brunna service init / check                # making one: docs/service-authors.md
+```
+
+A project uses a service by consuming it in its registry entry (`consumes: [{contract: service, from: <name>, v:
+<interface>}]`); its next session has the tools. More: [docs/services.md](services.md).
+
+
 ## brunna inside a Claude Code session
 
 `brunna surface --runtime <name> --session <id> --cwd <folder> --json` is what a surface adapter reads: what brunna
