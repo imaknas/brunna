@@ -427,7 +427,7 @@ session of the owner's). Step 3b (sandboxed projects, by name in a service's cal
 from a sandboxed project's session the same day. Step 4 built 11-29, experimental (against the Program binding's text at
 agent-ops-specs `8c2a9d4`, which stays on hold until a real service asks the owner on its own). Steps 5 (a session runs a service's CLI), 6 (init, check, the catalog) and 7 (a service's outbound only through
 the platform's proxy, on macOS; Linux not confined) built 11-29. The review service, v1.1.0, listed 11-29. Left: step 8 (the
-catalog once others list services: withdrawals, a weekly check in brunna's repository; designed 11-29, r2 after blind review), and Linux
+catalog once others list services: withdrawals, a weekly check in brunna's repository; designed 11-29, r3 after two rounds of blind review), and Linux
 egress (a network namespace). Decided
 the same day: installed services follow release tags automatically; the public review service is the only public one
 first. Left: steps 1–7 of the doc; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about

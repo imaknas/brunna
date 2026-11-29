@@ -880,6 +880,14 @@ the profile's last network rule is the localhost allow.
 
 ## Step 8, in detail: the catalog once others list services
 
+> r3, 11-29, after r2's blind review. Blocking: the three days counted a tag, not the commit it named (moved before it
+> was taken, it went straight in): now a (tag, commit) pair; and older installs would read a newer release's catalog,
+> whose listings they reject whole: withdrawals are now a file and contract of their own, read tolerantly. Also: the
+> one check sits in `sandboxed-run` (setup doesn't go through `launch()`), and an update checks its target commit; an
+> idle `brunna mcp` server is re-checked on a timer; a withdrawn service's questions are held; the newest release old
+> enough is taken; the fetched list is the last good one, merged by the stronger reason, and can lift what it once
+> added; a rate-limited GitHub id lookup isn't a failure.
+>
 > r2, 11-29, after its blind review (two reviewers). Blocking: an `unsafe` withdrawal reached users only at their next
 > `brunna upgrade`, while an attacker's release reached them by the next night: withdrawals now come with the daily
 > update job, read from brunna's own remote, and a new release is taken only after it has been out three days; and
@@ -900,10 +908,11 @@ releases). A listing says who a service is, never which version: a listed servic
 so a release needs nothing from brunna. Withdrawals are the exception (below): they must arrive faster than an
 attacker's release.
 
-**A listing** is `{name, url, what, github_id}`. `interface` is dropped (it was for display and went stale the first
+**A listing** (`catalog/services.yaml`, read only by its own checkout, so its `v: 1` and exact fields stay) is
+`{name, url, what, github_id}`. `interface` is dropped (it was for display and went stale the first
 time an author raised the major; `add` and `list` show the manifest's). `github_id` is the repository's numeric id on
 GitHub (a listing elsewhere has `null`): a repository renamed or transferred keeps it, one registered later under the
-old name doesn't. The file stays `v: 1`: only the code of the same checkout reads the listings.
+old name doesn't.
 
 **A repository's identity.** Everywhere a URL is compared (a withdrawal against an installed entry, a new listing
 against the withdrawn ones, `list --available`'s "installed"), it is reduced to `host/owner/repo`: any transport
@@ -911,9 +920,11 @@ against the withdrawn ones, `list --available`'s "installed"), it is reduced to 
 lower-cased, and on github.com the whole path case-folded. Names are local and never the identity: a service of the
 same name from another repository is untouched.
 
-**Withdrawn services.** The catalog gains `withdrawn: [{name, url, reason, why, since, commits?}]`, a listing moved
-there by a pull request (the maintainer's, or the author's), never deleted; a withdrawn name or repository is never
-listed again. `commits` (optional) names the bad commits: an installed copy at one of them is matched whatever URL it
+**Withdrawn services.** `catalog/withdrawn.yaml`, a contract of its own (`contracts/service-withdrawn.v1`), since
+installs of older releases read it too (below): `{v: 1, withdrawn: [{name, url, reason, why, since, commits?}]}`, at
+most 1 MB. It is read tolerantly: unknown keys are ignored, an entry it can't make out is skipped (and said), and a
+`reason` it doesn't know counts as `unsafe`. A listing is moved there by a pull request (the maintainer's, or the
+author's), never deleted; a withdrawn name or repository is never listed again (the catalog's check reads both files). `commits` (optional) names the bad commits: an installed copy at one of them is matched whatever URL it
 came from. `reason` is one of:
 
 - `unmaintained`: the repository is gone, archived or private, or its check keeps failing (below). An installed copy
@@ -922,24 +933,34 @@ came from. `reason` is one of:
   the owner is told; `add` refuses its repository and its commits. `brunna service remove` stays the owner's.
 
 **Withdrawals arrive with the update job.** `brunna/service-updates` (daily) first reads the newest release of
-brunna's own remote (the one `brunna upgrade` follows and already trusts: no other party): `git ls-remote --tags`,
-then a shallow fetch of that tag into a cache of its own under the platform's state, and from it only
-`catalog/services.yaml`'s `withdrawn`, kept in `<state>/services/withdrawn.json`. What it reads can only add
-withdrawals to the installed checkout's, never remove one or list anything: the worst a wrong read does is stop a
-service. A security withdrawal goes out as a patch release at once, so it reaches every install within a day, whether
-or not its owner upgrades. A checkout that follows no releases (a development one) reads its own file only.
+brunna's own remote (the one `brunna upgrade` follows and already trusts, `upgrade.remote_name()`: no other party):
+`git ls-remote --tags`, then that tag fetched shallow into a throwaway repository (as `upgrade`'s security notes are:
+hooks off, a size cap, removed after), and from it only `catalog/withdrawn.yaml` (aliases refused), kept as the last
+good copy in `<state>/services/withdrawn.json`; a failed fetch keeps the last good one. The withdrawals in force are
+the installed checkout's and that copy's, the stronger reason winning for one repository: the fetched copy can add
+withdrawals and lift what an earlier fetch added, never one the installed checkout carries, and lists nothing. A
+security withdrawal goes out as a patch release at once, so it reaches every install following brunna's remote within
+a day, whether or not its owner upgrades. `updates.check: false` turns the fetch off with the release check; `doctor`
+then says withdrawals arrive only with upgrades. A checkout that follows no releases (a development one, the author's
+included) reads its own file only; a fork's remote gives withdrawals only when its maintainer releases.
 
-**And a new release waits three days.** The update job takes a release tag automatically only once it has seen it for
-three days (when it first saw each tag is kept in its state; the tag's own date is the author's to write). An
-attacker's release on a taken-over account is then installed nowhere before it can be withdrawn. `brunna service
-update <name>` by the owner takes it at once.
+**And a new release waits three days.** The update job takes a release automatically only once it has seen that tag
+name that same commit for three days (each (tag, commit) pair's first sighting is kept in its state; the tag's own date
+is the author's to write): a tag that moves before it is taken starts again. It takes the newest release that old,
+so releases every day don't stall it; what a young one asks beyond the grants is said only once it is old enough. An
+attacker's release on a taken-over account then reaches no install that follows tags before it can be withdrawn.
+`brunna service add <name>` takes the newest release three days old too (and says when a newer one is younger);
+`--ref`, and the owner's `brunna service update <name>`, take what is asked at once.
 
 **One check, every path.** Whether a service may run is one function, `service_index.withdrawal(entry)` (the
-installed checkout's withdrawals and the fetched ones, by identity and commit); `services()` leaves an `unsafe` one out
-with its why (as `consumed()` already says why for others), and `launch()` refuses it, so `brunna mcp`, `brunna
-service run`, cap-runner's service kind and setup all inherit it; the update job doesn't update it. A `brunna mcp`
-already serving it asks again before each call and stops its server when it is withdrawn (a session open for days);
-a call already running ends within its 900 seconds. The update job's pass over every entry (pinned ones too) alerts
+withdrawals in force, by identity and commit). It is enforced where every run of a service's code ends,
+`sandboxed-run --installed` (its `installed()`, which `launch()`, setup's `_sandboxed` and the `--commit` setup of an
+update all reach, so a new commit is checked too); `services()` also leaves an `unsafe` one out with its why (as
+`consumed()` already says why for others), so `brunna mcp`'s `services` tool and `list` can say so. `update_one`
+checks its target commit before it fetches the code. `service_mail` takes no outbox from an `unsafe` service and
+withdraws its open questions. A `brunna mcp` already serving it checks again before each call, before restarting a
+stopped server, and every ten minutes, and stops the server when it is withdrawn; a call already running ends within
+its 900 seconds. The update job's pass over every entry (pinned ones too) alerts
 the owner once per withdrawn service, under `service-withdrawn:<name>` (not a platform key: the owner's to act on).
 When the catalog can't be read or isn't valid, nothing is updated and `doctor` says so (it never reads as "no
 withdrawals").
@@ -950,13 +971,16 @@ it. `doctor` lists every kept `unsafe` service.
 
 **Checked by machine.** `brunna service check --catalog [<name>…]` checks listed services (all, or those named) at
 their newest release tag, a line each, non-zero if any fails; a plain argument stays a folder or a URL. It also
-compares a listing's `github_id` with the repository's (GitHub's API) and fails on a difference. A workflow in brunna's
+compares a listing's `github_id` with the repository's (GitHub's API, without a token) and fails on a difference; a
+rate limit or an unreachable API is said, never a failure. The id shows the repository wasn't re-registered under its
+old name, not that its owner's account is still theirs (that is the three days' and withdrawals' job). A workflow in brunna's
 repository (`.github/workflows/catalog.yml`): `pull_request` only (never `pull_request_target`), `permissions: {}`,
 `persist-credentials: false`, no cache restored or saved; a first job runs the step-7 sandbox probe (a runner that
 can't sandbox fails there, not as every service); then one job per listing (a matrix named by the service, each with
 its own timeout): every week, on demand, and on a pull request changing `catalog/services.yaml` only for the listings
-it changes. A pull request that changes the catalog and anything else fails a guard job: its `bin/` and workflow would
-be the ones checking it. A failing weekly job is the maintainer's to look at (GitHub notifies whoever last edited the
+it changes. A pull request that changes the catalog and anything else fails a guard job, a required check: its `bin/` and
+workflow would be the ones checking it (the pull request's own workflow runs, so it could drop the guard; the reviewer
+also reads the list of changed files). A failing weekly job is the maintainer's to look at (GitHub notifies whoever last edited the
 schedule); repeated failures, or a repository archived or gone, are the cue to withdraw it as `unmaintained`. The
 workflow never edits the catalog. Nothing of it runs on a user's machine.
 
@@ -982,11 +1006,14 @@ the rest. The README keeps its one row.
 repository both listed and withdrawn, refused. Identity: `https://github.com/A/B.git`, `git@github.com:a/b`,
 `ssh://git@github.com:22/a/b/` are one. A copy from a withdrawn repository, or at a withdrawn commit from another URL:
 `unmaintained` skipped by `update --all` and shown; `unsafe` left out of `services()` with its why, refused by
-`launch()` (so by `run` and the runner), not updated, alerted once; a running `brunna mcp` stops serving it at the next
-call; `keep` runs that commit, never updates it, `update --ref` clears it. The same name from another repository is
-untouched. A withdrawal read from the remote's newest release adds to the local file and can't remove from it; an
-unreadable catalog updates nothing. A tag first seen today isn't taken by `update --all`, is after three days, and by
-hand at once. `check --catalog` with a wrong `github_id` fails. `init`'s line appears only with a non-empty catalog,
+`sandboxed-run --installed` (so by `run`, the runner and setup), not updated, an update to a withdrawn commit refused
+before its fetch, its outbox not taken, alerted once; a running `brunna mcp` stops serving it at the next call and at
+its timer; `keep` runs that commit, never updates it, `update --ref` clears it. The same name from another repository is
+untouched. A withdrawal read from the remote's newest release adds to the local file, can't remove one of
+its, and a later fetch can lift its own; the stronger reason wins; a failed fetch keeps the last good copy; unknown
+keys are ignored and an unknown reason is `unsafe`; an unreadable listings file updates nothing. A tag first seen
+today isn't taken by `update --all`, is after three days, and by hand at once; one moved after two days waits three
+more; with a young newest tag the newest old enough is taken. `check --catalog` with a wrong `github_id` fails. `init`'s line appears only with a non-empty catalog,
 never in the agent's JSON.
 
 ## Steps
