@@ -1216,7 +1216,15 @@ and still served, the supervisor killed: no network and no listener of its own; 
 
 ## Step 10, in detail: a service's earlier data brought in
 
-> r2, 11-30, after r1's blind review; nothing built. Blocking in r1: the copy went into `state/`, which the service's
+> r3, 11-30, after r2's blind review; nothing built. Blocking in r2: the overlap check by path, which a folder named in
+> another case passes on macOS (a case-insensitive file system: `~/.Brunna/secrets`): folders are compared by identity.
+> Also: the import runs under the lock already held (a second, shared lock in the same process waits on the first), in
+> a phase spelled out in each place a phase is; Ctrl-C ends the import too; the credential folders refused as well; the
+> fence's names folded; the manifest v2 in full; a leftover import folder swept; what "no network" does and doesn't
+> do. Two of these were found in today's code too (`service run` left running after Ctrl-C, the installed fence's
+> names compared by case) and are fixed apart from this step.
+>
+> r2, 11-30, after r1's blind review. Blocking in r1: the copy went into `state/`, which the service's
 > running MCP servers write (it could swap a folder for a link mid-copy and have the owner's process write where it
 > chose); the lock was said to hold off calls, but running servers never take it; the folder check refused only a
 > folder inside the platform's, not one holding them (`~` would take in the instance's secrets); a clone's `.git` would
@@ -1234,51 +1242,73 @@ service can only read; the service's import reads that copy and writes its own s
 **The command**: `brunna service import <name> <folder> [--yes]`, the owner's terminal only (refused in a project's
 folder or a sandbox, as `add` is). A kind 1 service (the owner's own project) has one copy already: refused.
 
-1. **Under the exclusive lock** (`installed_services.lock`), read the entry and its commit (never before: an update
-   could swap them). The entry must carry `run.import` (below); else "this service has no import".
-2. **The folder.** Resolved once. Refused when it is `$HOME` itself, or when it and any of these overlap either way
-   (inside, or holding): the hub root, the instance (config, data, secrets), the platform's state, `services_root`,
+1. **The entry** read (it must carry `run.import`, below; else "this service has no import"), the folder checked and
+   what it holds shown, and the owner asked, all before the lock (so `service run` isn't held up while the owner reads).
+   Then **under the exclusive lock** (`installed_services.lock`) the entry and its commit read again: changed since
+   (an update swapped them) → refused, asked to run it again. The lock is held from there to the end.
+2. **The folder**, compared by identity, never by its spelling: each folder from it up to `/`, and each protected
+   folder from itself up, as `(st_dev, st_ino)`, so a name in another case (case-insensitive file systems), a link in
+   between or a `..` changes nothing. Refused when it is or holds `$HOME`, or when it and any of these overlap either
+   way (inside, or holding): the hub root, the instance (config, data, secrets), the platform's state, `services_root`,
    `git_origin`, `memory_copies`, the bus folder, the runtime store, every registered project's workspace and runtime,
-   every declared `data:` path. The same list as a constant, tested.
+   every declared `data:` path, and the credential folders the policy already lists (`policy.CREDENTIALS`, the
+   settings' `credentials.*`, `runtime_ports.credential_paths()`: `~/.ssh`, `~/.config/gh`, the Keychains…). One
+   function, tested with a wrong-case spelling of each.
 3. **What it would copy**, shown before anything happens and enforced again while copying (the folder may change in
    between): files and bytes (bytes from `st_blocks` too, so a sparse file counts what it can become), at most
    `IMPORT_FILES` (100 000) and `IMPORT_BYTES` (the service's `CAP` less what its state holds, and less than half the
    free disk, since peak use is about twice); the top-level entries and the largest subfolders by size. Skipped and
    counted, never followed or copied: links, devices, FIFOs, sockets, files with more than one hard link, the git
-   fence's names (`.git`, `HEAD`: a clone's history doesn't belong in a service's state), and names that look like
-   credentials (`policy.credential_names`, offered as a courtesy: the shown list is what to check, since no name rule
-   finds every credential). Names that collide once folded (`installed_services.fold`) are each reported. Asked: y, or
+   fence's names compared folded (`.git`, `HEAD` in any case: a clone's history doesn't belong in a service's state),
+   and names that look like credentials (a matcher of its own over the file's path relative to the folder, from
+   `policy.credential_names`' patterns, offered as a courtesy: the shown list is what to check, since no name rule finds
+   every credential). The shown list is also what the service gets: its servers read `state/` and reach their granted
+   hosts, so "no network" during the import is a defence in depth, not a promise that the data stays. Names that collide once folded (`installed_services.fold`) are each reported. Asked: y, or
    `--yes`.
 4. **The copy**, by the owner's process into `<services_root>/<name>/import/<id>/` (a new folder in
-   `installed_services.folders()`, which no phase of the service may write), opened level by level with `dir_fd`, each
-   file `O_NOFOLLOW | O_EXCL`, a SQLite database copied with its `-wal` and `-shm`. Before copying it says that an old
+   `installed_services.folders()`, which no phase of the service may write; one left by a killed import is removed
+   first, and `remove --purge` removes it too), opened level by level with `dir_fd`, at most `IMPORT_DEPTH` (64)
+   levels, never across a file system (`st_dev`); each source opened `O_NOFOLLOW | O_NONBLOCK`, its type and links
+   checked with `fstat` on that descriptor; each copy `O_NOFOLLOW | O_EXCL`, mode 600 (folders 700), no extended
+   attributes; a SQLite database copied with its `-wal` and `-shm`. Before copying it says that an old
    instance still running (the nightly direct-mcp check finds its registration) can leave a database torn.
-5. **The service's import**, as its CLI runs (`_run_as("owner", …)`: `_relay`'s output cap, its own process group
-   killed at the end, the call recorded with `record_call("owner", name, "import", …)`), in a new phase `import` of the
-   policy: it reads the import folder read-only, writes `state/` as `run` does, and has **no network** (no proxy is
-   opened for it). Its argument is the copy's path. `IMPORT_S` (30 minutes) bounds it; meanwhile `brunna service run`
-   calls wait on the lock and fail "busy" after `lock_wait()`, which the command says first.
+5. **The service's import**, run under the lock already held (never through `_run_as`, whose shared lock would wait on
+   it), through `_relay` with its timeout an argument (`IMPORT_S`, 30 minutes) and its output cap, its process group
+   killed at the end and on Ctrl-C (a `finally` in `_relay`, SIGINT handled as SIGTERM is), the call recorded as
+   `record_call("owner", name, "import", …)`. A new phase `import`, spelled out wherever a phase is:
+   `sandboxed-run --phase import --import <id>` (the id matched, its folder `own_folder`-checked under the service's
+   base), `policy.service_policy` (reads the import folder read-only on both adapters: Seatbelt's read list,
+   Landlock's `read`; writes `state/` as `run`; `network` empty and the proxy forced to none, so Linux takes
+   `exec_no_network` and Seatbelt allows no outbound; `STATE_ENV` and its home as `run`; **no secrets**, which
+   `sandboxed-run` reads only for `run`). The argument is the copy's path. Meanwhile `brunna service run` calls wait on
+   the lock and fail "busy" after `lock_wait()`, which the command says first; MCP servers keep running, and new ones
+   may start (they take no lock).
 6. **After**: the import folder removed whatever the import returned; its exit code said. Nothing is undone: a failed
-   import may leave `state/` half merged, so the command names the last backup of the service's state before it starts
-   (or that there is none yet).
+   import may leave `state/` half merged, so the command says when the last nightly backup ran and that it took the
+   service's state only if that wasn't over `CAP` (the backup doesn't record which services it took).
 
 **Calls during an import.** MCP servers already running keep serving: the platform doesn't stop them. The service
 author's side (`docs/service-authors.md`) says an import must be as safe to run beside other calls as any call is
-(write to a temporary file, then rename; SQLite in WAL mode), runs again safely (the same rows not added twice), says
-what it changed, and reads nothing but the folder it is given.
+(write to a temporary file, then rename; SQLite in WAL mode), runs again safely (the same rows not added twice, or
+refused when its state already holds data, as the review service's `import-data` does), says what it changed (its
+output is shown to the owner as data), takes no prompt (the platform asked the owner; its `run` carries its own
+`--yes`), and reads nothing but the folder it is given.
 
 **The manifest.** `import: {run: <command>, what: <one line>}` is a new optional field: manifest format `v: 2`
-(`contracts/service-manifest.v2.schema.json`, v1 kept: an older brunna reads a v1 manifest, refuses a v2 one with its
-reason). `add` and `update` copy it into the entry's `run` (`entry_problems` allows `import` there), never read from
-`code/` at run time; an entry from before is filled at its next update. `service check` runs the import on an empty
-folder and on a tiny one.
+(`contracts/service-manifest.v2.schema.json` beside v1, with an example fixture for `test_contracts`;
+`service_manifest` reads either by its `v`; an older brunna refuses a v2 manifest with its reason). `add` and `update`
+copy it into the entry: `run.import` is the command (a string, as `run.cli` is) and `what.import` its line;
+`entry_problems` allows both and its probe of the manifest takes either version. Never read from `code/` at run time;
+an entry from before is filled at its next update. `service check` runs the import on an empty folder and on a tiny
+one.
 
 **Tests**: no import → refused; each overlapping folder refused, `$HOME` refused; links, hard links, special files,
 `.git` and `HEAD` skipped and counted; credential names skipped and listed; over the file or byte cap, or the disk,
 refused before copying, and a folder that grows past it mid-copy stopped; a link swapped in mid-copy (the service
 can't write the import folder: checked from inside its sandbox) changes nothing; the import has no network; the import
-folder gone after a failing import; refused for a kind 1 service and in a project's folder; a v2 manifest refused by
-the v1 reader with its reason.
+folder gone after a failing import; refused for a kind 1 service and where `guard()` refuses (a sandbox, a session, a worktree); a wrong-case spelling of
+every protected folder refused; Ctrl-C mid-import leaves no import running; a v2 manifest refused by the v1 reader
+with its reason.
 
 ## Steps
 
