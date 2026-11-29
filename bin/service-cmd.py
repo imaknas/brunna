@@ -1,6 +1,6 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """brunna service: installing someone else's service (docs/design/service-ecosystem.md, step 2a). The owner's
-terminal only: every verb that changes something refuses inside a sandbox, a coding agent's session or a linked
+terminal only: every verb that changes something (check changes nothing) refuses inside a sandbox, a coding agent's session or a linked
 worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's to grant.
 
   brunna service add <url | name> [--ref <tag|branch|commit>] [--yes]
@@ -27,7 +27,9 @@ worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's
       a starting brunna-service.yaml in a repository (only that file is written)
   brunna service check [<folder> | <url> [--ref <ref>]]
       add it to a throwaway instance and try it there (its CLI, its MCP server, its tools against the rules); the
-      live instance isn't touched. A folder is checked at its last commit
+      live instance isn't touched, so it runs in a coding agent's session too (never inside a sandbox). Where a
+      service's outbound goes through the platform's proxy, the throwaway instance runs a proxy of its own. A folder
+      is checked at its last commit
   brunna service update --all
       the platform job brunna/service-updates: every service that follows release tags; a new version that asks for
       more, a tag that moved, or a failing setup is an alert, and the installed version keeps running.
@@ -739,11 +741,36 @@ def cmd_check(args: list[str]) -> int:
         for var, sub in (("CONFIG", "config"), ("STATE", "state"), ("SECRETS", "secrets"), ("DATA", "data")):
             svc.names.env_set(env, var, str(scratch / sub))
         say(_("Checking {target} in a throwaway instance …", target=target))
-        argv = [sys.executable, str(BIN / "service-cmd.py"), "_scratch_check", target, *(["--ref", ref] if ref else []),
-                *(["--local"] if is_folder else [])]
-        return subprocess.run(argv, env=env).returncode
+        proxy = _scratch_proxy(env)
+        try:
+            argv = [sys.executable, str(BIN / "service-cmd.py"), "_scratch_check", target,
+                    *(["--ref", ref] if ref else []), *(["--local"] if is_folder else [])]
+            return subprocess.run(argv, env=env).returncode
+        finally:
+            if proxy is not None:
+                proxy.terminate()
+                try:
+                    proxy.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proxy.kill()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _scratch_proxy(env: dict) -> subprocess.Popen | None:
+    """The throwaway instance's own service proxy (the live one serves only the live instance's services), where a
+    service's outbound goes through one; None elsewhere. Its log goes to the throwaway state, removed with it."""
+    import isolation
+    if "service-egress-proxied" not in isolation.guarantees():
+        return None
+    p = subprocess.Popen([sys.executable, str(BIN / "service-proxy.py")], env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    state = pathlib.Path(svc.names.env("STATE", environ=env)) / "services" / "proxy.json"
+    import time
+    end = time.monotonic() + 15
+    while time.monotonic() < end and not state.exists() and p.poll() is None:
+        time.sleep(0.2)
+    return p
 
 
 def cmd_scratch_check(args: list[str]) -> int:
@@ -1048,8 +1075,10 @@ def main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in VERBS:
         print(_(__doc__))
         return 0 if argv[:1] in ([], ["-h"], ["--help"], ["help"]) else 2
-    if argv[0] not in ("list", "run", "_runner", "init", "_scratch_check") and (why := guard()):   # run and _runner decide who calls themselves
+    if argv[0] not in ("list", "run", "_runner", "init", "check", "_scratch_check") and (why := guard()):   # run and _runner decide who calls themselves
         return err(why)
+    if argv[0] == "check" and __import__("owner_terminal").refusal() == "sandbox":
+        return err(guard())   # check grants nothing and touches nothing live: an agent's session may run it too
     import signal
     signal.signal(signal.SIGTERM, _on_term)
     return VERBS[argv[0]](argv[1:])

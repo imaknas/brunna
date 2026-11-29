@@ -37,7 +37,9 @@
  },
  "public-docs": {
   "README.md": 8,
-  "README.zh-Hant.md": 7
+  "README.zh-Hant.md": 7,
+  "catalog/services.yaml": 1,
+  "docs/services.md": 2
  },
  "instance-path": {
   "bin/config-check": 5

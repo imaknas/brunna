@@ -789,6 +789,12 @@ refused (no service, args not strings, too many), a request naming another proje
 > docs and the catalog are in the personal-boundary test's scope. The catalog starts empty: the review service has no
 > release tag yet, and a listed service follows its releases.
 >
+> 11-29, after step 7: check failed on the review service's first release (its setup had no network). The throwaway
+> instance has its own state, so the live proxy has no socket for it: check now runs a proxy of its own for the
+> throwaway (where the adapter guarantees `service-egress-proxied`), stopped when check ends. And check runs in a
+> coding agent's session and a linked worktree too (only a sandbox refuses it): it grants nothing and touches nothing
+> live, and the owner shouldn't have to run every check by hand. The review service, v1.1.0, passed and is listed.
+>
 > r1, 11-29, before its blind review. The owner asked how others find services (11-29): a small reviewed list in
 > brunna's repo, plus a GitHub topic for the rest; brunna hosts no code.
 
@@ -796,8 +802,8 @@ refused (no service, args not strings, too many), a request naming another proje
 the folder, `interface: 1`, `cli` and `mcp` lines to fill, comments saying what each field is); it refuses to overwrite
 one. It needs no install and touches nothing but that file.
 
-**Checking one.** `brunna service check [<folder> | <url> [--ref <ref>]]`, the owner's terminal only (it runs the
-service's setup, as add does): a throwaway instance of its own (config, state, secrets and services root in a folder
+**Checking one.** `brunna service check [<folder> | <url> [--ref <ref>]]`, anywhere but a sandbox (it runs the
+service's setup, as add does, but only in its throwaway): a throwaway instance of its own (config, state, secrets and services root in a folder
 under `hubconf.private_tmp()`, removed after), into which the service is added (`--yes`, no secrets) from the folder
 (as a local source) or the URL; then, in its sandbox: `cli --help` answers; its MCP server answers `initialize` and
 `tools/list` within the 20 seconds `brunna mcp` gives it; every tool's served name fits (`service_index.tool_name`),

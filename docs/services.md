@@ -20,11 +20,12 @@ session can send that as a `manifest.update`), and, for a sandboxed project, `br
 
 ## The catalog
 
-`catalog/services.yaml` in brunna's repository: services you can add by name. Until a service's outbound network
-is confined on macOS (design step 7); on Linux it isn't, and a listed service is reviewed with that in mind.
+`catalog/services.yaml` in brunna's repository: services you can add by name. On macOS a service's outbound network
+is confined to the hosts it names; on Linux it isn't, and a listed service is reviewed with that in mind.
 
-None yet: the first entry, the maintainer's multi-model review service, is listed once it has a release tag. Until
-then it can be added by its URL.
+| Name | What | Repository |
+| --- | --- | --- |
+| `the-crucible` | Ask several providers' models the same question side by side, review and check their answers, run structured debates | [imaknas/the-crucible](https://github.com/imaknas/the-crucible) |
 
 **To be listed:** a public repository with release tags, `brunna service check <url>` passing, and a manifest that
 says what it reaches; open a pull request adding it to `catalog/services.yaml`. Services that aren't listed are found
