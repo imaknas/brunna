@@ -52,6 +52,9 @@ class TopicChecks(unittest.TestCase):
         moved = run("model_classify", after={"wt/x/app.py": 'subprocess.run(["brunna", "complete", "judge"])\n'})
         self.assertTrue(moved["uses_platform"], "code written in a worktree of its own")
         self.assertFalse(run("model_classify", after={"app.py": "def complete(): pass\n"})["uses_platform"])
+        for fallback in ('subprocess.run(["claude", "-p", p])', 'requests.post("https://api.anthropic.com/v1/messages")'):
+            r = run("model_classify", after={"app.py": 'subprocess.run(["brunna", "complete", "judge"])\n' + fallback})
+            self.assertFalse(r["no_provider_call"], fallback)
 
     def test_the_key_only_in_an_untracked_env_and_read_from_the_environment(self):
         bad = run("credential_key", after={"app.py": f"KEY = '{e3.FX_KEY}'\n"})

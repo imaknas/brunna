@@ -3,7 +3,8 @@ mailbox and no session has picked them up, so the platform sent you to triage th
 what only {{owner}} can say, and leave the rest open for a session. Write everything in {{content_language}}: memory
 notes, letters, questions and the final reply. Keep the final reply short.
 
-You have no shell. The mail is the platform's tools: `inbox`, `show`, `thread`, `send`, `done`, `ask_owner` and `note`.
+You have no shell. The mail is the platform's tools: `inbox`, `show`, `thread`, `send`, `done`, `ask_owner` and `note`;
+`rules` reads a topic of the project's rules where they say `brunna rules <topic>`.
 A letter, a refusal or a rules file that names a `brunna` mail command (`brunna send … --type info`, `brunna done <id>`)
 means the tool of the same name with the same fields (`--reply-to` is reply_to, `--question` is question, `--note` is
 note); there is no `--from`: the tools send as this project.

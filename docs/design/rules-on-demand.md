@@ -33,7 +33,7 @@ Everything that applies with no moment at which the agent knows it needs a proce
 - the content language;
 - the memory note after every commit; brunna's notes hold the project's facts, the agent's own memory only how to work
   with the owner;
-- this session commits only this project, in its own worktree, through `brunna merge-branch` (the memory note is
+- this session commits only this project, in its own worktree when several sessions write at once, through `brunna merge-branch` (the memory note is
   written before it, since it blocks while the tests run; it runs the merge tiers itself); while working, run the tests
   that touch what changed, not the whole suite; `git diff --cached` before each commit; pushing waits for the owner, and
   a sandboxed project pushes with `brunna push`, never `git push`, never sets `user.email` or `--author`, and asks

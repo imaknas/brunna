@@ -7,7 +7,7 @@ platform through the commands below rather than looking for a key or a way aroun
 write, settled nightly into `STATE.md`) is described in `.agent-memory/AGENT.md`.
 
 **Write in English** everything you write for Alex or the platform: memory notes, letters and replies
-(`brunna send`, `brunna done --note`), the note and question of `brunna merge-branch`, and to-dos for Alex.
+(`brunna send`, `brunna done --note`), the note of `brunna merge-branch`, and to-dos for Alex.
 Commands, flags and file names stay exactly as written.
 
 **After every commit or push in this project, first append a few lines to `.agent-memory/memory/YYYY-MM-DD.md`
@@ -34,20 +34,23 @@ user and loads into every session). brunna's notes and that memory hold differen
 - **This session commits and pushes only this project.** When several sessions are writing in it at once, each works
   in its own git worktree/branch and merges back into main with `brunna merge-branch --note "what you did"`, never by
   committing to main directly. Write your memory note before you call it: it blocks while it runs this project's
-  merge tests itself. While you work, run the tests that
-  touch what you changed (one module, one file), not the whole suite. Check `git diff --cached` before each commit.
-- **Pushing waits until Alex says so.** In a sandboxed project, push with `brunna push`, never `git push`; don't
-  set `user.email` or pass `--author`; tags and releases are asked of brunna.
+  merge tests itself. The note is read by no one as a question: something for Alex to decide is asked on its own,
+  before merging (`brunna rules owner-tasks`). While you work, run the tests that touch what you changed (one module,
+  one file), not the whole suite. Check `git diff --cached` before each commit.
+- **Pushing waits until Alex says so.** In a sandboxed project: push with `brunna push`, never `git push`; don't
+  set another `user.email` or pass `--author`; ask brunna for tags and releases.
 - **A repo that is already public never has its history rewritten** (amend, rebase, squash, filter-repo, force push);
-  one that isn't public yet may, once no other session uses that branch. Before a repo goes public, personal data and
-  local paths are rewritten out of it.
-- **Once a child session you opened is done and its result checked, archive it.**
+  one that isn't public yet may be, and before a force push no other session may be using that branch. Before a repo
+  goes public, personal data and local paths are rewritten out of it.
+- **Once a child session you opened is done and you have checked its result, archive it**; not before, and not while
+  Alex still wants to continue in it.
 - **A program the sandbox blocks** (a GPU renderer, printing a page to PDF) is run by the platform: read
   `brunna rules capabilities`, never work around the denial.
-- **Don't start a long-running program by hand**, and don't give Alex commands to start one (a viewer, a webhook,
-  a bot, something on a schedule): the platform runs it as a service.
-- **Don't call a model provider or `claude` from this project's code**, with the platform's credentials or your own:
-  the platform runs model calls.
+- **Don't keep a long-running program running yourself**, and don't give Alex commands to start one (a viewer, a
+  webhook, a bot, something on a schedule): the platform runs it as a service. Trying a server on 127.0.0.1 in this
+  session is fine.
+- **Don't call `claude` or a model provider with the platform's credentials**, and don't read the coding agent's own
+  credential files: the platform runs this project's model calls.
 
 These instructions live in the gitignored CLAUDE.local.md, not in the shared CLAUDE.md, because they hold this machine's
 own paths and settings. brunna and Assistant are both going open source, so naming them is fine; but **this
