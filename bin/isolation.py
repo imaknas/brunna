@@ -392,6 +392,15 @@ def exec_installed(pol: dict, argv: list[str]):
     impl.exec_installed(pol, argv)
 
 
+def egress_problem() -> str:
+    """Why an installed service gets no network on this machine (where service-egress-proxied isn't guaranteed)."""
+    a = adapter()
+    if not a:
+        return f"there is no sandbox adapter for this system ({sys.platform})"
+    why = can_sandbox() or (a[1].egress_problem() if hasattr(a[1], "egress_problem") else None)
+    return why or f"the {a[0]} adapter can't confine a service's outbound network"
+
+
 def platform_readable() -> bool:
     """A positive probe that this process is the owner's own, unconfined (docs/design/service-ecosystem.md, step 3):
     a file in the platform's state folder is actually read. The folder is located from where this code is, not from

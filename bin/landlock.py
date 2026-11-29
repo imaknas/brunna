@@ -19,7 +19,8 @@ What it enforces:
            credentials (directories and files). Landlock only allows, it
            can't carve a hole in an allowed tree, so a denied path is cut out by allowing its siblings at every level
            instead (the walk below); anything created later next to a denied path is not readable (fail closed)
-  network  bind: only expose.local_port (TCP; Landlock ABI ≥ 4 = kernel 6.7); outbound open, like macOS (no domain
+  network  bind: only expose.local_port (TCP; Landlock ABI ≥ 4 = kernel 6.7); a project's own services' outbound open,
+           like macOS (an installed service's goes only to its own proxy: landlock_egress.py) (no domain
            filtering without a network namespace + proxy, which needs user namespaces)
   other    unix-domain sockets can't be created (seccomp: socket(AF_UNIX) → EACCES; a stream or seqpacket socketpair still
            works, a datagram one doesn't: it could sendto any local datagram socket by path or abstract name), which
@@ -68,7 +69,7 @@ FS = {"execute": 1 << 0, "write_file": 1 << 1, "read_file": 1 << 2, "read_dir": 
       "make_fifo": 1 << 10, "make_block": 1 << 11, "make_sym": 1 << 12, "refer": 1 << 13, "truncate": 1 << 14,
       "ioctl_dev": 1 << 15}
 FS_BY_ABI = {1: (1 << 13) - 1, 2: (1 << 14) - 1, 3: (1 << 15) - 1, 5: (1 << 16) - 1}   # 4 adds net only, 6 scopes
-NET_BIND_TCP = 1
+NET_BIND_TCP, NET_CONNECT_TCP = 1, 2
 SCOPE_ABSTRACT_UNIX, SCOPE_SIGNAL = 1, 2
 FILE_ONLY = FS["execute"] | FS["write_file"] | FS["read_file"] | FS["truncate"] | FS["ioctl_dev"]
 READ = FS["execute"] | FS["read_file"] | FS["read_dir"]
@@ -138,8 +139,17 @@ def confined_now(marked: bool = False) -> bool:
 def guarantees() -> set[str]:
     """isolation.py's backend interface: what plan + the seccomp filter enforce on this kernel (capabilities.md,
     "What each OS enforces"); not the listening address, so not localhost-inbound-only."""
+    import landlock_egress
     return {"own-writes-only", "isolated-reads", "declared-port-only", "unix-sockets-blocked", "no-mounts",
-            *(["signals-blocked"] if abi() >= SIGNAL_ABI else [])}
+            *(["signals-blocked"] if abi() >= SIGNAL_ABI else []),
+            *(["service-egress-proxied"] if sys.platform.startswith("linux") and landlock_egress.probe() is None
+              else [])}
+
+
+def egress_problem() -> str | None:
+    """Why an installed service gets no network on this machine (the supervisor's probe failed), else None."""
+    import landlock_egress
+    return landlock_egress.probe()
 
 
 def fs_handled(v: int) -> int:
@@ -226,14 +236,14 @@ def plan_installed(pol: dict) -> dict:
 
 
 def exec_installed(pol: dict, argv: list[str]):
-    """Restrict this process to plan_installed and exec argv (looked up on PATH) in this process's environment (the
-    launcher's, built from nothing). Raises OSError when the sandbox can't be applied (nothing was run)."""
-    restrict(plan_installed(pol))
-    try:
-        os.execvpe(argv[0], argv, dict(os.environ))
-    except OSError as e:
-        print(f"sandboxed-run: {argv[0]}: {e.strerror}", file=sys.stderr, flush=True)
-        os._exit(127)
+    """Run argv (looked up on PATH) under plan_installed in this process's environment (the launcher's, built from
+    nothing), its outbound only to its own proxy (landlock_egress: this process becomes its supervisor), or, with no
+    proxy for it, with no network at all. Raises OSError when the sandbox can't be applied (nothing was run)."""
+    import landlock_egress
+    port = pol["installed"].get("proxy_port")
+    if port and "service-egress-proxied" in guarantees():
+        landlock_egress.run(plan_installed(pol), int(port), argv, dict(os.environ))
+    landlock_egress.exec_no_network(plan_installed(pol), argv, dict(os.environ))
 
 
 # ---------- applying it ----------
@@ -301,15 +311,18 @@ def _seccomp() -> None:
         raise OSError(e, f"seccomp: {os.strerror(e)}")
 
 
-def restrict(p: dict) -> None:
+def restrict(p: dict, seccomp=None) -> None:
     """Apply a plan to this process (and everything it starts). Raises OSError when anything can't be applied: the
-    caller refuses instead of running the command."""
+    caller refuses instead of running the command. p["connect"], when present, has Landlock handle TCP connect too,
+    allowing only those ports (an installed service's second wall, landlock_egress). seccomp: what installs the
+    process's one filter (default: the project services' _seccomp), after no_new_privs and before Landlock."""
     v = abi()
     if v < MIN_ABI:
         raise OSError(0, can_sandbox() or "no Landlock")
     fs = fs_handled(v)
     scoped = (SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL) if v >= SIGNAL_ABI else 0
-    attr = struct.pack("=QQQ", fs, NET_BIND_TCP, scoped) if v >= SIGNAL_ABI else struct.pack("=QQ", fs, NET_BIND_TCP)
+    net = NET_BIND_TCP | (NET_CONNECT_TCP if "connect" in p else 0)
+    attr = struct.pack("=QQQ", fs, net, scoped) if v >= SIGNAL_ABI else struct.pack("=QQ", fs, net)
     buf = ctypes.create_string_buffer(attr, len(attr))
     fd = libc().syscall(SYS_CREATE_RULESET, buf, ctypes.c_size_t(len(attr)), ctypes.c_uint32(0))
     if fd < 0:
@@ -322,16 +335,17 @@ def restrict(p: dict) -> None:
             _add_path(fd, w, fs)
         for d in p["devices"]:
             _add_path(fd, d, (FS["read_file"] | FS["write_file"] | FS["ioctl_dev"]) & fs)
-        for port in p["bind"]:
-            a = struct.pack("=QQ", NET_BIND_TCP, port)
-            b = ctypes.create_string_buffer(a, len(a))
-            if libc().syscall(SYS_ADD_RULE, ctypes.c_int(fd), ctypes.c_int(RULE_NET_PORT), b, ctypes.c_uint32(0)):
-                e = ctypes.get_errno()
-                raise OSError(e, f"landlock_add_rule port {port}: {os.strerror(e)}")
+        for right, ports in ((NET_BIND_TCP, p["bind"]), (NET_CONNECT_TCP, p.get("connect") or [])):
+            for port in ports:
+                a = struct.pack("=QQ", right, port)
+                b = ctypes.create_string_buffer(a, len(a))
+                if libc().syscall(SYS_ADD_RULE, ctypes.c_int(fd), ctypes.c_int(RULE_NET_PORT), b, ctypes.c_uint32(0)):
+                    e = ctypes.get_errno()
+                    raise OSError(e, f"landlock_add_rule port {port}: {os.strerror(e)}")
         if libc().prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
             e = ctypes.get_errno()
             raise OSError(e, f"no_new_privs: {os.strerror(e)}")
-        _seccomp()
+        (seccomp or _seccomp)()
         if libc().syscall(SYS_RESTRICT_SELF, ctypes.c_int(fd), ctypes.c_uint32(0)):
             e = ctypes.get_errno()
             raise OSError(e, f"landlock_restrict_self: {os.strerror(e)}")

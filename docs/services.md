@@ -13,7 +13,8 @@ brunna service add https://github.com/someone/their-service.git --ref v1.2.0   #
 ```
 
 `add` shows what the service asks for (models, secrets, the hosts it reaches) before anything is installed. On
-macOS a service reaches only those hosts, through the platform's proxy; on Linux its outbound network isn't confined. Then
+macOS and Linux alike a service reaches only those hosts, through the platform's proxy; where that can't be done (a
+Linux kernel that refuses what it needs: `add` and `brunna doctor` say why) it gets no network at all. Then
 let a project use it: its registry entry's `consumes: [{contract: service, from: <service>, v: <interface>}]` (a
 session can send that as a `manifest.update`), and, for a sandboxed project, `brunna service callers <service>
 <project>`. The project's next session has the service's tools.
@@ -35,9 +36,8 @@ you whichever way it follows.
 ## The catalog
 
 `catalog/services.yaml` in brunna's repository: services you can add by name. `brunna service list --available`
-shows them, and the withdrawn ones after them. On macOS a service's outbound network is confined to the hosts it
-names; on Linux it isn't yet (docs/design/service-ecosystem.md, step 9), and a listed service is reviewed with that in
-mind.
+shows them, and the withdrawn ones after them. A service's outbound network is confined to the hosts it names, on
+macOS and Linux alike.
 
 **To be listed:** a public repository with a release tag; a pull request that changes only `catalog/services.yaml`
 (the name, the repository's URL, one line of what it does, and its GitHub id: `gh api repos/<owner>/<repo> --jq

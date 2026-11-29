@@ -2013,6 +2013,12 @@ def cmd_doctor(argv: list[str]) -> int:
     import service_withdrawn
     for level, what, fix in service_withdrawn.doctor_lines():   # installed services withdrawn (step 8)
         add(level, what, fix)
+    import installed_services
+    import isolation
+    if installed_services.entries() and "service-egress-proxied" not in isolation.guarantees():
+        add("warn", _("installed services have no network on this machine: {why}", why=isolation.egress_problem()),
+            _("their outbound goes only through the platform's proxy, which this system can't enforce: they run "
+              "without network rather than unconfined"))
 
     side = hubconf.owner_side()
     add("ok", _("owner side: {name} (owner_side: assistant)", name=hubconf.get('assistant.name') or _("assistant"))

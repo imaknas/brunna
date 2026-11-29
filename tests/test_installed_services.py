@@ -572,7 +572,9 @@ class Authors(Instance):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("✓", r.stdout)
         after = sorted(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("*") if "mine" not in p.parts)
-        self.assertEqual([x for x in after if x not in before and "secrets/tmp" not in x], [])   # the live instance untouched
+        # the live instance untouched (but for the machine's egress probe, cached once per boot: landlock_egress)
+        self.assertEqual([x for x in after if x not in before and "secrets/tmp" not in x
+                          and not x.startswith("state/isolation")], [])
         self.assertFalse((self.tmp / "config" / "services").exists())
 
     def test_the_catalog(self):
@@ -705,6 +707,121 @@ class Egress(Instance):
                                      "p = seatbelt._installed_network({'proxy_port': 4242}); print(p[-1])",
                                      str(ROOT / "bin")], text=True, capture_output=True).stdout
         self.assertIn('localhost:4242', profile_ok)   # the localhost allow is the profile's last network rule
+
+
+LINUX_PY = shutil.which("python3", path="/usr/bin:/usr/local/bin:/bin")
+# what a service's process gets for each attempt (ok or the errno's name), run inside its sandbox
+NET_PROBE = r"""
+import errno, json, os, socket, sys
+port, other = int(sys.argv[1]), int(sys.argv[2])
+def attempt(fn):
+    try:
+        fn()
+        return "ok"
+    except OSError as e:
+        return errno.errorcode.get(e.errno, str(e.errno))
+def tcp(addr, fam=socket.AF_INET):
+    with socket.socket(fam) as s:
+        s.settimeout(5)
+        s.connect(addr)
+def grandchild():
+    r, w = os.pipe()
+    if os.fork() == 0:
+        if os.fork() == 0:
+            os.close(r)
+            import time; time.sleep(0.3)
+            os.write(w, attempt(lambda: tcp(("127.0.0.1", port))).encode())
+            os._exit(0)
+        os._exit(0)
+    os.wait()
+    os.close(w)
+    return os.read(r, 64).decode()
+print(json.dumps({"proxy": attempt(lambda: tcp(("127.0.0.1", port))),
+                  "mapped": attempt(lambda: tcp(("::ffff:127.0.0.1", port), socket.AF_INET6)),
+                  "other": attempt(lambda: tcp(("127.0.0.1", other))),
+                  "udp": attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close()),
+                  "listen": attempt(lambda: socket.socket().listen(1)),
+                  "grandchild": grandchild()}))
+"""
+
+
+@unittest.skipIf(isolation.can_sandbox() or isolation.adapter()[0] != "landlock" or not LINUX_PY,
+                 "the service network on Linux")
+class EgressLinux(Instance):
+    """Step 9 on Linux: a service reaches its proxy and nothing else (where the connect supervisor works here), and
+    otherwise has no network at all."""
+
+    def listeners(self, n: int) -> list:
+        import socket
+        out = []
+        for _ in range(n):
+            s = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(s.close)
+            out.append(s)
+        return out
+
+    def attempt(self, port: int, other: int) -> dict:
+        code = next((self.tmp / "services" / "echo-svc" / "code").iterdir())
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "sandboxed-run"), "--installed", "echo-svc", "--phase",
+                            "run", "--cwd", str(code), "--", LINUX_PY, "-I", "-c", NET_PROBE, str(port), str(other)],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_no_proxy_no_network(self):
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
+        a, b = self.listeners(2)
+        got = self.attempt(a.getsockname()[1], b.getsockname()[1])   # no proxy.json: no proxy for it
+        self.assertEqual({k: got[k] for k in ("proxy", "other", "udp", "listen")},
+                         {"proxy": "EACCES", "other": "EACCES", "udp": "EACCES", "listen": "EACCES"}, got)
+
+    @unittest.skipUnless("service-egress-proxied" in isolation.guarantees(), "the connect supervisor can't run here")
+    def test_only_its_proxy(self):
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
+        proxy, other = self.listeners(2)
+        pp = proxy.getsockname()[1]
+        (self.tmp / "state" / "services").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "state" / "services" / "proxy.json").write_text(json.dumps(
+            {"echo-svc": {"run": {"port": pp, "token": "t"}, "setup": {"port": pp, "token": "t"}}}))
+        other.settimeout(0.1)
+        got = self.attempt(pp, other.getsockname()[1])
+        self.assertEqual(got, {"proxy": "ok", "mapped": "ok", "other": "EACCES", "udp": "EACCES", "listen": "EACCES",
+                               "grandchild": "ok"})
+        with self.assertRaises(OSError):   # nothing reached the other port
+            other.accept()
+        env = self.cli("run", "echo-svc", "--", "env").stdout
+        self.assertIn(f"HTTPS_PROXY=http://echo-svc:t@127.0.0.1:{pp}", env)
+        self.assertIn("echo-svc help", self.cli("run", "echo-svc", "--", "--help").stdout)   # its stdio, supervised
+
+    @unittest.skipUnless("service-egress-proxied" in isolation.guarantees(), "the connect supervisor can't run here")
+    def test_stopping_the_supervisor_stops_the_service(self):
+        import signal
+        import time
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
+        (self.tmp / "state" / "services").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "state" / "services" / "proxy.json").write_text(json.dumps(
+            {"echo-svc": {"run": {"port": 9, "token": "t"}, "setup": {"port": 9, "token": "t"}}}))
+        code = next((self.tmp / "services" / "echo-svc" / "code").iterdir())
+        p = subprocess.Popen([sys.executable, str(ROOT / "bin" / "sandboxed-run"), "--installed", "echo-svc", "--phase",
+                              "run", "--cwd", str(code), "--", "/bin/sh", "-c", "echo $$; exec sleep 60"],
+                             env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.kill)
+        child = int(p.stdout.readline())
+        self.assertNotEqual(child, p.pid)   # a supervisor and its child
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(timeout=10), 128 + signal.SIGTERM)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and os.path.exists(f"/proc/{child}"):
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(f"/proc/{child}"))
+
+    def test_the_shown_asks_say_how_its_network_is(self):
+        out = self.cli("add", str(self.src), "--yes").stdout
+        if "service-egress-proxied" in isolation.guarantees():
+            self.assertIn("it can reach only:", out)
+        else:
+            self.assertIn("it has no network on this machine:", out)
 
 
 class Names(unittest.TestCase):

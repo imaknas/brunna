@@ -1,7 +1,6 @@
 {
  "{name}: {what}": "{name}:{what}",
  "  interface version {v}": "  介面版本 {v}",
- "  outbound network is not confined: it can reach any host, and send what it is given": "  對外網路沒有限制：它能連到任何主機，把交給它的東西送出去",
  "  it can't read your projects, credentials or the platform's state; it writes only its own folders": "  它讀不到你的專案、帳號金鑰或平台的狀態;只能寫它自己的資料夾",
  "Fetching {url} …": "正在抓 {url} …",
  "{name} is installed ({commit}). Try it: brunna service run {name} -- --help": "{name} 已安裝({commit})。試試看:brunna service run {name} -- --help",
@@ -141,5 +140,6 @@
  "not added: --notify follows release tags, and {ref} isn't one": "沒有加入:--notify 要跟著 release tag,而 {ref} 不是",
  "its release tags can't be listed: {why}": "列不出它的 release tag:{why}",
  "{name} is no longer kept: its withdrawal was lifted": "{name} 不再保留：它的撤銷已經解除",
- "its update failed: {why}": "它的更新失敗了:{why}"
+ "its update failed: {why}": "它的更新失敗了:{why}",
+ "  it has no network on this machine: {why}": "  它在這台機器上沒有網路:{why}"
 }

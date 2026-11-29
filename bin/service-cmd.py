@@ -154,7 +154,7 @@ def show_asks(m: dict) -> None:
     if "service-egress-proxied" in isolation.guarantees():
         say(_("  it can reach only: {hosts}", hosts=", ".join(m.get("network") or []) or _("nothing")))
     else:
-        say(_("  outbound network is not confined: it can reach any host, and send what it is given"))
+        say(_("  it has no network on this machine: {why}", why=isolation.egress_problem()))
     if m.get("principal"):
         say(_("  asks to put questions and tasks to you (not used until that step is built)"))
     say(_("  it can't read your projects, credentials or the platform's state; it writes only its own folders"))

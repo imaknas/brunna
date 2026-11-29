@@ -20,7 +20,7 @@ the user's other projects, and give it what it asks for.
 - the user's models through `brunna complete <name>` at a tier, so you need no API key of your own when any good
   model will do;
 - a sandbox for files: your code can't read the user's projects, credentials or the platform's state, which is why
-  users can install it. Outbound network is not confined yet; the hosts you list are shown to the user;
+  users can install it, and a network that reaches only the hosts you list, which are shown to the user;
 - your declared credentials checked and your declared data backed up;
 - every project on the machine that the user lets use your service sees its tools;
 - through Principal Handoff, a way to ask the user a question or give them a task, shown in whatever assistant they
@@ -114,11 +114,13 @@ on a port. Its environment is built from nothing:
   (`uv sync --frozen --no-build`, or a pure-Python project), never from a git dependency.
 - On Linux there is no `/dev/shm`, so Python's `multiprocessing` locks don't work; Linux also can't stop your code
   from writing a `.git` folder in its own folders, which macOS refuses.
-- **Network.** On macOS your service reaches only the hosts in `network`, through the platform's proxy: `HTTPS_PROXY`
+- **Network.** Your service reaches only the hosts in `network`, through the platform's proxy: `HTTPS_PROXY`
   and the like are set for you (and `NODE_USE_ENV_PROXY=1` for Node), names are resolved by the proxy, only HTTPS on
   443 to a public address, and the TLS server name must be the host asked for. List every host you reach, redirects
   and download CDNs included (a Hugging Face model download goes to more than `huggingface.co`). Setup reaches the
-  package registries and your `network`. On Linux outbound isn't confined (the user is told so).
+  package registries and your `network`. No DNS, UDP or listening socket: a client that
+  resolves names itself instead of handing them to the proxy can't connect. On Linux a process that makes itself
+  non-dumpable has no network.
 
 ## How projects call it
 

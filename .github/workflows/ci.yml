@@ -1,4 +1,5 @@
-# The checks a contribution must pass: lint; the whole test suite on Linux as an English instance (bin/linux-test) and
+# The checks a contribution must pass: lint; the whole test suite on Linux as an English instance (bin/linux-test), the
+# installed services' network on a real Ubuntu (test-linux-egress), and
 # on macOS as an English one (bin/run-tests, the platform's own gate, which runs as zh-Hant locally: Seatbelt, launchd and Keychain paths run only
 # there); the one-line installer from this checkout and a newcomer's first minutes after it, on Linux and macOS
 # (tests/fresh-install.sh); and a secret scan of the full history.
@@ -27,6 +28,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bin/linux-test
+  # the installed services' connect supervisor on a real Ubuntu (docs/design/service-ecosystem.md, step 9): Docker's
+  # default seccomp profile refuses what it needs, so bin/linux-test takes the no-network path; here its probe must
+  # pass and the tests that need it run
+  test-linux-egress:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: bin/setup-python
+      - run: bin/py bin/landlock_egress.py --check
+      # the tests' temp folder outside the system's, as bin/linux-test makes it (every sandbox may read /tmp)
+      - run: |
+          mkdir -m 700 -p "$HOME/tmp"
+          TMPDIR="$HOME/tmp" bin/py -m unittest tests.test_installed_services tests.test_sandboxed_services
+        env:
+          AGENT_HUB_LANG_UI: en
+          AGENT_HUB_LANG_CONTENT: en
   test-macos:
     runs-on: macos-latest
     steps:
