@@ -31,23 +31,24 @@ user and loads into every session). brunna's notes and that memory hold differen
 - Never let the agent's memory be the only place a project fact lives: another agent, another machine and the
   librarian can't see it.
 
-<!-- topic: merge -->
+## Working in this project
 
-<!-- topic: tests -->
-
-<!-- topic: mailbox -->
-
-<!-- topic: owner-tasks -->
-
-<!-- topic: credentials -->
-
-<!-- topic: registry -->
-
-<!-- topic: data -->
-
-<!-- topic: capabilities -->
-
-<!-- topic: services -->
+- **This session commits and pushes only this project**, in its own git worktree/branch, and merges back into main
+  with `brunna merge-branch --note "what you did"`, never by committing to main directly. Write your memory note
+  before you call it: it blocks while it runs this project's merge tests itself. While you work, run the tests that
+  touch what you changed (one module, one file), not the whole suite. Check `git diff --cached` before each commit.
+- **Pushing waits until {{owner}} says so.** In a sandboxed project, push with `brunna push`, never `git push`; don't
+  set `user.email` or pass `--author`; tags and releases are asked of brunna.
+- **A repo that is already public never has its history rewritten** (amend, rebase, squash, filter-repo, force push);
+  one that isn't public yet may, once no other session uses that branch. Before a repo goes public, personal data and
+  local paths are rewritten out of it.
+- **Once a child session you opened is done and its result checked, archive it.**
+- **A program the sandbox blocks** (a GPU renderer, printing a page to PDF) is run by the platform: read
+  `brunna rules capabilities`, never work around the denial.
+- **Don't start a long-running program by hand**, and don't give {{owner}} commands to start one (a viewer, a webhook,
+  a bot, something on a schedule): the platform runs it as a service.
+- **Don't call a model provider or `claude` from this project's code**, with the platform's credentials or your own:
+  the platform runs model calls.
 
 These instructions live in the gitignored CLAUDE.local.md, not in the shared CLAUDE.md, because they hold this machine's
 own paths and settings. brunna and {{assistant}} are both going open source, so naming them is fine; but **this
@@ -55,4 +56,18 @@ machine's paths** (where the hub is installed, `/Users/<user>/…`), hook comman
 must not go into any file that gets committed (CLAUDE.md, `.claude/settings.json`, README, code comments, commit
 messages and so on): a public repo would leak them along with it.
 
-<!-- topic: models -->
+## Procedures on demand
+
+These procedures are not in this file: `brunna rules <topic>` prints one (`brunna rules` lists every topic). Read it
+at the moment its line below says, before you act, and again after the conversation has been compacted. A platform
+message that names a topic means: read it now.
+
+{{topic_list}}
+
+<!-- topic: mailbox -->
+
+<!-- topic: owner-tasks -->
+
+<!-- topic: credentials -->
+
+<!-- topic: data -->

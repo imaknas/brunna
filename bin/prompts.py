@@ -153,11 +153,22 @@ def topic(name: str, *, lang: str | None = None) -> str | None:
     return None if text is None else fill(text.strip("\n"), lang=lang)
 
 
-def moved_topics() -> list[str]:
-    """The procedures the rules block no longer carries (no include line for them in the template): a run that loads
-    the block but can't run `brunna rules` (a lease) gets these with its own instructions."""
-    included = set(INCLUDE.findall(_here("templates/agent-instructions.md") or ""))
+def moved_topics(template: str | None = None) -> list[str]:
+    """The procedures the rules block no longer carries (no include line for them in the template, this checkout's
+    unless given): a run that loads the block but can't run `brunna rules` (a lease) gets these with its own
+    instructions, and the block lists them ({{topic_list}})."""
+    included = set(INCLUDE.findall(template if template is not None else _here("templates/agent-instructions.md") or ""))
     return [p.stem for p in sorted((hubconf.ROOT / TOPICS).glob("*.md")) if p.stem not in included]
+
+
+def _topic_list(template: str, read: Callable[[str], str | None], lang: str | None) -> str:
+    """{{topic_list}}: one line per moved topic, the command that prints it and when to read it."""
+    cli = names.current("cli")
+    lines = []
+    for name in moved_topics(template):
+        m = ABOUT.match(read(f"{TOPICS}/{name}.md") or "")
+        lines.append(f"- `{cli} rules {name}`: {fill(m.group(1), lang=lang) if m else ''}".rstrip(": "))
+    return "\n".join(lines)
 
 
 def rules_hint(*names_: str) -> str:
@@ -186,7 +197,9 @@ def agent_rules(rules: list[str], *, read: Callable[[str], str | None] | None = 
     read(<path under the hub root>) -> its text, or None when there is no such file (default: this checkout; an eval
     passes an older version's)."""
     read = read or _here
-    body = _expand("\n".join(read("templates/agent-instructions.md").splitlines()[2:]), read).strip("\n")
+    template = read("templates/agent-instructions.md")
+    body = _expand("\n".join(template.splitlines()[2:]), read).strip("\n")
+    values = {"topic_list": _topic_list(template, read, lang)} if "{{topic_list}}" in body else {}
     missing = []
     for name in rules:
         text = read(f"templates/rules/{name}.md")
@@ -194,4 +207,4 @@ def agent_rules(rules: list[str], *, read: Callable[[str], str | None] | None = 
             missing.append(name)
         else:
             body += "\n\n" + text.strip("\n")
-    return fill(body, lang=lang), missing
+    return fill(body, lang=lang, **values), missing
