@@ -16,6 +16,7 @@ $ agenthub doctor    # launchd, problems
 ✗ config:config-check:✗ hub.json:不認得的鍵 `unknown_key`;要新增就先加進 contracts/hub.v1.schema.json
     → 照訊息改 hub.json / projects/,再 bin/hub config check
 ✓ 語言:介面 zh-Hant,筆記和專案狀態 zh-Hant(要改:brunna init --lang <介面>[,<筆記>])
+· brunna who 沒有開:還沒有檢查過的 Claude Code:brunna runtimes install claude 會做一份(每晚的 brunna/update-runtimes 也會)
 ✓ owner 端:內建的(owner_side: builtin;brunna owner list / done / answer)
 ! brunna 不在 PATH 上(專案的 session 打不到信箱指令)
     → bin/brunna install-cli
@@ -71,6 +72,7 @@ $ agenthub doctor    # launchd, all fine
     → brunna upgrade --check 看會改什麼;brunna upgrade 裝上
 ! 上次 brunna upgrade 讓這台機器對齊之後(在 v0.1.0),checkout 移到了 v0.2.0:Python 套件、服務、排程器跟 hook 可能是舊的
     → brunna upgrade
+✓ brunna who:每個專案都有名片，或已經說不要
 ✓ owner 端:Robin(owner_side: assistant)
 ✓ brunna 在 PATH 上:/usr/local/bin/agenthub
 ✓ MCP 伺服器:brunna mcp(任何支援 MCP 的 agent 都能收發信箱、寫筆記;它在某個專案工作時,平台會先壓著寄給那個專案的請求、不派 agent,最多 120 分鐘;登記進工具的設定由你決定)
@@ -115,6 +117,7 @@ $ agenthub doctor    # systemd, runtime none
 ✓ config:都合格
 ✓ 語言:介面 zh-Hant,筆記和專案狀態 zh-Hant(要改:brunna init --lang <介面>[,<筆記>])
 ✓ brunna v0.3.0-2-gabc1234;最新的 release 是 v0.3.0(<TS> 查的)
+· brunna who 沒有開:執行環境 none 沒有 completion 介面,hub.json 也沒有 llm 區塊(用 brunna llm setup 設一家)
 ✓ owner 端:內建的(owner_side: builtin;brunna owner list / done / answer)
 ! brunna 不在 PATH 上(專案的 session 打不到信箱指令)
     → bin/brunna install-cli
@@ -152,6 +155,7 @@ $ agenthub doctor    # no service manager, unnamed assistant
 ✓ brunna v0.3.0(<TS> 查不到有沒有新版:沒有回應;doctor 一天後再試)
 ! 上次 brunna upgrade 讓這台機器對齊之後(在 v0.1.0),checkout 移到了 v0.3.0:Python 套件、服務、排程器跟 hook 可能是舊的
     → brunna upgrade
+· brunna who 沒有開:執行環境 none 沒有 completion 介面,hub.json 也沒有 llm 區塊(用 brunna llm setup 設一家)
 ✓ owner 端:助理(owner_side: assistant)
 ! brunna 不在 PATH 上(專案的 session 打不到信箱指令)
     → bin/brunna install-cli
@@ -180,6 +184,7 @@ $ agenthub doctor    # two coding agents
 ✓ python ok
 ✓ config:都合格
 ✓ 語言:介面 zh-Hant,筆記和專案狀態 zh-Hant(要改:brunna init --lang <介面>[,<筆記>])
+✓ brunna who:每個專案都有名片，或已經說不要
 ✓ owner 端:助理(owner_side: assistant)
 ! brunna 不在 PATH 上(專案的 session 打不到信箱指令)
     → bin/brunna install-cli

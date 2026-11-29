@@ -165,13 +165,14 @@ $ <HUB>/bin/hubbus --help
 [exit 0]
 --- stdout
 usage: hubbus [-h]
-              {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses} ...
+              {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,who,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses} ...
 
 brunna's event bus: an append-only event log plus read cursors; project mailboxes are its projection.
 
 positional arguments:
-  {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses}
+  {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,who,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses}
     manifest            this folder's project's registry entry, as a manifest.update is merged onto it
+    who                 which projects likely know about a question (docs/design/who-to-ask.md)
     record-publish      stdin: one 0.4 record or a list; sent to owner (toward the assistant). Prints for each {id:
                         record id, event: event id or null, status}
 

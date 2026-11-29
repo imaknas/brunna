@@ -145,13 +145,14 @@ $ <HUB>/bin/hubbus --help
 [exit 0]
 --- stdout
 usage: hubbus [-h]
-              {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses} ...
+              {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,who,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses} ...
 
 brunna 的事件匯流排:只 append 的事件 log + 讀取游標,專案信箱是它的投影。
 
 positional arguments:
-  {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses}
+  {send,inbox,show,ack,pass,done,hook,bridge,dispatch,thread,open-handoffs,review,manifest,who,open-questions,reconcile-questions,records,record-publish,publish,status,wake-misses}
     manifest            這個資料夾所屬專案的登記(manifest.update 合併上去的那份)
+    who                 哪些專案可能知道某個問題的答案(docs/design/who-to-ask.md)
     record-publish      stdin:一個 0.4 record 或陣列;寄給 owner(往助理)。輸出每筆 {id: record id, event: 事件 id 或 null, status}
 
 options:

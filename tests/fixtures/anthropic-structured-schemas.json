@@ -759,5 +759,44 @@
    "next_week"
   ],
   "type": "object"
+ },
+ "who-to-ask.schema.json": {
+  "additionalProperties": false,
+  "properties": {
+   "candidates": {
+    "description": "the cards that likely know, most likely first (at most three)",
+    "items": {
+     "additionalProperties": false,
+     "properties": {
+      "card": {
+       "description": "the card's label, as listed (c1, c2…)",
+       "type": "string"
+      },
+      "topics": {
+       "description": "the numbers (1, 2…) of the card's topics the question touches",
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "card",
+      "topics"
+     ],
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "owner_decision": {
+    "description": "true when the question is about what the owner wants or should decide",
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "candidates",
+   "owner_decision"
+  ],
+  "type": "object"
  }
 }
