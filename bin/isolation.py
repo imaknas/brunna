@@ -392,6 +392,16 @@ def exec_installed(pol: dict, argv: list[str]):
     impl.exec_installed(pol, argv)
 
 
+def egress_proxied() -> bool:
+    """An installed service's outbound goes only to its own proxy on this machine (service-egress-proxied): declared
+    by the adapter outright (Seatbelt), or established by its own probe when first asked (Landlock's connect
+    supervisor: docs/design/service-ecosystem.md, step 9). Only the installed services' paths ask."""
+    if "service-egress-proxied" in guarantees():
+        return True
+    a = adapter()
+    return bool(a and not can_sandbox() and hasattr(a[1], "egress_proxied") and a[1].egress_proxied())
+
+
 def egress_problem() -> str:
     """Why an installed service gets no network on this machine (where service-egress-proxied isn't guaranteed)."""
     a = adapter()

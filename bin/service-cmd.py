@@ -151,7 +151,7 @@ def show_asks(m: dict) -> None:
     if m.get("network"):
         say(_("  says it reaches: {hosts}", hosts=", ".join(m["network"])))
     import isolation
-    if "service-egress-proxied" in isolation.guarantees():
+    if isolation.egress_proxied():
         say(_("  it can reach only: {hosts}", hosts=", ".join(m.get("network") or []) or _("nothing")))
     else:
         say(_("  it has no network on this machine: {why}", why=isolation.egress_problem()))
@@ -265,7 +265,7 @@ def _need_proxy(name: str) -> None:
     """Where outbound goes through the platform's proxy, wait for it to open this service's sockets; say so when it
     doesn't (its setup and runs then have no network)."""
     import isolation
-    if "service-egress-proxied" not in isolation.guarantees():
+    if not isolation.egress_proxied():
         return
     if not svc.wait_for_proxy(name):
         say(_("the platform's service proxy isn't answering (the service brunna service-proxy): {name} has no network "
@@ -994,7 +994,7 @@ def _scratch_proxy(env: dict) -> subprocess.Popen | None:
     """The throwaway instance's own service proxy (the live one serves only the live instance's services), where a
     service's outbound goes through one; None elsewhere. Its log goes to the throwaway state, removed with it."""
     import isolation
-    if "service-egress-proxied" not in isolation.guarantees():
+    if not isolation.egress_proxied():
         return None
     p = subprocess.Popen([sys.executable, str(BIN / "service-proxy.py")], env=env, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

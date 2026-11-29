@@ -139,11 +139,15 @@ def confined_now(marked: bool = False) -> bool:
 def guarantees() -> set[str]:
     """isolation.py's backend interface: what plan + the seccomp filter enforce on this kernel (capabilities.md,
     "What each OS enforces"); not the listening address, so not localhost-inbound-only."""
-    import landlock_egress
     return {"own-writes-only", "isolated-reads", "declared-port-only", "unix-sockets-blocked", "no-mounts",
-            *(["signals-blocked"] if abi() >= SIGNAL_ABI else []),
-            *(["service-egress-proxied"] if sys.platform.startswith("linux") and landlock_egress.probe() is None
-              else [])}
+            *(["signals-blocked"] if abi() >= SIGNAL_ABI else [])}
+
+
+def egress_proxied() -> bool:
+    """service-egress-proxied, established lazily (isolation.egress_proxied): only the installed services' paths ask,
+    so a project's services and jobs never wait on the connect supervisor's probe."""
+    import landlock_egress
+    return sys.platform.startswith("linux") and landlock_egress.probe() is None
 
 
 def egress_problem() -> str | None:
@@ -241,7 +245,7 @@ def exec_installed(pol: dict, argv: list[str]):
     proxy for it, with no network at all. Raises OSError when the sandbox can't be applied (nothing was run)."""
     import landlock_egress
     port = pol["installed"].get("proxy_port")
-    if port and "service-egress-proxied" in guarantees():
+    if port and egress_proxied():
         landlock_egress.run(plan_installed(pol), int(port), argv, dict(os.environ))
     landlock_egress.exec_no_network(plan_installed(pol), argv, dict(os.environ))
 
@@ -314,7 +318,7 @@ def _seccomp() -> None:
 def restrict(p: dict, seccomp=None) -> None:
     """Apply a plan to this process (and everything it starts). Raises OSError when anything can't be applied: the
     caller refuses instead of running the command. p["connect"], when present, has Landlock handle TCP connect too,
-    allowing only those ports (an installed service's second wall, landlock_egress). seccomp: what installs the
+    allowing only those ports (an installed service's port-only backstop, landlock_egress). seccomp: what installs the
     process's one filter (default: the project services' _seccomp), after no_new_privs and before Landlock."""
     v = abi()
     if v < MIN_ABI:

@@ -2015,7 +2015,7 @@ def cmd_doctor(argv: list[str]) -> int:
         add(level, what, fix)
     import installed_services
     import isolation
-    if installed_services.entries() and "service-egress-proxied" not in isolation.guarantees():
+    if installed_services.entries() and not isolation.egress_proxied():
         add("warn", _("installed services have no network on this machine: {why}", why=isolation.egress_problem()),
             _("their outbound goes only through the platform's proxy, which this system can't enforce: they run "
               "without network rather than unconfined"))

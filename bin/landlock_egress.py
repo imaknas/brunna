@@ -9,8 +9,10 @@ supervisor through seccomp's user notification, and the supervisor makes it, to 
                                read the child), a subreaper; then it forks. The child sets no_new_privs, installs the
                                one filter below with seccomp(2) and a listener, hands the listener over, closes every
                                descriptor but 0-2, applies the service's Landlock plan (TCP connect handled, only the
-                               proxy's port allowed: a second wall) and execs. The parent serves notifications until the
-                               last process under the filter has ended, then exits with the child's code.
+                               proxy's port allowed: a port-only backstop, never reached while the filter holds, since
+                               every connect is the supervisor's) and execs. The parent serves notifications until the
+                               last process under the filter has ended, then exits with the child's code; stopping it,
+                               or the child ending, stops every process below it.
   exec_no_network(plan, argv, env)
                                no proxy for it (not running, or this machine can't supervise): the same filter with
                                connect refused outright, Landlock handling TCP connect with no port allowed; no
@@ -22,7 +24,8 @@ supervisor through seccomp's user notification, and the supervisor makes it, to 
 The filter, on top of the project services' (no AF_UNIX socket, stream and seqpacket socket pairs only, no io_uring,
 no foreign architecture or x32): socket() only AF_INET/AF_INET6, exactly SOCK_STREAM once the flags are masked, protocol
 0 or TCP (no UDP, so no DNS: the proxy resolves); listen() refused; MSG_FASTOPEN refused on sendto, sendmsg and sendmmsg;
-setsockopt of a source route refused (IP_OPTIONS on either family, IPV6_RTHDR, IPV6_2292RTHDR, IPV6_2292PKTOPTIONS);
+setsockopt of a source route refused (IP_OPTIONS on either family, IPV6_RTHDR, IPV6_2292RTHDR, IPV6_2292PKTOPTIONS), and
+of an interface binding (SO_BINDTODEVICE, SO_BINDTOIFINDEX: the loopback route skipped, out by that interface);
 seccomp() with a listener refused (other filters stay allowed: tools that sandbox themselves); connect → the supervisor.
 
 The supervisor, a thread per notification up to 32: the caller's thread → its thread group (Tgid), pidfd_open, the
@@ -167,7 +170,9 @@ def program(supervised: bool) -> bytes:
         (LD, None, None, arg(2)),
         (JEQ, "allow", None, 0),
         (JEQ, "allow", "deny", IPPROTO_TCP),
-        ("pair", LD, None, None, arg(1)),
+        ("pair", LD, None, None, arg(0)),
+        (JEQ, None, "deny", AF_UNIX),
+        (LD, None, None, arg(1)),
         (AND, None, None, ~SOCK_FLAGS),
         (JEQ, "allow", None, SOCK_STREAM),
         (JEQ, "allow", "deny", SOCK_SEQPACKET),
@@ -177,7 +182,13 @@ def program(supervised: bool) -> bytes:
         (JSET, "deny", "allow", MSG_FASTOPEN),
         ("sockopt", LD, None, None, arg(1)),     # level, then the option
         (JEQ, "ip", None, 0),
+        (JEQ, "sol", None, 1),
         (JEQ, "ip6", "allow", 41),
+        # a socket bound to an interface skips the loopback route: the supervisor's connect to 127.0.0.1 would leave
+        # by that interface (review 11-29, as the source routes)
+        ("sol", LD, None, None, arg(2)),
+        (JEQ, "deny", None, 25),                 # SO_BINDTODEVICE
+        (JEQ, "deny", "allow", 62),              # SO_BINDTOIFINDEX
         ("ip", LD, None, None, arg(2)),
         (JEQ, "deny", "allow", 4),               # IP_OPTIONS
         ("ip6", LD, None, None, arg(2)),
@@ -286,8 +297,10 @@ class Supervisor:
             if got != ln or not self.valid(nid):   # valid again: the pid read could have been reused
                 return errno.EACCES
             raw = buf.raw[:ln]
-            fd = libc().syscall(SYS_PIDFD_GETFD, ctypes.c_int(pidfd), ctypes.c_int(int(n.data.args[0]) & 0x7FFFFFFF),
-                                ctypes.c_uint(0))
+            target = int(n.data.args[0]) & 0xFFFFFFFF
+            if target & 0x80000000:   # a negative int: the kernel's own connect would say EBADF
+                return errno.EBADF
+            fd = libc().syscall(SYS_PIDFD_GETFD, ctypes.c_int(pidfd), ctypes.c_int(target), ctypes.c_uint(0))
             if fd < 0:
                 return errno.EACCES
             try:
@@ -305,8 +318,10 @@ class Supervisor:
 
     @staticmethod
     def connect(fd: int, raw: bytes) -> int:
-        """Connect the caller's socket to its own copy of the address, never waiting more than CONNECT_SECONDS: a
-        blocking socket is made non-blocking for the call (the caller is parked in connect meanwhile) and put back."""
+        """Connect the caller's socket to its own copy of the address, waiting at most CONNECT_SECONDS: a blocking
+        socket is made non-blocking for the call (the caller is parked in connect meanwhile) and its O_NONBLOCK put
+        back. Another thread of the service clearing O_NONBLOCK meanwhile makes the wait the kernel's own (about two
+        minutes): it holds up only the service's own workers."""
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
         blocking = not flags & os.O_NONBLOCK
         if blocking:
@@ -322,11 +337,18 @@ class Supervisor:
             return e
         finally:
             if blocking:
-                fcntl.fcntl(fd, fcntl.F_SETFL, flags)
+                fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
 
     def serve(self, done: threading.Event) -> None:
         """Until every filtered process is gone: the listener then hangs up, and a receive after that would block for
-        good (measured), so it polls and stops on the hang-up."""
+        good (measured), so it polls and stops on the hang-up. However it stops, the listener is closed: a connect
+        then fails (ENOSYS) instead of waiting for an answer that never comes."""
+        try:
+            self._serve(done)
+        finally:
+            os.close(self.fd)
+
+    def _serve(self, done: threading.Event) -> None:
         pl = select.poll()
         pl.register(self.fd, select.POLLIN)
         while not done.is_set():
@@ -341,7 +363,11 @@ class Supervisor:
                     continue   # the caller went away before it was read
                 return
             self.slots.acquire()
-            threading.Thread(target=self.handle, args=(n,), daemon=True).start()
+            try:
+                threading.Thread(target=self.handle, args=(n,), daemon=True).start()
+            except RuntimeError:   # no thread to be had: refused, not left waiting
+                self.slots.release()
+                self.reply(n.id, errno.EACCES)
 
 
 # ---------- running a service ----------
@@ -375,7 +401,13 @@ def exec_no_network(plan: dict, argv: list[str], env: dict):
     """No connect at all: the filter refuses it, Landlock handles TCP connect with no port allowed."""
     import landlock
     landlock.restrict({**plan, "connect": []}, seccomp=lambda: install(program(False), 0))
+    os.closerange(3, _maxfd())
     _exec(argv, env)
+
+
+def _maxfd() -> int:
+    n = os.sysconf("SC_OPEN_MAX")
+    return n if n > 0 else 1 << 16
 
 
 def run(plan: dict, port: int, argv: list[str], env: dict):
@@ -400,7 +432,7 @@ def run(plan: dict, port: int, argv: list[str], env: dict):
                 os.close(lfd)
                 theirs.close()
             landlock.restrict({**plan, "connect": [port]}, seccomp=handover)
-            os.closerange(3, os.sysconf("SC_OPEN_MAX") if os.sysconf("SC_OPEN_MAX") > 0 else 1 << 16)
+            os.closerange(3, _maxfd())
         except BaseException as e:   # noqa: BLE001
             os.write(2, f"sandboxed-run: the sandbox could not be applied ({e})\n".encode())
             os._exit(71)
@@ -411,8 +443,8 @@ def run(plan: dict, port: int, argv: list[str], env: dict):
     except OSError:
         fds = []
     mine.close()
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):   # stopping the service stops it, not just us
-        signal.signal(sig, lambda s, _f: _forward(pid, s))
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):   # stopping the service stops all of it, not just us
+        signal.signal(sig, lambda s, _f: _signal_all(s))
     done = threading.Event()
     if fds:
         threading.Thread(target=Supervisor(fds[0], port).serve, args=(done,), daemon=True).start()
@@ -422,28 +454,51 @@ def run(plan: dict, port: int, argv: list[str], env: dict):
             p, st = os.waitpid(-1, 0)
         except ChildProcessError:
             break
-        if p == pid:
+        if p == pid:   # the service has ended: what it left behind goes too (they are ours, as the subreaper)
             code = os.waitstatus_to_exitcode(st)
+            _signal_all(signal.SIGTERM)
+            threading.Timer(5, _signal_all, args=(signal.SIGKILL,)).start()
     done.set()
     os._exit(128 - code if code < 0 else code)
 
 
-def _forward(pid: int, sig: int) -> None:
-    try:
-        os.kill(pid, sig)
-    except ProcessLookupError:
-        pass
+def _descendants(pid: int) -> list[int]:
+    """Every process below pid (each thread's children, recursively); the supervisor is a subreaper, so an orphaned
+    grandchild is still below it."""
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        try:
+            tasks = os.listdir(f"/proc/{p}/task")
+        except OSError:
+            continue
+        for t in tasks:
+            for c in _read(f"/proc/{p}/task/{t}/children").split():
+                if c.isdigit() and int(c) not in out:
+                    out.append(int(c))
+                    todo.append(int(c))
+    return out
+
+
+def _signal_all(sig: int) -> None:
+    for p in _descendants(os.getpid()):
+        try:
+            os.kill(p, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 # ---------- the probe ----------
 
 PROBE_TIMEOUT = 30
+TRANSIENT = "didn't finish in time"
 _probed: dict = {}
 
 
 def _key() -> str:
     """What the cached answer holds for: this boot, this kernel, this file."""
-    src = hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()[:16]
+    here = pathlib.Path(__file__).resolve().parent
+    src = hashlib.sha256(b"".join((here / f).read_bytes() for f in ("landlock_egress.py", "landlock.py"))).hexdigest()[:16]
     return f"{_read('/proc/sys/kernel/random/boot_id').strip()}/{platform.release()}/{src}"
 
 
@@ -463,8 +518,13 @@ def probe() -> str | None:
             return _probed["why"]
     except (OSError, ValueError, AttributeError):
         pass
-    why = _probe()
+    try:
+        why = _probe()
+    except Exception as e:   # noqa: BLE001 — a probe that can't run here is a no, never an error for its caller
+        why = f"the connect supervisor's probe could not run ({e})"
     _probed["why"] = why
+    if why and why.endswith(TRANSIENT):   # a slow machine at boot: asked again next time, not held for the boot
+        return why
     try:
         f = _cache()
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -480,7 +540,8 @@ def probe() -> str | None:
 # anyway (root with CAP_SYS_PTRACE), served like any other: either way it reaches only the proxy
 EXPECT = {"proxy": {"ok"}, "other": {"EACCES"}, "elsewhere": {"EACCES"}, "udp": {"EACCES"}, "sctp": {"EACCES"},
           "listen": {"EACCES"}, "dgram-pair": {"EACCES"}, "fastopen": {"EACCES"}, "source-route": {"EACCES"},
-          "listener": {"EACCES"}, "non-dumpable": {"EACCES", "ok"}}
+          "listener": {"EACCES"}, "non-dumpable": {"EACCES", "ok"}, "rthdr": {"EACCES"}, "fastopen-msg": {"EACCES"},
+          "bind-device": {"EACCES"}}
 
 
 def _probe() -> str | None:
@@ -512,7 +573,7 @@ def _probe() -> str | None:
         r = subprocess.run([sys.executable, "-I", __file__, "--probe", str(pp), str(op)], capture_output=True,
                            text=True, timeout=PROBE_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return "the connect supervisor's probe didn't finish"
+        return "the connect supervisor's probe " + TRANSIENT
     finally:
         stop.set()
         for t in threads:
@@ -566,6 +627,18 @@ def _probe_child(pp: int, op: int) -> dict:
         with socket.socket() as s:
             s.listen(1)
 
+    def rthdr():
+        with socket.socket(socket.AF_INET6) as s:
+            s.setsockopt(41, 57, b"\0" * 8)
+
+    def fastopen_msg():
+        with socket.socket() as s:
+            s.sendmsg([b"x"], [], MSG_FASTOPEN, ("127.0.0.1", pp))
+
+    def bind_device():
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, 25, b"lo\0")
+
     def nondumpable() -> str:
         r, w = os.pipe()
         p = os.fork()
@@ -585,6 +658,9 @@ def _probe_child(pp: int, op: int) -> dict:
             "dgram-pair": attempt(lambda: [s.close() for s in socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)]),
             "fastopen": attempt(fastopen),
             "source-route": attempt(opt),
+            "rthdr": attempt(rthdr),
+            "fastopen-msg": attempt(fastopen_msg),
+            "bind-device": attempt(bind_device),
             "listener": attempt(lambda: install(assemble([(0x06, None, None, RET_NOTIF)]), FLAG_NEW_LISTENER)),
             "non-dumpable": nondumpable()}
 

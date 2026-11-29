@@ -741,6 +741,7 @@ print(json.dumps({"proxy": attempt(lambda: tcp(("127.0.0.1", port))),
                   "other": attempt(lambda: tcp(("127.0.0.1", other))),
                   "udp": attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close()),
                   "listen": attempt(lambda: socket.socket().listen(1)),
+                  "bind-device": attempt(lambda: socket.socket().setsockopt(socket.SOL_SOCKET, 25, b"lo\\0")),
                   "grandchild": grandchild()}))
 """
 
@@ -772,10 +773,11 @@ class EgressLinux(Instance):
         self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
         a, b = self.listeners(2)
         got = self.attempt(a.getsockname()[1], b.getsockname()[1])   # no proxy.json: no proxy for it
-        self.assertEqual({k: got[k] for k in ("proxy", "other", "udp", "listen")},
-                         {"proxy": "EACCES", "other": "EACCES", "udp": "EACCES", "listen": "EACCES"}, got)
+        self.assertEqual({k: got[k] for k in ("proxy", "other", "udp", "listen", "bind-device")},
+                         {"proxy": "EACCES", "other": "EACCES", "udp": "EACCES", "listen": "EACCES",
+                          "bind-device": "EACCES"}, got)
 
-    @unittest.skipUnless("service-egress-proxied" in isolation.guarantees(), "the connect supervisor can't run here")
+    @unittest.skipUnless(isolation.egress_proxied(), "the connect supervisor can't run here")
     def test_only_its_proxy(self):
         self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
         proxy, other = self.listeners(2)
@@ -786,14 +788,14 @@ class EgressLinux(Instance):
         other.settimeout(0.1)
         got = self.attempt(pp, other.getsockname()[1])
         self.assertEqual(got, {"proxy": "ok", "mapped": "ok", "other": "EACCES", "udp": "EACCES", "listen": "EACCES",
-                               "grandchild": "ok"})
+                               "bind-device": "EACCES", "grandchild": "ok"})
         with self.assertRaises(OSError):   # nothing reached the other port
             other.accept()
         env = self.cli("run", "echo-svc", "--", "env").stdout
         self.assertIn(f"HTTPS_PROXY=http://echo-svc:t@127.0.0.1:{pp}", env)
         self.assertIn("echo-svc help", self.cli("run", "echo-svc", "--", "--help").stdout)   # its stdio, supervised
 
-    @unittest.skipUnless("service-egress-proxied" in isolation.guarantees(), "the connect supervisor can't run here")
+    @unittest.skipUnless(isolation.egress_proxied(), "the connect supervisor can't run here")
     def test_stopping_the_supervisor_stops_the_service(self):
         import signal
         import time
@@ -816,9 +818,28 @@ class EgressLinux(Instance):
             time.sleep(0.05)
         self.assertFalse(os.path.exists(f"/proc/{child}"))
 
+    @unittest.skipUnless(isolation.egress_proxied(), "the connect supervisor can't run here")
+    def test_what_the_service_leaves_behind_goes_with_it(self):
+        import time
+        self.assertEqual(self.cli("add", str(self.src), "--yes").returncode, 0)
+        (self.tmp / "state" / "services").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "state" / "services" / "proxy.json").write_text(json.dumps(
+            {"echo-svc": {"run": {"port": 9, "token": "t"}, "setup": {"port": 9, "token": "t"}}}))
+        code = next((self.tmp / "services" / "echo-svc" / "code").iterdir())
+        start = time.monotonic()
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "sandboxed-run"), "--installed", "echo-svc", "--phase",
+                            "run", "--cwd", str(code), "--", "/bin/sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!"],
+                           env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertLess(time.monotonic() - start, 20)
+        left = int(r.stdout.split()[-1])
+        end = time.monotonic() + 5
+        while time.monotonic() < end and os.path.exists(f"/proc/{left}"):
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(f"/proc/{left}"))
+
     def test_the_shown_asks_say_how_its_network_is(self):
         out = self.cli("add", str(self.src), "--yes").stdout
-        if "service-egress-proxied" in isolation.guarantees():
+        if isolation.egress_proxied():
             self.assertIn("it can reach only:", out)
         else:
             self.assertIn("it has no network on this machine:", out)

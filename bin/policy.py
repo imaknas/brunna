@@ -683,7 +683,7 @@ def service_policy(entry: dict, phase: str, index: dict | None = None) -> dict:
     import isolation
     # its way out (step 7), where the adapter confines a service to it (macOS; Linux where its connect supervisor's probe
     # passes, step 9); elsewhere it has no network at all
-    proxy = svc.proxy_endpoint(name, phase) if "service-egress-proxied" in isolation.guarantees() else None
+    proxy = svc.proxy_endpoint(name, phase) if isolation.egress_proxied() else None
     if proxy:
         url = f"http://{name}:{proxy['token']}@127.0.0.1:{proxy['port']}"
         for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
