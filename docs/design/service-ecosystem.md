@@ -263,7 +263,7 @@ has two places here.
 
 ## Discovery and developers
 
-- **Finding services**: `docs/services.md`, a short list (name, what, repo, interface major), the owner's first;
+- **Finding services**: `docs/services.md`, a short list (name, what, repo), the owner's first;
   `brunna service add <name>` takes a name from `catalog/services.yaml` in brunna's repo (read at the installed
   version) as well as a URL. No marketplace, ratings or search until there are services from others.
 - **Making one**: `docs/service-authors.md` (the manifest, the sandbox, `brunna complete`, Principal Handoff,
@@ -878,6 +878,70 @@ ClientHello with another SNI, and a private address (with the rule on) are refus
 sandbox on macOS: a direct connection to a local server refused, its own proxy port reached, the resolver refused, and
 the profile's last network rule is the localhost allow.
 
+## Step 8, in detail: the catalog once others list services
+
+> r1, 11-29, before its blind review. The owner (11-29), once the review service was listed: how does a new user
+> learn what can be added, who keeps the list right when services release, given that the authors won't only be the
+> owner?
+
+**What stays as it is.** The catalog is `catalog/services.yaml` in brunna's repository, read from the installed
+checkout and never fetched: the list a user sees is the one their brunna release carries, so a new listing (or a
+withdrawal) reaches them at their next `brunna upgrade`. A catalog of its own fetched daily would reach them sooner
+but is a second thing to trust and a fetch every install makes; it is the step to take only if listings come faster
+than releases. A listing still says who a service is, never which version: a listed service follows its own release
+tags (2b), so a release needs nothing from brunna.
+
+**The catalog loses `interface`.** It was for display, and it went stale the first time an author raised the major
+(every such release would need a pull request to brunna). `add`'s confirmation and `list` show the manifest's; a
+listing is `{name, url, what}`. The file stays `v: 1`: only the code of the same checkout reads it.
+
+**Withdrawn services.** The catalog gains `withdrawn: [{name, url, reason, why, since}]`, a listing moved there by a
+pull request (the maintainer's, or an author asking), never deleted. `reason` is one of:
+
+- `unmaintained`: its repository is gone, archived or private, or `check` at its newest release tag has failed for
+  four weekly runs in a row (below). An installed copy keeps running as it is, but no longer follows tags (the update
+  job skips it, says so once); `list` and `doctor` show `withdrawn (unmaintained): <why>`.
+- `unsafe`: it was found doing something it shouldn't, or its author's account was taken over. An installed copy is
+  no longer started: `brunna mcp` doesn't serve its tools (the `services` tool says why), `brunna service run`
+  refuses, setup and updates don't run; the owner is told once (an alert, the owner's to act on) and `list` and
+  `doctor` show it. `brunna service remove` is still the owner's; `brunna service keep <name>` (the owner's terminal)
+  records in the entry that the owner runs it anyway, for that commit only, and a later update clears it. A security
+  withdrawal goes out in a patch release of brunna.
+
+Which installed service a withdrawal names is decided by **its URL** (normalized: scheme and host lower-cased, a
+trailing `/` or `.git` dropped), never by the name alone: names are local, so a service of the same name from
+another repository is not touched. Nothing about a withdrawal is stored in the entry (except `keep`): it is read from
+the catalog each time, so a listing moved back clears it at the next upgrade. A withdrawn name is never listed again
+for another repository.
+
+**Checked by machine, every week.** `brunna service check <name>` takes a catalog name, as `add` does (its newest
+release tag); `brunna service check --catalog` checks each listed service in turn, a line each, and exits non-zero if
+any fails. A workflow in brunna's repository (`.github/workflows/catalog.yml`, macOS, where outbound goes through the
+proxy) runs `check --catalog` every week, on any pull request that changes `catalog/services.yaml`, and by hand. A
+pull request listing a service therefore arrives with its check already run, on a runner that holds no secrets; a
+weekly failure is the repository's failed run, which notifies the maintainer, and its summary names the service and
+the failing line. Four in a row is the maintainer's cue to withdraw it as `unmaintained`; the workflow never edits the
+catalog itself. Nothing of this runs on a user's machine: their own update job already checks what they installed.
+It doesn't catch a tag moved since the last run (it keeps no memory between runs); an installed copy's update does.
+
+**To be listed** (`docs/services.md`): a public repository with a release tag; `check` passing in the pull request's
+run; a manifest whose `network` names only what the service needs; `what` saying what it does, not what it hopes;
+a name that is its manifest's, isn't taken or withdrawn, and doesn't pass for another's. First come, first listed.
+The reviewer judges only `what`, the network list and the name: the check is the machine's. The page says that on
+Linux a service's outbound isn't confined, and that a listed service's author can release new code at any time
+within what was granted.
+
+**Telling a new user.** `brunna init` ends with one line when the catalog lists any: `N services can be added:
+brunna service list --available`. `brunna service list` with nothing installed says the same. `list --available`
+marks one installed by its URL, not its name, and lists the withdrawn after the rest. The README keeps its one row.
+
+**Tests.** The catalog without `interface` validates, one with it doesn't; a withdrawn entry with an unknown reason,
+or a name also listed, doesn't. A service installed from a withdrawn URL: `unmaintained` is skipped by
+`update --all` and shown; `unsafe` is refused by `run`, not served by `brunna mcp` (the `services` tool says why),
+alerted once; `keep` lets that commit run and an update clears it. The same name from another URL is untouched.
+`check <name>` resolves the newest tag, `check --catalog` runs each and fails if one fails. `init`'s line appears
+only with a non-empty catalog.
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -904,6 +968,9 @@ Each gets its own blind review before it is built.
 5. **`brunna service run`**: the `use` request, run as the service through `isolation` on macOS and Linux.
 6. **For developers**: `brunna service init` / `check`, `docs/services.md`, the catalog with the owner's services.
 7. **Egress confinement** (the proxy and the per-adapter rules); then others' services may be listed.
+8. **The catalog once others list services**: no `interface` in a listing, withdrawals (`unmaintained`,
+   `unsafe`) matched by URL, the weekly and per-pull-request check in brunna's repository, `check <name>` and
+   `--catalog`, the line in `init`.
 
 ## Decided by the owner (11-28), and open
 
