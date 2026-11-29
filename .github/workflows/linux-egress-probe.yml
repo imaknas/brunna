@@ -1,0 +1,38 @@
+# Measurements for docs/design/service-ecosystem.md step 9 on a real Ubuntu 24.04 (GitHub's runners, x86_64 and
+# arm64, as an ordinary user), and in a container under Docker's default seccomp profile. Lives only on the
+# probe/linux-egress branch; nothing here ships.
+name: linux-egress-probe
+on:
+  push:
+    branches: [probe/linux-egress]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: astral-sh/setup-uv@v5
+        with: {enable-cache: false}
+      - run: python3 probes/linux_egress.py run > report.json; cat report.json
+      - uses: actions/upload-artifact@v4
+        with: {name: "report-${{ matrix.os }}", path: report.json}
+  docker-default:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          docker run --rm -v "$PWD/probes:/p:ro" --user 1000:1000 python:3.13-slim \
+            python3 /p/linux_egress.py run --core-only > report.json; cat report.json
+      - uses: actions/upload-artifact@v4
+        with: {name: report-docker-default, path: report.json}
