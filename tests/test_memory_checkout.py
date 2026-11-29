@@ -1000,7 +1000,7 @@ class Copies(Base):
         c = self.conflict()
         before = self.state(c)
         with mock.patch.dict(os.environ, self.env), mock.patch.object(m, "log") as log:
-            self.assertFalse(m.commit("proj", c / "STATE.md", "copy", "it's a message", "the registrar's\n"))
+            self.assertFalse(m.commit("proj", c / "STATE.md", "it's a message", "the registrar's\n"))
             self.assertIn("under way", log.call_args[0][0])
             self.assertEqual(self.state(c), before)
             # when nothing is: STATE.md only, whatever else is staged
@@ -1008,7 +1008,7 @@ class Copies(Base):
             (c / "memory").mkdir(exist_ok=True)
             (c / "memory" / "half.md").write_text("half\n")
             self.git(c, "add", "-A")
-            self.assertTrue(m.commit("proj", c / "STATE.md", "copy", "it's a message", "the registrar's\n"), log.call_args)
+            self.assertTrue(m.commit("proj", c / "STATE.md", "it's a message", "the registrar's\n"), log.call_args)
         self.assertEqual(self.git(c, "log", "-1", "--format=%s"), "it's a message")
         self.assertEqual(self.git(c, "show", "--format=", "--name-only", "HEAD"), "STATE.md")
         self.assertEqual(self.ref(self.membare, "agent-memory"), self.git(c, "rev-parse", "HEAD"))
@@ -1018,7 +1018,7 @@ class Copies(Base):
         c = self.conflict()
         import memlock
         import contextlib
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(m, "targets", lambda: [("proj", c / "STATE.md", "copy")]), \
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(m, "targets", lambda: [("proj", c / "STATE.md")]), \
                 mock.patch.object(m, "run_project", side_effect=AssertionError("looked at")), mock.patch.object(m, "log") as log, \
                 mock.patch.object(m, "WARNED", self.tmp / "warned.json"), \
                 mock.patch.object(memlock, "hold", lambda *a: contextlib.nullcontext(True)):
