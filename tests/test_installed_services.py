@@ -954,6 +954,35 @@ class Consumers(Instance):
                            timeout=120)
         return [json.loads(x) for x in r.stdout.splitlines() if x.strip().startswith("{")]
 
+    def session_in_turn(self, calls: list) -> list[dict]:
+        """As session, but each call sent only once the one before it is answered (a client that waits)."""
+        e = {**self.env}
+        e.pop("CLAUDECODE", None)
+        p = subprocess.Popen([sys.executable, str(ROOT / "bin" / "mcp_server.py")], cwd=self.ws, env=e, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.kill)
+        out = []
+
+        def ask(msg):
+            p.stdin.write(json.dumps(msg) + "\n")
+            p.stdin.flush()
+            while True:
+                line = p.stdout.readline()
+                if not line:
+                    return
+                m = json.loads(line) if line.strip().startswith("{") else {}
+                out.append(m)
+                if m.get("id") == msg["id"]:
+                    return
+        ask({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        ask({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        for i, n in enumerate(calls):
+            ask({"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call", "params": {"name": n, "arguments": {}}})
+        p.stdin.close()
+        p.wait(timeout=30)
+        p.stdout.close()
+        return out
+
     @staticmethod
     def tools(out) -> set[str]:
         return {t["name"] for t in next(m for m in out if m.get("id") == 1)["result"]["tools"]}
@@ -965,7 +994,8 @@ class Consumers(Instance):
 
     def test_listed_called_as_the_consumer_and_recorded(self):
         self.register()
-        out = self.session(["echo-svc__whoami", "echo-svc__asks", "echo-svc__die", "echo-svc__whoami", "services"])
+        out = self.session_in_turn(["echo-svc__whoami", "echo-svc__asks", "echo-svc__die", "echo-svc__whoami",
+                                    "services"])
         self.assertTrue({"services", "echo-svc__whoami", "echo-svc__slow"} <= self.tools(out), out)
         self.assertIn("caller=consumer", self.text(out, 0))
         self.assertIn("caller=consumer", self.text(out, 1))   # its own request to the client was refused, it went on
@@ -974,6 +1004,16 @@ class Consumers(Instance):
         calls = (self.tmp / "state" / "services" / "calls.jsonl").read_text().splitlines()
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(json.loads(calls[0])["consumer"], "consumer")
+
+    def test_parallel_calls_run_in_parallel(self):
+        import time
+        self.register()
+        start = time.monotonic()
+        out = self.session(["echo-svc__slow"] * 4)   # 3 s each, sent at once
+        took = time.monotonic() - start
+        self.assertEqual(sorted(m["id"] for m in out if 10 <= (m.get("id") or 0) < 20), [10, 11, 12, 13])
+        # one after another would take 12 s at least, before the server even starts
+        self.assertLess(took, 11, "four 3-second calls answered together, not one after another")
 
     def test_a_ping_is_answered_during_a_long_call(self):
         self.register()

@@ -2,8 +2,9 @@
 
 The child runs in a process group of its own (killed with stop(), and when `brunna mcp` exits: its stdin closes and
 an MCP server ends on that); its stdout is read on a thread (a line that isn't JSON is skipped, one over MAX_LINE kills
-it); its stderr is drained to a capped log. Requests to it carry this server's own ids. A request it makes to the
-client (sampling, elicitation, roots) is answered with an error; its notifications are dropped.
+it); its stderr is drained to a capped log. Requests to it carry this server's own ids, and several may be out at once:
+each answer goes to the request that waits for its id (a client's parallel tool calls run in parallel). A request it
+makes to the client (sampling, elicitation, roots) is answered with an error; its notifications are dropped.
 Standard library only.
 """
 from __future__ import annotations
@@ -31,7 +32,9 @@ class Child:
     def __init__(self, name: str, argv: list[str], cwd: pathlib.Path, env: dict[str, str], log: pathlib.Path):
         self.name, self.argv, self.cwd, self.env, self.log = name, argv, cwd, env, log
         self.p: subprocess.Popen | None = None
-        self.out: queue.Queue = queue.Queue()
+        self.lock = threading.Lock()   # ids, the waiting requests and eof together; writes to its stdin
+        self.write_lock = threading.Lock()
+        self.waiting: dict[str, queue.Queue] = {}
         self.next_id = 0
         self.tools: list[dict] = []
         self.eof = False
@@ -66,15 +69,29 @@ class Child:
             if not line or len(line) > MAX_LINE:
                 if line:
                     self.stop()
-                self.eof = True
-                self.out.put(None)
+                with self.lock:
+                    self.eof = True
+                    for q in self.waiting.values():
+                        q.put(None)
                 return
             try:
                 msg = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(msg, dict):
-                self.out.put(msg)
+            if not isinstance(msg, dict):
+                continue
+            if "method" in msg:   # its own request to the client, or a notification
+                if msg.get("id") is not None:
+                    try:
+                        self._send({"jsonrpc": "2.0", "id": msg["id"],
+                                    "error": {"code": -32601, "message": "not supported through brunna"}})
+                    except ChildError:
+                        pass
+                continue
+            with self.lock:
+                q = self.waiting.get(msg.get("id")) if isinstance(msg.get("id"), str) else None
+            if q is not None:
+                q.put(msg)
 
     def _drain_err(self) -> None:
         self.log.parent.mkdir(parents=True, exist_ok=True)
@@ -91,46 +108,44 @@ class Child:
     # ---------- messages ----------
     def _send(self, msg: dict) -> None:
         try:
-            self.p.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode())
-            self.p.stdin.flush()
+            with self.write_lock:
+                self.p.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode())
+                self.p.stdin.flush()
         except (OSError, ValueError) as e:
             raise ChildError(f"{self.name}: its server has stopped ({e})") from None
 
     def request(self, method: str, params: dict, timeout: float, while_waiting=None) -> dict:
         """Send a request; its result, or ChildError. while_waiting(child, our_id) is called about every 0.2 s (the
         caller answers the client's pings and forwards a cancel there)."""
-        if self.eof:
-            raise ChildError(f"{self.name}: its server has stopped")
-        self.next_id += 1
-        rid = f"brunna-{self.next_id}"
-        self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-        end = time.monotonic() + timeout
-        last = time.monotonic()
-        while True:
-            left = end - time.monotonic()
-            if left <= 0:
-                raise ChildError(f"{self.name}: no answer to {method} in {int(timeout)} s")
-            if while_waiting and time.monotonic() - last >= 0.2:   # whatever arrives: a chatty child starves nothing
-                while_waiting(self, rid)
-                last = time.monotonic()
-            try:
-                msg = self.out.get(timeout=min(0.2, left))
-            except queue.Empty:
-                continue
-            if msg is None:
-                self.out.put(None)   # stays stopped for the next request too
+        q: queue.Queue = queue.Queue()
+        with self.lock:
+            if self.eof:
                 raise ChildError(f"{self.name}: its server has stopped")
-            if "method" in msg:   # its own request to the client, or a notification
-                if msg.get("id") is not None:
-                    self._send({"jsonrpc": "2.0", "id": msg["id"],
-                                "error": {"code": -32601, "message": "not supported through brunna"}})
-                continue
-            if msg.get("id") != rid:
-                continue
-            if "error" in msg:
-                err = msg["error"] if isinstance(msg["error"], dict) else {}
-                raise ChildError(f"{self.name}: {err.get('message') or 'error'}")
-            return msg.get("result") if isinstance(msg.get("result"), dict) else {}
+            self.next_id += 1
+            rid = f"brunna-{self.next_id}"
+            self.waiting[rid] = q
+        try:
+            self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            end = time.monotonic() + timeout
+            if while_waiting:
+                while_waiting(self, rid)
+            while True:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise ChildError(f"{self.name}: no answer to {method} in {int(timeout)} s")
+                try:
+                    msg = q.get(timeout=min(0.2, left))
+                except queue.Empty:
+                    continue
+                if msg is None:
+                    raise ChildError(f"{self.name}: its server has stopped")
+                if "error" in msg:
+                    err = msg["error"] if isinstance(msg["error"], dict) else {}
+                    raise ChildError(f"{self.name}: {err.get('message') or 'error'}")
+                return msg.get("result") if isinstance(msg.get("result"), dict) else {}
+        finally:
+            with self.lock:
+                self.waiting.pop(rid, None)
 
     def notify(self, method: str, params: dict) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params})

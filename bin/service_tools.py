@@ -52,6 +52,7 @@ class Services:
         self.routes: dict[str, tuple[str, str]] = {}   # served name -> (service, its own tool name)
         self.notes: list[str] = []
         self.lock = threading.Lock()
+        self.restart_lock = threading.Lock()   # calls run in parallel (bin/mcp_server.py): one restart at a time
 
     def wanted_any(self) -> bool:
         """Whether this project consumes any service (only then is the services tool listed)."""
@@ -196,16 +197,22 @@ class Services:
         if (why := self._withdrawn(name)):   # before each call, and before starting it again
             self._stop_service(name, why)
             return _error(why)
-        if not child.alive():   # stopped since: started again once
-            child.stop()
-            again = self._child(self.wanted[name])
-            try:
-                again.start()
-                again.handshake(START_S)
-            except Exception as e:   # noqa: BLE001
-                again.stop()
-                return _error(_("{service}'s server has stopped and didn't start again ({why})", service=name, why=e))
-            self.children[name] = child = again
+        if not child.alive():   # stopped since: started again once, whichever parallel call sees it first
+            with self.restart_lock:
+                with self.lock:
+                    child = self.children.get(name) or child
+                if not child.alive():
+                    child.stop()
+                    again = self._child(self.wanted[name])
+                    try:
+                        again.start()
+                        again.handshake(START_S)
+                    except Exception as e:   # noqa: BLE001
+                        again.stop()
+                        return _error(_("{service}'s server has stopped and didn't start again ({why})", service=name,
+                                        why=e))
+                    with self.lock:
+                        self.children[name] = child = again
         started = time.monotonic()
         ok = False
         try:

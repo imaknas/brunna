@@ -73,5 +73,6 @@
  "The topics of this project's rules (call rules with one to read it, at the moment its line says):": "這個專案規則的主題(在那一行說的時機，用 rules 加上主題名稱讀它):",
  "no such topic: {name}; rules with no topic lists them": "沒有這個主題:{name};rules 不給主題就會列出全部",
  "topics must be a list of strings": "topics 必須是字串的清單",
- "this run may declare the project's card only when it handles the platform's own request for it": "這次執行只有在處理平台自己發的名片請求時，才能宣告專案的名片"
+ "this run may declare the project's card only when it handles the platform's own request for it": "這次執行只有在處理平台自己發的名片請求時，才能宣告專案的名片",
+ "too many service calls at once ({n}); try again when one has finished": "同時進行的服務呼叫太多({n} 個);等其中一個結束再試"
 }

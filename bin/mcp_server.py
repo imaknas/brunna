@@ -517,7 +517,11 @@ class Client:
     def __init__(self):
         self.elicitation, self.next_id = False, 0
         self.pending: list[str] = []   # what arrived while waiting for an answer, for serve() to handle next
-        self.current = None            # the id of the client's call being served (a cancel names it)
+        import threading as _t
+        self.inflight: dict = {}       # the client's id of a service call under way → (the service's child, our id there)
+        self.inflight_lock = _t.Lock()
+        self.slots = _t.BoundedSemaphore(SERVICE_CALLS)
+        self.threads: list = []
         import queue
         self.incoming: "queue.Queue[str]" = queue.Queue()
         import threading
@@ -538,29 +542,64 @@ class Client:
     def line(self) -> str:
         return self.pending.pop(0) if self.pending else self._next()
 
-    def between(self, child, rid: str) -> None:
-        """While a service's call is out: answer pings, forward a cancel of that call; keep the rest for later."""
-        import queue
-        while True:
+    def call_hook(self, mid):
+        """What a service's call is told while it waits: which child and id it is out at, so a cancel naming the client's
+        id reaches it (serve() reads every line meanwhile: the calls run on threads of their own)."""
+        client = self
+
+        class Hook:
+            def between(self, child, rid: str) -> None:
+                with client.inflight_lock:
+                    client.inflight[mid] = (child, rid)
+        return Hook()
+
+    def cancel(self, mid, reason: str) -> None:
+        with self.inflight_lock:
+            out = self.inflight.get(mid)
+        if out:
+            out[0].cancel(out[1], reason)
+
+    def cancel_all(self, reason: str) -> None:
+        with self.inflight_lock:
+            out = list(self.inflight.values())
+        for child, rid in out:
+            child.cancel(rid, reason)
+
+    def service_call(self, services, mid, tname: str, args: dict) -> None:
+        """One service's call on a thread of its own: the client may have several out at once (an MCP client sends
+        parallel tool calls; brunna used to relay them one by one). At most SERVICE_CALLS at once per server."""
+        if not self.slots.acquire(blocking=False):
+            send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": _(
+                "too many service calls at once ({n}); try again when one has finished", n=SERVICE_CALLS)}],
+                "isError": True}})
+            return
+
+        def run():
             try:
-                line = self.incoming.get_nowait()
-            except queue.Empty:
+                result = services.call(tname, args, self.call_hook(mid))
+            except Exception as e:   # noqa: BLE001 — every call gets an answer
+                result = {"content": [{"type": "text", "text": _("platform error: {e!r}", e=e)}], "isError": True}
+            finally:
+                with self.inflight_lock:
+                    self.inflight.pop(mid, None)
+                self.slots.release()
+            send({"jsonrpc": "2.0", "id": mid, "result": result})
+        import threading
+        t = threading.Thread(target=run, daemon=True)
+        self.threads = [x for x in self.threads if x.is_alive()] + [t]
+        t.start()
+
+    def finish(self) -> None:
+        """The client closed its side: calls under way get EOF_GRACE_S to answer (a client may send and close at once),
+        then the rest are cancelled and given a moment for their answer."""
+        import time
+        for grace, cancel in ((EOF_GRACE_S, True), (2.0, False)):
+            end = time.monotonic() + grace
+            for t in list(self.threads):
+                t.join(max(0.0, end - time.monotonic()))
+            if not any(t.is_alive() for t in self.threads) or not cancel:
                 return
-            if line == "":
-                self.incoming.put("")
-                child.cancel(rid, "the client went away")
-                return
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("method") == "ping" and msg.get("id") is not None:
-                send({"jsonrpc": "2.0", "id": msg["id"], "result": {}})
-            elif msg.get("method") == "notifications/cancelled" and \
-                    (msg.get("params") or {}).get("requestId") == self.current:
-                child.cancel(rid, str((msg.get("params") or {}).get("reason") or ""))
-            else:
-                self.pending.append(line)
+            self.cancel_all("the client went away")
 
     def confirm(self, message: str) -> bool | None:
         """Ask the user through the client, bypassing the model: True / False, or None when the client can't ask."""
@@ -923,9 +962,17 @@ def _services(project: str | None):
     return service_tools.Services(project, why)
 
 
+SERVICE_CALLS = 16   # service calls one server relays at once
+EOF_GRACE_S = 5.0    # a call still out when the client closes its side gets this long to answer
+_SEND = __import__("threading").Lock()
+
+
 def send(msg: dict) -> None:
-    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    """One message to the client, whole: service calls answer from threads of their own."""
+    line = json.dumps(msg, ensure_ascii=False) + "\n"
+    with _SEND:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 def serve(run_file: str | None = None) -> int:
@@ -967,14 +1014,12 @@ def serve(run_file: str | None = None) -> int:
             presence.touch("tool")
             tname = str(params.get("name", ""))
             if services is not None and project and (tname == SERVICES_TOOL["name"] or services.owns(tname)):
-                client.current = mid
                 if tname == SERVICES_TOOL["name"]:
-                    result = {"content": [{"type": "text", "text": services.status()}], "isError": False}
+                    send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": services.status()}],
+                                                                "isError": False}})
                 else:
                     args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-                    result = services.call(tname, args, client)
-                client.current = None
-                send({"jsonrpc": "2.0", "id": mid, "result": result})
+                    client.service_call(services, mid, tname, args)
                 continue
             try:
                 ok, text = call(project, why, params.get("name", ""), params.get("arguments") or {}, client, run)
@@ -985,8 +1030,12 @@ def serve(run_file: str | None = None) -> int:
             if run is None:
                 text += notice(project, str(params.get("name", "")))
             send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": not ok}})
+        elif method == "notifications/cancelled":   # a service's call under way, by the client's id
+            client.cancel((msg.get("params") or {}).get("requestId"), str((msg.get("params") or {}).get("reason") or ""))
         elif mid is not None:   # ping and the like: empty result; notifications (no id) get no reply
             send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    if services is not None:
+        client.finish()
     return 0
 
 
