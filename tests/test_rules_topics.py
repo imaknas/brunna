@@ -149,6 +149,8 @@ class Triggers(unittest.TestCase):
         hb = load("hubbus_rules", "hubbus")
         self.assertIn(prompts.rules_hint("mailbox"), hb.wake_notice("demo", []))
         self.assertIn(prompts.rules_hint("mailbox"), hb.footer())
+        old = [{"id": "m11300000-abcd"}]
+        self.assertIn(prompts.rules_hint("mailbox"), hb.letters_notice("demo", [], old), "open letters only")
         q = {"id": "m11300000-abcd", "ts": "2026-11-30T00:00:00Z", "text": "which one?", "project": "demo"}
         with mock.patch.object(hb, "open_questions", return_value=[q]):
             self.assertTrue(hb.questions_note(None, "demo").endswith(prompts.rules_hint("owner-tasks")))

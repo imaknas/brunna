@@ -67,7 +67,7 @@ exit 126
 --- stdout
 --- stderr
 hub-run: request rejected: cwd ../x
-hub-run: How it is done here: `brunna rules capabilities`.
+hub-run: How it is done here: `brunna rules capabilities`, `brunna rules models`.
 === lost with a reason
 exit 125
 --- stdout

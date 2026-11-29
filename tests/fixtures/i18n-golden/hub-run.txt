@@ -64,7 +64,7 @@ exit 126
 --- stdout
 --- stderr
 hub-run: 請求被拒絕:cwd ../x
-hub-run: 這裡的做法:`brunna rules capabilities`。
+hub-run: 這裡的做法:`brunna rules capabilities`、`brunna rules models`。
 === lost with a reason
 exit 125
 --- stdout

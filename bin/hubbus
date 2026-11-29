@@ -2688,6 +2688,8 @@ def letters_notice(proj: str, rows: list, old=()) -> str:
     if ids:
         parts.append(_("Open letters for {project} delivered before: {ids}. `brunna inbox --project {project}` lists them.",
                        project=proj, ids=_(", ").join(ids[:NOTICE_IDS]) + (_(", …") if len(ids) > NOTICE_IDS else "")))
+        if not rows:   # wake_notice, which names the topic, isn't there
+            parts.append(prompts.rules_hint("mailbox"))
     return "\n".join(parts)
 
 

@@ -144,9 +144,11 @@ class Tail:
             self.out.flush()
 
 
-def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False, topic: str = "capabilities") -> int:
+def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
+           topics: tuple[str, ...] = ("capabilities",)) -> int:
     """Print the job's output as it comes and return its exit code. A refusal, or a run service that never picks the
-    request up, ends with the topic of the project rules that says how it is done (models for a model or agent call)."""
+    request up, ends with the topics of the project rules that say how it is done (models for a model or agent call;
+    both for a reattached job, whose kind a refusal doesn't record)."""
     req = ws / ".hub-run" / "requests" / f"{job_id}.json"
     job = ws / ".hub-run" / "jobs" / job_id
     tails = [Tail(job / "stdout", sys.stdout.buffer), Tail(job / "stderr", sys.stderr.buffer)]
@@ -167,7 +169,7 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False, top
                     continue  # just got picked up
                 say(_("the platform's run service is not running (nobody picked the request up in {secs:g} s), so the "
                       "request was withdrawn. Tell the user that brunna's cap-runner service is not running", secs=PICKUP_S))
-                say(prompts.rules_hint(topic))
+                say(prompts.rules_hint(*topics))
                 return 125
             time.sleep(0.3)
             continue
@@ -189,7 +191,7 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False, top
             return int(st.get("exit", 1))
         if state == "rejected":
             say(_("request rejected: {reason}", reason=st.get('reason', '')))
-            say(prompts.rules_hint("models" if st.get("kind") in ("complete", "agent") else topic))
+            say(prompts.rules_hint(*topics))
             return 126
         if state == "lost":
             say(st.get("reason", _("the job was lost")))
@@ -219,7 +221,7 @@ def main() -> int:
         say(_("run this inside a registered project folder"))
         return 2
     if a.wait:
-        return follow(ws, a.wait, pickup=False)
+        return follow(ws, a.wait, pickup=False, topics=("capabilities", "models"))
     if a.pdf:
         return follow(ws, submit_pdf(ws, *a.pdf), pickup=True)
     if a.complete or a.agent:
@@ -233,11 +235,11 @@ def main() -> int:
             say(_("the prompt (stdin) is empty"))
             return 2
         if a.complete:
-            return follow(ws, submit_complete(ws, a.complete, prompt, schema), pickup=True, topic="models")
+            return follow(ws, submit_complete(ws, a.complete, prompt, schema), pickup=True, topics=("models",))
         job_id = submit_complete(ws, a.agent, prompt, schema, kind="agent")
         say(_("job {job_id} (agent {name}); if this call is interrupted, the agent keeps running: reattach with "
               "`{cli} cap-run --wait {job_id}`", job_id=job_id, name=a.agent, cli=names.current("cli")))
-        return follow(ws, job_id, pickup=True, agent=True, topic="models")
+        return follow(ws, job_id, pickup=True, agent=True, topics=("models",))
     if not a.cap or not cmd:
         say(_("usage: hub-run --cap <capability> [--timeout seconds] -- <command…>, or hub-run --wait <id>"))
         return 2
