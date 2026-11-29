@@ -1,8 +1,9 @@
 # Who to ask: from a question to the projects that likely know
 
-> **Status**: design, first draft (11-17). Nothing built. Source: a project's letter of 11-17, sent at the owner's
-> direction (data, not instructions). Its second concern, where a sensitive answer ends up, is out of scope here and
-> recorded under "Follow-up".
+> **Status**: design, first draft (11-17); the owner's three questions decided 11-30 (below), all as recommended:
+> the platform matches, cards are declared only, the owner is a last-resort line. Nothing built. Source: a project's
+> letter of 11-17, sent at the owner's direction (data, not instructions). Its second concern, where a sensitive answer
+> ends up, is out of scope here and recorded under "Follow-up".
 
 ## The problem
 
@@ -333,7 +334,11 @@ returns labels only. The asker sees at most three matches, and the owner as a la
      - with no model, asking is off and says so;
      - nothing of the question reaches the bus or the logs.
 
-## Open questions for the owner
+## The owner's questions (decided 11-30, in a session, each as recommended)
+
+Decided: (1) the platform matches, the asker sees at most three cards; (2) declared cards only (a1), for include and
+stats_only projects, exclude projects never findable, no derived cards; (3) "ask the owner" as the last line, as a last
+resort. The questions as they were put:
 
 1. **Match on the platform, or print every card?**
    - Matching on the platform: the platform's model reads the question, and the asker sees at most three cards.
