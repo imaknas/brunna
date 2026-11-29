@@ -1216,44 +1216,69 @@ and still served, the supervisor killed: no network and no listener of its own; 
 
 ## Step 10, in detail: a service's earlier data brought in
 
-> r1, 11-30, not reviewed, nothing built. The owner (11-30, from the review service's letter m11300342): a user who
-> ran a service on its own (a clone, its own MCP registration, data in its repository) and then installs it through
-> brunna starts with a second, empty copy of its data, and nothing tells them how to bring the old one in.
+> r2, 11-30, after r1's blind review; nothing built. Blocking in r1: the copy went into `state/`, which the service's
+> running MCP servers write (it could swap a folder for a link mid-copy and have the owner's process write where it
+> chose); the lock was said to hold off calls, but running servers never take it; the folder check refused only a
+> folder inside the platform's, not one holding them (`~` would take in the instance's secrets); a clone's `.git` would
+> break the git fence. Also: the manifest change needs the schema's new version; no network; time, output and size
+> bounds; the update race; credential names are a courtesy, not a boundary.
+>
+> r1, 11-30. The owner (11-30, from the review service's letter m11300342): a user who ran a service on its own (a
+> clone, its own MCP registration, data in its repository) and then installs it through brunna starts with a second,
+> empty copy of its data, and nothing tells them how to bring the old one in.
 
 **What it is not.** The platform never reads or guesses where a service kept its data, never moves the user's files and
-never hands the service a path outside its own folders: an installed service's sandbox can't read them, and that is
-the point of it. The user names the folder; the platform copies it in; the service reads the copy.
+never hands the service a path outside its folders. The user names the folder; the platform copies it to a place the
+service can only read; the service's import reads that copy and writes its own state.
 
-**The command** (`brunna service import <name> <folder> [--yes]`, the owner's terminal only, as `add` is: refused in a
-project's folder or a sandbox):
+**The command**: `brunna service import <name> <folder> [--yes]`, the owner's terminal only (refused in a project's
+folder or a sandbox, as `add` is). A kind 1 service (the owner's own project) has one copy already: refused.
 
-1. **Checks.** `<name>` is installed and its manifest declares `import: {run: <command>, what: <one line>}` (a new
-   optional manifest field: adding it keeps the interface major); else it says the service has no import and stops.
-   `<folder>` is a folder the owner names (a path, resolved once, never followed through a link at its last part),
-   not inside the platform's own folders, the instance or another project's workspace that is sandboxed.
-2. **What it would copy**, shown before anything happens: the number of files and the size; links, devices, FIFOs and
-   sockets skipped and counted (never followed); at most `IMPORT_MAX` (the service's state cap, `installed_services.CAP`,
-   less what its state holds now); files whose names look like credentials (`policy.credential_names`) skipped and
-   listed, since a service's secrets are set with `brunna service secret`, never copied. The owner confirms (y), or
+1. **Under the exclusive lock** (`installed_services.lock`), read the entry and its commit (never before: an update
+   could swap them). The entry must carry `run.import` (below); else "this service has no import".
+2. **The folder.** Resolved once. Refused when it is `$HOME` itself, or when it and any of these overlap either way
+   (inside, or holding): the hub root, the instance (config, data, secrets), the platform's state, `services_root`,
+   `git_origin`, `memory_copies`, the bus folder, the runtime store, every registered project's workspace and runtime,
+   every declared `data:` path. The same list as a constant, tested.
+3. **What it would copy**, shown before anything happens and enforced again while copying (the folder may change in
+   between): files and bytes (bytes from `st_blocks` too, so a sparse file counts what it can become), at most
+   `IMPORT_FILES` (100 000) and `IMPORT_BYTES` (the service's `CAP` less what its state holds, and less than half the
+   free disk, since peak use is about twice); the top-level entries and the largest subfolders by size. Skipped and
+   counted, never followed or copied: links, devices, FIFOs, sockets, files with more than one hard link, the git
+   fence's names (`.git`, `HEAD`: a clone's history doesn't belong in a service's state), and names that look like
+   credentials (`policy.credential_names`, offered as a courtesy: the shown list is what to check, since no name rule
+   finds every credential). Names that collide once folded (`installed_services.fold`) are each reported. Asked: y, or
    `--yes`.
-3. **The copy**, made by the owner's process into `<service>/state/.import/<id>/`, file by file (`nofollow`), never
-   over an existing file; the service's state lock (`installed_services.lock`, exclusive) held from here to the end,
-   so no call runs against half-imported data.
-4. **The service's import**, under its own sandbox exactly as a call (`sandboxed-run --installed --phase run`, its
-   granted network, no caller but `owner`), with the copy's path relative to its state as its last argument. It reads
-   the copy and writes what it keeps into its state; its output is shown as data, not instructions.
-5. **After**: the copy is removed whatever the import returned (it was a copy), the exit code said, and a line in the
-   service's call log (`calls.jsonl`, the tool `import`). Nothing is undone: the service's import says what it changed.
+4. **The copy**, by the owner's process into `<services_root>/<name>/import/<id>/` (a new folder in
+   `installed_services.folders()`, which no phase of the service may write), opened level by level with `dir_fd`, each
+   file `O_NOFOLLOW | O_EXCL`, a SQLite database copied with its `-wal` and `-shm`. Before copying it says that an old
+   instance still running (the nightly direct-mcp check finds its registration) can leave a database torn.
+5. **The service's import**, as its CLI runs (`_run_as("owner", …)`: `_relay`'s output cap, its own process group
+   killed at the end, the call recorded with `record_call("owner", name, "import", …)`), in a new phase `import` of the
+   policy: it reads the import folder read-only, writes `state/` as `run` does, and has **no network** (no proxy is
+   opened for it). Its argument is the copy's path. `IMPORT_S` (30 minutes) bounds it; meanwhile `brunna service run`
+   calls wait on the lock and fail "busy" after `lock_wait()`, which the command says first.
+6. **After**: the import folder removed whatever the import returned; its exit code said. Nothing is undone: a failed
+   import may leave `state/` half merged, so the command names the last backup of the service's state before it starts
+   (or that there is none yet).
 
-**For the service's author** (`docs/service-authors.md`): `import` takes a folder that holds what the service kept
-when it ran on its own (its database, uploads), merges it into `BRUNNA_SERVICE_STATE` and says what it did; it runs
-again safely (same rows not added twice) and never reaches for anything outside the folder it is given.
+**Calls during an import.** MCP servers already running keep serving: the platform doesn't stop them. The service
+author's side (`docs/service-authors.md`) says an import must be as safe to run beside other calls as any call is
+(write to a temporary file, then rename; SQLite in WAL mode), runs again safely (the same rows not added twice), says
+what it changed, and reads nothing but the folder it is given.
 
-**A kind 1 service** (the owner's own project as a service) has one copy of its data already: the command refuses it.
+**The manifest.** `import: {run: <command>, what: <one line>}` is a new optional field: manifest format `v: 2`
+(`contracts/service-manifest.v2.schema.json`, v1 kept: an older brunna reads a v1 manifest, refuses a v2 one with its
+reason). `add` and `update` copy it into the entry's `run` (`entry_problems` allows `import` there), never read from
+`code/` at run time; an entry from before is filled at its next update. `service check` runs the import on an empty
+folder and on a tiny one.
 
-**Tests**: no import declared → refused; a link in the folder skipped, never followed; a credential-named file skipped
-and listed; over the cap → refused before copying; the copy gone after a failing import; the service sees only its
-state (a path outside it in its argument refused by the platform before it runs); refused in a project's folder.
+**Tests**: no import → refused; each overlapping folder refused, `$HOME` refused; links, hard links, special files,
+`.git` and `HEAD` skipped and counted; credential names skipped and listed; over the file or byte cap, or the disk,
+refused before copying, and a folder that grows past it mid-copy stopped; a link swapped in mid-copy (the service
+can't write the import folder: checked from inside its sandbox) changes nothing; the import has no network; the import
+folder gone after a failing import; refused for a kind 1 service and in a project's folder; a v2 manifest refused by
+the v1 reader with its reason.
 
 ## Steps
 
