@@ -966,6 +966,11 @@ tag, saying plainly that its age isn't known: the owner is at the terminal and d
 `brunna service update <name>`, take what is asked at once; for a branch, whose commit isn't known before the fetch,
 the check in `sandboxed-run` at setup is the one that refuses a withdrawn commit.
 
+**Following, or being told.** A service's `follow` is `tags` (the default, on every OS: new releases taken as
+above), `notify` (the update job takes nothing and tells the owner once per new release, `service-update:<name>`,
+for `brunna service update <name>`), or `none` (pinned). `brunna service follow <name> tags|notify|none` (the
+owner's terminal) sets it; `add --notify` installs with it. No OS has a default of its own (step 9).
+
 **One check, every path.** Whether a service may run is one function, `service_index.withdrawal(entry)` (the
 withdrawals in force, by identity and commit). It is enforced where every run of a service's code ends,
 `sandboxed-run --installed` (its `installed()`, which `launch()`, setup's `_sandboxed` and the `--commit` setup of an
@@ -1032,6 +1037,53 @@ today isn't taken by `update --all`, is after three days, and by hand at once; o
 more; with a young newest tag the newest old enough is taken. `check --catalog` with a wrong `github_id` fails. `init`'s line appears only with a non-empty catalog,
 never in the agent's JSON.
 
+## Step 9, in detail: Linux egress, the same as macOS
+
+> r1, 11-29, before its blind review. The owner (11-29): Linux's behavior must not be a special case. Step 7 left a
+> service's outbound open on Linux (Landlock limits `connect` by port, not address, so a hostile author listening on
+> every port of their own host gets out) and step 8's first answer was to make Linux's updates reminders only; instead
+> Linux gets the same confinement as macOS, and both follow tags the same way.
+
+**Why not a network namespace.** An empty network namespace with one way out to the proxy is the obvious shape, but it
+needs an unprivileged user namespace, and Ubuntu 24.04 refuses those by default
+(`kernel.apparmor_restrict_unprivileged_userns=1`, measured 10-31: `bin/landlock.py`'s header). A design that works
+only after the owner changes a kernel setting is a special case of its own.
+
+**The shape: a supervisor for `connect`.** `sandboxed-run --installed` on Linux forks before it restricts anything:
+
+- **The child** installs, before Landlock and its exec, a seccomp filter that (on top of today's: no `AF_UNIX`
+  sockets, no io_uring, no foreign architecture) refuses every socket but TCP over IPv4/IPv6 (`socket()`'s domain and
+  type are integer arguments a filter reads directly: UDP, raw, packet and netlink sockets are refused outright, so no
+  DNS and no datagram leaves), refuses `MSG_FASTOPEN` on `sendto`/`sendmsg` (a connect without `connect`), and sends
+  `connect` to a supervisor (`SECCOMP_RET_USER_NOTIF`; the listener is handed to the parent over a socket pair made
+  first). Every process the service starts inherits it.
+- **The parent**, the supervisor, restricts itself too (Landlock: it reads nothing it doesn't need and writes nothing)
+  and answers each `connect`: it copies the address out of the caller's memory once (`process_vm_readv`), allows only
+  `127.0.0.1` or `::1` at the service's own proxy port for this phase, takes the caller's socket (`pidfd_getfd`),
+  connects it itself to its own copy of that address and returns the result (`EINPROGRESS` for a non-blocking socket,
+  as the caller would have had); anything else gets `EACCES`. It never lets the kernel go on with the caller's
+  arguments (`SECCOMP_USER_NOTIF_FLAG_CONTINUE` would check one address and connect another, since another thread can
+  change it in between). It ends when the last process under the filter has.
+
+Measured or to be measured before building (each a conformance probe): the filter and supervisor on Ubuntu 24.04's
+kernel (6.8) and the oldest kernel the Linux adapter supports; `pidfd_getfd` under Yama `ptrace_scope=1` (a parent on
+its child); Python, Node, uv, curl and npm sending `CONNECT host:443` to `HTTPS_PROXY` without resolving the name first
+(measured on macOS in step 7); and the Linux test container (Docker's default seccomp profile and `pidfd_getfd`).
+
+**Where it can't run** (an older kernel, a container refusing user notifications or `pidfd_getfd`): the service gets
+no network at all, run and setup alike, as on macOS when the proxy isn't running; `add` says so before anything is
+installed, and `doctor` says why. Never outbound left open.
+
+**What changes elsewhere.** The Linux adapter declares `service-egress-proxied` where the probe passes, so `add`'s
+confirmation, `docs/services.md` and the catalog say one thing for both: a service reaches only the hosts it was
+granted. The proxy (step 7) is unchanged and already serves both. Step 7's "Linux is not confined" and the guide's
+Linux sentences go; step 8's "Linux defaults to reminders" never lands.
+
+**Tests** (the Linux container, and the probe on a real Ubuntu 24.04): a service's direct connection to a local server
+on another port refused, its proxy port reached, a UDP socket and a raw socket refused, `MSG_FASTOPEN` refused, a
+second thread rewriting the address during the supervisor's check doesn't change where it connects, a grandchild
+process confined as well; where the probe fails, no network and `add` says so.
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1061,6 +1113,8 @@ Each gets its own blind review before it is built.
 8. **The catalog once others list services**: listings without `interface` and with the GitHub id, withdrawals
    (`unmaintained`, `unsafe`) by repository and commit, fetched daily from brunna's newest release, a new release
    taken after three days, one run check, the check workflow in brunna's repository, the line in `init`.
+9. **Linux egress, the same as macOS**: a seccomp supervisor for `connect`, no UDP or raw sockets, no network where it
+   can't run.
 
 ## Decided by the owner (11-28), and open
 
