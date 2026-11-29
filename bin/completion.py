@@ -276,7 +276,8 @@ def billing(target: dict) -> str:
     return "local" if target.get("location") == "local" else "subscription"
 
 
-_open: list[tuple[str, str, float | None]] = []   # (point, run, what is held for it): the requests this process has open
+# (point, run, the runtime cap held for it, the provider estimate held for it): the requests this process has open
+_open: list[tuple[str, str, float | None, float | None]] = []
 
 
 def on_budget(target: dict) -> bool:
@@ -287,19 +288,37 @@ def on_budget(target: dict) -> bool:
     return impl in runtime_ports.RUNTIMES and spending.held(impl, (target.get("conf") or {}).get("auth") or runtime_ports.default_login(impl))
 
 
-def begin(point: str, target: dict, project: str | None = None, capped: float | None = None) -> str | None:
-    """Open a completion's request in the usage log (usage_log.begin): settled by record. capped: what it may cost is held for
-    it; when it doesn't fit today's budget, Refused."""
-    if capped is not None:
+def begin(point: str, target: dict, project: str | None = None, capped: float | None = None, hold: float | None = None,
+          keep: bool = True) -> str | None:
+    """Open a completion's request in the usage log (usage_log.begin): settled by record. capped: a runtime's cap held for it;
+    hold: a metered provider's estimate held for it (docs/design/provider-batch.md 0c), keep: whether the tidy-up's share is kept
+    back from it. Either one that doesn't fit today's budget: Refused."""
+    if capped is not None or hold is not None:
         import spending
-        rid, why = spending.reserve(point, target["provider"], target["model"], capped, project)
+        rid, why = spending.reserve(point, target["provider"], target["model"], capped if capped is not None else hold, project,
+                                    keep=keep)
         if rid is None:
             raise Refused(why)
     else:
         rid = usage_log.begin(USAGE, point, target["provider"], target["model"], billing(target), project, gated=login_metered(target))
     if rid:
-        _open.append((point, rid, capped))
+        _open.append((point, rid, capped, hold))
     return rid
+
+
+def estimate(target: dict, text: str, schema: dict | None, max_tokens: int) -> float:
+    """What a request to a metered provider is held at before it is sent: its input at the input price (a write to a cache, where
+    the model caches on its own, at 1.25) and all of max_tokens at the output price. Never under what it can bill."""
+    price = target.get("price") or {}
+    tokens_in = request_tokens(text, schema, max_tokens) - max_tokens
+    unit = float(price.get("in", 0)) * (max(float(price.get("cache_write", 1.25)), 1.0) if "cache_write" in price else 1.0)
+    return (tokens_in * unit + max_tokens * float(price.get("out", 0))) / 1e6
+
+
+def _billed_nothing(res) -> bool:
+    """A provider's answer that says nothing was billed: refused before any work (a rate limit, an HTTP error), no tokens."""
+    return res.input_tokens is None and res.output_tokens is None and (
+        res.stop == "rate_limited" or (res.error or "").startswith("HTTP "))
 
 
 def record(point: str, target: dict, res, project: str | None = None, run: str | None = None) -> float | None:
@@ -323,6 +342,13 @@ def record(point: str, target: dict, res, project: str | None = None, run: str |
     if cost is None and entry and entry[2] is not None:
         cost = entry[2]
         row |= {"cost_usd": cost, "cost_assumed": True}
+    elif cost is None and entry and entry[3] is not None:
+        if _billed_nothing(res):
+            cost = 0.0
+            row["cost_usd"] = cost
+        else:   # it never came back whole (a timeout, an answer without usage): what was held for it
+            cost = entry[3]
+            row |= {"cost_usd": cost, "cost_assumed": True}
     elif cost is None and login_metered(target):
         row["cost_unknown"] = True
     if project:
@@ -434,6 +460,13 @@ def run(point: str, spec: dict, prompt: str, schema: dict | None, sleep=time.sle
     if capped is None and budget is not None and not target.get("price") and login_metered(target):
         raise Refused(_("{provider}'s login is billed per use and what a call costs can't be told, so it can't be kept within "
                         "llm.budget.daily_usd; not sending this one", provider=target["provider"]))
+    # a metered provider's requests are held in the same ledger as the runtimes' runs (spending.reserve), so neither passes the
+    # budget unseen; subscription runtimes and local providers are not held (docs/design/provider-batch.md 0c)
+    holding = capped is None and budget is not None and metered(target) and not login_metered(target)
+    if holding and not target.get("price"):
+        raise Refused(_("{provider}/{model} is billed per use and has no price in the settings, so it can't be kept within "
+                        "llm.budget.daily_usd; not sending this one", provider=target["provider"], model=target["model"]))
+    keep = spending.tidy_up_metered() if holding else True
     prompt = redact(prompt)
     max_tokens = int(spec.get("max_tokens") or 8192)
     try:
@@ -474,7 +507,8 @@ def run(point: str, spec: dict, prompt: str, schema: dict | None, sleep=time.sle
         rate_tries = 0
         while True:
             req = req._replace(timeout_s=time_left())
-            rid = begin(point, target, project, capped)
+            hold = estimate(target, req.prompt, schema, max_tokens) if holding else None
+            rid = begin(point, target, project, capped, hold, keep)
             res = impl.complete(req, conf)
             cost_total += record(point, target, res, project, rid) or 0
             left = left - 1 if left is not None else None

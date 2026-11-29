@@ -30,7 +30,9 @@ hi
 ---
 The previous answer was not valid ($: missing answer). This time reply with one valid JSON only, no other text.
 === run: budget
-today's model spending has reached the budget (llm.budget.daily_usd $5); not sending this one
+f/m1 is billed per use and has no price in the settings, so it can't be kept within llm.budget.daily_usd; not sending this one
+=== run: budget
+f/m1 is billed per use and has no price in the settings, so it can't be kept within llm.budget.daily_usd; not sending this one
 === health_all
 [('f', True, ''), ('k', False, 'no key: <TMP>/secrets/nokey does not exist (`brunna llm set-key` writes it)'), ('x', False, "'no such completion implementation: nosuch (have: anthropic, openai, ollama, claude, fake, none, command, acp, codex)'")]
 === config_errors

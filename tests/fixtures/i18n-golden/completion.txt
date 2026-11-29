@@ -30,7 +30,9 @@ hi
 ---
 The previous answer was not valid ($:缺 answer). This time reply with one valid JSON only, no other text.
 === run: budget
-今天的模型花費已經到預算(llm.budget.daily_usd $5),這次不送
+f/m1 按用量計費，但設定裡沒有它的價格，所以沒辦法控制在 llm.budget.daily_usd 之內;這次不送
+=== run: budget
+f/m1 按用量計費，但設定裡沒有它的價格，所以沒辦法控制在 llm.budget.daily_usd 之內;這次不送
 === health_all
 [('f', True, ''), ('k', False, '沒有 key:<TMP>/secrets/nokey 不在(bin/hub llm set-key 寫進去)'), ('x', False, "'沒有這個 completion 實作:nosuch(有:anthropic, openai, ollama, claude, fake, none, command, acp, codex)'")]
 === config_errors

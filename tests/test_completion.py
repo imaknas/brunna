@@ -25,6 +25,7 @@ import completion  # noqa: E402
 import i18n  # noqa: E402
 import runtime_fake  # noqa: E402
 import runtime_ports  # noqa: E402
+import spending  # noqa: E402
 from runtime_ports import CompletionRequest, CompletionResult  # noqa: E402
 
 SCHEMA = {"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string"}}}
@@ -60,6 +61,12 @@ class Base(unittest.TestCase):
                     "use": {"fast": "f", "standard": "f"}}
         for target, value in (("settings", lambda: self.llm), ("USAGE", self.tmp / "usage.jsonl")):
             p = mock.patch.object(completion, target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        # the ledger reads the same settings (one file in a real install), and the tidy-up isn't billed per use here
+        for target, value in (("budget", lambda: (self.llm.get("budget") or {}).get("daily_usd")),
+                              ("tidy_up_metered", lambda: False)):
+            p = mock.patch.object(spending, target, value)
             p.start()
             self.addCleanup(p.stop)
         runtime_fake.reset()
@@ -218,19 +225,87 @@ class Pipeline(Base):
         self.assertNotIn("sk-ant-abcdefghijklmnop", runtime_fake._asked[0][0].prompt)
         self.assertIn("[redacted]", runtime_fake._asked[0][0].prompt)
 
-    def test_budget(self):
-        self.llm["providers"]["f"]["models"]["fast"]["price"] = {"in": 1_000_000, "out": 0}   # 1 token = $1
+    def metered(self, budget, price=None):
+        self.llm["providers"]["f"]["models"]["fast"]["price"] = price or {"in": 1_000_000, "out": 0}   # 1 token = $1
         self.llm["providers"]["f"]["key"] = {"env": "F_TEST_KEY"}   # a key: pay-per-use, what the budget counts
-        self.llm["budget"] = {"daily_usd": 5}
+        self.llm["budget"] = {"daily_usd": budget}
+        p = mock.patch.dict(os.environ, {"F_TEST_KEY": "k"})
+        p.start()
+        self.addCleanup(p.stop)
+        return completion.estimate(completion.resolve("p", SPEC), "hi", SCHEMA, 100)
+
+    def rows(self):
+        return [json.loads(x) for x in (self.tmp / "usage.jsonl").read_text().splitlines()]
+
+    def test_budget(self):
+        """A metered provider's request is held at its estimate in the ledger first (docs/design/provider-batch.md 0c)."""
+        est = self.estimate_for_budget()
         runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=10))
-        with mock.patch.dict(os.environ, {"F_TEST_KEY": "k"}):
+        self.run_()
+        with self.assertRaises(completion.Refused) as cm:
             self.run_()
-            with self.assertRaises(completion.Refused) as cm:
+        self.assertIn(f"{est:.2f}", str(cm.exception), "refused by the ledger, for what this request may cost")
+        self.assertEqual(len(runtime_fake._asked), 1, "the second was never sent")
+        self.assertEqual(self.rows()[0]["cost_usd"], 10.0)
+
+    def estimate_for_budget(self):
+        est = self.metered(1)
+        self.llm["budget"] = {"daily_usd": est + 5}   # room for one request, not for a second after it cost 10
+        return est
+
+    def test_a_held_request_answered_with_a_rate_limit_settles_at_nothing(self):
+        self.metered(1000)
+        runtime_fake.set_completions("p", CompletionResult(False, stop="rate_limited", error="HTTP 429:slow down"),
+                                     CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=3))
+        self.run_()
+        rows = self.rows()
+        self.assertEqual([r["cost_usd"] for r in rows], [0.0, 3.0])
+        self.assertFalse(any(r.get("cost_assumed") for r in rows))
+
+    def test_a_held_request_that_never_came_back_counts_its_estimate(self):
+        est = self.metered(1000)
+        runtime_fake.set_completions("p", CompletionResult(False, stop="error", error="TimeoutError: timed out"))
+        with self.assertRaises(completion.Refused):
+            self.run_()
+        row = self.rows()[0]
+        self.assertTrue(row.get("cost_assumed"))
+        self.assertAlmostEqual(row["cost_usd"], est)
+
+    def test_a_metered_model_without_a_price_is_refused_when_a_budget_is_set(self):
+        self.metered(1000)
+        del self.llm["providers"]["f"]["models"]["fast"]["price"]
+        with self.assertRaises(completion.Refused) as cm:
+            self.run_()
+        self.assertIn(zh("{provider}/{model} is billed per use and has no price in the settings, so it can't be kept within "
+                         "llm.budget.daily_usd; not sending this one", provider="f", model="m1"), str(cm.exception))
+        self.assertEqual(runtime_fake._asked, [])
+
+    def test_a_call_billed_by_subscription_or_local_is_not_held(self):
+        """With a budget set, a call nobody pays per use for is neither held nor refused for a missing price."""
+        self.llm["budget"] = {"daily_usd": 0.01}
+        runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=10_000))
+        self.run_()
+        self.assertEqual(self.rows()[0]["billing"], "subscription")
+
+    def test_a_provider_hold_and_a_runtime_reservation_see_each_other(self):
+        """One ledger: what a metered runtime has reserved leaves less for a provider's request."""
+        est = self.metered(1)
+        self.llm["budget"] = {"daily_usd": est + 1}
+        rid, why = spending.reserve("agent-job", "claude", None, 2.0)
+        self.assertTrue(rid, why)
+        runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=1))
+        with self.assertRaises(completion.Refused):
+            self.run_()
+        self.assertEqual(runtime_fake._asked, [])
+
+    def test_the_tidy_up_share_is_kept_from_a_provider_only_when_the_tidy_up_is_metered(self):
+        est = self.metered(1)
+        self.llm["budget"] = {"daily_usd": est * 1.5}   # fits whole, not once 40% is kept back
+        runtime_fake.set_completions("p", CompletionResult(True, text='{"answer": "a"}', stop="end", input_tokens=1))
+        with mock.patch.object(spending, "tidied", lambda rows: False):
+            self.run_()   # the tidy-up isn't metered: nothing kept back
+            with mock.patch.object(spending, "tidy_up_metered", lambda: True), self.assertRaises(completion.Refused):
                 self.run_()
-        self.assertIn(zh("today's model spending has reached the budget (llm.budget.daily_usd ${budget}); not sending "
-                         "this one", budget=5), str(cm.exception))
-        rows = [json.loads(x) for x in (self.tmp / "usage.jsonl").read_text().splitlines()]
-        self.assertEqual(rows[0]["cost_usd"], 10.0)
 
     def test_cached_tokens_are_priced_at_their_multipliers_and_written_on_the_row(self):
         """input_tokens is every input token read; the cached parts are priced apart (docs/design/provider-batch.md 0b)."""

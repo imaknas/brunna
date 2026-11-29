@@ -146,14 +146,15 @@ def tidied(rows: list[dict]) -> bool:
         return True
 
 
-def room(point: str, amount: float, more: float = 0.0) -> str | None:
-    """Why a run of this cap doesn't fit today's budget, or None. more: what is about to be held. Raises OSError (spent)."""
+def room(point: str, amount: float, more: float = 0.0, keep: bool = True) -> str | None:
+    """Why a run of this cap doesn't fit today's budget, or None. more: what is about to be held. keep: whether the tidy-up's share
+    is kept back from it (a provider's request only when the tidy-up itself is billed per use). Raises OSError (spent)."""
     limit = budget()
     if limit is None:
         return _("no daily budget is set ({settings} llm.budget.daily_usd), and runs here are billed per use")
     done, reserved, rows = spent()
     free = limit - done - reserved - more
-    if point not in TIDY_UP and not tidied(rows):
+    if keep and point not in TIDY_UP and not tidied(rows):
         free -= limit * KEEP
     if amount > free + 1e-9:
         return _("today's budget (llm.budget.daily_usd ${budget}) has ${free} left for this, and {point} may cost ${cap}", budget=limit,
@@ -199,6 +200,25 @@ def terms(point: str, tier: str | None = None, auth: str | None = None) -> tuple
         return (runtime, mode, cap(point, spec, runtime, tier, pin.get("model"))) if held(runtime, mode) else None
     except Exception:   # noqa: BLE001
         return None
+
+
+def tidy_up_metered() -> bool:
+    """Whether the nightly tidy-up draws on the budget billed per use: a runtime run of it that is held here, or its completion
+    version going to a provider billed per use. Only then is its share kept back from a provider's requests. What can't be told
+    keeps it back."""
+    import completion
+    import llm_ready
+    try:
+        for point in TIDY_UP:
+            if terms(point) is not None:
+                return True
+            spec = llm_ready.declaration(point)
+            if spec.get("shape") == "completion" and completion.routed(point, spec) \
+                    and completion.metered(completion.resolve(point, spec)):
+                return True
+        return False
+    except Exception:   # noqa: BLE001
+        return True
 
 
 def never(budget_usd: float) -> list[tuple[str, float]]:
@@ -269,11 +289,12 @@ def _lock():
         os.close(fd)
 
 
-def reserve(point: str, provider: str, model: str | None, amount: float, project: str | None = None) -> tuple[str | None, str]:
+def reserve(point: str, provider: str, model: str | None, amount: float, project: str | None = None,
+            keep: bool = True) -> tuple[str | None, str]:
     """Take amount of today's budget for a run and open its usage row: (its id, "") or (None, why it doesn't start)."""
     try:
         with _lock():
-            if (why := room(point, amount)):
+            if (why := room(point, amount, keep=keep)):
                 return None, why
             rid = usage_log.begin(log(), point, provider, model, "metered", project, reserved=amount)
             return (rid, "") if rid else (None, _("what this run would cost can't be recorded; not run"))
