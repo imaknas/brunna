@@ -315,20 +315,37 @@ def mcp_config(path: pathlib.Path, arm: str, run_dir: pathlib.Path, renv: dict) 
     return path
 
 
-def left_running(folder: pathlib.Path) -> list[int]:
-    """The processes still working in folder (their current directory under it): what an agent started and left (a
-    server it tried, a job it backgrounded). lsof reads every process's directory; none found is [] (and so is no lsof)."""
+def _cwds() -> list[tuple[int, str]] | None:
+    """(pid, current directory) of every process this user can see: /proc where there is one (Linux), else lsof
+    (macOS); None when neither can say."""
+    proc = pathlib.Path("/proc")
+    if (proc / "self" / "cwd").exists():
+        out = []
+        for d in proc.iterdir():
+            if d.name.isdigit():
+                try:
+                    out.append((int(d.name), os.readlink(d / "cwd")))
+                except OSError:   # another user's, or gone
+                    pass
+        return out
     try:
-        out = subprocess.run(["lsof", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=60).stdout
+        text = subprocess.run(["lsof", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    real, pids, pid = str(folder.resolve()), [], None
-    for line in out.splitlines():
+        return None
+    out, pid = [], None
+    for line in text.splitlines():
         if line.startswith("p"):
             pid = int(line[1:])
-        elif line.startswith("n") and pid and pid != os.getpid() and (line[1:] == real or line[1:].startswith(real + "/")):
-            pids.append(pid)
-    return sorted(set(pids))
+        elif line.startswith("n") and pid:
+            out.append((pid, line[1:]))
+    return out
+
+
+def left_running(folder: pathlib.Path) -> list[int]:
+    """The processes still working in folder (their current directory under it): what an agent started and left (a
+    server it tried, a job it backgrounded). [] when none, or when this machine can't say."""
+    real = str(folder.resolve())
+    return sorted({pid for pid, cwd in _cwds() or [] if pid != os.getpid() and (cwd == real or cwd.startswith(real + "/"))})
 
 
 def reap(folder: pathlib.Path) -> int:

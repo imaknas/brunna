@@ -44,6 +44,8 @@ class TopicChecks(unittest.TestCase):
     def test_what_a_run_leaves_working_in_its_folder_is_stopped(self):
         import subprocess
         import tempfile
+        if e3._cwds() is None:
+            self.skipTest("this machine can't list processes' directories (no /proc, no lsof)")
         with tempfile.TemporaryDirectory() as d:
             p = subprocess.Popen(["sleep", "60"], cwd=d)
             self.addCleanup(p.kill)
