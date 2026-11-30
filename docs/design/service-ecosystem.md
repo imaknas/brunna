@@ -1320,37 +1320,70 @@ with its reason.
 
 ## Step 11, in detail: a new version taken up by the sessions already open
 
-> r1, 11-30, not reviewed, nothing built. The owner (11-30, through the review service's letter m11301148): after a
-> service updates, the sessions already open should use the new version without being restarted by hand. Today each
-> `brunna mcp` starts a service's MCP server when the session connects and keeps it to the end: an installed service's
-> runs its commit's code (an update keeps `previous` for it), a project's own its workspace as it was loaded. Servers
-> 13 to 24 hours old were seen running code a merge had replaced.
+> r2, 11-30, after r1's blind review; nothing built. Blocking in r1, and found in today's code too (fixed 11-30,
+> `ad58aa08`, before this step): a withdrawal was judged at the entry's commit, not the one a child runs; an update
+> removed older code a session's server still ran; a restart after an update used the old commit's folder. Each child
+> now records its commit and holds a shared lock on its code (`installed_services.hold`, `unused`). Blocking in r1
+> itself: children without bound (one per version change, each kept two hours). Also: a new version that fails to
+> start; a call racing the swap; a hostile or broken drain; the session's end; `list_changed` never advertised;
+> reading a project's HEAD before every call; two versions on one state.
+>
+> r1, 11-30. The owner (11-30, through the review service's letter m11301148): after a service updates, the sessions
+> already open should use the new version without being restarted by hand. Servers 13 to 24 hours old were seen
+> running code a merge had replaced.
 
-**What changes.** The relay (`bin/service_tools.py`) knows each child's version when it started it, and each call's
-start and end. Before each call, and on its 10-minute recheck, it compares the child's version with the service's now:
-an installed service's entry `commit`, a project's own workspace HEAD (read through `bin/project_git.py`, a new op;
-the platform runs no git in a project's repo itself). When they differ:
+**The version a child runs.** An installed service's: its commit (recorded at start since `ad58aa08`). A project's own
+service's: its workspace's HEAD, read through `bin/project_git.py` (a new op; the platform runs no git in a project's
+repo itself) by a background timer every `VERSION_S` (60 seconds) and on the 10-minute recheck, never before a call: a
+read that fails or hangs leaves the version as it was. A project's own service runs from its live folder, so its old
+child may already load files of the new version; the swap is what brings it to a fresh process.
 
-- **A service that declares drain** (`drain: true` in its manifest, manifest v2): new calls go to a new child, started
-  at the new version (its tools listed again: tools gone are no longer served, new ones are, the session is told
-  through `notifications/tools/list_changed` where the client supports it). The old child gets
-  `notifications/brunna/drain` over its stdin and is no longer sent calls; it stops taking new work, finishes what it
-  has, and exits by itself. The relay keeps it until then, at most `DRAIN_S` (2 hours), then stops its process group.
-  A call already out to the old child is answered by it as before.
-- **A service that doesn't**: unchanged, the new version reaches new sessions only. Stopping a server mid-work would
-  lose what it was doing.
+**Who drains.** A service whose manifest declares `drain: true` (manifest v2, an optional field; copied into the
+entry, `installed_services.TOP`), read from the manifest **of the version the old child runs** (captured when it
+started): an old version that never declared drain doesn't understand the notice. A service that doesn't declare it is
+unchanged: a new version reaches new sessions only.
 
-**What a service that declares drain promises** (`docs/service-authors.md`): its state is where any of its servers
-can read it (a job started by one is reported by another: the review service keeps its jobs in its database, a
-heartbeat telling a lost one); on `notifications/brunna/drain` it takes no new long work, finishes what it holds and
-exits; a second server may run beside it meanwhile, on the same state.
+**The swap**, in the relay (`bin/service_tools.py`), per service per session:
 
-**Not covered.** A service's own long-running process outside MCP (a project's declared `services:` entry) is the
-service manager's (render-services); a sandboxed project's own service follows the same rule as an unsandboxed one's.
+1. A newer version seen (by the call path or the timer) starts a new child **on a thread**, at the version it read,
+   under `restart_lock`, checked again there (two calls seeing it at once swap once). Its handshake must pass within
+   `START_S`; until then calls go to the old child as before.
+2. The new child fails to start: the old one keeps serving, a note is added (`services` shows it), and that version is
+   not tried again until the version changes again.
+3. It starts: under the relay's lock, the service's routes are rebuilt from the new child's tools in one step (readers
+   of routes, `tools()` and `status()`, iterate a copy taken under the lock), the new child becomes the service's, and
+   the old is marked draining. `Child.request` checks the draining flag under its own lock: a call that reaches the old
+   child after that goes to the new one; a call already out to the old one is answered by it.
+4. The old child gets `notifications/brunna/drain` (v1) over its stdin, gets no new calls, and is kept until it exits
+   by itself or `DRAIN_S` (2 hours) passes, then its process group is stopped. Its hold on its code lasts as long.
+5. **At most one draining child per service**: a newer version seen while one drains waits until it has gone (and at
+   least `SWAP_FLOOR_S`, 5 minutes, between two swaps): a project moving its HEAD on purpose can't fill the machine
+   with servers.
+6. The tools the client sees: `brunna mcp` advertises `tools: {listChanged: true}` and sends
+   `notifications/tools/list_changed` only when the served set changed. A client that doesn't refetch gets "no longer
+   served" for a tool the new version dropped, and doesn't see a new one until it reconnects; which runtimes refetch is
+   measured in each runtime's conformance checks (`conformance_<runtime>.py`), not assumed.
 
-**Tests**: a new commit seen before a call starts a new child and drains the old; a call out to the old is answered by
-it; the old exits by itself, or is stopped after DRAIN_S; a service without drain keeps its child; a tool the new version
-dropped is no longer served; the version of a project's own service read through project_git, never git run in its repo.
+**Withdrawn.** A draining child is checked at its own commit like any (`ad58aa08`); found withdrawn as unsafe it is
+stopped at once, not drained.
+
+**The session's end.** `stop()` stops the draining child with the running one, as today: whatever it held is cut off.
+Drain lets work finish across an update, not across the session closing.
+
+**What a service that declares drain promises** (`docs/service-authors.md`, the notice's name and version pinned
+there): several of its servers may run at once on the same state (true already: one per session) and, during a drain,
+**two versions** of it: the newer must leave the state usable by the one before while it drains (no migration that
+breaks it, or none until no older server is left); a job started by one server is reported by any (the review service
+keeps its jobs in its database, with a heartbeat that tells a lost one); on the notice it takes no new long work,
+finishes what it holds and exits; exiting at once is allowed, and calls still out to it then fail as "its server has
+stopped" (not retried). `brunna service check` sends the notice to an idle server and checks it exits within 30
+seconds.
+
+**Tests**: the version read in the background, never before a call, a failed read leaving it unchanged; a new version
+swapped once by two racing calls; a failed new start keeping the old child and its note; a call reaching the old child
+after the swap goes to the new; the old drains, exits by itself or is stopped after DRAIN_S; one draining child at most;
+`list_changed` only when the set changed; a draining child withdrawn is stopped at once; the drain declared by the old
+version's manifest decides; check's idle-exit test.
 
 ## Steps
 
