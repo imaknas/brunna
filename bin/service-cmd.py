@@ -38,11 +38,12 @@ worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's
       a starting brunna-service.yaml in a repository (only that file is written)
   brunna service check --catalog [<name>…]
       each listed service (or those named) at its newest release tag, and its GitHub id against the listing's
-  brunna service check [<folder> | <url> [--ref <ref>]]
+  brunna service check [<folder> | <url> [--ref <ref>]] [--import <sample folder>]
       add it to a throwaway instance and try it there (its CLI, its MCP server, its tools against the rules); the
       live instance isn't touched, so it runs in a coding agent's session too (never inside a sandbox). Where a
       service's outbound goes through the platform's proxy, the throwaway instance runs a proxy of its own. A folder
-      is checked at its last commit
+      is checked at its last commit. A service with an import is tried on an empty and a tiny folder, and with
+      --import on a sample of yours (what it kept when run on its own)
   brunna service update --all
       the platform job brunna/service-updates: the withdrawals read from the newest release of the platform's remote
       (a withdrawn service is an alert; one withdrawn as unsafe no longer runs), then every service that follows
@@ -953,6 +954,14 @@ def cmd_check(args: list[str]) -> int:
         del rest[i:i + 2]
         if not ref:
             return err(_("--ref needs a tag, branch or commit"))
+    sample = None
+    if "--import" in rest:   # a sample of what the service kept on its own, imported in the throwaway instance too
+        i = rest.index("--import")
+        sample = rest[i + 1] if i + 1 < len(rest) else None
+        del rest[i:i + 2]
+        if not sample or not pathlib.Path(sample).is_dir():
+            return err(_("--import needs a folder"))
+        sample = str(pathlib.Path(sample).resolve())
     target = rest[0] if rest else "."
     local = pathlib.Path(target).expanduser()
     is_folder = local.is_dir()
@@ -984,7 +993,8 @@ def cmd_check(args: list[str]) -> int:
         proxy = _scratch_proxy(env)
         try:
             argv = [sys.executable, str(BIN / "service-cmd.py"), "_scratch_check", target,
-                    *(["--ref", ref] if ref else []), *(["--local"] if is_folder else [])]
+                    *(["--ref", ref] if ref else []), *(["--local"] if is_folder else []),
+                    *(["--import", sample] if sample else [])]
             return subprocess.run(argv, env=env).returncode
         finally:
             if proxy is not None:
@@ -1078,6 +1088,11 @@ def cmd_scratch_check(args: list[str]) -> int:
         return err(_("this is brunna service check's own step"))   # every folder it uses must be its throwaway's
     local = "--local" in args
     rest = [a for a in args if a != "--local"]
+    sample = None
+    if "--import" in rest:
+        i = rest.index("--import")
+        sample = rest[i + 1]
+        del rest[i:i + 2]
     ref = None
     if "--ref" in rest:
         i = rest.index("--ref")
@@ -1129,6 +1144,13 @@ def cmd_scratch_check(args: list[str]) -> int:
         child.stop()
     if (svc.entries().get(name) or {}).get("run", {}).get("import"):
         failed |= _check_import(name)
+        if sample:
+            rc = cmd_import([name, sample, "--yes"])
+            say(("✓ " if rc == 0 else "✗ ") + _("its import of {folder} (exit {rc})", folder=sample, rc=rc))
+            failed |= rc != 0
+    elif sample:
+        say("✗ " + _("it declares no import, so {folder} isn't imported", folder=sample))
+        failed = True
     say(_("✗ not ready") if failed else _("✓ ready: anyone with brunna can add it from its URL"))
     return 1 if failed else 0
 
