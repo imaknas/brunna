@@ -1318,6 +1318,40 @@ folder gone after a failing import; refused for a kind 1 service and where `guar
 every protected folder refused; Ctrl-C mid-import leaves no import running; a v2 manifest refused by the v1 reader
 with its reason.
 
+## Step 11, in detail: a new version taken up by the sessions already open
+
+> r1, 11-30, not reviewed, nothing built. The owner (11-30, through the review service's letter m11301148): after a
+> service updates, the sessions already open should use the new version without being restarted by hand. Today each
+> `brunna mcp` starts a service's MCP server when the session connects and keeps it to the end: an installed service's
+> runs its commit's code (an update keeps `previous` for it), a project's own its workspace as it was loaded. Servers
+> 13 to 24 hours old were seen running code a merge had replaced.
+
+**What changes.** The relay (`bin/service_tools.py`) knows each child's version when it started it, and each call's
+start and end. Before each call, and on its 10-minute recheck, it compares the child's version with the service's now:
+an installed service's entry `commit`, a project's own workspace HEAD (read through `bin/project_git.py`, a new op;
+the platform runs no git in a project's repo itself). When they differ:
+
+- **A service that declares drain** (`drain: true` in its manifest, manifest v2): new calls go to a new child, started
+  at the new version (its tools listed again: tools gone are no longer served, new ones are, the session is told
+  through `notifications/tools/list_changed` where the client supports it). The old child gets
+  `notifications/brunna/drain` over its stdin and is no longer sent calls; it stops taking new work, finishes what it
+  has, and exits by itself. The relay keeps it until then, at most `DRAIN_S` (2 hours), then stops its process group.
+  A call already out to the old child is answered by it as before.
+- **A service that doesn't**: unchanged, the new version reaches new sessions only. Stopping a server mid-work would
+  lose what it was doing.
+
+**What a service that declares drain promises** (`docs/service-authors.md`): its state is where any of its servers
+can read it (a job started by one is reported by another: the review service keeps its jobs in its database, a
+heartbeat telling a lost one); on `notifications/brunna/drain` it takes no new long work, finishes what it holds and
+exits; a second server may run beside it meanwhile, on the same state.
+
+**Not covered.** A service's own long-running process outside MCP (a project's declared `services:` entry) is the
+service manager's (render-services); a sandboxed project's own service follows the same rule as an unsandboxed one's.
+
+**Tests**: a new commit seen before a call starts a new child and drains the old; a call out to the old is answered by
+it; the old exits by itself, or is stopped after DRAIN_S; a service without drain keeps its child; a tool the new version
+dropped is no longer served; the version of a project's own service read through project_git, never git run in its repo.
+
 ## Steps
 
 Each gets its own blind review before it is built.
