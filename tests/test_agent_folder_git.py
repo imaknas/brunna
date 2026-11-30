@@ -864,7 +864,10 @@ class SystemTempIsNoPlaceForIt(unittest.TestCase):
             "bin/service_manifest.py",
             # an installed service's TMPDIR is its own cache/tmp, never a temp area (service-ecosystem.md, step 2a):
             # policy names it, sandboxed-run makes the folder
-            "bin/policy.py", "bin/sandboxed-run"}
+            "bin/policy.py", "bin/sandboxed-run",
+            # service check's import try (service-ecosystem.md, step 10): two folders that hold nothing (empty, or one
+            # fixed sentence), removed at once, and outside every instance folder, which an import refuses by design
+            "bin/service-cmd.py"}
     USE = __import__("re").compile(r"tempfile[.](?:mkdtemp|TemporaryDirectory|NamedTemporaryFile|mkstemp|gettempdir|TemporaryFile)[(]"
                                    r"|[$][(]mktemp|[\"' ]/tmp[/\"' ]|/private/tmp|/var/folders|TMPDIR")
     MOVED = __import__("re").compile(r"dir=(?:hubconf[.])?(?:private_tmp[(][)]|STATE\b)")   # both denied to every sandbox
