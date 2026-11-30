@@ -48,13 +48,6 @@ def tree(*roots) -> dict:
     return out
 
 
-def mine(files: dict) -> dict:
-    """Without what other test modules, run at the same time on this same tree, write into its .logs and .state: the
-    memory sync's log (test_agent_folder_git) and a test run's own throwaway platform."""
-    theirs = (str(ROOT / ".logs" / "sync-all-memory-"), str(ROOT / ".state" / "run-tests-guard-"))
-    return {p: v for p, v in files.items() if not p.startswith(theirs)}
-
-
 SESSION = "11111111-2222-3333-4444-555555555555"
 OTHER = "99999999-2222-3333-4444-555555555555"
 
@@ -249,16 +242,18 @@ class Surface(unittest.TestCase):
         self.assertEqual(out["lines"], [], "nothing needs the owner: the band stays empty")
         self.tell(first)
         before = self.bus_state()   # the test's own read is before the snapshot and after the second one
-        files = mine(tree(self.tmp, ROOT / ".logs", ROOT / ".state"))
+        # the instance is all the test's own (its state and logs too, AGENT_HUB_STATE): the tree's .state and .logs are
+        # other test modules', run at the same time on this tree
+        files = tree(self.tmp)
         out = self.surface()
-        after = mine(tree(self.tmp, ROOT / ".logs", ROOT / ".state"))
+        after = tree(self.tmp)
         self.assertEqual(self.bus_state(), before, "read-only: no event, no presence")
         # a reader of a WAL database (glance's too) may leave SQLite's companion files -wal and -shm beside it, which
         # the platform's own connections keep there anyway; the database and everything else stay as they were
         sqlite_own = (str(self.tmp / "bus"), "bus.db-wal", "bus.db-shm")
         self.assertEqual(sorted(k for k in {*files, *after} if files.get(k) != after.get(k)
                                 and not (k == sqlite_own[0] or k.endswith(sqlite_own[1:]))), [],
-                         "nothing written: the instance's state, data, secrets, bus and the hub's logs as they were")
+                         "nothing written: the instance's state, logs, data, secrets and bus as they were")
         self.assertEqual([(h["id"], h["from"], h["type"]) for h in out["mail"]["held"]], [(first, "box", "request")])
         self.assertEqual(out["mail"]["waiting"], 1, "the second is still to be told")
         self.assertEqual(out["lines"], ["brunna · 1 letter held here for over 30 min, not handled yet"])
