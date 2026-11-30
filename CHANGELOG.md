@@ -3,6 +3,19 @@
 What changed in each version, generated from the commit messages (git cliff) when it is tagged; only new features,
 fixes, speed-ups and reverts are listed.
 
+## v0.27.0 (2026-11-30)
+
+### New
+
+- **rules:** A review by several models goes to The Crucible
+- **services:** A new version taken up by the sessions already open
+
+### Fixed
+
+- **services:** A session's server checked and kept at the commit it runs
+- **services:** The restart's refusal translated
+- **services:** The review's findings on taking a new version up
+
 ## v0.26.0 (2026-11-30)
 
 ### New
@@ -83,6 +96,7 @@ fixes, speed-ups and reverts are listed.
 - **services:** The review's findings on brunna service import
 - **evals:** E3 stops what an agent leaves working in its throwaway project
 - **rules:** Declaring a credential is a core line of its own, which English agents skipped at the end of a long one
+- **evals:** E3 finds a run's leftover processes on Linux too, through /proc
 
 ## v0.25.0 (2026-11-27)
 
