@@ -97,6 +97,34 @@ secrets**, for at most 30 minutes, and removes the copy after. Your import:
 The schema is [contracts/service-manifest.v2.schema.json](../contracts/service-manifest.v2.schema.json); a brunna that
 reads only v1 refuses a `v: 2` manifest, so keep `v: 1` until you need `import`.
 
+### Taking a new version up without a restart (`v: 3`)
+
+Each session that uses your service starts its own MCP server and keeps it until the session ends, often a day. Declare
+drain and a session already open moves to your new version when it is installed (a project's own service: when its
+HEAD moves):
+
+```yaml
+v: 3
+drain: true
+```
+
+brunna then starts a server at the new version beside the old one, sends new calls to it, and tells the old one, on its
+stdin, the notification `notifications/brunna/drain` with params `{"v": 1}` (this name and version are part of the
+contract). On it your server:
+
+- takes no new long work, finishes what it holds, and exits by itself; exiting at once is allowed (calls still out to
+  it then fail as "its server has stopped", not retried);
+- is stopped by brunna after 2 hours if it hasn't exited; and like any server, when the session ends;
+- runs beside your new version on the same state until then: several of your servers always share it (one per
+  session), and during a drain two versions do, so a new version must leave the state usable by the one before (no
+  migration that breaks it while an older server runs), and a job one server started must be answerable by another
+  (keep jobs where every server reads them, with a heartbeat that tells a lost one).
+
+The drain your *running* version's manifest declares decides: an older version that never declared it is never sent
+the notice. `brunna service check` sends it to an idle server, which must exit within 30 seconds. A brunna before
+v0.27.0 refuses a `v: 3` manifest. The schema is
+[contracts/service-manifest.v3.schema.json](../contracts/service-manifest.v3.schema.json).
+
 ## Start and check
 
 ```bash

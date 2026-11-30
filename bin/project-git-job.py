@@ -820,6 +820,16 @@ def op_head(ws: str) -> int:
     return emit({"branch": b.stdout.strip() if b.returncode == 0 else None, "dirty": bool(s.stdout.strip())})
 
 
+def op_rev(ws: str) -> int:
+    """JSON {commit}: the commit HEAD names (a project's own service's version, docs/design/service-ecosystem.md step
+    11); a git that fails is an error, never a version."""
+    r = git(ws, "rev-parse", "--verify", "-q", "HEAD")
+    if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", r.stdout.strip()):
+        sys.stderr.write(f"git rev-parse: {r.stderr.strip()[-300:]}\n")
+        return 1
+    return emit({"commit": r.stdout.strip()})
+
+
 README_NAMES = ("README.md", "README", "readme.md", "README.rst", "README.txt", "Readme.md")
 
 
@@ -927,7 +937,7 @@ OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "worktr
        "session-worktree-undo": op_session_worktree_undo, "session-worktree-remove": op_session_worktree_remove, "branch-delete": op_branch_delete, "remove-dep": op_remove_dep,
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,
        "hook-write": op_hook_write, "hook-remove": op_hook_remove, "bundle-unpushed": op_bundle_unpushed, "diff-head": op_diff_head,
-       "memory-sync": op_memory_sync, "memory-remotes": op_memory_remotes, "exclude": op_exclude, "save": op_save, "head": op_head, "first-look": op_first_look,
+       "memory-sync": op_memory_sync, "memory-remotes": op_memory_remotes, "exclude": op_exclude, "save": op_save, "head": op_head, "rev": op_rev, "first-look": op_first_look,
        "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "tracked": op_tracked,
        "set-identity": op_set_identity}
 

@@ -989,6 +989,8 @@ def serve(run_file: str | None = None) -> int:
     if services is not None:
         import atexit
         atexit.register(services.stop)
+        # a newer version of a service took over with other tools (step 11): the client asks for the list again
+        services.on_tools_changed = lambda: send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
     while (line := client.line()):
         try:
             msg = json.loads(line)
@@ -1000,7 +1002,7 @@ def serve(run_file: str | None = None) -> int:
             client.elicitation = "elicitation" in (((msg.get("params") or {}).get("capabilities")) or {})
             send({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": (msg.get("params") or {}).get("protocolVersion") or PROTOCOL,
-                "capabilities": {"tools": {}}, "serverInfo": {"name": names.current("cli"), "version": "1"},
+                "capabilities": {"tools": {"listChanged": True}}, "serverInfo": {"name": names.current("cli"), "version": "1"},
                 "instructions": RUN_INSTRUCTIONS if run is not None else instructions(project, why)}})
         elif method == "tools/list":
             # outside every project: what agent-hub is, and connecting the folder (B5); a server named to a project

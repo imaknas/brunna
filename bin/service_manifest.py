@@ -32,8 +32,8 @@ _ = i18n.domain(__file__)
 FILE = "brunna-service.yaml"
 CONTRACTS = pathlib.Path(__file__).resolve().parent.parent / "contracts"
 SCHEMA = CONTRACTS / "service-manifest.v1.schema.json"
-# v2 adds import (step 10); each manifest is checked against the schema of its own v, an unknown v against v1's
-SCHEMAS = {1: SCHEMA, 2: CONTRACTS / "service-manifest.v2.schema.json"}
+# v2 adds import (step 10), v3 drain (step 11); each manifest is checked against the schema of its own v, an unknown v against v1's
+SCHEMAS = {1: SCHEMA, 2: CONTRACTS / "service-manifest.v2.schema.json", 3: CONTRACTS / "service-manifest.v3.schema.json"}
 MODEL_POINT = re.compile(r"[a-z0-9][a-z0-9-]{0,47}\Z")   # registry.MODEL_POINT (registry imports too much to share)
 PLAIN = re.compile(r"[^\x00-\x1f\x7f()\[\]{}*?]+\Z")
 # every spelling of the platform's own variables (names.py: the new prefix, and the two old ones)

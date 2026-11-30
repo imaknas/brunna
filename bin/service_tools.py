@@ -6,11 +6,21 @@ consumed services (bin/service_index.py consumed()) are started at the first too
 each as the service (an installed one through sandboxed-run --installed --caller <project>; an unsandboxed project's
 in its workspace, its environment built from nothing), and their tools served as <service>__<tool>. Each forwarded call
 is appended to <state>/services/calls.jsonl.
+
+A new version taken up by a session already open (docs/design/service-ecosystem.md, step 11): each child records the
+version it runs (an installed service's commit; a project's own service's HEAD, read before it starts and then every
+VERSION_S in the background through project_git, never before a call). A service whose running version declares drain
+(manifest v3) gets a new child on a thread when its version moves on; once the new one's handshake passes, its tools
+replace the old one's in one step, the old child is told notifications/brunna/drain and kept, draining, until it exits
+or DRAIN_S passes. At most one draining child per service, SWAP_FLOOR_S between swaps; a new version that fails to
+start is not tried again and the old keeps serving. A draining child keeps its hold on its code and is checked for
+withdrawal at its own commit; a service whose entry is gone is stopped, both children.
 """
 from __future__ import annotations
 
 import json
 import pathlib
+import random
 import sys
 import threading
 import time
@@ -26,6 +36,11 @@ BIN = pathlib.Path(__file__).resolve().parent
 START_S = 20.0   # within the wait the coding agents give a server for its tool list (30 s or more)
 CALL_S = 900.0
 RECHECK_S = 600.0   # a server already running is asked again whether it may (withdrawn since: stopped)
+VERSION_S = 60.0    # how often a project's own service's HEAD is read (only for one whose running child drains)
+VERSION_READ_S = 15.0   # one read's limit: a hung git leaves the version as it was
+DRAIN_S = 7200.0    # a draining child is stopped this long after it was told
+SWAP_FLOOR_S = 300.0   # between two swaps of one service
+SWAP_JITTER_S = 10.0   # one update reaches every open session at once: their new starts are spread
 MAX_DESCRIPTION = 4000
 MAX_SCHEMA = 64 << 10
 SERVER = names.current("cli")   # the name brunna mcp is registered under (a client prefixes tool names with it)
@@ -60,9 +75,19 @@ class Services:
         self.routes: dict[str, tuple[str, str]] = {}   # served name -> (service, its own tool name)
         self.notes: list[str] = []
         self.lock = threading.Lock()
-        self.restart_lock = threading.Lock()   # calls run in parallel (bin/mcp_server.py): one restart at a time
+        self.locks: dict[str, threading.Lock] = {}   # per service: one restart or swap at a time (calls run in parallel)
         self.commits: dict[str, str] = {}   # installed service -> the commit its running child started at
         self.held: dict[str, int] = {}      # installed service -> the descriptor holding that commit's code
+        self.draining: dict[str, dict] = {}   # service -> {child, held, commit, deadline}: one at most
+        self.heads: dict[str, str] = {}       # a project's own service -> its HEAD as last read
+        self.last_swap: dict[str, float] = {}
+        self.failed: dict[str, str] = {}      # service -> a version whose new child didn't start: not tried again
+        self.wanted: dict[str, object] = {}
+        self.on_tools_changed = None          # set by brunna mcp: tells the client its tool list changed
+
+    def lock_for(self, name: str) -> threading.Lock:
+        with self.lock:
+            return self.locks.setdefault(name, threading.Lock())
 
     def wanted_any(self) -> bool:
         """Whether this project consumes any service (only then is the services tool listed)."""
@@ -76,15 +101,36 @@ class Services:
         return any(isinstance(c, dict) and c.get("contract") == service_index.CONTRACT for c in doc.get("consumes") or [])
 
     # ---------- starting ----------
+    def _head(self, name: str) -> str | None:
+        """A project's own service's HEAD, read as that project (project_git), bounded; None when it can't be told."""
+        import project_git
+        ws = hubconf.workspace(name)
+        if not ws:
+            return None
+        try:
+            got = project_git.data(name, ws, "rev", str(ws), timeout=VERSION_READ_S)
+        except Exception:   # noqa: BLE001 (a failed read is no version: nothing swaps on it)
+            return None
+        c = got.get("commit") if isinstance(got, dict) else None
+        return c if isinstance(c, str) else None
+
     def _child(self, s):
         import mcp_relay
         import service_index
+        if s.kind == "project" and s.drain:   # read before it starts: a commit in between is a newer version
+            head = self._head(s.name)
+            if head:
+                self.heads[s.name] = head
         argv, cwd, env = service_index.launch(s, self.project, s.mcp)
         child = mcp_relay.Child(s.name, argv, cwd, env, hubconf.STATE / "services" / f"{s.name}.mcp.log")
+        child.kind, child.drains = s.kind, bool(s.drain)   # what its own version's manifest declares
+        child.version = None
         if s.kind == "installed":   # its code is code/<commit>: what it runs, checked and kept by that commit
             import installed_services
-            child.commit = pathlib.Path(s.cwd).name
+            child.commit = child.version = pathlib.Path(s.cwd).name
             child.held = installed_services.hold(s.name, child.commit)
+        else:
+            child.version = self.heads.get(s.name)
         return child
 
     def _adopt(self, name: str, child) -> None:
@@ -134,19 +180,23 @@ class Services:
             t.join(max(0.0, deadline - time.monotonic()) + 1)
         with self.lock:   # a start that finished after the wait still adds itself: route a snapshot
             ready = dict(self.children)
-        for name in sorted(ready):
-            self._route(name, ready[name])
-        threading.Thread(target=self._recheck_loop, daemon=True).start()
+            for name in sorted(ready):
+                self._route(name, ready[name])
+        threading.Thread(target=self._timer, daemon=True).start()
 
-    # ---------- withdrawn since it started (step 8) ----------
-    def _withdrawn(self, name: str) -> str | None:
-        """Why a running service may no longer run (withdrawn as unsafe since), or None: judged at the commit its child
-        runs, which an update since may have left behind (the entry's own commit is then a newer one)."""
+    # ---------- withdrawn or removed since it started (step 8) ----------
+    def _withdrawn(self, name: str, commit: str | None = None, kind: str | None = None) -> str | None:
+        """Why a service's child may no longer run, or None: withdrawn as unsafe at the commit it runs (an update since
+        may have left it behind), or, for an installed one, removed."""
         import service_withdrawn
         e = svc_entries().get(name)
-        if e and self.commits.get(name):
-            e = {**e, "commit": self.commits[name]}
-        return service_withdrawn.blocks(e) if e else None
+        commit = commit or self.commits.get(name)
+        if e is None:
+            installed = kind == "installed" if kind else name in self.commits
+            return _("{service} is no longer installed: stopped", service=name) if installed else None
+        if commit:
+            e = {**e, "commit": commit}
+        return service_withdrawn.blocks(e)
 
     def _stop_service(self, name: str, why: str) -> None:
         import os
@@ -160,11 +210,51 @@ class Services:
             self.notes.append(why)
         if child:
             child.stop()
+        self._end_drain(name)
 
-    def _recheck_loop(self) -> None:
+    def _end_drain(self, name: str) -> None:
+        """The draining child gone or stopped: its process group stopped, its hold on its code let go, its slot freed."""
+        import os
+        with self.lock:
+            d = self.draining.pop(name, None)
+        if d:
+            d["child"].stop()
+            if d.get("held") is not None:
+                os.close(d["held"])
+
+    def _timer(self) -> None:
+        last_recheck = time.monotonic()
         while True:
-            time.sleep(RECHECK_S)
+            time.sleep(VERSION_S)
+            try:
+                self._tick(time.monotonic() - last_recheck >= RECHECK_S)
+            except Exception:   # noqa: BLE001 (one bad tick never ends the timer)
+                pass
+            if time.monotonic() - last_recheck >= RECHECK_S:
+                last_recheck = time.monotonic()
+
+    def _tick(self, recheck: bool) -> None:
+        now = time.monotonic()
+        with self.lock:
+            drains = dict(self.draining)
+        for name, d in drains.items():   # draining: gone by itself, out of time, or withdrawn at its own commit
+            why = None
+            try:
+                why = self._withdrawn(name, d.get("commit"), d["child"].kind)
+            except Exception:   # noqa: BLE001
+                pass
+            if why or not d["child"].alive() or now > d["deadline"]:
+                self._end_drain(name)
+        if recheck:
             self._recheck_once()
+        with self.lock:
+            running = dict(self.children)
+        for name, child in running.items():   # a project's own service that drains: its HEAD, one read at a time
+            if getattr(child, "kind", None) == "project" and getattr(child, "drains", False):
+                head = self._head(name)
+                if head:
+                    self.heads[name] = head
+                    self._maybe_swap(name, child)
 
     def _recheck_once(self) -> None:
         for name in list(self.children):
@@ -176,6 +266,7 @@ class Services:
                 self._stop_service(name, why)
 
     def _route(self, name: str, child) -> None:
+        """Its tools as served (the caller holds self.lock)."""
         import service_index
         for tool in child.tools:
             why = tool_problem(name, tool)
@@ -186,18 +277,86 @@ class Services:
 
     def stop(self) -> None:
         import os
-        for c in self.children.values():
+        for c in list(self.children.values()):
             c.stop()
         for fd in self.held.values():
             os.close(fd)
         self.held.clear()
+        for name in list(self.draining):
+            self._end_drain(name)
+
+    # ---------- a newer version (step 11) ----------
+    def _version_now(self, name: str, child) -> str | None:
+        if getattr(child, "kind", None) == "installed":
+            e = svc_entries().get(name)
+            return e.get("commit") if e else None
+        return self.heads.get(name)
+
+    def _maybe_swap(self, name: str, child) -> None:
+        """Start the swap on a thread when the running child drains and its service has moved on; never waits."""
+        if not getattr(child, "drains", False):
+            return
+        v = self._version_now(name, child)
+        if not v or v == getattr(child, "version", None) or v == self.failed.get(name):
+            return
+        with self.lock:
+            if name in self.draining or time.monotonic() - self.last_swap.get(name, 0) < SWAP_FLOOR_S:
+                return
+        threading.Thread(target=self._swap, args=(name, v), daemon=True).start()
+
+    def _swap(self, name: str, v: str) -> None:
+        lock = self.lock_for(name)
+        if not lock.acquire(blocking=False):   # another call or the timer is at it
+            return
+        try:
+            with self.lock:
+                old = self.children.get(name)
+                if old is None or name in self.draining or getattr(old, "version", None) == v or \
+                        time.monotonic() - self.last_swap.get(name, 0) < SWAP_FLOOR_S:
+                    return
+                self.last_swap[name] = time.monotonic()
+            time.sleep(random.uniform(0, SWAP_JITTER_S))
+            import service_index
+            fresh = service_index.services().get(name)
+            if fresh is None or fresh.blocked:
+                return   # removed or withdrawn: the recheck stops it
+            new = self._child(fresh)
+            try:
+                new.start()
+                new.handshake(START_S)
+            except Exception as e:   # noqa: BLE001 (the old keeps serving; this version isn't tried again)
+                new.stop()
+                _let_go(new)
+                with self.lock:
+                    self.failed[name] = v
+                    self.notes.append(_("{service}: its new version didn't start ({why}); the one before keeps serving",
+                                        service=name, why=e))
+                return
+            with self.lock:
+                before = {s for s, (n, _t) in self.routes.items() if n == name}
+                for served in before:
+                    del self.routes[served]
+                self._route(name, new)
+                after = {s for s, (n, _t) in self.routes.items() if n == name}
+                self.draining[name] = {"child": old, "held": self.held.pop(name, None),
+                                       "commit": self.commits.get(name), "deadline": time.monotonic() + DRAIN_S}
+                self.children[name] = new
+                self._adopt(name, new)
+                self.wanted[name] = fresh
+            old.drain()
+            if before != after and self.on_tools_changed:
+                self.on_tools_changed()
+        finally:
+            lock.release()
 
     # ---------- serving ----------
     def tools(self) -> list[dict]:
         self.start()
+        with self.lock:
+            routes, children = dict(self.routes), dict(self.children)
         out = []
-        for served, (name, own) in sorted(self.routes.items()):
-            child = self.children.get(name)
+        for served, (name, own) in sorted(routes.items()):
+            child = children.get(name)
             t = next((x for x in child.tools if x["name"] == own), None) if child else None
             if t is None:
                 continue
@@ -213,23 +372,29 @@ class Services:
         if self.why_not:
             return _("No services in this session: {why}", why=self.why_not)
         self.start()
+        with self.lock:
+            routes, names_, notes = dict(self.routes), sorted(self.children), list(self.notes)
         lines = []
-        for name in sorted(self.children):
-            tools = [s for s, (n, _t) in sorted(self.routes.items()) if n == name]
+        for name in names_:
+            tools = [s for s, (n, _t) in sorted(routes.items()) if n == name]
             lines.append(_("{service}: {tools}", service=name, tools=", ".join(tools) or _("(no tools)")))
-        if not lines and not self.notes:
+        if not lines and not notes:
             return _("This project consumes no services (registry consumes: {{contract: service, from: <service>, v: "
                      "<interface>}})")
-        return "\n".join([*lines, *self.notes])
+        return "\n".join([*lines, *notes])
 
     def owns(self, served: str) -> bool:
         return not self.why_not and "__" in served and (self.start() or True) and served in self.routes
 
-    def call(self, served: str, args: dict, client=None) -> dict:
-        """The tools/call result to send back (the service's, with a note in front)."""
+    def _lookup(self, served: str):
         with self.lock:
             route = self.routes.get(served)
-            child = self.children.get(route[0]) if route else None
+            return route, (self.children.get(route[0]) if route else None)
+
+    def call(self, served: str, args: dict, client=None) -> dict:
+        """The tools/call result to send back (the service's, with a note in front)."""
+        import mcp_relay
+        route, child = self._lookup(served)
         if route is None or child is None:
             return _error(_("{tool} is no longer served", tool=served))
         name, own = route
@@ -237,7 +402,7 @@ class Services:
             self._stop_service(name, why)
             return _error(why)
         if not child.alive():   # stopped since: started again once, whichever parallel call sees it first
-            with self.restart_lock:
+            with self.lock_for(name):
                 with self.lock:
                     child = self.children.get(name) or child
                 if not child.alive():
@@ -262,11 +427,20 @@ class Services:
                     with self.lock:
                         self.children[name] = child = again
                         self._adopt(name, again)
+        elif getattr(child, "kind", None) == "installed":
+            self._maybe_swap(name, child)   # a newer commit: the swap starts beside this call, which goes on here
         started = time.monotonic()
         ok = False
         try:
-            res = child.request("tools/call", {"name": own, "arguments": args}, CALL_S,
-                                while_waiting=(lambda c, rid: client.between(c, rid)) if client else None)
+            try:
+                res = child.request("tools/call", {"name": own, "arguments": args}, CALL_S,
+                                    while_waiting=(lambda c, rid: client.between(c, rid)) if client else None)
+            except mcp_relay.Draining:   # swapped since it was looked up: once more, to the one that took its place
+                route, child = self._lookup(served)
+                if route is None or child is None:
+                    return _error(_("{tool} is no longer served", tool=served))
+                res = child.request("tools/call", {"name": route[1], "arguments": args}, CALL_S,
+                                    while_waiting=(lambda c, rid: client.between(c, rid)) if client else None)
             ok = not res.get("isError")
         except Exception as e:   # noqa: BLE001
             res = _error(str(e))

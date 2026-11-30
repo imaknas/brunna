@@ -22,10 +22,15 @@ MAX_LINE = 4 << 20
 MAX_TOOLS = 200
 LOG_MAX = 1 << 20
 PROTOCOL = "2025-06-18"
+DRAIN = "notifications/brunna/drain"   # its name and v1 are part of the service contract (docs/service-authors.md)
 
 
 class ChildError(Exception):
     pass
+
+
+class Draining(ChildError):
+    """The child is draining (a newer version took its place): the call goes to the one that took it."""
 
 
 class Child:
@@ -35,6 +40,9 @@ class Child:
         self.lock = threading.Lock()   # ids, the waiting requests and eof together; writes to its stdin
         self.write_lock = threading.Lock()
         self.waiting: dict[str, queue.Queue] = {}
+        self.draining = False   # set by drain(): no request is sent after it, and the notice follows every one before
+        self.order = threading.Lock()   # requests and the drain notice, sent one at a time in order (never the reader's
+                                        # lock: holding that through a blocked write would stall the reader)
         self.next_id = 0
         self.tools: list[dict] = []
         self.eof = False
@@ -118,14 +126,22 @@ class Child:
         """Send a request; its result, or ChildError. while_waiting(child, our_id) is called about every 0.2 s (the
         caller answers the client's pings and forwards a cancel there)."""
         q: queue.Queue = queue.Queue()
-        with self.lock:
-            if self.eof:
-                raise ChildError(f"{self.name}: its server has stopped")
-            self.next_id += 1
-            rid = f"brunna-{self.next_id}"
-            self.waiting[rid] = q
+        with self.order:   # drain() takes it too: the drain notice never overtakes a request
+            if self.draining:
+                raise Draining(f"{self.name}: draining")
+            with self.lock:
+                if self.eof:
+                    raise ChildError(f"{self.name}: its server has stopped")
+                self.next_id += 1
+                rid = f"brunna-{self.next_id}"
+                self.waiting[rid] = q
+            try:
+                self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            except ChildError:
+                with self.lock:
+                    self.waiting.pop(rid, None)
+                raise
         try:
-            self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
             end = time.monotonic() + timeout
             if while_waiting:
                 while_waiting(self, rid)
@@ -146,6 +162,15 @@ class Child:
         finally:
             with self.lock:
                 self.waiting.pop(rid, None)
+
+    def drain(self) -> None:
+        """No more requests to it; then notifications/brunna/drain (v1): it finishes what it holds and exits."""
+        with self.order:
+            self.draining = True
+            try:
+                self._send({"jsonrpc": "2.0", "method": DRAIN, "params": {"v": 1}})
+            except ChildError:
+                pass
 
     def notify(self, method: str, params: dict) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params})

@@ -45,9 +45,25 @@ class Service:
     sandboxed: bool = True     # runs in a sandbox (installed, or a sandboxed project's)
     cli: str = ""              # its CLI's command, parsed only when the CLI is run (a bad one hides nothing else)
     blocked: str | None = None   # why it doesn't run: withdrawn as unsafe (service_withdrawn.blocks); never served
+    drain: bool = False          # its MCP server takes notifications/brunna/drain (manifest v3, step 11), as this
+                                 # version's own manifest says
 
     def cli_words(self) -> list[str]:
         return shlex.split(self.cli)
+
+
+def drain_of(m) -> bool:
+    """Whether a checked manifest declares drain (v3 on): read from the version's own manifest, never the entry."""
+    return isinstance(m, dict) and isinstance(m.get("v"), int) and m["v"] >= 3 and m.get("drain") is True
+
+
+def _installed_drain(code: pathlib.Path) -> bool:
+    import service_manifest
+    try:
+        m, errs = service_manifest.check(code)
+    except Exception:   # noqa: BLE001 (a manifest that can't be read declares nothing)
+        return False
+    return not errs and drain_of(m)
 
 
 def _kind1(name: str, doc: dict) -> Service | None:
@@ -70,7 +86,7 @@ def _kind1(name: str, doc: dict) -> Service | None:
     except ValueError:
         return None
     return Service(name, "project", m["interface"], m["what"], words, ws, doc.get("callers"), _sandboxed(doc),
-                   m["cli"]["run"])
+                   m["cli"]["run"], drain=drain_of(m))
 
 
 def _sandboxed(doc: dict) -> bool:
@@ -91,9 +107,9 @@ def services(projects: dict | None = None) -> dict[str, Service]:
             words = shlex.split(e["run"]["mcp"])
         except ValueError:
             continue
-        out[name] = Service(name, "installed", e["interface"], e.get("what") or "", words,
-                            svc.folders(name, e["commit"])["code"], e.get("callers"), True, e["run"]["cli"],
-                            service_withdrawn.blocks(e, ws))
+        code = svc.folders(name, e["commit"])["code"]
+        out[name] = Service(name, "installed", e["interface"], e.get("what") or "", words, code, e.get("callers"), True,
+                            e["run"]["cli"], service_withdrawn.blocks(e, ws), drain=_installed_drain(code))
     for name, doc in projects.items():
         if name in out or name == hubconf.hub_project():
             continue

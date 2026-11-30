@@ -12,5 +12,7 @@
  "{service}: its tool {tool} isn't served (its description or input schema is too long)": "{service}:它的工具 {tool} 沒有提供(說明或輸入 schema 太長)",
  "{tool} is no longer served": "{tool} 已經不再提供",
  "it is no longer installed": "它已經不是裝著的服務了",
- "{service}'s server has stopped and can't start again ({why})": "{service} 的 server 已經停了，沒辦法再啟動({why})"
+ "{service}'s server has stopped and can't start again ({why})": "{service} 的 server 已經停了，沒辦法再啟動({why})",
+ "{service} is no longer installed: stopped": "{service} 已經不是裝著的服務了：已停止",
+ "{service}: its new version didn't start ({why}); the one before keeps serving": "{service}:新版本沒有啟動成功({why});舊的繼續服務"
 }

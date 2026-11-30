@@ -1136,6 +1136,14 @@ def cmd_scratch_check(args: list[str]) -> int:
             if why:
                 say("✗ " + why)
                 failed = True
+        if s.drain:   # step 11: told to drain while idle, it exits by itself (its stdin still open)
+            child.drain()
+            try:
+                child.p.wait(timeout=30)
+                say("✓ " + _("told to drain while idle, its MCP server exits by itself"))
+            except subprocess.TimeoutExpired:
+                say("✗ " + _("told to drain while idle, its MCP server didn't exit in 30 seconds"))
+                failed = True
     except Exception as e:   # noqa: BLE001
         say("✗ " + _("its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})",
                      s=int(service_tools.START_S), n=0) + f": {e}")

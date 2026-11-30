@@ -1320,6 +1320,9 @@ with its reason.
 
 ## Step 11, in detail: a new version taken up by the sessions already open
 
+> Built 11-30 (`bin/service_tools.py` Services: the swap, the draining record, the timer; `mcp_relay.Child.drain`;
+> the `rev` op of project-git-job; manifest v3; `brunna service check`'s idle-drain test).
+
 > r2, 11-30, after r1's blind review; r2's review found nothing blocking (its notes: "For the build"); nothing built. Blocking in r1, and found in today's code too (fixed 11-30,
 > `ad58aa08`, before this step): a withdrawal was judged at the entry's commit, not the one a child runs; an update
 > removed older code a session's server still ran; a restart after an update used the old commit's folder. Each child
