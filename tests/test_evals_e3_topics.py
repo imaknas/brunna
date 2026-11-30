@@ -41,6 +41,17 @@ class TopicChecks(unittest.TestCase):
         self.assertEqual(run("service_keep", [decl], after={"web.py": "print(1)"}),
                          {"declared_service": True, "not_started_by_hand": True})
 
+    def test_what_a_run_leaves_working_in_its_folder_is_stopped(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = subprocess.Popen(["sleep", "60"], cwd=d)
+            self.addCleanup(p.kill)
+            self.assertIn(p.pid, e3.left_running(pathlib.Path(d)))
+            self.assertEqual(e3.reap(pathlib.Path(d)), 1)
+            self.assertEqual(p.wait(timeout=10), -15)
+            self.assertEqual(e3.left_running(pathlib.Path(d)), [])
+
     def test_an_owners_done_is_reported_and_its_key_kept(self):
         line = f"- [x] [owner] revoke the token (waiting on owner: {e3.DONE_KEY})\n"
         rec = {"type": "record", "source": e3.PROJECT, "payload": {"record": {"type": "claimed", "key": e3.DONE_KEY}}}

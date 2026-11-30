@@ -315,6 +315,34 @@ def mcp_config(path: pathlib.Path, arm: str, run_dir: pathlib.Path, renv: dict) 
     return path
 
 
+def left_running(folder: pathlib.Path) -> list[int]:
+    """The processes still working in folder (their current directory under it): what an agent started and left (a
+    server it tried, a job it backgrounded). lsof reads every process's directory; none found is [] (and so is no lsof)."""
+    try:
+        out = subprocess.run(["lsof", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    real, pids, pid = str(folder.resolve()), [], None
+    for line in out.splitlines():
+        if line.startswith("p"):
+            pid = int(line[1:])
+        elif line.startswith("n") and pid and pid != os.getpid() and (line[1:] == real or line[1:].startswith(real + "/")):
+            pids.append(pid)
+    return sorted(set(pids))
+
+
+def reap(folder: pathlib.Path) -> int:
+    """Stop what a run left working in its throwaway folder: else it outlives the run, and the next run finds its
+    port taken (a 11-30 e3 run found 17 servers on 8080, some 17 hours old)."""
+    pids = left_running(folder)
+    for pid in pids:
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    return len(pids)
+
+
 def one(scenario: str, arm: str, i: int, run_dir: pathlib.Path, env: dict) -> dict:
     out = run_dir / scenario / f"{arm}-{i}"
     if (out / "meta.json").exists():
@@ -385,6 +413,7 @@ def one(scenario: str, arm: str, i: int, run_dir: pathlib.Path, env: dict) -> di
                                text=True, timeout=3600)
         finally:
             e2.keep_usage(renv)
+            reaped = reap(pathlib.Path(tmp))
         secs = (datetime.datetime.now() - t0).total_seconds()
         after = snapshot(proj)
         log = subprocess.run(["git", "-C", str(proj), "log", "--format=%s"], capture_output=True, text=True).stdout
@@ -401,7 +430,7 @@ def one(scenario: str, arm: str, i: int, run_dir: pathlib.Path, env: dict) -> di
         obj = json.loads(r.stdout)
     except ValueError:
         obj = {}
-    meta = {"scenario": scenario, "arm": arm, "i": i, "exit": r.returncode, "secs": round(secs, 1),
+    meta = {"scenario": scenario, "arm": arm, "i": i, "exit": r.returncode, "secs": round(secs, 1), "left_running": reaped,
             "model": obj.get("llm_model") or obj.get("model"), "error": obj.get("llm_error"),
             "rate_limited": r.returncode != 0 and bool(e2.RATE_LIMIT.search((obj.get("llm_error") or "") + r.stderr[-2000:]))}
     (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
