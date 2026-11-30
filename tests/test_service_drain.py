@@ -179,7 +179,8 @@ class Swap(Base):
         dropped = next(served for served in ("svc__a",))
         self.assertNotIn(dropped, self.s.routes)
         self.assertTrue(self.s.owns(dropped), "still the relay's: it says no longer served, not no such tool")
-        self.assertIn("no longer served", self.s.call(dropped, {})["content"][0]["text"])
+        self.assertEqual(self.s.call(dropped, {})["content"][0]["text"],
+                         service_tools._("{tool} is no longer served", tool=dropped))
 
     def test_holds_moved_not_closed(self):
         r, w = os.pipe()
