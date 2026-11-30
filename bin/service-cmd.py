@@ -1139,8 +1139,10 @@ def cmd_scratch_check(args: list[str]) -> int:
         if s.drain:   # step 11: told to drain while idle, it exits by itself (its stdin still open)
             child.drain()
             try:
-                child.p.wait(timeout=30)
-                say("✓ " + _("told to drain while idle, its MCP server exits by itself"))
+                rc = child.p.wait(timeout=30)
+                say(("✓ " if rc == 0 else "✗ ") + _("told to drain while idle, its MCP server exits by itself") +
+                    ("" if rc == 0 else f" (exit {rc})"))
+                failed |= rc != 0
             except subprocess.TimeoutExpired:
                 say("✗ " + _("told to drain while idle, its MCP server didn't exit in 30 seconds"))
                 failed = True

@@ -38,6 +38,7 @@ CALL_S = 900.0
 RECHECK_S = 600.0   # a server already running is asked again whether it may (withdrawn since: stopped)
 VERSION_S = 60.0    # how often a project's own service's HEAD is read (only for one whose running child drains)
 VERSION_READ_S = 15.0   # one read's limit: a hung git leaves the version as it was
+START_READ_S = 5.0      # the read before a start, out of its START_S
 DRAIN_S = 7200.0    # a draining child is stopped this long after it was told
 SWAP_FLOOR_S = 300.0   # between two swaps of one service
 SWAP_JITTER_S = 10.0   # one update reaches every open session at once: their new starts are spread
@@ -84,6 +85,7 @@ class Services:
         self.failed: dict[str, str] = {}      # service -> a version whose new child didn't start: not tried again
         self.wanted: dict[str, object] = {}
         self.on_tools_changed = None          # set by brunna mcp: tells the client its tool list changed
+        self.stopped = False                  # the session ended: nothing starts after it
 
     def lock_for(self, name: str) -> threading.Lock:
         with self.lock:
@@ -101,14 +103,14 @@ class Services:
         return any(isinstance(c, dict) and c.get("contract") == service_index.CONTRACT for c in doc.get("consumes") or [])
 
     # ---------- starting ----------
-    def _head(self, name: str) -> str | None:
+    def _head(self, name: str, limit: float = VERSION_READ_S) -> str | None:
         """A project's own service's HEAD, read as that project (project_git), bounded; None when it can't be told."""
         import project_git
         ws = hubconf.workspace(name)
         if not ws:
             return None
         try:
-            got = project_git.data(name, ws, "rev", str(ws), timeout=VERSION_READ_S)
+            got = project_git.data(name, ws, "rev", str(ws), timeout=limit)
         except Exception:   # noqa: BLE001 (a failed read is no version: nothing swaps on it)
             return None
         c = got.get("commit") if isinstance(got, dict) else None
@@ -118,7 +120,7 @@ class Services:
         import mcp_relay
         import service_index
         if s.kind == "project" and s.drain:   # read before it starts: a commit in between is a newer version
-            head = self._head(s.name)
+            head = self._head(s.name, START_READ_S)
             if head:
                 self.heads[s.name] = head
         argv, cwd, env = service_index.launch(s, self.project, s.mcp)
@@ -191,9 +193,10 @@ class Services:
         import service_withdrawn
         e = svc_entries().get(name)
         commit = commit or self.commits.get(name)
-        if e is None:
+        if e is None:   # removed only when its entry's file is gone: one that can't be read now isn't a removal
             installed = kind == "installed" if kind else name in self.commits
-            return _("{service} is no longer installed: stopped", service=name) if installed else None
+            gone = not (hubconf.services_dir() / f"{name}.yaml").exists()
+            return _("{service} is no longer installed: stopped", service=name) if installed and gone else None
         if commit:
             e = {**e, "commit": commit}
         return service_withdrawn.blocks(e)
@@ -224,14 +227,15 @@ class Services:
 
     def _timer(self) -> None:
         last_recheck = time.monotonic()
-        while True:
+        while not self.stopped:
             time.sleep(VERSION_S)
+            recheck = time.monotonic() - last_recheck >= RECHECK_S
+            if recheck:
+                last_recheck = time.monotonic()
             try:
-                self._tick(time.monotonic() - last_recheck >= RECHECK_S)
+                self._tick(recheck)
             except Exception:   # noqa: BLE001 (one bad tick never ends the timer)
                 pass
-            if time.monotonic() - last_recheck >= RECHECK_S:
-                last_recheck = time.monotonic()
 
     def _tick(self, recheck: bool) -> None:
         now = time.monotonic()
@@ -249,12 +253,19 @@ class Services:
             self._recheck_once()
         with self.lock:
             running = dict(self.children)
-        for name, child in running.items():   # a project's own service that drains: its HEAD, one read at a time
-            if getattr(child, "kind", None) == "project" and getattr(child, "drains", False):
+        for name, child in running.items():
+            if not getattr(child, "drains", False):
+                continue
+            if getattr(child, "kind", None) == "project":   # its HEAD, one read at a time
                 head = self._head(name)
-                if head:
+                if not head:
+                    continue
+                with self.lock:
                     self.heads[name] = head
-                    self._maybe_swap(name, child)
+                if getattr(child, "version", None) is None:   # its start couldn't read one: this is what it runs
+                    child.version = head
+                    continue
+            self._maybe_swap(name, child)   # an installed one too: an idle session takes the new commit up
 
     def _recheck_once(self) -> None:
         for name in list(self.children):
@@ -264,6 +275,26 @@ class Services:
                 continue
             if why:
                 self._stop_service(name, why)
+
+    def _replace_routes(self, name: str, child) -> bool:
+        """This service's routes made from child's tools in one step (the caller holds self.lock); whether what the
+        client sees changed (names, schemas or descriptions)."""
+        def seen():
+            return {s: json.dumps(next((t for t in self.children[n].tools if t["name"] == own), {}), sort_keys=True)
+                    for s, (n, own) in self.routes.items() if n == name and n in self.children}
+        before = seen()
+        for served in [s for s, (n, _t) in self.routes.items() if n == name]:
+            del self.routes[served]
+        self.children[name] = child
+        self._route(name, child)
+        return seen() != before
+
+    def _tools_changed(self) -> None:
+        if self.on_tools_changed:
+            try:
+                self.on_tools_changed()
+            except Exception:   # noqa: BLE001 (the client gone: nothing to tell)
+                pass
 
     def _route(self, name: str, child) -> None:
         """Its tools as served (the caller holds self.lock)."""
@@ -277,12 +308,16 @@ class Services:
 
     def stop(self) -> None:
         import os
-        for c in list(self.children.values()):
+        with self.lock:
+            self.stopped = True
+            children, held = list(self.children.values()), list(self.held.values())
+            self.held.clear()
+            drains = list(self.draining)
+        for c in children:
             c.stop()
-        for fd in self.held.values():
+        for fd in held:
             os.close(fd)
-        self.held.clear()
-        for name in list(self.draining):
+        for name in drains:
             self._end_drain(name)
 
     # ---------- a newer version (step 11) ----------
@@ -320,34 +355,36 @@ class Services:
             fresh = service_index.services().get(name)
             if fresh is None or fresh.blocked:
                 return   # removed or withdrawn: the recheck stops it
-            new = self._child(fresh)
+            new = None
             try:
+                new = self._child(fresh)
                 new.start()
                 new.handshake(START_S)
             except Exception as e:   # noqa: BLE001 (the old keeps serving; this version isn't tried again)
-                new.stop()
-                _let_go(new)
+                if new is not None:
+                    new.stop()
+                    _let_go(new)
                 with self.lock:
-                    self.failed[name] = v
+                    self.failed[name] = getattr(new, "version", None) or v
                     self.notes.append(_("{service}: its new version didn't start ({why}); the one before keeps serving",
                                         service=name, why=e))
                 return
             with self.lock:
-                before = {s for s, (n, _t) in self.routes.items() if n == name}
-                for served in before:
-                    del self.routes[served]
-                self._route(name, new)
-                after = {s for s, (n, _t) in self.routes.items() if n == name}
+                if self.stopped or self.children.get(name) is not old:   # stopped or replaced meanwhile: not undone
+                    new.stop()
+                    _let_go(new)
+                    return
                 self.draining[name] = {"child": old, "held": self.held.pop(name, None),
                                        "commit": self.commits.get(name), "deadline": time.monotonic() + DRAIN_S}
-                self.children[name] = new
+                changed = self._replace_routes(name, new)
                 self._adopt(name, new)
                 self.wanted[name] = fresh
-            old.drain()
-            if before != after and self.on_tools_changed:
-                self.on_tools_changed()
         finally:
             lock.release()
+        # outside every lock, on its own: an old child that stopped reading its stdin holds up nothing but this thread
+        threading.Thread(target=old.drain, daemon=True).start()
+        if changed:
+            self._tools_changed()
 
     # ---------- serving ----------
     def tools(self) -> list[dict]:
@@ -384,7 +421,13 @@ class Services:
         return "\n".join([*lines, *notes])
 
     def owns(self, served: str) -> bool:
-        return not self.why_not and "__" in served and (self.start() or True) and served in self.routes
+        """Served here: one of its tools, or a name shaped like a running service's (a tool a newer version dropped:
+        call() says it is no longer served)."""
+        if self.why_not or "__" not in served:
+            return False
+        self.start()
+        with self.lock:
+            return served in self.routes or any(served.startswith(f"{n}__") for n in self.children)
 
     def _lookup(self, served: str):
         with self.lock:
@@ -425,8 +468,16 @@ class Services:
                         return _error(_("{service}'s server has stopped and didn't start again ({why})", service=name,
                                         why=e))
                     with self.lock:
-                        self.children[name] = child = again
+                        changed = self._replace_routes(name, again)
+                        child = again
                         self._adopt(name, again)
+                    if changed:   # it came up at a newer version with other tools
+                        self._tools_changed()
+                    with self.lock:
+                        route = next(((n, t) for s, (n, t) in self.routes.items() if s == served), None)
+                    if route is None:
+                        return _error(_("{tool} is no longer served", tool=served))
+                    own = route[1]
         elif getattr(child, "kind", None) == "installed":
             self._maybe_swap(name, child)   # a newer commit: the swap starts beside this call, which goes on here
         started = time.monotonic()
