@@ -851,6 +851,37 @@ class EgressLinux(Instance):
             self.assertIn("it has no network on this machine:", out)
 
 
+class Holds(unittest.TestCase):
+    """A session's server holds its commit's code: an update removes only code nobody runs."""
+
+    def test_held_code_is_not_unused_until_let_go(self):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "svc").mkdir()
+        commit = "a" * 40
+        with mock.patch.object(svc, "root", return_value=tmp):
+            fd = svc.hold("svc", commit)
+            self.assertIsNotNone(fd)
+            self.assertFalse(svc.unused("svc", commit))
+            second = svc.hold("svc", commit)   # another session on the same code: shared
+            self.assertIsNotNone(second)
+            os.close(fd)
+            self.assertFalse(svc.unused("svc", commit))
+            os.close(second)
+            self.assertTrue(svc.unused("svc", commit))
+            self.assertTrue(svc.unused("svc", "b" * 40), "never held")
+
+    def test_a_withdrawal_is_judged_at_the_childs_commit(self):
+        import service_tools
+        s = service_tools.Services("p", None)
+        s.commits["svc"] = "c" * 40
+        seen = []
+        with mock.patch.object(service_tools, "svc_entries", return_value={"svc": {"name": "svc", "commit": "d" * 40}}), \
+                mock.patch("service_withdrawn.blocks", side_effect=lambda e: seen.append(e["commit"]) or None):
+            s._withdrawn("svc")
+        self.assertEqual(seen, ["c" * 40])
+
+
 class Import(Instance):
     """Step 10: what a service kept on its own, brought into its state."""
 

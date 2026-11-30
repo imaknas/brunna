@@ -579,8 +579,8 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
             f = svc.folders(name, commit)
             keep = {entry["commit"], entry.get("previous")}
             for c in list(f["code_root"].iterdir()) if f["code_root"].is_dir() else []:
-                if c.name not in keep:
-                    _rmtree(c)   # left by a run that was stopped
+                if c.name not in keep and svc.unused(name, c.name):
+                    _rmtree(c)   # left by a run that was stopped; never code a session's server still runs
             ok = False
             try:
                 service_fetch.checkout(stage / "repo.git", commit, f["code"])
@@ -595,8 +595,8 @@ def update_one(name: str, ref: str | None = None, yes: bool = False, auto: bool 
             _rmtree(f["repo"])
             shutil.move(str(stage / "repo.git"), str(f["repo"]))
             for c in list(f["code_root"].iterdir()):
-                if c.name not in (commit, entry["commit"]):
-                    _rmtree(c)
+                if c.name not in (commit, entry["commit"]) and svc.unused(name, c.name):
+                    _rmtree(c)   # a session's server still running older code keeps it until it ends
         _commit(name, f"feat(services): update {name} to {target} ({commit[:12]})")
         had, has = bool(entry["granted"].get("principal")), bool(granted.get("principal"))
         if has and not had:

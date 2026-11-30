@@ -44,6 +44,14 @@ def tool_problem(service: str, tool: dict) -> str | None:
     return None
 
 
+def _let_go(child) -> None:
+    """A child that never became the running one: its hold on its code released."""
+    import os
+    if getattr(child, "held", None) is not None:
+        os.close(child.held)
+        child.held = None
+
+
 class Services:
     def __init__(self, project: str | None, why_not: str | None):
         self.project, self.why_not = project, why_not
@@ -53,6 +61,8 @@ class Services:
         self.notes: list[str] = []
         self.lock = threading.Lock()
         self.restart_lock = threading.Lock()   # calls run in parallel (bin/mcp_server.py): one restart at a time
+        self.commits: dict[str, str] = {}   # installed service -> the commit its running child started at
+        self.held: dict[str, int] = {}      # installed service -> the descriptor holding that commit's code
 
     def wanted_any(self) -> bool:
         """Whether this project consumes any service (only then is the services tool listed)."""
@@ -70,7 +80,23 @@ class Services:
         import mcp_relay
         import service_index
         argv, cwd, env = service_index.launch(s, self.project, s.mcp)
-        return mcp_relay.Child(s.name, argv, cwd, env, hubconf.STATE / "services" / f"{s.name}.mcp.log")
+        child = mcp_relay.Child(s.name, argv, cwd, env, hubconf.STATE / "services" / f"{s.name}.mcp.log")
+        if s.kind == "installed":   # its code is code/<commit>: what it runs, checked and kept by that commit
+            import installed_services
+            child.commit = pathlib.Path(s.cwd).name
+            child.held = installed_services.hold(s.name, child.commit)
+        return child
+
+    def _adopt(self, name: str, child) -> None:
+        """child is now this service's running one: its commit and its hold on that code recorded, the last one's let go."""
+        import os
+        old = self.held.pop(name, None)
+        if old is not None and old != getattr(child, "held", None):
+            os.close(old)
+        if getattr(child, "commit", None):
+            self.commits[name] = child.commit
+        if getattr(child, "held", None) is not None:
+            self.held[name] = child.held
 
     def _start_one(self, s, deadline: float) -> None:
         child = self._child(s)
@@ -79,11 +105,13 @@ class Services:
             child.handshake(max(0.5, deadline - time.monotonic()))
         except Exception as e:   # noqa: BLE001 (one service failing never stops the others)
             child.stop()
+            _let_go(child)
             with self.lock:
                 self.notes.append(_("{service}: didn't start ({why}); see {log}", service=s.name, why=e, log=child.log))
             return
         with self.lock:
             self.children[s.name] = child
+            self._adopt(s.name, child)
 
     def start(self) -> None:
         if self.started or self.why_not or not self.project:
@@ -112,14 +140,21 @@ class Services:
 
     # ---------- withdrawn since it started (step 8) ----------
     def _withdrawn(self, name: str) -> str | None:
-        """Why a running service may no longer run (withdrawn as unsafe since), or None."""
+        """Why a running service may no longer run (withdrawn as unsafe since), or None: judged at the commit its child
+        runs, which an update since may have left behind (the entry's own commit is then a newer one)."""
         import service_withdrawn
         e = svc_entries().get(name)
+        if e and self.commits.get(name):
+            e = {**e, "commit": self.commits[name]}
         return service_withdrawn.blocks(e) if e else None
 
     def _stop_service(self, name: str, why: str) -> None:
+        import os
         with self.lock:
             child = self.children.pop(name, None)
+            self.commits.pop(name, None)
+            if (fd := self.held.pop(name, None)) is not None:
+                os.close(fd)
             for served in [s for s, (n, _t) in self.routes.items() if n == name]:
                 del self.routes[served]
             self.notes.append(why)
@@ -150,8 +185,12 @@ class Services:
             self.routes[service_index.tool_name(name, tool["name"], SERVER)] = (name, tool["name"])
 
     def stop(self) -> None:
+        import os
         for c in self.children.values():
             c.stop()
+        for fd in self.held.values():
+            os.close(fd)
+        self.held.clear()
 
     # ---------- serving ----------
     def tools(self) -> list[dict]:
@@ -203,16 +242,26 @@ class Services:
                     child = self.children.get(name) or child
                 if not child.alive():
                     child.stop()
-                    again = self._child(self.wanted[name])
+                    import service_index
+                    # as the service is now: after an update its code is another commit's folder, and the launcher
+                    # refuses a folder that isn't the current one's
+                    fresh = service_index.services().get(name)
+                    if fresh is None or fresh.blocked:
+                        return _error(_("{service}'s server has stopped and can't start again ({why})", service=name,
+                                        why=(fresh.blocked if fresh else _("it is no longer installed"))))
+                    self.wanted[name] = fresh
+                    again = self._child(fresh)
                     try:
                         again.start()
                         again.handshake(START_S)
                     except Exception as e:   # noqa: BLE001
                         again.stop()
+                        _let_go(again)
                         return _error(_("{service}'s server has stopped and didn't start again ({why})", service=name,
                                         why=e))
                     with self.lock:
                         self.children[name] = child = again
+                        self._adopt(name, again)
         started = time.monotonic()
         ok = False
         try:

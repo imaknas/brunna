@@ -189,6 +189,53 @@ def own_folder(d: pathlib.Path, base: pathlib.Path, make: bool = True) -> str | 
     return None
 
 
+def hold(name: str, commit: str) -> int | None:
+    """A shared lock on this commit's code for as long as the descriptor is open (a service's server, kept by brunna
+    mcp for the whole session): an update removes only code nobody holds (unused). None when it can't be taken (the
+    code is then kept by previous alone, as before)."""
+    import fcntl
+    import os
+    if not COMMIT.match(commit or ""):
+        return None
+    f = folders(name)
+    if own_folder(f["base"] / "inuse", f["base"]):
+        return None
+    try:
+        fd = os.open(f["base"] / "inuse" / commit, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def unused(name: str, commit: str) -> bool:
+    """Whether no running server holds this commit's code (hold), so an update may remove it."""
+    import fcntl
+    import os
+    p = folders(name)["base"] / "inuse" / commit
+    try:
+        fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    try:
+        p.unlink()
+    except OSError:
+        pass
+    return True
+
+
 def secret_problems(name: str, entry: dict) -> list[str]:
     """The required secrets that aren't set: each must be a real, non-empty file of this user's, readable by no one
     else, in the service's secrets folder. An optional one isn't checked."""
