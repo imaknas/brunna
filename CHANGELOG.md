@@ -3,6 +3,87 @@
 What changed in each version, generated from the commit messages (git cliff) when it is tagged; only new features,
 fixes, speed-ups and reverts are listed.
 
+## v0.26.0 (2026-11-30)
+
+### New
+
+- **hubbus:** Brunna manifest shows a project its own registry entry
+- **mcp:** A manifest tool shows the project its own registry entry
+- **mcp:** A manifest_update tool changes the project's own registry entry
+- **services:** The service manifest contract and its check
+- **services:** Install a service, and run it under a stranger's read model
+- **services:** Follow release tags, back up state and secrets, check required secrets
+- **services:** A project's sessions call the services it consumes through brunna mcp
+- **services:** Sandboxed projects call services when named, and serve their own
+- **services:** An installed service asks the owner with its own records (experimental)
+- **services:** A session runs a service's CLI as its project, through cap-runner when confined
+- **services:** Init and check for authors, and a catalog to add by name
+- **services:** An installed service's outbound only through the platform's proxy, on macOS
+- **llm:** Token counts mean every input token read, with the cached parts apart
+- **llm:** A metered provider's requests are held in the spending ledger
+- **services:** Withdrawals, three days before a release, follow by notice, the catalog's weekly check
+- **data:** The nightly data check asks about big ignored folders inside a workspace
+- **rules:** The project rules' procedures are topics an agent reads with brunna rules
+- **services:** An installed service's outbound only to its proxy on Linux too
+- **rules:** Platform messages that meet an agent at the moment of need name the topic to read
+- **mailbox:** Brunna who, which projects likely know about a question
+- **rules:** Merging, tests, services, model calls, blocked programs and the registry leave the always-loaded block
+- **rules:** Credentials, the mailbox and the owner's tasks leave the always-loaded block
+- **services:** A nightly check for another project's MCP server registered directly
+- **rules:** Data outside the folder leaves the always-loaded block, the last procedure to
+- **services:** Brunna service import, a service's earlier data brought in
+- **services:** Service check tries the import on an empty and a tiny folder
+- **services:** Service check --import tries a sample of the service's old data
+
+### Fixed
+
+- **hubbus:** Brunna manifest writes shared values out and names every security field
+- **mcp:** The manifest tool runs only in its project's folder, and says how a change is sent
+- **mcp:** Manifest_update sends only as the folder's project, and as the platform will read it
+- **mcp:** No variable name written out in a comment
+- **mcp:** A server named to one project serves none in another project's folder
+- **mcp:** The refusal names every spelling of the variable that is set
+- **contracts:** JSON Schema's $ and const in minischema; the manifest check's review findings
+- **services:** The platform's variable prefixes from names, and the temp-name allowance
+- **registry:** The platform's own entry is not changed by a manifest.update
+- **registry:** A manifest.update under a project's former name writes no second entry
+- **services:** A service's folders stay its own, setup leaves nothing running; asking the owner is the caller's
+- **services:** Config-check's goldens show the services folder; no variable name in the module text
+- **services:** A pin by hand stays a pin, nothing is taken on a stale check, the secrets check reads modes
+- **services:** The mod blanks the services' two switches; registry goldens count the new job
+- **services:** A confined brunna mcp answers as before, a closed child fails fast, sessions' sandbox decides
+- **services:** An uninstalled runtime's session reads as unknown; structured-only results arrive; titles checked
+- **services:** A folder in an outbox jams nothing; the grant follows the manifest on update; a removed name stays kept
+- **services:** A CLI's output is cut, not its files; its own pool, a time limit, and 3b's runtime rule in an unconfined shell
+- **services:** The proxy's sends and headers time out, the whole ClientHello is read, ::/96 refused; Linux unchanged
+- **services:** The proxy follows the platform's code; registry goldens count its service
+- **services:** Check runs its own proxy and runs in an agent's session; the-crucible listed
+- **landlock:** A datagram socket pair is refused too; it could send to any local datagram socket
+- **llm:** The Anthropic provider asks for structured output as a format, not a forced tool
+- **llm:** The Codex conformance wrapper reads the three-part token tuple, and review fixes
+- **services:** Step 8 review fixes: no release-date fallback, keep ends with its withdrawal, notify told once
+- **services:** A lifted keep ends for every service, in the withdrawal pass; one failure never stops the job
+- **services:** The catalog's check finds a state file to probe on a fresh clone
+- **evals:** Eval runs find the checked coding-agent copies, and the old tree is made once
+- **data:** Ignored files are grouped and measured by the project's own job
+- **data:** Ignored folders are grouped under the folder they sit in
+- **data:** Ignored data is grouped by the workspace's top folder
+- **data:** Names made again are left out of the walk too, and the header says how the check works
+- **rules:** A topic's about line is its first line only, and the handler tool list in the design names rules
+- **services:** The review's findings on the connect supervisor
+- **rules:** A reattached run names both topics, the old-letters notice names mailbox, the design names owner-tasks alone
+- **rules:** The wake notice stays one line, its topic joined as the language joins sentences
+- **mailbox:** The review's findings on brunna who
+- **rules:** The core keeps a worktree for when several sessions write at once, and e3 finds a model call wherever the code was written
+- **rules:** The core says what the moved topics say: the merge note isn't a question, child sessions and services as before, model calls with the platform's credentials
+- **mcp:** A client's parallel service calls run in parallel
+- **rules:** The core sends an agent adding a credential to the credentials topic, which e3 showed it needs
+- **rules:** The core sends an owner's to-do change to its topic, and says the moved rules as the topics do
+- **services:** Ctrl-C ends a service's run, and the installed fence's names in any case
+- **services:** The review's findings on brunna service import
+- **evals:** E3 stops what an agent leaves working in its throwaway project
+- **rules:** Declaring a credential is a core line of its own, which English agents skipped at the end of a long one
+
 ## v0.25.0 (2026-11-27)
 
 ### New
