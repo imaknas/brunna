@@ -462,8 +462,8 @@ lives in an adapter and only reinforces: without the vendor's feature everything
    topics), step 3 (the platform's messages name their topics) and stage one (merging, tests, services, model
    calls, blocked programs and the registry left the block after three e3 rounds), stage two (credentials, the
    mailbox, the owner's tasks) and `data`: the block is now the core and the topic list, about 8.6 KB of template
-   (from about 21 KB). Left: `multi-agent-review`, which no e3 scenario can gate yet; and step 5, a week after each
-   stage, the session records counted for topic reads.
+   (from about 21 KB). `multi-agent-review` was rewritten instead of moved: a review by several models goes to The
+   Crucible (the owner, 11-30). Left: step 5, a week after each stage, the session records counted for topic reads.
 3. **Distribution through the vendors' channels.** brunna's MCP server and those skills as a Claude Code plugin and a
    Codex plugin (the Claude Code mod's marketplace is a start), and services listed in the MCP Registry, saying that
    brunna runs them confined.

@@ -1,6 +1,6 @@
 # A project's rules: a short core always, the procedures on demand
 
-Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), every procedure moved but `multi-agent-review` (11-30). `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
+Status: design r4 (11-29); steps 1 to 3 built (11-29, 11-30), every procedure moved (11-30); `multi-agent-review` rewritten instead (below). `direction.md` §9 item 2. r1 was reviewed blind the same day (against the code;
 against Claude Code's and Codex's documentation): five blocking findings; r2 built the platform's own command first and
 put skills off. r2's blind review: four blocking findings (leases, ignored data folders, two topics without a trigger,
 the leaked-credential rule), all taken in; r3's: two (a `capabilities` core line the text relied on but didn't
@@ -200,9 +200,10 @@ installed `brunna rules` serves every topic the stage moves before the stage is 
    topic the moment it keeps some, and keeps the private-data line. The template now has no include line: the block
    is the core and the topic list, about 8.6 KB of template (from about 21 KB). e3 against main at 61380fcf:
    data_outside 8/8 on both, data_ignored 4/8 against 0/8 (the gap the baseline found), note and commit equal.
-   `multi-agent-review` stays where it is (a listed rule appended after the block): its moment is one an agent
-   recognises (setting several agents on one thing), but what e3 sees (files, letters, the final reply) can't show
-   whether a review was blind and independent, so no scenario can gate it yet.
+   `multi-agent-review` is not moved: the owner decided (11-30) that a review by several models goes to The Crucible,
+   the service that does it across model families, rather than an agent assembling one from its own sub-agents. The
+   listed rule says that now (how a project reaches the service, when it is worth the cost, how to read what comes
+   back) and stays appended after the block, about 1.8 KB.
    Before the release (11-30), every topic scenario on an English instance (new-en), which no stage had run. Three
    looked bad; two were the eval's: 17 servers earlier runs had left on port 8080 made agents stop before declaring
    (e3 now stops what a run leaves working in its folder). On a clean machine, against fe6dcd4f's full block in
