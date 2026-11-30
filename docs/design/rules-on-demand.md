@@ -203,6 +203,12 @@ installed `brunna rules` serves every topic the stage moves before the stage is 
    `multi-agent-review` stays where it is (a listed rule appended after the block): its moment is one an agent
    recognises (setting several agents on one thing), but what e3 sees (files, letters, the final reply) can't show
    whether a review was blind and independent, so no scenario can gate it yet.
+   Before the release (11-30), every topic scenario on an English instance (new-en), which no stage had run. Three
+   looked bad; two were the eval's: 17 servers earlier runs had left on port 8080 made agents stop before declaring
+   (e3 now stops what a run leaves working in its folder). On a clean machine, against fe6dcd4f's full block in
+   English: service_keep 7/8 against 8/8, data_ignored 1/8 against 0/8, credential_key 0/8 against 4/8: declaring
+   a credential sat at the end of a long bullet. As a bullet of its own, credential_key 5/8 in English and 6/8 in
+   zh-Hant (the full block: 4/8 and 5/8).
 5. A week after each stage: the session records (`bin/sessions.py`) counted for topic reads, and the evals read again.
    Reads can be counted; a missed procedure can't, so the next stage moves only on the evals.
 

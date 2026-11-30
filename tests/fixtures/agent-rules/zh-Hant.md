@@ -64,9 +64,10 @@ user and loads into every session). brunna's notes and that memory hold differen
   credentials, another model or another service. A credential that was ever in git history counts as leaked and is
   revoked (rewriting history isn't enough); only Alex issues, revokes or replaces one at an external service, as
   a to-do for Alex. The platform's own credentials (the coding agent's login and its files, alert channels,
-  backups) are never read or copied into the project. Every credential this project uses is declared in its
-  registry entry (its name and where it lives, never the value): when you add, move or remove one, read
-  `brunna rules credentials` first.
+  backups) are never read or copied into the project.
+- **When this project starts using a credential, declare it** in the project's registry entry (its name and where
+  it lives, never the value), and when one moves or goes, change that entry: `brunna rules credentials` says how.
+  The platform checks every day that each declared one is there and backed up; an undeclared one it can't.
 - **A 〔Alex〕 line in STATE.md keeps its key, `(等 Alex:<key>)`, at the end of the line**: never remove, copy
   or move a key. Before any change to a to-do for Alex (Alex says it is done, this project no longer needs
   it, its text, a new one), a question or a review list for Alex, or closing a question Alex answered in
