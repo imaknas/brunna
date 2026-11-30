@@ -137,6 +137,9 @@ on a port. Its environment is built from nothing:
 - Your code folder is read-only at run time (and nothing setup started in the background outlives it): no `.env`
   beside the code, no writing a config file there. Your folders themselves can't be removed or replaced.
 - In setup, the code folder and the cache are writable and the state folder isn't; no secrets are given.
+- Your code folder is read-only when your service runs, so Python can't write its compiled files then: compile them in
+  setup (`uv sync --frozen --compile-bytecode`), or every start compiles again (a server that took 6 s to load took
+  over the 20 s brunna gives it to list its tools, on a busy machine).
 - On macOS, setup has no `git` or compilers (the Command Line Tools aren't readable inside): install from wheels
   (`uv sync --frozen --no-build`, or a pure-Python project), never from a git dependency.
 - On Linux there is no `/dev/shm`, so Python's `multiprocessing` locks don't work; Linux also can't stop your code
