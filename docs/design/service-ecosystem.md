@@ -1320,7 +1320,7 @@ with its reason.
 
 ## Step 11, in detail: a new version taken up by the sessions already open
 
-> r2, 11-30, after r1's blind review; nothing built. Blocking in r1, and found in today's code too (fixed 11-30,
+> r2, 11-30, after r1's blind review; r2's review found nothing blocking (its notes: "For the build"); nothing built. Blocking in r1, and found in today's code too (fixed 11-30,
 > `ad58aa08`, before this step): a withdrawal was judged at the entry's commit, not the one a child runs; an update
 > removed older code a session's server still ran; a restart after an update used the old commit's folder. Each child
 > now records its commit and holds a shared lock on its code (`installed_services.hold`, `unused`). Blocking in r1
@@ -1338,9 +1338,8 @@ repo itself) by a background timer every `VERSION_S` (60 seconds) and on the 10-
 read that fails or hangs leaves the version as it was. A project's own service runs from its live folder, so its old
 child may already load files of the new version; the swap is what brings it to a fresh process.
 
-**Who drains.** A service whose manifest declares `drain: true` (manifest v2, an optional field; copied into the
-entry, `installed_services.TOP`), read from the manifest **of the version the old child runs** (captured when it
-started): an old version that never declared drain doesn't understand the notice. A service that doesn't declare it is
+**Who drains.** A service whose manifest declares `drain: true` (manifest v3, an optional field), read from the
+manifest **of the version the old child runs** (captured when it started): an old version that never declared drain doesn't understand the notice. A service that doesn't declare it is
 unchanged: a new version reaches new sessions only.
 
 **The swap**, in the relay (`bin/service_tools.py`), per service per session:
@@ -1378,6 +1377,23 @@ keeps its jobs in its database, with a heartbeat that tells a lost one); on the 
 finishes what it holds and exits; exiting at once is allowed, and calls still out to it then fail as "its server has
 stopped" (not retried). `brunna service check` sends the notice to an idle server and checks it exits within 30
 seconds.
+
+**For the build** (r2's blind review: nothing blocking; these are how it is built):
+- `drain` is read from the manifest in the old child's own code (`code/<commit>/brunna-service.yaml`, a project's from
+  its folder when its child starts), captured on the `Service`; never copied into the entry, whose unknown keys an
+  older relay (running for a day) would read as an invalid entry and drop, failing a withdrawal open. It is a manifest
+  v3 field: v0.26.0's v2 schema refuses extra keys, so an author keeps v2 until they need drain.
+- A draining child has its own record (child, commit, hold, deadline): `_adopt` never closes its hold; the recheck,
+  the withdrawal check at its commit and `stop()` cover it; the timer notices when it exits by itself and frees its
+  slot and its hold.
+- The drain notice is sent only once every call registered with the old child has been sent (the request is sent
+  under the check of the draining flag); a call refused for draining raises its own error, and `Services.call` looks
+  the route up again under the lock and retries once (a dropped tool: "no longer served").
+- A project's own service: HEAD read before its child is launched (the first reading is never the timer's), the timer
+  only for services whose running child declared drain, one reading at a time per project, with a short timeout.
+- One `restart_lock` per service; the new version checked for withdrawal (`services()[name].blocked`) before it starts;
+  a small random delay before a new start, since one update reaches every open session at once.
+- An installed child whose entry is gone (removed) is stopped, running or draining: today the relay keeps serving it.
 
 **Tests**: the version read in the background, never before a call, a failed read leaving it unchanged; a new version
 swapped once by two racing calls; a failed new start keeping the old child and its note; a call reaching the old child
