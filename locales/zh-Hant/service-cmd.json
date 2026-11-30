@@ -161,5 +161,9 @@
  "Nothing is undone after: the last nightly backup ran {at} (it takes a service's state while that is under {gb} GB)": "匯入之後不會還原：最近一次夜間備份是 {at}(服務的 state 在 {gb} GB 以下時才會備份)",
  "Nothing is undone after, and there is no backup yet": "匯入之後不會還原，而且還沒有任何備份",
  "  not copied ({why}): {n}, such as {some}": "  沒有複製({why}):{n} 個，例如 {some}",
- "{folder} is not the folder that was shown": "{folder} 不是剛才列出來的那個資料夾"
+ "{folder} is not the folder that was shown": "{folder} 不是剛才列出來的那個資料夾",
+ "an empty folder": "空資料夾",
+ "a tiny folder": "小資料夾",
+ "its import on {what} didn't end by itself (exit {rc})": "它對{what}的匯入沒有自己結束(exit {rc})",
+ "its import on {what} ended (exit {rc})": "它對{what}的匯入結束了(exit {rc})"
 }

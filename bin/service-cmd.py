@@ -1127,8 +1127,33 @@ def cmd_scratch_check(args: list[str]) -> int:
         failed = True
     finally:
         child.stop()
+    if (svc.entries().get(name) or {}).get("run", {}).get("import"):
+        failed |= _check_import(name)
     say(_("✗ not ready") if failed else _("✓ ready: anyone with brunna can add it from its URL"))
     return 1 if failed else 0
+
+
+def _check_import(name: str) -> bool:
+    """Its import (step 10), run through brunna service import on an empty folder and on a tiny one, outside the
+    throwaway instance (whose folders are never imported from): it must end by itself; refusing what it is given is
+    the service's call, shown, not a failure. Whether it failed."""
+    import tempfile
+    failed = False
+    for what, files in ((_("an empty folder"), {}), (_("a tiny folder"), {"note.txt": "a file the service never kept"})):
+        top = pathlib.Path(tempfile.mkdtemp(prefix="service-check-import-", dir="/tmp" if os.path.isdir("/tmp")
+                                            else None))
+        try:
+            for n, text in files.items():
+                (top / n).write_text(text)
+            rc = cmd_import([name, str(top), "--yes"])
+        finally:
+            _rmtree(top)
+        if rc == 124 or rc < 0 or rc > 128:
+            say("✗ " + _("its import on {what} didn't end by itself (exit {rc})", what=what, rc=rc))
+            failed = True
+        else:
+            say(("✓ " if rc == 0 else "· ") + _("its import on {what} ended (exit {rc})", what=what, rc=rc))
+    return failed
 
 
 def _say_available() -> None:

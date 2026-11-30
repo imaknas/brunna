@@ -1221,7 +1221,8 @@ and still served, the supervisor killed: no network and no listener of its own; 
 > swapped for a link to the secrets between the check and the scan was copied); only what was shown is copied, each
 > entry still the one shown, each file no further than its size when shown, written whole; every entry counts against
 > the cap, not files alone, and the walk has a time limit; colliding names each skipped; SIGHUP ends an import as
-> SIGTERM does. Left: `service check` running the import on an empty and a tiny folder.
+> SIGTERM does. `service check` runs the import on an empty and a tiny folder (refusing them is the service's
+> call; not ending is a failure), first run on the review service's main 11-30: installed, copied, run, refused cleanly.
 
 > r3, 11-30, after r2's blind review; nothing built. Blocking in r2: the overlap check by path, which a folder named in
 > another case passes on macOS (a case-insensitive file system: `~/.Brunna/secrets`): folders are compared by identity.
