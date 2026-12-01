@@ -27,7 +27,9 @@ Ports (runtime_ports infers them from the functions below):
 Absent (Unsupported; doctor's feature table names each, with unsupported(port)'s reason): instructions (the rules arrive by
 the SessionStart injection, so nothing writes the tracked AGENTS.md), confine (it would make hub-event serve a sandboxed
 project's Codex sessions while B1 holds: Step 4), stream, wake (D4: a Codex thread is never woken until M11),
-session_status, session_summary, tool_servers, rule_check, run_server. So dispatch neither routes to nor forks a Codex
+tool_servers, rule_check, run_server.
+  session_status / session_summary: from the session's rollout (M4): a turn runs from event_msg/task_started to
+               task_complete (its last_agent_message the summary) or turn_aborted So dispatch neither routes to nor forks a Codex
 session (its candidates need a wake, a fork the default runtime's resume): a letter reaches a Codex session only through
 its hooks, then triage on the default runtime.
 
@@ -645,6 +647,88 @@ def rollout(sid: str) -> pathlib.Path | None:
     hits = [f for d in ("sessions", "archived_sessions") if (home / d).is_dir()
             for f in (home / d).rglob(f"rollout-*-{sid}.jsonl")]
     return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
+
+
+LAST_CHARS = 500              # how much of a session's last reply session_summary gives, as Claude Code's wait keeps
+CHUNK_BYTES = 1 << 20         # a rollout is read from its end in chunks of this, until the turn event looked for
+MAX_BACK_BYTES = 64 << 20     # and no further back than this: a long session's file is large
+STALE_BUSY_S = 6 * 3600     # a turn this long without a line written is one whose process went away
+TURN_START = ("task_started",)
+TURN_END = ("task_complete", "turn_aborted")
+
+
+def _lines_backwards(fh):
+    """The file's lines, last first, read from its end in CHUNK_BYTES, no further back than MAX_BACK_BYTES."""
+    end = fh.seek(0, os.SEEK_END)
+    pos, rest = end, b""
+    while pos > 0 and end - pos < MAX_BACK_BYTES:
+        step = min(CHUNK_BYTES, pos)
+        pos -= step
+        fh.seek(pos)
+        block = fh.read(step) + rest
+        lines = block.split(b"\n")
+        rest = lines[0]   # cut by the chunk's start: completed by the next one back
+        for raw in reversed(lines[1:]):
+            yield raw.decode("utf-8", errors="replace")
+    if pos == 0 and rest:
+        yield rest.decode("utf-8", errors="replace")
+
+
+def _turn_events(sid: str):
+    """The session's turn events, newest first: (type, payload) of each event_msg among TURN_START and TURN_END, read from
+    the end of its rollout. None when there is no rollout; OSError when it can't be read."""
+    f = rollout(sid)
+    if not f:
+        return None
+    with open(f, "rb") as fh:
+        for line in _lines_backwards(fh):
+            if '"event_msg"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            p = o.get("payload") if isinstance(o, dict) else None
+            if o.get("type") == "event_msg" and isinstance(p, dict) and p.get("type") in (*TURN_START, *TURN_END):
+                yield p["type"], p
+
+
+def session_status(sid: str) -> str:
+    """runtime_ports.session_status from the session's rollout: a turn started and not ended is busy, else idle (a session
+    with no turn yet included); no rollout found is unknown, one that can't be read unlisted. A turn killed with its
+    process leaves no end, so a session whose rollout was last written more than STALE_BUSY_S ago reads idle: what isn't
+    running can't be busy. A version whose session-status check failed is unlisted, as Claude Code's (runtime_ports)."""
+    import time
+    import runtime_ports
+    f = rollout(sid)
+    if not f:
+        return "unknown"
+    try:
+        last = next(_turn_events(sid), None)
+        stale = time.time() - f.stat().st_mtime > STALE_BUSY_S
+    except OSError:
+        return "unlisted"
+    status = "busy" if last and last[0] in TURN_START and not stale else "idle"
+    v = runtime_ports.session_version(runtime_ports.qualify(NAME, sid))
+    if v and runtime_ports.checkable_version(v.get("version")) \
+            and runtime_ports.check_state(NAME, v["version"], runtime_ports.STATUS_CHECK) == "fail":
+        return "unlisted"
+    return status
+
+
+def session_summary(sid: str) -> str | None:
+    """runtime_ports.session_summary: the end of the session's last finished reply (task_complete's last_agent_message);
+    None when it has none, or its rollout can't be found or read. Only a project whose privacy label lets it is asked
+    (mailbox_route.text_allowed)."""
+    if not rollout(sid):
+        return None
+    try:
+        for kind, p in _turn_events(sid):
+            if kind == "task_complete" and isinstance(p.get("last_agent_message"), str) and p["last_agent_message"]:
+                return p["last_agent_message"][-LAST_CHARS:]
+    except OSError:
+        return None
+    return None
 
 
 def context_size(sid: str) -> int | None:

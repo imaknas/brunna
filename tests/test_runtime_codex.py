@@ -928,5 +928,77 @@ class Control(Home):
         self.assertIn("acp", err.getvalue())
 
 
+class SessionState(Home):
+    """session_status / session_summary from a session's rollout (M4's format): a turn runs from task_started to
+    task_complete or turn_aborted."""
+    SID = "0193b0b6-1111-7000-8000-00000000abcd"
+
+    def roll(self, *events, meta=True):
+        d = self.home / "sessions" / "2026" / "12" / "01"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"rollout-2026-12-01T10-00-00-{self.SID}.jsonl"
+        lines = [{"type": "session_meta", "payload": {"session_id": self.SID, "cwd": "/x"}}] if meta else []
+        lines += [{"type": "event_msg", "payload": e} for e in events]
+        f.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+        return f
+
+    def test_no_rollout_is_unknown(self):
+        self.assertEqual(runtime_codex.session_status(self.SID), "unknown")
+        self.assertIsNone(runtime_codex.session_summary(self.SID))
+
+    def test_a_turn_started_and_not_ended_is_busy(self):
+        self.roll({"type": "task_started", "turn_id": "t1"}, {"type": "token_count"})
+        self.assertEqual(runtime_codex.session_status(self.SID), "busy")
+
+    def test_an_ended_turn_or_none_yet_is_idle(self):
+        self.roll()
+        self.assertEqual(runtime_codex.session_status(self.SID), "idle")
+        self.roll({"type": "task_started"}, {"type": "turn_aborted", "reason": "interrupted"})
+        self.assertEqual(runtime_codex.session_status(self.SID), "idle")
+        self.roll({"type": "task_started"}, {"type": "task_complete", "last_agent_message": "done"})
+        self.assertEqual(runtime_codex.session_status(self.SID), "idle")
+
+    def test_a_turn_whose_process_went_away_is_not_busy_for_ever(self):
+        f = self.roll({"type": "task_started"})
+        old = time.time() - runtime_codex.STALE_BUSY_S - 60
+        os.utime(f, (old, old))
+        self.assertEqual(runtime_codex.session_status(self.SID), "idle")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a file whatever its mode")
+    def test_a_rollout_that_cant_be_read_is_unlisted(self):
+        f = self.roll({"type": "task_started"})
+        f.chmod(0)
+        self.addCleanup(f.chmod, 0o600)
+        self.assertEqual(runtime_codex.session_status(self.SID), "unlisted")
+        self.assertIsNone(runtime_codex.session_summary(self.SID))
+
+    def test_a_version_whose_check_failed_is_unlisted(self):
+        self.roll({"type": "task_started"})
+        with mock.patch.object(runtime_ports, "session_version", return_value={"runtime": "codex", "version": "0.172.0"}), \
+                mock.patch.object(runtime_ports, "check_state", return_value="fail"):
+            self.assertEqual(runtime_codex.session_status(self.SID), "unlisted")
+
+    def test_the_summary_is_the_last_finished_reply_cut_to_its_end(self):
+        long = "x" * (runtime_codex.LAST_CHARS + 50) + "END"
+        self.roll({"type": "task_started"}, {"type": "task_complete", "last_agent_message": "first"},
+                  {"type": "task_started"}, {"type": "task_complete", "last_agent_message": long},
+                  {"type": "task_started"})   # a turn running now: the last finished one is still the summary
+        got = runtime_codex.session_summary(self.SID)
+        self.assertTrue(got.endswith("END"))
+        self.assertEqual(len(got), runtime_codex.LAST_CHARS)
+        self.assertEqual(runtime_codex.session_status(self.SID), "busy")
+
+    def test_a_long_turn_is_read_back_chunk_by_chunk(self):
+        f = self.roll({"type": "task_complete", "last_agent_message": "before"}, {"type": "task_started"})
+        with f.open("a") as fh:
+            for _ in range(20):
+                fh.write(json.dumps({"type": "response_item", "payload": {"text": "y" * 300}}) + "\n")
+        with mock.patch.object(runtime_codex, "CHUNK_BYTES", 256):
+            self.assertEqual(runtime_codex.session_status(self.SID), "busy")
+            self.assertEqual(runtime_codex.session_summary(self.SID), "before")
+        with mock.patch.object(runtime_codex, "CHUNK_BYTES", 256), mock.patch.object(runtime_codex, "MAX_BACK_BYTES", 1024):
+            self.assertEqual(runtime_codex.session_status(self.SID), "idle", "no further back than the bound")
+
+
 if __name__ == "__main__":
     unittest.main()

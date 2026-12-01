@@ -719,6 +719,63 @@ def lifecycle_hooks(world) -> Outcome:
     return Outcome("pass", "") if marker in said else Outcome("fail", _("the hook's context didn't reach the model"))
 
 
+def session_state(world) -> Outcome:
+    """session_status / session_summary read a real session's rollout: a `codex exec` in a Codex home of the user's kind
+    (the world's) runs a shell command that takes a few seconds, then answers with a marker word; while it runs its status
+    is busy, after it idle, and its summary holds the word."""
+    import secrets
+    import time
+    from unittest import mock
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    home = pathlib.Path(world.tool)
+    marker = "kestrel" + secrets.token_hex(3)
+    (home / "home").mkdir(exist_ok=True)
+    if not (home / "config.toml").exists():
+        (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+    before = set((home / "sessions").rglob("rollout-*.jsonl")) if (home / "sessions").is_dir() else set()
+    env = {**rx.run_env(home), "CODEX_HOME": str(home)}
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+    seen = set()
+    try:
+        proc = subprocess.Popen([rx.binary(), "exec", "--skip-git-repo-check", "-c", f"model={rx._toml(rx.MODELS['fast'])}",
+                                 "-s", "read-only", "-"], cwd=str(pathlib.Path(world.project).resolve()), env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+        proc.stdin.write(f"Run the shell command `sleep 4`, then answer with just the word {marker}.")
+        proc.stdin.close()
+        sid, end = None, time.monotonic() + RUN_S
+        with mock.patch.object(rx, "codex_home", lambda: home):
+            while proc.poll() is None and time.monotonic() < end:
+                if sid is None:
+                    new = set((home / "sessions").rglob("rollout-*.jsonl")) - before if (home / "sessions").is_dir() else set()
+                    m = next((rx._ID.match(f.stem[-36:]) for f in new if rx._ID.match(f.stem[-36:])), None)
+                    sid = m.group(0) if m else None
+                if sid:
+                    seen.add(rx.session_status(sid))
+                time.sleep(0.2)
+            if proc.poll() is None:
+                proc.kill()
+                return Outcome("error", _("the session didn't end in time"))
+            code = proc.returncode
+            after = rx.session_status(sid) if sid else None
+            summary = rx.session_summary(sid) if sid else None
+    except OSError as e:
+        usage_log.drop(completion.USAGE, run)
+        return Outcome("error", str(e))
+    completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None, "end" if code == 0 else "error",
+                          run=run, gated=False)
+    if code != 0 or not sid:
+        return Outcome("error", _("the session failed (exit {code})", code=code) if code != 0
+                       else _("the session left no rollout to read"))
+    if "busy" not in seen:
+        return Outcome("fail", _("a session running a turn didn't read as busy (seen: {seen})", seen=", ".join(sorted(seen)) or "-"))
+    if after != "idle":
+        return Outcome("fail", _("a session whose turn ended reads {status}", status=after))
+    if marker not in (summary or ""):
+        return Outcome("fail", _("the session's last reply isn't its summary"))
+    return Outcome("pass", "")
+
+
 CHECKS = [
     # the platform side (Step 1): what its own runs rest on
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
@@ -733,6 +790,9 @@ CHECKS = [
     Check("completion-schemas", "completion", "function", completion_schemas, timeout_s=12 * 2 * RUN_S + 60, login=True),
     Check("agent-result", "agent", "function", agent_result, timeout_s=4 * RUN_S + 60, login=True),
     Check("agent-models", "agent", "function", agent_models, timeout_s=4 * 2 * RUN_S + 60, login=True),
+    Check("session-status", "session_status", "function", session_state, timeout_s=RUN_S + 60, side="session", login=True),
+    Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
+          login=True),
     # the session side: the per-version gate reads these (a sandboxed project's Codex session whose version failed one).
     # session-folder-git holds the user's sessions only: the platform's runs never start where it matters
     # (runtime_codex.folder_refusal)

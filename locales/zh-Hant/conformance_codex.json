@@ -36,5 +36,10 @@
  "the run answered but didn't change STATE.md": "執行有回答,但沒改 STATE.md",
  "the run failed: {error}": "執行失敗:{error}",
  "the session failed (exit {code})": "session 失敗(exit {code})",
- "not shown: at its start this version ran no git status in the folder, only {commands}; what its git runs later isn't measured (runtime-codex.md, B1)": "沒有證實:這一版開始時沒有在資料夾裡跑 git status,只跑了 {commands};它的 git 之後會跑什麼還沒量(runtime-codex.md,B1)"
+ "not shown: at its start this version ran no git status in the folder, only {commands}; what its git runs later isn't measured (runtime-codex.md, B1)": "沒有證實:這一版開始時沒有在資料夾裡跑 git status,只跑了 {commands};它的 git 之後會跑什麼還沒量(runtime-codex.md,B1)",
+ "the session didn't end in time": "session 沒有在時限內結束",
+ "the session left no rollout to read": "session 沒有留下可以讀的 rollout",
+ "a session running a turn didn't read as busy (seen: {seen})": "正在跑一回合的 session 沒有讀成忙碌(看到的:{seen})",
+ "a session whose turn ended reads {status}": "回合已經結束的 session 讀成 {status}",
+ "the session's last reply isn't its summary": "session 的最後一則回覆不是它的摘要"
 }

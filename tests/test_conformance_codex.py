@@ -130,12 +130,13 @@ class Through(unittest.TestCase):
 
     def test_the_checks_both_sides_and_codex_is_versioned(self):
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.side == "session"],
-                         ["session-folder-git", "control-globs", "lifecycle-hooks"])
+                         ["session-status", "session-summary", "session-folder-git", "control-globs", "lifecycle-hooks"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
                          ["home-flags", "agent-profile", "auth-link-write", "completion-no-tools", "session-folder-git",
                           "control-globs"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
-                         ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "lifecycle-hooks"],
+                         ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "session-status",
+                          "session-summary", "lifecycle-hooks"],
                          "every check that needs a model call is a login check")
         self.assertTrue(all(c.run for c in conformance_codex.CHECKS if c.login), "each runs once a login is linked")
 
