@@ -1672,6 +1672,13 @@ written, synced and renamed into place before the client is answered (the spec: 
 14. **The child's error is kept whole.** `ChildError` carries the JSON-RPC code and data, so `-32602` and a service's
     `failed` error reach the table as they were.
 
+**the-crucible's server side, as it reports it (m12011752-c720, 12-01; its main 14913f2, not yet run against a real
+client):** `server/discover` at 2026-07-28 lists the extension; its eleven `start_job` tools become tasks when the request
+declares (others answer inline); `ttlMs` 7 days (brunna's `TASK_MAX_S` caps it), `pollIntervalMs` 5 s; the task id is its
+job id; `tasks/get` from any server on the same data, so a swap's new child answers (M3's swap question); a draining server
+refuses new tasks with an `isError` result (brunna sends new calls to the new child anyway); `-32021` and `-32602` as the
+spec says; `tasks/update` always refused. M3 still runs it against the relay.
+
 **Measure first (M0, before 13a):** each existing service's time to its first answer (the-crucible, the review service,
 hetero-compute) and what it does with a `server/discover` before `initialize` (an error, silence or exit).
 
