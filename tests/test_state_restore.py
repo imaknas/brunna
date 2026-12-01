@@ -237,6 +237,9 @@ class Run(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.env = Env(self.tmp, scenes={}, lang="en")
         self.hub = self.env.hub
+        # no scene: none of the registrar flow's projects (each a bare repo, a copy and its records) is built here
+        # (12-02: an empty dict read as "the default scenes" built all of them for every test, 9 s each)
+        self.assertEqual(list((self.hub / "projects").iterdir()), [])
         self.bare, self.copy = self.tmp / "bare" / f"{P}-memory.git", self.tmp / "copies" / P
         self.bare.parent.mkdir(exist_ok=True)
         self.git(None, "init", "-q", "--bare", "-b", "agent-memory", str(self.bare))

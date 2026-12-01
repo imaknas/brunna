@@ -148,7 +148,7 @@ class Env:
                     "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
         self.hubbus("inbox", "--project", "pa")   # creates the bus tables
         self.db = tmp / "bus" / "bus.db"
-        self.scenes = scenes or SCENES
+        self.scenes = SCENES if scenes is None else scenes
         for p, s in self.scenes.items():
             self.project(p, s)
         (self.hub / ".state" / "registrar-warned.json").write_text(
