@@ -113,6 +113,18 @@ the merge's tests run on the rebased commit by its id (`--rev`, as a dry run's d
 that id, never the branch name; a commit made while the tests ran stays on the branch, and the summary says to run the
 gate again for it.
 
+**The heaviest modules (12-02).** The full tier is bound by its total work (about 190 minutes of items over 14
+workers), so what shortens it is work removed. Two of the heaviest were waste, each found by timing a module alone:
+`test_state_restore` (455 s in the tier) asked the registrar flow's `Env` for no scenes with `{}`, which `scenes or
+SCENES` read as all of them: every run test built every scene's bare repo, copy and records first (276 s alone, now
+33 s). And `test_i18n_golden_en` (about 200 s) read only the old spelling of the variable `bin/run-tests` sets for its
+children, so since the switch (11-02) every full run did the whole en pass a second time beside the runner's own `@en`
+items. About 600 s of work a run, some 40 s off the merge's median at 14 workers. What is left is spread out: no other
+module has one test that dominates. `test_no_mounts` is time watched on purpose (each route's control, then twice as
+long under each profile). In `test_platform_push` the time is the push path's own git calls (about 16 `config` reads and
+the tree walk's `ls-tree` per push, through `git_remote.run_git`): batching them would make real pushes cheaper too, so
+it is a change of the push path with its own review, the next lever here.
+
 ## 4. Step 2. The gate works beside the session
 
 Every project's `merge-branch` whose git the session runs itself; the change is in how the gate handles the session's
