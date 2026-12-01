@@ -2054,7 +2054,7 @@ boundary and personal-data ratchets pass; the live check is byte-identical; no s
       its `allow_write` folders that no other project's write roots hold;
     - never in the shared temp area: any project may write there, so a recorded repo could be swapped between the
       broker's check and P1's run, and P1 would then write another repo as this project. A `git init` there is refused,
-      with the reason and the way (`TMPDIR` in the run folder);
+      with the reason and the way (the run folder's own temp folder);
     - recorded by real path plus the device and inode of their `.git`; a moved or replaced one isn't served;
     - dropped with their folder.
   - **`worktree add <path> [-b <branch>]`:**
@@ -2806,7 +2806,7 @@ broker's `remove`.
 - **P2's working copy** (r1 K1) and **bundles** (r1 S3): a second sandboxed project can't write
   `<workspace>/.git/<platform folder>/git-broker/` or the private temp folder. Control: it writes the shared temp area,
   and an index copy there steers what A's P2 writes into A's worktree (a file A's tree doesn't have appears).
-- **Scratch repos** (r1 S7): `init` in the shared temp area is refused with the way (`TMPDIR` in the run folder); in
+- **Scratch repos** (r1 S7): `init` in the shared temp area is refused with the way (the run folder's own temp folder); in
   the run folder it works, and the repo commits.
 - **The owner's canaries** (section 6) after the scenarios: none runs.
 - **No bundle is left** in the private temp folder after a clone and a pull.

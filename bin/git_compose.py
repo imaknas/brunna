@@ -1817,8 +1817,8 @@ class Ops(Compose):
         import isolation
         if isolation.in_system_tmp(real):
             raise gb.Answer(_("a repo in the temp area every sandboxed project writes isn't served (another project "
-                              "could swap it between the platform's check and its git): make it under TMPDIR in your "
-                              "run folder, or in your own folders; nothing was run"))
+                              "could swap it between the platform's check and its git): make it in your run folder's "
+                              "own temp folder, or in your own folders; nothing was run"))
         if any(x.casefold() == ".git" for x in real.parts):
             raise gb.Answer(_("{path} is inside a git dir; nothing was run", path=real))
         projects = self.b.projects()
@@ -1844,9 +1844,8 @@ class Ops(Compose):
     def bundled(self, src: str, refs: list[str]):
         """The source (a repo or a bundle file at a path) read under the project's own profile into a bundle that
         goes out on stdout into the private temp folder (r1 S3, r2: a fetch from a path can't run under P1)."""
-        import tempfile
         srcp = pathlib.Path(os.path.abspath(self.ctx["cwd"] / os.path.expanduser(src)))
-        d = pathlib.Path(tempfile.mkdtemp(prefix="git-broker-bundle-", dir=self.b.tmp()))
+        d = self.b.work()   # the broker's own folder in the private temp folder
         out = d / "src.bundle"
         try:
             with open(out, "wb") as fh:

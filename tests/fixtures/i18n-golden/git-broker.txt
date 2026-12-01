@@ -202,6 +202,7 @@ git <sub> <action> 不在允許清單裡
 fatal:不是 git repository:<path>
 這個 worktree 的指標和它的 repo 對不上;什麼都沒執行
 這個 repo(<path>)不是平台替 <project> 建的;什麼都沒執行
+平台記錄之後,這個 repo 的 git dir 被換掉了;什麼都沒執行
 分割的 index 沒辦法檢查;什麼都沒執行
 名為 HEAD 的追蹤路徑不能經由平台 commit(<path>):這個名字的檔案是 git dir 的形狀;什麼都沒執行
 submodule 條目不能經由平台 commit(<path>):不支援 submodule(擁有者的決定);什麼都沒執行
@@ -214,7 +215,7 @@ git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都�
 git:<s> 秒後停止(平台對單次呼叫的上限)
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
-平台記錄之後,這個 repo 的 git dir 被換掉了;什麼都沒執行
+這個 worktree 的 git 目錄不在它的 repo 裡;什麼都沒執行
 讀不了 index,沒辦法檢查;什麼都沒執行
 名為 HEAD 的追蹤路徑不能經由平台進入 index(<path>):這個名字的檔案是 git dir 的形狀;index 沒有改變
 submodule 條目不能經由平台進入 index(<path>):不支援 submodule(擁有者的決定);index 沒有改變
@@ -294,7 +295,7 @@ error:有未解決衝突的檔案時不能 stash;什麼都沒執行
 已丟掉 <name>(<oid>)
 stash store 只接受一個 commit;什麼都沒執行
 am 到還沒有 commit 的分支沒有組合實作;什麼都沒執行
-每個沙盒專案都能寫的 temp 區裡的 repo 不服務(別的專案可以在平台檢查和 git 執行之間把它掉包):請建在 run 資料夾的 TMPDIR 下,或你自己的資料夾裡;什麼都沒執行
+每個沙盒專案都能寫的 temp 區裡的 repo 不服務(別的專案可以在平台檢查和 git 執行之間把它掉包):請建在 run 資料夾自己的 temp 資料夾裡,或你自己的資料夾裡;什麼都沒執行
 <path> 在 git 目錄裡面;什麼都沒執行
 <path> 不在 <project> 自己的資料夾裡;什麼都沒執行
 從路徑 pull 只接受一個分支;什麼都沒執行
@@ -312,6 +313,7 @@ fatal:'<path>' 的管理資料夾沒有指回它;什麼都沒執行
 worktree remove 只接受一個路徑;什麼都沒執行
 fatal:這個 worktree 被鎖住了;什麼都沒執行
 update-ref 需要一個 ref;什麼都沒執行
+fatal:'<name>' 在某個 worktree 裡被 checkout:請到那裡移動它;什麼都沒執行
 branch 接受一個名稱,最多再一個起點;什麼都沒執行
 fatal:已經有叫 '<name>' 的分支;什麼都沒執行
 fatal:不能強制更新這個 worktree 正在用的分支 '<name>';什麼都沒執行
@@ -322,9 +324,9 @@ git <what> 失敗(exit <code>)
 submodule 條目不能經由平台寫入(<path>):不支援 submodule(擁有者的決定);什麼都沒執行
 <project> 的工作區 repo 沒有放 broker 工作副本的平台資料夾(repo 還沒重建);什麼都沒執行
 broker 的工作資料夾建不起來(<why>);什麼都沒動
-exit <code>
 git <sub>:worktree 沒辦法照操作寫好(<why>);寫了的已經放回去,index 和 refs 都沒動
 已切到新分支 '<name>'
+exit <code>
 git <sub>:worktree 沒辦法照操作寫好(<why>);index 沒動
 CONFLICT:<path> 有 merge 衝突
 自動 merge 失敗;解決衝突後再 commit 結果。
@@ -340,10 +342,8 @@ fatal:找不到遠端 ref <ref>;什麼都沒執行
 不服務 fetch 到 <ref>:只能寫 refs/heads/(不含目前 checkout 的分支)、refs/tags/ 和 refs/remotes/;什麼都沒執行
 fatal:找不到遠端分支 <name>;repo 已建在 <path>,但沒有 checkout
 fatal:'<name>' 已經被另一個 worktree 用了;什麼都沒執行
-這個 repo 的 git 目錄在平台登記之後被換掉了;什麼都沒執行
 fatal:'<path>' 不是 worktree;什麼都沒執行
 fatal:'<path>' 裡有改過或未追蹤的檔案,要刪請用 --force;什麼都沒執行
-移除 worktrees/<name>:gitdir 檔指向不存在的位置
 名叫 HEAD 的追蹤路徑或 submodule 條目不能經由平台進入 index(<path>);index 沒變
 error:不能刪除這個 worktree 正在用的分支 '<name>';什麼都沒執行
 error:分支 '<name>' 還沒完全合併(要刪請用 -D);什麼都沒執行
@@ -359,6 +359,7 @@ error:條目 '<path>' 不是最新的。不能 merge;什麼都沒執行
 上一個 <what> 現在是空的(<commit>);在它之前的 commit 已經套用
 <commit> 的 <what> 是空的;什麼都沒執行
 worktree 的檔案沒有全部刪掉(還剩 <path>);它的 git 檔案保留著
+移除 worktrees/<name>:gitdir 檔指向不存在的位置
 fatal:缺少分支或 commit 參數;什麼都沒執行
 fatal:這裡要的是分支,卻是 '<name>':要看某個 commit 請用 --detach;什麼都沒執行
 在 <k> <subject> 套用 patch 失敗;什麼都沒動(<why>)
@@ -368,6 +369,7 @@ symbolic-ref 只寫 HEAD
 fatal:無效的參照:<name>;什麼都沒執行
 無法套用 <what>
 error:無法 <what> <commit>
+這裡的 update-ref --stdin 收的是一行一行,不收 -z
 update-ref --stdin:只接受 update、create、delete 和 verify 這幾種行
 --- git_wrapper.py
 git:連不上平台的 git broker(<why>):git <sub> 要經由它寫入,所以現在做不了;什麼都沒執行

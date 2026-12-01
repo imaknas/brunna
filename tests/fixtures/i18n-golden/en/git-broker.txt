@@ -202,6 +202,7 @@ the working folder isn't an absolute path; nothing was run
 fatal: not a git repository: <path>
 this worktree's pointers don't agree with its repo; nothing was run
 this repo (<path>) isn't one the platform made for <project>; nothing was run
+this repo's git dir was replaced since the platform recorded it; nothing was run
 a split index can't be checked; nothing was run
 a tracked path named HEAD can't be committed through the platform (<path>): a file of that name is a git-dir shape; nothing was run
 a submodule entry can't be committed through the platform (<path>): submodules aren't served (the owner's decision); nothing was run
@@ -214,7 +215,7 @@ git <sub> through the platform isn't built yet (a later step of the git broker);
 git: stopped after <s> seconds (the platform's limit for one call)
 the working folder can't be resolved; nothing was run
 <project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
-this repo's git dir was replaced since the platform recorded it; nothing was run
+this worktree's git dir isn't inside its repo's; nothing was run
 the index can't be read to check it; nothing was run
 a tracked path named HEAD can't enter the index through the platform (<path>): a file of that name is a git-dir shape; the index is unchanged
 a submodule entry can't enter the index through the platform (<path>): submodules aren't served (the owner's decision); the index is unchanged
@@ -294,7 +295,7 @@ a stash with untracked files isn't composed; nothing was run
 Dropped <name> (<oid>)
 stash store takes one commit; nothing was run
 am onto an unborn branch isn't composed; nothing was run
-a repo in the temp area every sandboxed project writes isn't served (another project could swap it between the platform's check and its git): make it under TMPDIR in your run folder, or in your own folders; nothing was run
+a repo in the temp area every sandboxed project writes isn't served (another project could swap it between the platform's check and its git): make it in your run folder's own temp folder, or in your own folders; nothing was run
 <path> is inside a git dir; nothing was run
 <path> isn't inside <project>'s own folders; nothing was run
 pull from a path takes one branch; nothing was run
@@ -312,6 +313,7 @@ fatal: '<path>''s admin dir doesn't name it back; nothing was run
 worktree remove takes one path; nothing was run
 fatal: the worktree is locked; nothing was run
 update-ref needs a ref; nothing was run
+fatal: '<name>' is checked out in a worktree: move it there; nothing was run
 branch takes a name and at most a start point; nothing was run
 fatal: a branch named '<name>' already exists; nothing was run
 fatal: cannot force update the branch '<name>' used by this worktree; nothing was run
@@ -322,9 +324,9 @@ a tracked path named HEAD can't be written through the platform (<path>): a file
 a submodule entry can't be written through the platform (<path>): submodules aren't served (the owner's decision); nothing was run
 <project>'s workspace repo has no platform folder for the broker's working copy (the repo isn't rebuilt); nothing was run
 the broker's working folder couldn't be made (<why>); nothing moved
-exit <code>
 git <sub>: the worktree couldn't be written as the operation says (<why>); what was written was put back, and the index and the refs didn't move
 Switched to a new branch '<name>'
+exit <code>
 git <sub>: the worktree couldn't be written as the operation says (<why>); the index didn't move
 CONFLICT: merge conflict in <path>
 Automatic merge failed; fix conflicts and then commit the result.
@@ -340,10 +342,8 @@ fatal: couldn't find remote ref <ref>; nothing was run
 fetch into <ref> isn't served: only refs/heads/ (not the checked-out branch), refs/tags/ and refs/remotes/; nothing was run
 fatal: Remote branch <name> not found; the repo was made at <path> without a checkout
 fatal: '<name>' is already used by another worktree; nothing was run
-this repo's git dir was replaced since the platform recorded it; nothing was run
 fatal: '<path>' is not a working tree; nothing was run
 fatal: '<path>' contains modified or untracked files, use --force to delete it; nothing was run
-Removing worktrees/<name>: gitdir file points to non-existent location
 a tracked path named HEAD or a submodule entry can't enter the index through the platform (<path>); the index is unchanged
 error: cannot delete branch '<name>' used by this worktree; nothing was run
 error: the branch '<name>' is not fully merged (use -D); nothing was run
@@ -359,6 +359,7 @@ Resolve the conflicts, git add them, then git <what> --continue (or --skip, or -
 The previous <what> is now empty (<commit>); the commits before it were applied
 The <what> of <commit> is empty; nothing was run
 the worktree's files couldn't all be removed (<path> is left); git's files for it were kept
+Removing worktrees/<name>: gitdir file points to non-existent location
 fatal: missing branch or commit argument; nothing was run
 fatal: a branch is expected, got '<name>': use --detach to look at a commit; nothing was run
 Patch failed at <k> <subject>; nothing moved (<why>)
@@ -368,6 +369,7 @@ symbolic-ref writes only HEAD
 fatal: invalid reference: <name>; nothing was run
 could not apply <what>
 error: could not <what> <commit>
+update-ref --stdin takes lines here, not -z
 update-ref --stdin: only update, create, delete and verify lines
 --- git_wrapper.py
 git: the platform's git broker can't be reached (<why>): git <sub> writes through it, so it can't be done now; nothing was run

@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "bin"))
 import git_compose  # noqa: E402
 import seatbelt  # noqa: E402
 from test_git_broker import FENCED, plain_env  # noqa: E402
