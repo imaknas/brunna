@@ -30,10 +30,12 @@ Claude Code does today.
   (direction.md, the adapters' item 4).
 
 Status (11-14): step 0 (fail closed) built 11-08; **Step 2 built 11-14** (`bin/runtime_codex.py`, lifecycle + sessions;
-"Step 2: progress (11-14)" below); steps 3, 4 not built. Step 4 layer 1 is planned ("Step 4 layer 1: plan (11-14)"),
+"Step 2: progress (11-14)" below); steps 3, 4 not built (**12-01: Step 4 layer 1 built** as hardening, its sessions still not confined until the git broker's fence:
+"Step 4 layer 1 as built (12-01)"). Step 4 layer 1 is planned ("Step 4 layer 1: plan (11-14)"),
 on measurements with the owner's login ("Measured 11-14 (with the owner's login)"), and revised after a cold review
-("r2 (11-14), after the blind review"). **It can't ship as "confined"**: Codex runs git as the user in the session's
-folder, and a repo filter ran from it (B1). r2's steps 1–2 are built (11-14): `.codex` and `.agents` protected in every
+("r2 (11-14), after the blind review"). **It couldn't ship as "confined"** while Codex runs git as the user in the session's
+folder, and a repo filter ran from it (B1); the owner decided 12-01 that it stays "not confined" until the git broker's
+fence is in effect (Claude Code switches its own folder git off; Codex can't). r2's steps 1–2 are built (11-14): `.codex` and `.agents` protected in every
 sandbox, and a per-version probe whose B1 check fails on 0.167 and can't be told on 0.172 ("Step 6, as done"). The path to
 "confined" is the owner's (D9). **Step 1 is built and has run** ("Step 1 as built (11-14)", "Step 6, as done (11-25)"): a copy was
 promoted and a weekly review ran on it. D12–D14 are provisional as recommended, the owner's. Step 1 follows
@@ -879,6 +881,114 @@ r2 and the plan above disagree, r2 holds.
   - D8's network (the proxy, the socket);
   - S10;
   - running the probe on a schedule.
+
+#### Step 4 layer 1 as built (12-01), r2's order steps 3–5
+
+**The owner's decisions behind it (12-01).**
+- **D10, first as relayed: "match Claude Code".** Build steps 3–5 now as hardening, as Claude Code's sandboxed sessions are
+  rendered without waiting for the git fence.
+- **Then, directly from the owner (12-01, in the session that started this build): until the git broker's fence is in
+  effect, a sandboxed project's Codex session is never "confined".** The reason: Claude Code switches its own git in the
+  folder off (`NO_FOLDER_GIT`), Codex has no such switch, so matching Claude Code means saying not confined. Measured the
+  same day by the other Codex session (`session-turn-git`, a real turn on 0.172 with the owner's login): Codex's own git
+  ran all four drivers of `session-folder-git`, as you, outside its sandbox, during a turn. So B1 holds on 0.172.
+  `runtime_codex.unconfined()` says it for every Codex session on macOS ("Codex runs git as you in the session's folder,
+  and the project's git config can run programs through it; its sessions count as confined only once the git broker's
+  fence is in effect"), naming the newest probe of it; doctor and hub-event's notice give that reason. The hardening
+  below is built and tested all the same, and is what decides once the fence lands. `session-folder-git` and
+  `session-turn-git` gate sessions as every safety check does.
+- **D11 (as relayed): measuring with the owner's Codex login is allowed.** Used for four `codex exec` calls in scratch
+  homes ("Measured 12-01" below); nothing in `~/.codex` was changed.
+
+**What was built.**
+- **The renderer** (`runtime_codex.py`, section "session files"; new port `session_files`, optional): `session_config(pol,
+  folder)` writes `.codex/config.toml` with `default_permissions = "brunna"`, `approval_policy = "never"` (D7),
+  `web_search = "disabled"` and `[features] apps = false` (S8), `features.network_proxy` on (D8), the shell environment
+  (the tool caches and `TMPDIR` in the repo's git dir, `.git/brunna/tmp`, made by render-project-settings), and the profile
+  `[permissions.brunna]` extending `:workspace`:
+  - `deny`: other projects, the notes glob and secrets, credentials (`~/.codex` among them), the platform's state, and
+    every other agent's home (S10: `runtime_ports.agent_homes`, from each adapter's new `agent_home()`; Claude's declares
+    `~/.claude` and `~/.claude.json` there, never in its own `credential_paths`);
+  - `write`: its runtime folder and `allow_write` (not the push request folder: Codex has no `session_write` port), and the
+    git dir, with what git reads in it as code, config or a pointer to another git dir `read`, made or not (`config`,
+    `commondir`, `gitdir`, `shallow`, `hooks`, `modules`, `remotes`, `branches`, `info`, the alternates; the review found
+    `.git/commondir` pointing git at a writable config; measured refused on 0.172), while new files in `.git` stay
+    writable; the policy's `deny_write` places `read` where they lie inside a writable one; a linked worktree (S4) gets its own git dir and the common
+    dir, their `config`, `hooks`, `info`, its `config.worktree` and its `.git` file `read`, only when its gitfile leads into
+    `<ws>/.git/worktrees/` and back (a gitfile can point anywhere). `session_folders` stays the checkout itself, so a
+    worktree gets no file of its own yet and its sessions aren't confined (said);
+  - `read`: `:tmpdir` and `:slash_tmp`;
+  - `deny` globs `<root>/**/<name>` and `<root>/**/<name>/**` for every protected control name that is a tree (`.codex`,
+    `.agents`, Claude's settings files, `.mcp.json`, …, each spelling the volume folds), under the folder and every place
+    it may write;
+  - network: `enabled = true`, `allow_local_binding` from the policy, and the policy's domains (the defaults plus the
+    registry's `network`) in `[permissions.brunna.network.domains]` as `allow`; a domain Codex's grammar can't hold (an
+    exact name or `*.` before one) is left out and said (`session_notes`).
+  Never `[hooks]`, `features.hooks`, `mcp_servers`, `[projects]` or `hooks.state`.
+- **render-project-settings** writes it for each installed runtime with the port, into each session folder, with
+  `nofollow` (a link is left and said), records `.state/rendered-settings/<project>.<runtime>.json` (path → sha256 per
+  folder, the last five texts' sha256s, and the runtime's own `foreign_controls` from that render), adds the file to `.git/info/exclude` as the project,
+  and makes the folders the settings name (`session_dirs`). The records and the texts kept live in
+  `.state/rendered-settings/sessions/`, never where Claude Code's record of a project named `<project>.codex` would be. Drift (changed, missing) is written back and makes the job
+  exit 1. **S11:** a file there with no record is never overwritten; it is drift until it goes, and the project's sessions
+  aren't confined meanwhile. A file the repo tracks gets nothing written (said). Codex's `foreign_controls` takes the
+  record (`written`): its own file, still as written, isn't foreign. **S3:** when the sandbox goes or the runtime does,
+  `remove_session_files` takes out only a file still as written, and never while the adapter's `keeps_session_files`
+  says the folder still loads it (trusted in Codex); it says so instead.
+- **The confined check** (`runtime_ports.session_confinement(name, project, ws, cwd, raw, version)`, replacing
+  `CAGED_NEEDS` in hub-event and render-project-settings, `sessions_confined` in surface and doctor):
+  - Claude Code: its ports, as before (its rendered file isn't checked here; unchanged).
+  - Codex (`runtime_codex.confinement`): first `unconfined()` (B1, above: every session refused until the fence); then
+    the static check (the rendered file in the session folder
+    holding `cwd`, exactly as recorded and alone in its `.codex` at every hook, S2; the last render's foreign list empty;
+    the folder trusted in `$CODEX_HOME/config.toml`, read with `tomllib`; the platform's user-level hooks installed and
+    trusted); the session's version with a recorded pass of `control-globs` and `session-profile` (S9; a version that
+    can't be read isn't confined); then the hook's own
+    turn (S7): the `turn_context` whose `turn_id` is the hook's, from the rollout `transcript_path` names, only inside the
+    user's Codex home and only for the hook's session. It must run under profile `brunna`, approval `never`, sandbox
+    `workspace-write`, and hold every rendered filesystem entry with nothing beside them but `:workspace`'s root read and
+    the turn's folder written (S12: parsing in the adapter), against the file now or any of the last five texts written
+    there (kept beside the record), so a routine re-render (a project onboarded changes every other one's denies) doesn't
+    take a running session for an overridden one. Not on record yet → `(None, None)`: nothing told, nothing
+    recorded. A turn that fails is a `TurnRefusal`.
+- **hub-event**: a sandboxed project's session is served only while `session_confinement` says so; presence is recorded
+  only after it passed (the `session_record` handler runs after the gate, and the worktree path drops it when refused). A
+  Codex session refused by the files gets one notice at its start; a turn that ran outside the profile (D6) marks the
+  session `<session>.unconfined` (a new kept suffix in `hubconf`), frees what it held, drops its files and is told once,
+  then nothing more for its life. **S5:** `rules` joins `AS_PROJECT`, and `_as_project` passes `--runtime` so the inner run
+  loads the adapter. **S6:** `_memory_sync_as_project` at a session's end is detached (`hub-event sync-as-project`) for a
+  runtime with `END_BUDGET_S`.
+- **Doctor and status.** `doctor_confined` names Codex among the agents not confined, with B1's reason; once an agent can
+  be confined it says per sandboxed project whether its sessions are and why not; any trust entry at or inside a
+  sandboxed project whose `.codex` isn't exactly the record (S2: Codex's own "Trust and continue" can write one) is said
+  in any case, and so is how many Codex sessions of the last day were marked unconfined. The
+  status page goes red through render-project-settings' exit code, as for Claude.
+- **Trust (D5, S2).** `brunna user-settings --trust <project> --runtime codex`, the owner's own command: refused unless the
+  project is sandboxed here and its `.codex` holds exactly the recorded file with nothing Codex would load beside it; it
+  writes `[projects."<folder>"] trust_level = "trusted"` with a minimal writer that keeps the rest of the file byte for
+  byte (`set_project_trust`) and records what it wrote (`.state/codex-trust.json`). `user_cleanup` (uninstall) takes out
+  only those entries, while each still says trusted. A test holds that nothing else in `bin/` writes a `[projects.` entry
+  (conformance's throwaway world excepted).
+- **The per-version probe** gains `session-profile` (port `session_files`, safety, no model, no login; in
+  `conformance_codex.py`, appended): a trusted throwaway project holding the rendered file, `codex sandbox -P brunna`, and
+  nine probes: a write, `$TMPDIR`, a commit and the proxy in the environment must work; `.git/config`, `.git/hooks`, `/tmp`,
+  a denied folder and a nested `.codex` must not. **Run on 0.172.0: pass**; with the proxy line and the deny globs taken out
+  of the renderer it fails naming both.
+
+**Left.**
+- `TELLS_ON` now names the turns too (the other session's change, 12-01): once a Codex session can be confined, its letters
+  at a turn come after that turn's check, and at its start after the static one.
+- Worktrees: `session_folders` is the checkout only; whether Codex takes the main checkout's trust for a worktree isn't
+  measured.
+- The proxy and `turn_context` timing under the shared daemon (the TUI) aren't measured; everything above is `codex exec`
+  and `codex sandbox`.
+- The turn check can't see the network: `turn_context` says `network: "enabled"` and `network_access: true` with the proxy
+  on or off, so `-c features.network_proxy.enabled=false` or `-c web_search=live` from the owner passes it (found by the
+  review). An owner's choice, as D6's flags, but unseen; a field that shows the proxy is to be looked for.
+- `.git/worktrees/<n>/` pointers and `config.worktree` stay writable from a session in the main checkout (Codex's `read`
+  entries can't be globs); a residual beside B1.
+- The nightly session-versions job still leaves Codex out (its sessions can't be confined yet): once the fence lands it
+  runs the session-side checks for the versions Codex sessions run.
 
 ### Step 1: plan (11-14)
 
@@ -2215,6 +2325,31 @@ queueing, leaves a race of milliseconds and the 60 s), a letter left in the queu
 (`thread/queue/delete`), versions below 0.172 left out, the session's permissions as they are (D4's other half), and **the
 Desktop app**: whether a thread it only lists, or shows in a window that isn't in front, counts as subscribed isn't measured (it
 needs the owner's app), nor over SSH, nor with remote control on. Not built.
+
+### Measured 12-01 for Step 4 layer 1 (codex-cli 0.172.0, scratch homes and repos; four model calls on the owner's login, D11)
+
+- **The network (D8).** A profile with `[permissions.<p>.network] enabled = true` and a `domains` table but no
+  `features.network_proxy`: `https://github.com` returned 200 with only `example.com` allowed, so **the table is ignored and
+  the network is whole**. With `features.network_proxy = { enabled = true }` (from the user's file, `-c`, or a trusted
+  project's own `.codex/config.toml`): only the listed domains passed (`*.githubusercontent.com` worked as a wildcard),
+  `HTTP(S)_PROXY` and a SOCKS `GIT_SSH_COMMAND` were set in the shell, and a direct connect (`curl --noproxy '*'`, a raw
+  socket) was refused by the sandbox. In a model session a blocked domain fails the whole tool call ("domain is not on the
+  allowlist").
+- **The daemon's socket with the network on (D8's open question).** From a tool shell, connecting to
+  `/tmp/codex-daemon-<uid>/<hash>` by full path and listing that folder were refused, with the network on with and without
+  the proxy (`codex sandbox`). Unix sockets need `allow_unix_sockets`, which the renderer never writes. Under the daemon
+  (TUI) it isn't measured.
+- **The rendered profile, under `codex sandbox` and in a real session (exec):** a write in the project, `$TMPDIR`
+  (`.git/brunna/tmp`, from the project file's `shell_environment_policy.set`: a project file may set it), a commit, the
+  runtime folder: allowed. `/tmp`, top and nested `.codex`, an `.agents` skill, `.claude/settings.json`, `.git/config`,
+  `.git/hooks`, `.git/info/attributes`, `~/.codex`, `~/.claude`, a denied folder, the daemon's socket: refused.
+- **The turn's settings.** `turn_context` held `active_permission_profile: {"id": "brunna"}`, `approval_policy: "never"`,
+  `sandbox_policy.type: "workspace-write"`, `permission_profile.network: "enabled"` (the domains aren't recorded) and every
+  rendered entry, beside only `special:root` read and the session's folder written
+  (`tests/fixtures/codex/session-turn-context.json`, scrubbed).
+- **Hook timing (S7).** Under exec, UserPromptSubmit's input carries the turn's `turn_id`, and the turn's `turn_context`
+  was already in the rollout when the hook ran; SessionStart ran after it too (exec starts with its prompt). PostToolUse
+  fired for a shell call that returned (`tool_name: "Bash"`); one whose script failed on a blocked domain fired none.
 
 ### Measured 11-14 for Step 1 (no login)
 

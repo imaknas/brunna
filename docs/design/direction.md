@@ -102,10 +102,16 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      sessions' settings are rendered now (D10), and his Codex login may be used for the measurements left (D11);
      `runtime-codex.md`'s head says what each means and who builds which.
    - **Step 4 layer 1** (Codex's own sandbox, rendered by the platform): planned and revised after a cold review (r2,
-     11-14, on measurements with the owner's login). **It can't ship as "confined"**: Codex runs `git status` as the user
-     in the session's folder, and a filter in the repo's config ran from it. r2's steps 1–2 are built (11-14): `.codex`
-     and `.agents` are protected in every sandbox, and a per-version probe (`conformance_codex.py`) runs, whose B1 check
-     fails on 0.167. The path to "confined" is D9.
+     11-14, on measurements with the owner's login). r2's steps 1–2 are built (11-14): `.codex` and `.agents` are
+     protected in every sandbox, and a per-version probe (`conformance_codex.py`) runs. **Steps 3–5 built 12-01** as
+     hardening: render-project-settings writes a sandboxed project's `.codex/config.toml` (a permission profile from the
+     policy, the network through Codex's proxy limited to the project's domains, approval `never`), the owner trusts the
+     folder with `brunna user-settings --trust`, and the check of what loads (the file, the trust, the version's probes,
+     each turn) is built. **The owner, 12-01: no Codex session in a sandboxed project is "confined" until the git broker's
+     fence is in effect** (Codex's own `git status` in the folder runs the project's git config as the user, B1, measured
+     again on 0.172; Claude Code switches its own folder git off), so hub-event still serves none and doctor says why.
+     Left: worktrees, the daemon (TUI) measurements, a turn field that shows the network (runtime-codex.md, "Step 4 layer
+     1 as built (12-01)"). D9 still decides how B1 itself is closed.
    - **D9, the git config fence** (`git-config-fence.md`, planned 11-14 on measurements): nothing in a sandboxed
      project's sandbox writes git configuration; the platform writes what is needed, and "the fence holds" becomes
      Codex's confined condition.
@@ -478,8 +484,9 @@ lives in an adapter and only reinforces: without the vendor's feature everything
 3. **Distribution through the vendors' channels.** brunna's MCP server and those skills as a Claude Code plugin and a
    Codex plugin (the Claude Code mod's marketplace is a start), and services listed in the MCP Registry, saying that
    brunna runs them confined.
-4. **The same policy rendered into Codex's own sandbox**, as it is into Claude Code's. Reinforcement only: Codex runs
-   git as the user in the session's folder (`runtime-codex.md` B1), so it still can't be called confined.
+4. **The same policy rendered into Codex's own sandbox**, as it is into Claude Code's: built 12-01. Codex runs git as the
+   user in the session's folder (`runtime-codex.md` B1), so its sessions aren't called confined until the git broker's
+   fence is in effect (the owner, 12-01).
 5. **The owner's list where the owner already is**: what needs a decision shown in the vendor apps the owner uses (the
    Claude Code mod already shows it in a session), as far as the vendors open their surfaces.
 
