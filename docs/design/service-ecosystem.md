@@ -1597,8 +1597,10 @@ timeout, `claude -p`); M3, the-crucible's server against the relay: discover, a 
 its tasks survive a restart.
 
 **Open points (the owner's)**:
-1. `TASK_AFTER_S`'s value (under M2's shortest timeout; shorter backgrounds more, longer keeps more calls inline).
-2. Whether `brunna service run` (the CLI) gains a task form; recommended no: the CLI is for people and scripts.
+1. `TASK_AFTER_S`'s value. **The owner (12-01): the shortest client call timeout M2 measures, less 10 s** (about 50 s if
+   Codex's default of 60 s is the shortest).
+2. Whether `brunna service run` (the CLI) gains a task form. **The owner (12-01): no**; the CLI is for people and scripts,
+   and a service's own CLI may run work in the background itself.
 3. Whether a project's other sessions may read its tasks (as designed: yes, the table is per project), or only the one
    that made them.
 
