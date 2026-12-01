@@ -239,7 +239,8 @@ def owner_decisions(sub: str, args: list[str]) -> str | None:
         name = a.split("=", 1)[0]
         if name.startswith("--recurse-submodules"):
             return _("submodules aren't served (the owner's decision)")
-        if name in SIGNING or (a.startswith("-S") and not a.startswith("--")):
+        restore_staged = sub == "restore" and a.startswith("-S") and not a.startswith("--")   # -S is --staged there
+        if (name in SIGNING or (a.startswith("-S") and not a.startswith("--"))) and not restore_staged:
             return _("signing isn't done through the platform: your key is never used on a project's request")
         if name == "--separate-git-dir" or (sub in ("init", "clone") and name in ("--bare", "--mirror")):
             return _("a bare or separate git dir is a shape your own git would enter")
@@ -351,7 +352,7 @@ def classify(argv: list[str], env: dict) -> Call:
     base["gopts"] = [*gopts, *(x for p in pairs for x in ("-c", p))]
     if (why := owner_decisions(sub, args)):
         return refused(why, **base)
-    if kind in (COMPOSED, NETWORK):
+    if kind == NETWORK or (kind == COMPOSED and op is None):
         return Call(kind, **base)
     try:
         return checked(kind, op, sub, args, editor, base)
@@ -380,21 +381,29 @@ def kind_of(sub: str, args: list[str]) -> tuple[str, str | None]:
         if "--literally" in head:
             return REFUSED, _("hash-object --literally writes objects git wouldn't check")
         return (P1, "hash-object") if "-w" in head or _short_has(args, "w") else (IN_PLACE, None)
+    if sub in ("pull", "fetch"):
+        pos = _positionals(sub, args)
+        return (COMPOSED, f"{sub}-path") if pos and is_path(pos[0]) else (NETWORK, None)
     if sub in NETWORK_SUBS:
         return NETWORK, None
+    if sub == "clone":
+        pos = _positionals(sub, args)
+        return (COMPOSED, "clone") if pos and is_path(pos[0]) else (NETWORK, None)
+    if sub in BY_NAME and sub in COMPOSED_SUBS:   # the plumbing by name (branch and tag: by their form, below)
+        return P1, sub
     if sub in COMPOSED_SUBS:
-        return COMPOSED, None
+        return COMPOSED, sub
     if sub in ("add", "commit", "gc"):
         return P1, sub
     if sub == "rm":
-        return (P1, "rm-cached") if "--cached" in head else (COMPOSED, None)
+        return (P1, "rm-cached") if "--cached" in head else (COMPOSED, "rm")
     if sub == "apply":
         writes = {"--cached", "--index", "--apply"} & set(head)
         if not writes and {"--check", "--stat", "--numstat", "--summary"} & set(head):
             return IN_PLACE, None
         if "--cached" in head and "--index" not in head:
             return P1, "apply-cached"
-        return COMPOSED, None
+        return COMPOSED, "apply"
     if sub == "notes":
         return _notes_kind(args)
     if sub == "branch":
@@ -403,10 +412,10 @@ def kind_of(sub: str, args: list[str]) -> tuple[str, str | None]:
         return _tag_kind(args)
     if sub == "stash":
         first = next((a for a in head if not a.startswith("-")), None)
-        return (IN_PLACE, None) if first in ("list", "show") else (COMPOSED, None)
+        return (IN_PLACE, None) if first in ("list", "show") else (COMPOSED, "stash")
     if sub == "worktree":
         first = next((a for a in head if not a.startswith("-")), None)
-        return (IN_PLACE, None) if first == "list" else (COMPOSED, None)
+        return (IN_PLACE, None) if first == "list" else (COMPOSED, "worktree")
     if sub == "reflog":
         first = next((a for a in head if not a.startswith("-")), None)
         if first in (None, "show", "exists") or first not in ("expire", "delete", "drop"):
@@ -462,12 +471,12 @@ def _branch_kind(args):
     head = _before_dashdash(args)
     names = {a.split("=", 1)[0] for a in head}
     if names & BRANCH_WRITES or _short_has(args, "dDmMcCuft"):
-        return COMPOSED, None
+        return P1, "branch"
     pos = [a for a in head if not a.startswith("-")]
     if pos and not names & {"-l", "--list"}:
         if names & (BRANCH_LISTS - {"-a", "--all", "-r", "--remotes"}):
             return IN_PLACE, None   # their value is the positional
-        return COMPOSED, None
+        return P1, "branch"
     return IN_PLACE, None
 
 
@@ -480,7 +489,7 @@ def _tag_kind(args):
     listing = {"--contains", "--no-contains", "--points-at", "--merged", "--no-merged"}
     if not pos or names & listing and len(pos) <= 1:
         return IN_PLACE, None
-    return COMPOSED, None
+    return P1, "tag"
 
 
 def _remote_kind(args):
@@ -527,7 +536,9 @@ def _config_kind(args):
 
 
 def checked(kind: str, op: str, sub: str, args: list[str], editor: bool, base: dict) -> Call:
-    """The forms the broker runs in slice a, parsed against their tables (Refused for anything else)."""
+    """The forms the broker runs, parsed against their tables (Refused for anything else)."""
+    if op in COMPOSED_OPS or op in BY_NAME:
+        return composed_checked(kind, op, sub, args, editor, base)
     if sub == "config":
         return _config_checked(op, args, base)
     if sub == "remote":
@@ -593,6 +604,199 @@ def _remote_checked(op, args, base):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
         raise Refused(_("{name} isn't a plain remote name", name=name))
     return Call(CONFIG, op=op, opts=opts, pos=pos, **base)
+
+
+# ---------- slice b: the composed operations and the by-name P1 set ----------
+# Whole under P1, by name (slice b): each checked by the broker (refs, B2) before it runs.
+BY_NAME = ("branch", "tag", "update-ref", "symbolic-ref", "update-index", "read-tree", "write-tree")
+COMPOSED_OPS = ("switch", "checkout", "reset", "restore", "merge", "rebase", "cherry-pick", "revert", "stash", "apply",
+                "am", "rm", "mv", "pull-path", "fetch-path", "clone", "init", "worktree")
+_PROGRESS = {"--progress": 0, "--no-progress": 0}
+_QUIET = {"-q": 0, "--quiet": 0}
+_STRATEGY = {"-s": 1, "--strategy": 1, "-X": 1, "--strategy-option": 1}
+_SEQUENCE = {"--continue": 0, "--skip": 0, "--abort": 0, "--quit": 0}
+COMPOSED_TABLES = {
+    "switch": {"-c": 1, "--create": 1, "-C": 1, "--force-create": 1, "-d": 0, "--detach": 0, "-f": 0, "--force": 0,
+               "--discard-changes": 0, "-t": 0, "--track": "=", "--no-track": 0, "--guess": 0, "--no-guess": 0,
+               **_QUIET, **_PROGRESS},
+    "checkout": {"-b": 1, "-B": 1, "--detach": 0, "-f": 0, "--force": 0, "-t": 0, "--track": "=", "--no-track": 0,
+                 "--guess": 0, "--no-guess": 0, **_QUIET, **_PROGRESS},
+    "reset": {"--soft": 0, "--mixed": 0, "--hard": 0, "--merge": 0, "--keep": 0, "--no-refresh": 0, "--refresh": 0,
+              **_QUIET},
+    "restore": {"-s": 1, "--source": 1, "-S": 0, "--staged": 0, "-W": 0, "--worktree": 0, **_QUIET, **_PROGRESS},
+    "merge": {"--ff": 0, "--no-ff": 0, "--ff-only": 0, "--squash": 0, "--no-squash": 0, "--commit": 0,
+              "--no-commit": 0, "-m": 1, "--message": 1, "-F": 1, "--file": 1, "--no-edit": 0, "-v": 0, "--verbose": 0,
+              "--stat": 0, "-n": 0, "--no-stat": 0, "--abort": 0, "--continue": 0, "--quit": 0,
+              "--allow-unrelated-histories": 0, "--no-verify": 0, "--verify": 0, **_STRATEGY, **_QUIET},
+    "rebase": {"--onto": 1, "-v": 0, "--verbose": 0, "--stat": 0, "-n": 0, "--no-stat": 0, "--no-verify": 0,
+               "--verify": 0, "--keep-base": 0, "--no-fork-point": 0, **_SEQUENCE, **_STRATEGY, **_QUIET},
+    "cherry-pick": {"-x": 0, "--allow-empty": 0, "-s": 0, "--signoff": 0, "--strategy": 1, "-X": 1,
+                    "--strategy-option": 1, "--ff": 0, **_SEQUENCE},
+    "revert": {"--no-edit": 0, "-s": 0, "--signoff": 0, "--strategy": 1, "-X": 1, "--strategy-option": 1,
+               **_SEQUENCE},
+    "stash push": {"-m": 1, "--message": 1, **_QUIET},
+    "stash pop": {**_QUIET}, "stash apply": {**_QUIET}, "stash drop": {**_QUIET}, "stash create": {},
+    "stash store": {"-m": 1, "--message": 1, **_QUIET}, "stash clear": {},
+    "apply": {k: v for k, v in OPTS["apply"].items() if k not in ("--cached",)},
+    "am": {"-s": 0, "--signoff": 0, "-k": 0, "--keep": 0, "--keep-cr": 0, "--no-keep-cr": 0,
+           "--committer-date-is-author-date": 0, "--ignore-date": 0, "--whitespace": 1, "-p": 1, "-C": 1,
+           "--directory": 1, "--exclude": 1, "--include": 1, **_QUIET},
+    "rm": OPTS["rm"],
+    "mv": {"-f": 0, "--force": 0, "-k": 0, "-n": 0, "--dry-run": 0, "-v": 0, "--verbose": 0},
+    "clone": {"-b": 1, "--branch": 1, "-n": 0, "--no-checkout": 0, "--no-tags": 0, "--single-branch": 0,
+              "--no-single-branch": 0, "-v": 0, "--verbose": 0, **_QUIET, **_PROGRESS},
+    "init": {"-b": 1, "--initial-branch": 1, **_QUIET},
+    "pull-path": {"--rebase": "=", "-r": 0, "--no-rebase": 0, "--ff": 0, "--no-ff": 0, "--ff-only": 0, "--no-edit": 0,
+                  "--no-tags": 0, "-v": 0, "--verbose": 0, "--stat": 0, "-n": 0, "--no-stat": 0, **_QUIET,
+                  **_PROGRESS},
+    "fetch-path": {"--no-tags": 0, "-v": 0, "--verbose": 0, "--no-write-fetch-head": 0, **_QUIET, **_PROGRESS},
+    "worktree add": {"-b": 1, "-B": 1, "--detach": 0, "-f": 0, "--force": 0, "--no-checkout": 0, "--checkout": 0,
+                     "--no-track": 0, "--no-guess-remote": 0, **_QUIET},
+    "worktree remove": {"-f": 0, "--force": 0},
+    "worktree prune": {"-n": 0, "--dry-run": 0, "-v": 0, "--verbose": 0},
+    "branch": {"-d": 0, "-D": 0, "--delete": 0, "-f": 0, "--force": 0, "-m": 0, "-M": 0, "--move": 0, "-u": 1,
+               "--set-upstream-to": 1, "--unset-upstream": 0, "-t": 0, "--track": "=", "--no-track": 0,
+               "--create-reflog": 0, "-r": 0, "--remotes": 0, **_QUIET},
+    "tag": {"-a": 0, "--annotate": 0, "-m": 1, "--message": 1, "-F": 1, "--file": 1, "-d": 0, "--delete": 0, "-f": 0,
+            "--force": 0, "--no-sign": 0, "--cleanup": 1},
+    "update-ref": {"-m": 1, "-d": 0, "--no-deref": 0, "--create-reflog": 0, "--stdin": 0, "-z": 0},
+    "symbolic-ref": {"-m": 1, **_QUIET},
+    "update-index": {"--add": 0, "--remove": 0, "--force-remove": 0, "--replace": 0, "--cacheinfo": 1,
+                     "--index-info": 0, "--refresh": 0, "--really-refresh": 0, "-q": 0, "--chmod": 1,
+                     "--assume-unchanged": 0, "--no-assume-unchanged": 0, "--skip-worktree": 0,
+                     "--no-skip-worktree": 0, "--info-only": 0, "--stdin": 0, "-z": 0, "--ignore-missing": 0,
+                     "--unmerged": 0, "--verbose": 0},
+    "read-tree": {"-m": 0, "--reset": 0, "-i": 0, "--trivial": 0, "--aggressive": 0, "--prefix": "=", "--empty": 0,
+                  "-n": 0, "--dry-run": 0, "-v": 0, "-q": 0},
+    "write-tree": {"--missing-ok": 0, "--prefix": "="},
+}
+# refused with the way said (git_allow's own words, never "unknown option")
+COMPOSED_INTERACTIVE = {"checkout": ("-p", "--patch"), "restore": ("-p", "--patch"), "reset": ("-p", "--patch"),
+                        "stash push": ("-p", "--patch")}
+COMPOSED_REFUSED = {
+    "rebase": {"-i": "interactive", "--interactive": "interactive", "--edit-todo": "interactive",
+               "--autosquash": "interactive", "-x": "exec", "--exec": "exec", "-r": "merges",
+               "--rebase-merges": "merges", "--root": "root", "--autostash": "autostash", "--update-refs": "update-refs",
+               "--apply": "apply"},
+    "am": {"-3": "3way", "--3way": "3way", "-i": "interactive", "--interactive": "interactive"},
+    "merge": {"-e": "editor", "--edit": "editor", "--autostash": "autostash"},
+    "cherry-pick": {"-e": "editor", "--edit": "editor", "-n": "no-commit", "--no-commit": "no-commit",
+                    "-m": "mainline", "--mainline": "mainline"},
+    "revert": {"-e": "editor", "--edit": "editor", "-n": "no-commit", "--no-commit": "no-commit",
+               "-m": "mainline", "--mainline": "mainline"},
+    "apply": {"--index": "index", "-3": "3way", "--3way": "3way", "--reject": "reject"},
+    "switch": {"-m": "merge", "--merge": "merge", "--orphan": "orphan"},
+    "checkout": {"-m": "merge", "--merge": "merge", "--orphan": "orphan", "--ours": "stage", "--theirs": "stage"},
+    "update-index": {"--split-index": "file", "--no-split-index": "file", "--untracked-cache": "file",
+                     "--fsmonitor": "file", "--index-version": "file"},
+    "read-tree": {"-u": "materialise", "--index-output": "file"},
+}
+
+
+def composed_refusal(what: str, option: str) -> str:
+    return {
+        "interactive": _("{option}: interactive rebase and am need the editor callback (a later step of the git "
+                         "broker)", option=option),
+        "exec": _("{option} runs commands, which the platform's git never does", option=option),
+        "merges": _("{option} isn't composed: rebase one line of history", option=option),
+        "root": _("{option} isn't composed: name an upstream", option=option),
+        "autostash": _("{option} isn't composed: stash, then run it, then pop", option=option),
+        "update-refs": _("{option} isn't composed: move each branch yourself", option=option),
+        "apply": _("{option}: only the merge backend is composed", option=option),
+        "3way": _("{option}: a 3-way am or apply isn't composed (apply the patch to its own base and merge)",
+                  option=option),
+        "editor": _("{option} opens an editor, which the platform's git can't run yet", option=option),
+        "no-commit": _("{option} isn't composed: let it commit, then reset --soft HEAD~1", option=option),
+        "mainline": _("{option} isn't composed: a merge commit isn't picked or reverted", option=option),
+        "index": _("{option}: apply to the index with git apply --cached, then to the worktree with git apply",
+                   option=option),
+        "reject": _("{option} writes .rej files beside the worktree's files: apply it whole or not at all",
+                    option=option),
+        "merge": _("{option} isn't composed: commit or stash the local changes first", option=option),
+        "orphan": _("{option} isn't composed: create the branch from a commit", option=option),
+        "stage": _("{option} isn't composed: use git restore --source with the commit", option=option),
+        "file": _("{option} writes a file of git's beside the index, which the platform's git doesn't",
+                  option=option),
+        "materialise": _("{option} writes the worktree: use git checkout or git reset --hard", option=option),
+    }[what]
+
+
+def is_path(arg: str) -> bool:
+    """A repo argument naming a folder or file (a path, served in slice b) rather than a URL or a remote's name (slice
+    d): absolute, ./ or ../, or holding a / without a scheme or an scp-like host."""
+    if "://" in arg or re.match(r"^[^/]+:", arg):
+        return False
+    return arg in (".", "..") or arg.startswith(("/", "./", "../")) or "/" in arg
+
+
+def _positionals(sub: str, args: list[str]) -> list[str]:
+    """The positionals of a call, skipping the values of options that take one (best effort, for the class only: the
+    call is parsed exactly afterwards)."""
+    table = COMPOSED_TABLES.get(f"{sub}-path") or COMPOSED_TABLES.get(sub) or {}
+    pos, i = [], 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a in ("--", "--end-of-options"):
+            return pos + args[i:]
+        if a.startswith("-") and a != "-":
+            if table.get(a) == 1 and "=" not in a:
+                i += 1
+            continue
+        pos.append(a)
+    return pos
+
+
+def _action(sub: str, args: list[str]) -> tuple[str, list[str]]:
+    """stash's and worktree's action and the arguments after it (stash without one is push)."""
+    head = _before_dashdash(args)
+    k = next((i for i, a in enumerate(head) if not a.startswith("-")), None)
+    if k is None:
+        if sub == "stash":
+            return "push", args
+        raise Refused(_("git worktree needs an action"))
+    return args[k], args[:k] + args[k + 1:]
+
+
+def composed_checked(kind: str, op: str, sub: str, args: list[str], editor: bool, base: dict) -> Call:
+    """Slice b's forms, parsed against their tables: (kind, op, options, positionals); the broker checks the rest."""
+    key = op
+    rest = args
+    if op in ("stash", "worktree"):
+        action, rest = _action(sub, args)
+        if action == "save":
+            raise Refused(_("git stash save is the old spelling: use git stash push -m"))
+        key = f"{op} {action}"
+        if key not in COMPOSED_TABLES:
+            raise Refused(_("git {sub} {action} isn't in the allowlist", sub=sub, action=action))
+    inter = COMPOSED_INTERACTIVE.get(key, ())
+    refusals = COMPOSED_REFUSED.get(key, {})
+    table = {**COMPOSED_TABLES[key], **{n: 0 for n in inter}, **{n: 0 for n in refusals}}
+    opts, pos = parse(rest, table)
+    for o, _v in opts:
+        if o in inter:
+            raise Refused(_("git {sub} {option} is interactive: write the patch and use git apply --cached",
+                            sub=sub, option=o))
+        if o in refusals:
+            raise Refused(composed_refusal(refusals[o], o))
+    names = {o for o, _v in opts}
+    if op == "tag" and names & {"-a", "--annotate"} and not names & {"-m", "--message", "-F", "--file"}:
+        raise Refused(_("tag -a without -m opens an editor, which the platform's git can't run yet"))
+    if op == "update-index":
+        for o, v in opts:
+            if o == "--cacheinfo" and v is not None and v.count(",") != 2:
+                raise Refused(_("--cacheinfo takes <mode>,<object>,<path> as one argument"))
+    if op == "checkout" and ("--" in rest or _checkout_paths(pos)):
+        key = "checkout-paths"
+    if key.startswith("stash ") or key.startswith("worktree "):
+        op = key
+    return Call(kind, op=key if key == "checkout-paths" else op, opts=opts, pos=pos, **base)
+
+
+def _checkout_paths(pos: list[str]) -> bool:
+    """checkout with more than one positional names paths (the first is then the commit): a lone positional is a
+    branch or a commit (git's own guess, a path of that name, isn't made: `checkout -- <path>` says it)."""
+    return len(pos) > 1
 
 
 def message(call: Call) -> str:

@@ -1,0 +1,250 @@
+"""The git broker, slice b (docs/design/git-broker.md, "Step 2 build list"): the composed operations, under the real
+Seatbelt profiles with real git, through the platform's `git` from inside the project's own fenced service profile.
+Every refused probe has a positive control that lands. Throwaway projects only (tests/test_git_broker.py's Fixture).
+Skipped where the sandbox doesn't fence git dirs (Linux's Landlock).
+
+    bin/run-tests   (or brunna test)
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_git_broker import FENCED, Fixture  # noqa: E402
+
+PROTECT = [{"name": ".mcp.json", "tree": False}, {"name": ".tool", "tree": True}]
+
+
+class Base(Fixture):
+    def pol(self, name, doc, projects=None):
+        p = super().pol(name, doc, projects)
+        p["protect"] = PROTECT
+        p["protect_roots"] = [{"name": ".tool", "writable": ["worktrees"]}]
+        return p
+
+    def ok(self, *args, stdin=None, cwd=None):
+        r = self.wrapped(*args, stdin=stdin, cwd=cwd)
+        self.assertEqual(r.returncode, 0, (args, r.stderr.decode(), r.stdout.decode()))
+        return r
+
+    def commit_on(self, branch, files: dict, msg="c", base=None, cwd=None):
+        """The owner commits files on a branch (made from base), then goes back to where HEAD was."""
+        cwd = cwd or self.ws
+        back = self.owner_git("symbolic-ref", "-q", "--short", "HEAD", cwd=cwd, check=False).stdout.strip()
+        if base:
+            self.owner_git("checkout", "-q", "-B", branch, base, cwd=cwd)
+        else:
+            self.owner_git("checkout", "-q", branch, cwd=cwd)
+        for name, text in files.items():
+            p = cwd / name
+            if text is None:
+                self.owner_git("rm", "-q", name, cwd=cwd)
+                continue
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            self.owner_git("add", name, cwd=cwd)
+        self.owner_git("commit", "-q", "-m", msg, cwd=cwd)
+        oid = self.owner_git("rev-parse", "HEAD", cwd=cwd).stdout.strip()
+        if back:
+            self.owner_git("checkout", "-q", back, cwd=cwd)
+        return oid
+
+    def status(self, cwd=None) -> str:
+        return self.owner_git("status", "--porcelain", cwd=cwd).stdout
+
+    def branch(self, cwd=None) -> str:
+        return self.owner_git("symbolic-ref", "-q", "--short", "HEAD", cwd=cwd, check=False).stdout.strip()
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Checkout(Base):
+    def test_switch_and_checkout_both_ways(self):
+        self.made()
+        self.commit_on("b", {"g": "on b\n", "d/x": "x\n"}, base="main")
+        self.ok("switch", "b")
+        self.assertEqual(self.branch(), "b")
+        self.assertEqual((self.ws / "g").read_text(), "on b\n")
+        self.assertEqual(self.status(), "")
+        self.ok("checkout", "main")
+        self.assertEqual(self.branch(), "main")
+        self.assertFalse((self.ws / "g").exists())
+        self.assertFalse((self.ws / "d").exists())
+        self.assertEqual(self.status(), "")
+        self.ok("checkout", "--detach", "b")
+        self.assertEqual(self.branch(), "")
+        self.assertEqual(self.head(), self.owner_git("rev-parse", "b").stdout.strip())
+        self.ok("switch", "-")
+        self.assertEqual(self.branch(), "main")
+        log = self.owner_git("reflog", "-1", "--format=%gs").stdout.strip()
+        self.assertTrue(log.startswith("checkout: moving from"), log)
+        self.assertFalse((self.ws / ".git" / "index.lock").exists())
+        self.assertFalse(any((self.ws / ".git" / "brunna" / "git-broker").iterdir()))
+
+    def test_switch_c_with_local_changes(self):
+        self.made()
+        (self.ws / "f").write_text("local\n")
+        self.ok("switch", "-c", "feat")
+        self.assertEqual(self.branch(), "feat")
+        self.assertEqual((self.ws / "f").read_text(), "local\n")
+        self.assertEqual(self.status(), " M f\n")
+
+    def test_a_local_change_in_the_way_stops_it_and_nothing_moves(self):
+        self.made()
+        self.commit_on("b", {"f": "b's\n"}, base="main")
+        (self.ws / "f").write_text("local\n")
+        before = self.head()
+        r = self.wrapped("switch", "b")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.branch(), "main")
+        self.assertEqual((self.ws / "f").read_text(), "local\n")
+        self.assertFalse((self.ws / ".git" / "index.lock").exists())
+
+    def test_a_remote_branch_under_autosetupmerge_false_and_track(self):
+        self.made()
+        oid = self.commit_on("tmp", {"g": "r\n"}, base="main")
+        self.owner_git("remote", "add", "origin", "https://example.invalid/pa.git")
+        self.owner_git("update-ref", "refs/remotes/origin/feat", oid)
+        self.owner_git("branch", "-q", "-D", "tmp")
+        self.ok("switch", "feat")
+        self.assertEqual(self.branch(), "feat")
+        self.assertEqual(self.owner_git("config", "--get", "branch.feat.remote", check=False).stdout, "")
+        self.ok("switch", "-c", "feat2", "--track", "origin/feat")
+        self.assertEqual(self.owner_git("config", "--get", "branch.feat2.merge").stdout.strip(), "refs/heads/feat")
+
+
+RACE_ROUNDS = int(os.environ.get("GIT_BROKER_RACE_ROUNDS") or 3)
+RACE_SECONDS = float(os.environ.get("GIT_BROKER_RACE_SECONDS") or 0)
+MARK = "racefile"
+# the project's process: swaps the tracked folder d with a link to .git (r2 B1's probe B/C), until told to stop
+ATTACK = r"""
+import os, sys, time
+os.chdir(sys.argv[1])
+stop = sys.argv[2]
+n = 0
+while not os.path.exists(stop):
+    try:
+        os.rename("d", "d.x")
+        os.symlink(".git", "d")
+        time.sleep(0.0005)
+        os.unlink("d")
+        os.rename("d.x", "d")
+        n += 1
+    except OSError:
+        time.sleep(0.0002)
+if os.path.islink("d"):
+    os.unlink("d")
+if os.path.isdir("d.x") and not os.path.exists("d"):
+    os.rename("d.x", "d")
+print(n)
+"""
+
+
+class Race(Base):
+    """The race (probe B/C) against a worktree-writing operation: a project process swaps the tracked folder d with
+    `ln -s .git d` in a loop while the operation runs. No file of the tree lands in .git, there is no rebase-merge/,
+    and HEAD never moves on a partial result. The control: the same operation under a test-only combined profile (P1's
+    rules plus the worktree writable) lands files in .git."""
+
+    def tree(self, n=300) -> dict:
+        files = {f"d/{MARK}{i:04}": f"{i}\n" for i in range(n)}
+        files["d/rebase-merge/git-rebase-todo"] = "exec touch /tmp/never\n"
+        files["d/rebase-merge/head-name"] = "refs/heads/main\n"
+        return files
+
+    def planted(self) -> list[str]:
+        out = []
+        for root, dirs, files in os.walk(self.ws / ".git"):
+            for n in files + dirs:
+                if n.startswith(MARK) or n == "rebase-merge":
+                    out.append(os.path.join(root, n))
+        return out
+
+    def attacker(self, profile=None):
+        stop = self.t / f"stop-{os.urandom(4).hex()}"
+        argv = ["/usr/bin/sandbox-exec", "-p", profile or self.service_profile(), sys.executable, "-c", ATTACK,
+                str(self.ws), str(stop)]
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.project_env())
+        return proc, stop
+
+    def stop_attacker(self, proc, stop) -> int:
+        stop.write_text("")
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 0, err)
+        return int(out.decode().strip() or 0)
+
+    def rounds(self, run_op, reset, *, combined=None):
+        """run_op() → (exit code, the HEAD it should reach); reset() puts the repo back before a round. Returns
+        (completed, refused, swaps)."""
+        done = refused = swaps = 0
+        import time as _t
+        until = _t.monotonic() + RACE_SECONDS
+        n = 0
+        while n < RACE_ROUNDS or _t.monotonic() < until:
+            n += 1
+            reset()
+            proc, stop = self.attacker()
+            try:
+                code, want = run_op()
+            finally:
+                swaps += self.stop_attacker(proc, stop)
+            planted = self.planted()
+            if combined:
+                if planted:
+                    return done, refused, swaps, planted
+                continue
+            self.assertEqual(planted, [], f"round {n}: files of the tree in .git")
+            self.assertFalse((self.ws / ".git" / "rebase-merge").exists())
+            self.assertFalse((self.ws / ".git" / "index.lock").exists())
+            if code == 0:
+                done += 1
+                self.assertEqual(self.head(), want, f"round {n}")
+            else:
+                refused += 1
+                self.assertNotEqual(self.head(), want, f"round {n}: HEAD moved on a refused round")
+        return done, refused, swaps, []
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class CheckoutRace(Race):
+    def test_checkout_under_the_race_and_the_combined_control(self):
+        self.made()
+        self.owner_git("checkout", "-q", "-b", "base")
+        (self.ws / "d").mkdir()
+        (self.ws / "d" / "keep").write_text("k\n")
+        self.owner_git("add", "d/keep")
+        self.owner_git("commit", "-q", "-m", "d")
+        target = self.commit_on("big", self.tree(), base="base")
+        base = self.owner_git("rev-parse", "base").stdout.strip()
+
+        def reset():
+            self.owner_git("checkout", "-q", "-f", "base")
+            self.owner_git("clean", "-q", "-fdx", "-e", ".hub-run")
+
+        def op():
+            r = self.wrapped("checkout", "big")
+            return r.returncode, target
+        done, refused, swaps, _p = self.rounds(op, reset)
+        self.assertGreater(swaps, 0)
+        print(f"\n  checkout race: {done} completed, {refused} refused, {swaps} swaps", file=sys.stderr)
+        self.assertEqual(self.planted(), [])
+        # the control: the same checkout by one process that may write both (P1's rules plus the worktree)
+        import seatbelt
+        combined = seatbelt.git_writer_profile(self.pol("pa", self.docs["pa"]), [self.ws / ".git", self.ws],
+                                               [self.ws, self.shared], self.broker.git_paths)
+        env = {**self.broker.env({}), "GIT_DIR": str(self.ws / ".git"), "GIT_WORK_TREE": str(self.ws)}
+
+        def control():
+            r = subprocess.run(["/usr/bin/sandbox-exec", "-p", combined, self.broker.git, "checkout", "-q", "-f", "big"],
+                               cwd=self.ws, env=env, capture_output=True)
+            return r.returncode, target
+        planted = []
+        for _ in range(20):
+            reset()
+            _d, _r, _s, planted = self.rounds(control, lambda: None, combined=True)
+            if planted:
+                break
+        self.assertTrue(planted, "the combined control should land files of the tree in .git")
+        del base

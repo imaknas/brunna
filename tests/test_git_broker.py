@@ -284,7 +284,7 @@ class EndToEnd(Fixture):
     def test_not_built_yet_and_refused_say_why_and_run_nothing(self):
         self.made()
         before = self.head()
-        for args, says in ((("switch", "-c", "x"), "isn't built yet"), (("push",), "isn't built yet"),
+        for args, says in ((("remote", "rename", "a", "b"), "isn't built yet"), (("push",), "isn't built yet"),
                            (("commit", "--exe", "x"), "unknown option --exe"),
                            (("submodule", "add", "u"), "submodules"), (("commit", "-S", "-m", "x"), "signing")):
             r = self.wrapped(*args)

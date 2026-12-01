@@ -99,6 +99,7 @@ TIMED_OUT = 124
 CONFIG_CAP = 1 << 20
 INDEX_CAP = 256 << 20
 MESSAGE_CAP = 1 << 20      # a message given on stdin (-F -), read whole before git starts
+STDIN_CAP = 64 << 20       # what a composed call reads from stdin (a patch, update-index lines), read whole first
 LOG_MAX = 4 << 20          # log.jsonl beyond this moves to log.jsonl.1 (one kept)
 STOP_GRACE_S = 2           # at a timeout: SIGTERM to the group, then this long before SIGKILL
 HANDSHAKE_FRAME_MAX = 1 << 20
@@ -346,6 +347,7 @@ class Broker:
         self.unproved: dict[tuple[str, str], int] = {}   # connections still proving, per socket
         self.waiting: dict[str, int] = {}                  # calls waiting for a project's slot
         self.backoffs = 0                                  # accepts that ran out of descriptors
+        self.wt_locks: dict[str, threading.Lock] = {}      # one worktree-writing operation at a time per worktree
 
     # ---------- start ----------
 
@@ -554,13 +556,20 @@ class Broker:
         if call.kind == git_allow.IN_PLACE:
             raise _sub(Answer(_("git {sub} runs in place, inside your own sandbox, not through the platform; nothing was "
                                 "run", sub=call.sub or "")), call.sub)
-        if call.kind in (git_allow.COMPOSED, git_allow.NETWORK) or call.op not in BUILT:
+        composed = call.kind == git_allow.COMPOSED or call.op in git_allow.BY_NAME
+        if call.kind == git_allow.NETWORK or (composed and call.op is None) or (not composed and call.op not in BUILT):
             raise _sub(Answer(_("git {sub} through the platform isn't built yet (a later step of the git broker); "
                                 "nothing was run", sub=call.sub)), call.sub)
-        ctx = self.context(project, doc, projects, cwd, call)
+        if composed and call.op in ("init", "clone"):
+            ctx = self.place(project, doc, projects, cwd, call)
+        else:
+            ctx = self.context(project, doc, projects, cwd, call)
         conn.settimeout(None)
-        stdin = self.message_stdin(conn, call)
+        stdin = self.composed_stdin(conn, call) if composed else self.message_stdin(conn, call)
         with self.queued(project):
+            if composed:
+                import git_compose
+                return self.finish(conn, git_compose.run(self, conn, ctx, call, stdin)), "composed", call.sub
             if call.kind == git_allow.CONFIG:
                 return self.config_op(conn, ctx, call), "config", call.sub
             return self.p1_op(conn, ctx, call, stdin), "p1", call.sub
@@ -585,6 +594,58 @@ class Broker:
         finally:
             conn.settimeout(None)
         return bytes(data)
+
+    def composed_stdin(self, conn, call) -> bytes | None:
+        """What a composed call reads from stdin, read whole (capped) before anything runs: a patch for apply and am, the
+        lines of update-index --stdin / --index-info and update-ref --stdin, a message given as -F -; None for a call
+        that reads none (its stdin frames are left unread)."""
+        names_ = {o for o, _v in call.opts}
+        wants = (call.op == "apply" and (not call.pos or "-" in call.pos)) or (call.op == "am" and not call.pos) \
+            or (call.op == "update-index" and names_ & {"--stdin", "--index-info"}) \
+            or (call.op == "update-ref" and "--stdin" in names_) \
+            or any(o in ("-F", "--file") and v == "-" for o, v in call.opts)
+        if not wants:
+            return None
+        timeout = setting("timeout_s", 600)
+        deadline = time.monotonic() + timeout
+        data = bytearray()
+        try:
+            while (got := recv(conn, deadline)) and got[0] == b"I" and got[1]:
+                data += got[1]
+                if len(data) > STDIN_CAP:
+                    raise Answer(_("the input on stdin is over {n} bytes; nothing was run", n=STDIN_CAP))
+        except TimeoutError:
+            raise Answer(_("git: stopped after {s} seconds (the platform's limit for one call)", s=int(timeout)),
+                         TIMED_OUT) from None
+        finally:
+            conn.settimeout(None)
+        return bytes(data)
+
+    @contextlib.contextmanager
+    def worktree_lock(self, git_dir):
+        """Worktree-writing operations run one at a time per worktree (r3 S-e)."""
+        with self.lock:
+            lk = self.wt_locks.setdefault(str(git_dir), threading.Lock())
+        with lk:
+            yield
+
+    def place(self, project: str, doc: dict, projects: dict, cwd: str, call) -> dict:
+        """Where init and clone run: the working folder inside the project's own folders (no repo needed yet)."""
+        here = pathlib.Path(cwd)
+        if not here.is_absolute():
+            raise Answer(_("the working folder isn't an absolute path; nothing was run"))
+        for c in call.cdirs:
+            here = here / c
+        real = pathlib.Path(os.path.realpath(here))
+        if self.claimant(real, projects) != project:
+            raise Answer(_("{path} isn't inside {project}'s own folders, where its git is served: use a worktree inside "
+                           "the project; nothing was run", path=real, project=project))
+        pol = self.policy_for(project, doc, projects)
+        import registry
+        d = registry.dirs(doc)
+        readable = [p for p in (d.get("workspace"), d.get("runtime")) if p] + [pathlib.Path(r) for r in pol.get("read") or []]
+        return {"project": project, "doc": doc, "pol": pol, "cwd": real, "top": None, "git_dir": None, "common": None,
+                "readable": readable, "record": None}
 
     @contextlib.contextmanager
     def queued(self, project: str):

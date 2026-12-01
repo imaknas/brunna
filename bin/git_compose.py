@@ -1,0 +1,1013 @@
+"""The git broker's composed operations (docs/design/git-broker.md, "Step 2 build list", slice b): every git call of a
+switched-on project that writes a worktree, or writes the git dir by name, is run here as plumbing split between two
+processes, neither of which writes both (r2 B1):
+  P1  the git-dir writer (seatbelt.git_writer_profile): the request's git dir minus the names git runs or reads
+      elsewhere, the project's own read rules, no network, the exec guard; the worktree read-only to it
+  P2  the materialiser (seatbelt.materialiser_profile): the project's own fenced service profile plus the exec guard;
+      it writes the worktree (and its working copy of the index), never a git dir: a swapped link reaches none
+and the broker itself, as the owner, writes only through the git dir's no-follow descriptor (index.lock, the git state
+no plumbing writes) and the project's platform folder (P2's working copy), with content it generates or copies.
+
+The protocol, for every operation that writes the worktree (Compose.transition; r2 B1, r3 S-c/S-e, r1 K1):
+  1. the broker takes index.lock exclusively through the git dir's descriptor (the one the record checks) and holds it
+     to the end; it copies the current index into it;
+  2. P1 computes the next index into it (GIT_INDEX_FILE=index.lock: read-tree -m, read-tree --reset, or
+     update-index --index-info; the conflict stages after);
+  3. the broker writes P2's working copy of the index (the current one), and the rollback copy (the next one before
+     its conflict stages), as fresh files into <workspace>/.git/<platform folder>/git-broker/<op id>/, the folders
+     walked from the workspace without following links; no other project's sandbox writes there (the workspace is
+     this project's alone, r1 S6), and the fence pins the platform folder;
+  4. P2 materialises from that copy: read-tree -m -u, read-tree -u --reset, or (single paths) rm / update-index /
+     checkout-index;
+  5. P2 checks its own work, on the paths this operation changes (old → new, plus the conflict paths) and against the
+     dirty set taken before: each is as the new index says in the worktree, each removed path is gone, and its copy's
+     entries are P1's;
+  6. only then does the broker check the next index (B2, no gitlink) and rename the lock over index; P1 moves the refs
+     (update-ref --stdin, symbolic-ref) and refreshes the stat information; the working folder is removed.
+  On any failure P2 puts back what it wrote (read-tree -m -u --reset <new> <old> on the rollback copy, or the single
+  paths from the current index), the lock is dropped and no ref moves. One worktree-writing operation at a time per
+  worktree (Broker.worktree_lock).
+Before step 1, nothing moves and the caller is told why (exit 2) when the operation would write or remove a tracked
+path no sandbox of the project may write (the runtimes' control files, policy protect/protect_roots, r1 S11), would
+leave a folder named HEAD empty or rename one (step 1's swap rule; the owner's decision 6), or would write a tree
+holding a path that folds to HEAD or a gitlink (B2).
+The git state no plumbing writes (MERGE_HEAD, MERGE_MSG, MERGE_MODE, SQUASH_MSG, ORIG_HEAD, CHERRY_PICK_HEAD,
+REVERT_HEAD, AUTO_MERGE's absence, rebase-merge/'s files, REBASE_HEAD, a linked worktree's admin files) is written and
+removed by the broker through the git dir's descriptor, in git's own format, so the owner's git can continue or abort
+it. After a stop the broker reads rebase-merge/git-rebase-todo and done: an exec line aborts the operation (N2).
+Bundles (a path source, read under the project's own profile) go out on stdout into the private temp folder, and the
+P1 that fetches one gets that one file readable for that call (r1 S3).
+
+  run(broker, conn, ctx, call) → exit code      one composed or by-name call; the caller's stdout and stderr are
+                                                frames on conn
+"""
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import os
+import pathlib
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import git_allow  # noqa: E402
+import git_broker as gb  # noqa: E402
+import i18n  # noqa: E402
+import names  # noqa: E402
+
+_ = i18n.domain(__file__)
+
+PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+STATE_FILES = ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "AUTO_MERGE", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+               "MERGE_RR", "REBASE_HEAD")
+REBASE_DIR = "rebase-merge"
+STDIN_CAP = 64 << 20
+LOCKF = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE_MODES = {"100644", "100755", "120000"}
+
+
+class Fail(Exception):
+    """The operation stopped after it started: the caller is told why; what moved is said in the text."""
+
+    def __init__(self, text: str, code: int = 1):
+        super().__init__(text)
+        self.code = code
+
+
+@dataclasses.dataclass
+class Result:
+    code: int
+    out: bytes
+    err: bytes
+
+    @property
+    def text(self) -> str:
+        return self.out.decode("utf-8", errors="replace")
+
+    def lines(self) -> list[str]:
+        return [os.fsdecode(x) for x in self.out.split(b"\0") if x]
+
+
+@dataclasses.dataclass
+class Locked:
+    fd: int                      # the git dir, no-follow
+    current: bytes | None        # the index before
+    installed: bool = False
+
+
+def run(broker, conn, ctx: dict, call, stdin: bytes | None = None) -> int:
+    c = Ops(broker, conn, ctx, call, stdin)
+    try:
+        return c.dispatch()
+    except Fail as f:
+        c.say(str(f))
+        return f.code
+
+
+def folds_head(name: str) -> bool:
+    return gb.folds_to_head(os.fsencode(name))
+
+
+def head_folders(paths) -> set[str]:
+    """The folders (as paths) whose own name folds to HEAD, holding any of these paths."""
+    out = set()
+    for p in paths:
+        parts = p.split("/")
+        for i in range(1, len(parts)):
+            if folds_head(parts[i - 1]):
+                out.add("/".join(parts[:i]))
+    return out
+
+
+def control_paths(paths, pol: dict, top: pathlib.Path, ws: pathlib.Path) -> list[str]:
+    """Of these paths (relative to the worktree at top), those no sandbox of the project may write (r1 S11): a name of
+    policy protect at any depth (seatbelt.protect_denies: a tree's whole subtree, a file's entry itself), or under a
+    runtime's own folder in the workspace (protect_roots) outside the entries it names writable, one level down in
+    each of those entries' checkouts as well (seatbelt.root_denies). Compared as the volume folds names."""
+    protect = {c["name"].casefold() for c in pol.get("protect") or []}
+    roots = [(r["name"].casefold(), {w.casefold() for w in r.get("writable") or []})
+             for r in pol.get("protect_roots") or []]
+    out = []
+    for p in paths:
+        parts = [x.casefold() for x in p.split("/")]
+        if any(x in protect for x in parts):
+            out.append(p)
+            continue
+        try:
+            rel = [x.casefold() for x in (top / p).relative_to(ws).parts]
+        except ValueError:
+            rel = parts
+        for name, writable in roots:
+            if len(rel) > 1 and rel[0] == name and rel[1] not in writable:
+                out.append(p)
+                break
+            if len(rel) > 4 and rel[0] == name and rel[1] in writable and rel[3] == name and rel[4] not in writable:
+                out.append(p)
+                break
+    return out
+
+
+class Compose:
+    def __init__(self, broker, conn, ctx: dict, call, stdin: bytes | None = None):
+        self.b, self.conn, self.ctx, self.call = broker, conn, ctx, call
+        self.stdin = stdin
+        self.deadline = time.monotonic() + gb.setting("timeout_s", 600)
+        self.git_dir = pathlib.Path(os.path.realpath(ctx["git_dir"])) if ctx.get("git_dir") else None
+        self.common = pathlib.Path(ctx["common"]) if ctx.get("common") else None
+        self.top = pathlib.Path(os.path.realpath(ctx["top"])) if ctx.get("top") else None
+        self.ws = pathlib.Path(os.path.realpath(gb.registry_ws(ctx["doc"])))
+        self.env_user = {k: v for k, v in call.env.items() if k not in PATHSPEC_ENV}
+        self.profiles: dict = {}
+        self.sub = call.sub
+
+    # ---------- talking ----------
+
+    def say(self, text: str) -> None:
+        gb.send(self.conn, b"E", (text.rstrip("\n") + "\n").encode())
+
+    def echo(self, data: bytes) -> None:
+        if data:
+            gb.send(self.conn, b"O", data)
+
+    def opt(self, *spellings) -> str | None:
+        """The last value (or "" for a flag) given for any of these spellings, else None."""
+        got = None
+        for o, v in self.call.opts:
+            if o in spellings:
+                got = "" if v is None else v
+        return got
+
+    def has(self, *spellings) -> bool:
+        return self.opt(*spellings) is not None
+
+    # ---------- running git ----------
+
+    def profile(self, kind: str, readable: tuple = ()) -> str:
+        import registry
+        import seatbelt
+        key = (kind, readable)
+        if key not in self.profiles:
+            pol = self.ctx["pol"]
+            if kind == "p1":
+                self.profiles[key] = seatbelt.git_writer_profile(pol, [self.common], [*self.ctx["readable"],
+                                                                                      *readable], self.b.git_paths)
+            else:
+                d = registry.dirs(self.ctx["doc"])
+                dirs = [pathlib.Path(p) for p in (d.get("workspace"), d.get("runtime")) if p]
+                self.profiles[key] = seatbelt.materialiser_profile(pol, dirs, self.b.git_paths)
+        return self.profiles[key]
+
+    def timed_out(self) -> gb.Answer:
+        return gb.Answer(_("git: stopped after {s} seconds (the platform's limit for one call)",
+                           s=int(gb.setting("timeout_s", 600))), gb.TIMED_OUT)
+
+    def git(self, kind: str, args: list, *, index=None, stdin: bytes | None = None, env: dict | None = None,
+            cwd=None, readable: tuple = (), user: bool = False, git_dir=None, top=None) -> Result:
+        """git under P1 ("p1") or P2 ("p2"), its environment from scratch (Broker.env), pinned to this repo; user: the
+        caller's pathspec variables apply (its own pathspecs), else paths are literal (the broker's own lists)."""
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise self.timed_out()
+        extra = {"GIT_DIR": str(git_dir or self.git_dir), "GIT_WORK_TREE": str(top or self.top), **(env or {})}
+        if index is not None:
+            extra["GIT_INDEX_FILE"] = str(index)
+        if not user:
+            extra["GIT_LITERAL_PATHSPECS"] = "1"
+        e = self.b.env(self.call.env if user else self.env_user, extra)
+        argv = [gb.SANDBOX_EXEC, "-p", self.profile(kind, tuple(str(r) for r in readable)), self.b.git,
+                *self.b.hardened(), *args]
+        proc = subprocess.Popen(argv, cwd=str(cwd or top or self.top), env=e,
+                                stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            out, err = proc.communicate(stdin, timeout=left)
+        except subprocess.TimeoutExpired:
+            gb._stop(proc)
+            proc.communicate()
+            raise self.timed_out() from None
+        code = proc.returncode
+        return Result(128 - code if code < 0 else code, out, err)
+
+    def p1(self, *args, **kw) -> Result:
+        return self.git("p1", list(args), **kw)
+
+    def p2(self, *args, **kw) -> Result:
+        return self.git("p2", list(args), **kw)
+
+    def ok(self, r: Result, what: str = "") -> Result:
+        if r.code != 0:
+            err = r.err.decode("utf-8", errors="replace").strip()
+            raise Fail(err or _("git {what} failed (exit {code})", what=what, code=r.code), r.code if r.code < 128
+                       else 128)
+        return r
+
+    # ---------- reading the repo (under P1: it reads as the project) ----------
+
+    def rev(self, name: str, kind: str = "commit") -> str | None:
+        r = self.p1("rev-parse", "-q", "--verify", "--end-of-options", f"{name}^{{{kind}}}")
+        return r.text.strip() if r.code == 0 and r.text.strip() else None
+
+    def must(self, name: str, kind: str = "commit") -> str:
+        got = self.rev(name, kind)
+        if got is None:
+            raise gb.Answer(_("fatal: {name} isn't a {kind} here; nothing was run", name=name, kind=kind), 128)
+        return got
+
+    def head(self) -> tuple[str | None, str | None]:
+        """(the branch HEAD names, or None when detached; HEAD's commit, or None when unborn)."""
+        r = self.p1("symbolic-ref", "-q", "HEAD")
+        ref = r.text.strip() if r.code == 0 else None
+        return ref, self.rev("HEAD")
+
+    def empty_tree(self) -> str:
+        return self.ok(self.p1("mktree", stdin=b""), "mktree").text.strip()
+
+    def tree(self, commit: str | None) -> str:
+        return self.must(commit, "tree") if commit else self.empty_tree()
+
+    def ls_tree(self, tree: str) -> dict[str, tuple[str, str]]:
+        r = self.ok(self.p1("ls-tree", "-r", "-z", "--full-tree", tree), "ls-tree")
+        out = {}
+        for rec in r.out.split(b"\0"):
+            if rec:
+                meta, path = rec.split(b"\t", 1)
+                mode, _t, oid = meta.decode().split(" ")
+                out[os.fsdecode(path)] = (mode, oid)
+        return out
+
+    def ls_index(self, index) -> dict[tuple[str, int], tuple[str, str]]:
+        if index is not None and not os.path.exists(index):
+            return {}
+        r = self.ok(self.p1("ls-files", "-s", "-z", "--full-name", index=index, cwd=self.top), "ls-files")
+        out = {}
+        for rec in r.out.split(b"\0"):
+            if rec:
+                meta, path = rec.split(b"\t", 1)
+                mode, oid, st = meta.decode().split(" ")
+                out[(os.fsdecode(path), int(st))] = (mode, oid)
+        return out
+
+    def changed(self, a: str, b: str) -> list[str]:
+        r = self.ok(self.p1("diff-tree", "-r", "-z", "--name-only", "--no-renames", a, b), "diff-tree")
+        return r.lines()
+
+    def match(self, pathspec: list[str], tree: str | None = None) -> set[str]:
+        """The tracked paths (index, and the tree when given) the caller's pathspec names, as git reads it."""
+        args = ["ls-files", "-z", "--full-name"] + ([f"--with-tree={tree}"] if tree else []) + ["--", *pathspec]
+        return set(self.ok(self.p1(*args, user=True, cwd=self.ctx["cwd"]), "ls-files").lines())
+
+    def short(self, oid: str) -> str:
+        r = self.p1("log", "-1", "--format=%h %s", oid)
+        return r.text.strip() if r.code == 0 else oid[:7]
+
+    # ---------- the checks before anything moves ----------
+
+    def precheck(self, before, after: dict, changed) -> None:
+        """Control files (r1 S11), a folder named HEAD emptied or renamed (step 1's swap rule), B2 and gitlinks on the
+        tree to be written."""
+        changed = set(changed)
+        bad = control_paths(sorted(changed), self.ctx["pol"], self.top, self.ws)
+        if bad:
+            raise gb.Answer(_("git {sub} would write {path}, which no sandbox of {project} may write (the runtimes' "
+                              "control files); do this one outside the sandbox; nothing was run", sub=self.sub,
+                              path=bad[0], project=self.ctx["project"]))
+        gone = sorted(head_folders(before) - head_folders(after))
+        if gone:
+            raise gb.Answer(head_folder_text(gone[0]))
+        self.check_entries(after)
+
+    def check_entries(self, entries: dict) -> None:
+        for p, (mode, _oid) in entries.items():
+            if folds_head(p.rsplit("/", 1)[-1]):
+                raise gb.Answer(_("a tracked path named HEAD can't be written through the platform ({path}): a file of "
+                                  "that name is a git-dir shape; nothing was run", path=p))
+            if mode == "160000":
+                raise gb.Answer(_("a submodule entry can't be written through the platform ({path}): submodules "
+                                  "aren't served (the owner's decision); nothing was run", path=p))
+
+    def check_tree(self, tree: str) -> dict:
+        entries = self.ls_tree(tree)
+        self.check_entries(entries)
+        return entries
+
+    # ---------- the index lock and P2's working folder ----------
+
+    @contextlib.contextmanager
+    def locked(self):
+        """index.lock, created exclusively through the git dir's descriptor (r3 S-e), holding the current index; removed
+        unless it became the index."""
+        fd = self.b.git_dir_fd(self.ctx)
+        try:
+            try:
+                lk = os.open("index.lock", LOCKF, 0o644, dir_fd=fd)
+            except FileExistsError:
+                raise gb.Answer(_("fatal: Unable to create '{path}': File exists (another git process seems to be "
+                                  "running in this repository); nothing was run",
+                                  path=self.git_dir / "index.lock"), 128) from None
+            state = Locked(fd, None)
+            try:
+                state.current = gb.read_at(fd, "index", gb.INDEX_CAP)
+                if state.current is not None:
+                    gb.write_fd(lk, state.current)
+            finally:
+                os.close(lk)
+            try:
+                yield state
+            finally:
+                if not state.installed:
+                    gb.unlink_at(fd, "index.lock")
+                gb.unlink_at(fd, "index.lock.lock")
+        finally:
+            os.close(fd)
+
+    def read_lock(self, lk: Locked) -> bytes:
+        data = gb.read_at(lk.fd, "index.lock", gb.INDEX_CAP)
+        if data is None:
+            raise Fail(_("the next index went missing; nothing moved"))
+        return data
+
+    def install(self, lk: Locked) -> None:
+        """The next index checked (B2, no gitlink) and renamed over index (step 6)."""
+        heads, links = self.b.bad_entries(self.read_lock(lk), self.ctx)
+        if heads or links:
+            raise Fail(_("the next index holds {path}, which the platform doesn't write; nothing moved",
+                         path=(heads or links)[0]), gb.NOT_RUN)
+        os.replace("index.lock", "index", src_dir_fd=lk.fd, dst_dir_fd=lk.fd)
+        lk.installed = True
+
+    @contextlib.contextmanager
+    def workdir(self):
+        """P2's working folder, <workspace>/.git/<platform folder>/git-broker/<op id>/, walked from the workspace without
+        following links (r1 K1); removed afterwards through its descriptor."""
+        repo_dir = names.current("repo_dir")
+        try:
+            base = gb.open_below(self.ws, [".git", repo_dir])
+        except OSError:
+            raise gb.Answer(_("{project}'s workspace repo has no platform folder for the broker's working copy (the "
+                              "repo isn't rebuilt); nothing was run", project=self.ctx["project"])) from None
+        opid = secrets.token_hex(8)
+        try:
+            try:
+                os.mkdir("git-broker", 0o755, dir_fd=base)
+            except FileExistsError:
+                pass
+            bfd = os.open("git-broker", gb.DIRF, dir_fd=base)
+            try:
+                os.mkdir(opid, 0o700, dir_fd=bfd)
+                wfd = os.open(opid, gb.DIRF, dir_fd=bfd)
+            finally:
+                os.close(bfd)
+        except OSError as e:
+            os.close(base)
+            raise Fail(_("the broker's working folder couldn't be made ({why}); nothing moved", why=e.strerror or e),
+                       gb.NOT_RUN) from None
+        w = Work(wfd, self.ws / ".git" / repo_dir / "git-broker" / opid)
+        try:
+            yield w
+        finally:
+            _clear(wfd)
+            os.close(wfd)
+            try:
+                bfd = os.open("git-broker", gb.DIRF, dir_fd=base)
+                try:
+                    os.rmdir(opid, dir_fd=bfd)
+                finally:
+                    os.close(bfd)
+            except OSError:
+                pass
+            os.close(base)
+
+    # ---------- the protocol ----------
+
+    def transition(self, old: str, work: str, *, mode: str = "twoway", stages: list[tuple] = (),
+                   force: dict | None = None, before: dict | None = None, after: dict | None = None) -> None:
+        """The worktree and the index from the tree `old` to the tree `work` (the module's protocol, steps 1–6).
+        mode twoway: read-tree -m (-u) old work, local changes carried as git checkout carries them; reset: read-tree
+        --reset (-u) work, local changes dropped; paths: only the paths in force ({path: (mode, oid) or None}), set to
+        that entry or removed. stages: (path, stage, mode, oid) for the conflict paths, in the next index only (the
+        worktree gets work's entry, the markers)."""
+        after = after if after is not None else self.check_tree(work)
+        if mode == "paths":
+            changed = set(force)
+        else:
+            changed = set(self.changed(old, work))
+        conflicts = {s[0] for s in stages}
+        if before is None:
+            before = self.ls_tree(old)
+        self.precheck(before, after, changed | conflicts)
+        with self.b.worktree_lock(self.git_dir), self.locked() as lk, self.workdir() as wd:
+            nxt = self.git_dir / "index.lock"
+            # 2: P1 computes the next index into the lock
+            if mode == "twoway":
+                r = self.p1("read-tree", "-m", old, work, index=nxt)
+            elif mode == "reset":
+                r = self.p1("read-tree", "--reset", work, index=nxt)
+            else:
+                r = self.p1("update-index", "-z", "--index-info", index=nxt, stdin=index_info(force))
+            self.ok(r, "read-tree")
+            back = self.read_lock(lk)
+            if stages:
+                self.ok(self.p1("update-index", "-z", "--index-info", index=nxt, stdin=stage_info(stages)),
+                        "update-index")
+            # 3: P2's working copy, written by the broker
+            cur = wd.put("index", lk.current) if lk.current is not None else wd.path("index")
+            wd.put("back", back)
+            dirty = set(self.p2("diff-files", "--name-only", "-z", index=cur).lines()) if lk.current else set()
+            # 4: P2 materialises
+            if mode == "twoway":
+                r = self.p2("read-tree", "-m", "-u", old, work, index=cur)
+            elif mode == "reset":
+                r = self.p2("read-tree", "-u", "--reset", work, index=cur)
+            else:
+                r = self.force_paths(cur, force)
+            # 5: P2 checks its own work
+            why = r.err.decode("utf-8", errors="replace").strip() or _("exit {code}", code=r.code) if r.code else None
+            if why is None:
+                why = self.check(cur, nxt, changed, conflicts, after, dirty if mode == "reset" else set(),
+                                 {p for p, v in (force or {}).items() if v is None} if mode == "paths"
+                                 else {p for p in changed if p not in after})
+            if why:
+                self.rollback(wd, old, work, mode, lk.current, force)
+                raise Fail(_("git {sub}: the worktree couldn't be written as the operation says ({why}); what was "
+                             "written was put back, and the index and the refs didn't move", sub=self.sub, why=why))
+            # 6: the next index into place
+            self.install(lk)
+        self.p1("update-index", "-q", "--refresh")
+
+    def force_paths(self, index, force: dict) -> Result:
+        """P2: these paths set to these entries (written from the object store) or removed, in the worktree and in
+        P2's own copy of the index."""
+        gone = sorted(p for p, v in force.items() if v is None)
+        keep = {p: v for p, v in force.items() if v is not None}
+        if gone:
+            r = self.p2("rm", "-q", "-f", "-r", "--ignore-unmatch", "--", *gone, index=index)
+            if r.code:
+                return r
+        if keep:
+            r = self.p2("update-index", "-z", "--index-info", index=index, stdin=index_info(keep))
+            if r.code:
+                return r
+            r = self.p2("checkout-index", "-f", "-q", "-u", "-z", "--stdin", index=index,
+                        stdin=b"".join(os.fsencode(p) + b"\0" for p in sorted(keep)))
+            if r.code:
+                return r
+        return Result(0, b"", b"")
+
+    def check(self, cur, nxt, changed: set, conflicts: set, after: dict, dirty: set, gone: set) -> str | None:
+        """Step 5 (r2 S8, r3 S-c): every path this operation changes is in the worktree as P2's index says, every
+        removed path is gone, and P2's index holds P1's entries (the conflict paths: the worktree's entry)."""
+        self.p2("update-index", "-q", "--refresh", index=cur)
+        modified = set(self.p2("diff-files", "--name-only", "-z", index=cur).lines())
+        bad = sorted(modified & (changed | conflicts | dirty))
+        if bad:
+            return _("{path} isn't as the operation wrote it", path=bad[0])
+        if gone:
+            left = self.p2("ls-files", "-z", "-o", "--", *sorted(gone), index=cur).lines()
+            if left:
+                return _("{path} wasn't removed", path=left[0])
+        w, j = self.ls_index(cur), self.ls_index(nxt)
+        want = {k: v for k, v in j.items() if k[0] not in conflicts}
+        want.update({(p, 0): after[p] for p in conflicts if p in after})
+        if w != want:
+            diff = sorted({k[0] for k in set(w) ^ set(want)} | {k[0] for k in w if k in want and w[k] != want[k]})
+            return _("the worktree's index differs from the platform's at {path}", path=diff[0] if diff else "?")
+        return None
+
+    def rollback(self, wd, old: str, work: str, mode: str, current: bytes | None, force: dict | None) -> None:
+        """P2 puts back what it wrote: read-tree -m -u --reset <work> <old> on the next index before its stages (the
+        paths this operation changed go back to old, whatever P2 managed to write), or the single paths from the
+        current index."""
+        try:
+            if mode in ("twoway", "reset"):
+                self.p2("read-tree", "-m", "-u", "--reset", work, old, index=wd.path("back"))
+            elif force:
+                wd.put("orig", current or b"", replace=True)
+                cur = self.ls_index(wd.path("orig")) if current else {}
+                orig = {p: cur.get((p, 0)) for p in force}
+                self.force_paths(wd.path("orig"), orig)
+        except (gb.Answer, Fail, OSError):
+            pass
+
+    # ---------- refs, HEAD and the git state (P1, and the broker through the descriptor) ----------
+
+    def update_refs(self, lines: list[str], msg: str) -> None:
+        if lines:
+            self.ok(self.p1("update-ref", "-m", msg, "--stdin", stdin="".join(lines).encode()), "update-ref")
+
+    def set_head(self, ref: str | None, oid: str | None, msg: str) -> None:
+        if ref:
+            self.ok(self.p1("symbolic-ref", "-m", msg, "HEAD", ref), "symbolic-ref")
+        elif oid:
+            self.ok(self.p1("update-ref", "--no-deref", "-m", msg, "HEAD", oid), "update-ref")
+
+    @contextlib.contextmanager
+    def gitdir_fd(self):
+        fd = self.b.git_dir_fd(self.ctx)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+
+    def write_state(self, files: dict[str, bytes | None], folder: str | None = None) -> None:
+        """Git's state files written (or removed: None) by the broker through the git dir's descriptor: each written
+        as a fresh file beside its name, then renamed over it (r1 S2)."""
+        with self.gitdir_fd() as fd:
+            dfd = fd
+            if folder:
+                try:
+                    os.mkdir(folder, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                dfd = os.open(folder, gb.DIRF, dir_fd=fd)
+            try:
+                for name, data in files.items():
+                    if data is None:
+                        gb.unlink_at(dfd, name)
+                        continue
+                    tmp = f".{name}.broker-{secrets.token_hex(4)}"
+                    f = os.open(tmp, LOCKF, 0o644, dir_fd=dfd)
+                    try:
+                        gb.write_fd(f, data)
+                    finally:
+                        os.close(f)
+                    os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            finally:
+                if dfd != fd:
+                    os.close(dfd)
+
+    def read_state(self, name: str, folder: str | None = None) -> bytes | None:
+        with self.gitdir_fd() as fd:
+            if not folder:
+                return gb.read_at(fd, name, gb.CONFIG_CAP)
+            try:
+                dfd = os.open(folder, gb.DIRF, dir_fd=fd)
+            except FileNotFoundError:
+                return None
+            try:
+                return gb.read_at(dfd, name, gb.CONFIG_CAP)
+            finally:
+                os.close(dfd)
+
+    def drop_folder(self, folder: str) -> None:
+        with self.gitdir_fd() as fd:
+            try:
+                dfd = os.open(folder, gb.DIRF, dir_fd=fd)
+            except FileNotFoundError:
+                return
+            try:
+                _clear(dfd)
+            finally:
+                os.close(dfd)
+            try:
+                os.rmdir(folder, dir_fd=fd)
+            except OSError:
+                pass
+
+    def clear_state(self) -> None:
+        """What git's reset and checkout remove: the merge and pick state (remove_branch_state)."""
+        self.write_state({n: None for n in STATE_FILES})
+
+    def config(self, edits: list[list[str]]) -> None:
+        """Config edits through the config op's own rules (git_broker.config_value_ok) and machinery: config.lock, the
+        edit on a copy, a rename. Checked before anything is taken."""
+        fd = os.open(self.ctx["common"], gb.DIRF)
+        try:
+            lock = self.b.config_lock(fd)
+            remotes = {gb.remote_of(k) for k, _v in self.b._pairs_of(fd)} - {None}
+            for args in edits:
+                if args[0].startswith("--"):
+                    continue
+                if (why := self.b.config_value_ok(self.ctx, args[0], args[1], remotes)):
+                    os.close(lock)
+                    gb.unlink_at(fd, "config.lock")
+                    raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=why)))
+            code, err = self.b.edit_config(fd, edits, lock)
+            if code:
+                raise Fail(err or _("the config couldn't be changed"), code)
+        finally:
+            os.close(fd)
+
+    def config_ok(self, edits: list[list[str]]) -> None:
+        """The same checks as config(), nothing written (before an operation moves anything)."""
+        fd = os.open(self.ctx["common"], gb.DIRF)
+        try:
+            remotes = {gb.remote_of(k) for k, _v in self.b._pairs_of(fd)} - {None}
+        finally:
+            os.close(fd)
+        for args in edits:
+            if not args[0].startswith("--") and (why := self.b.config_value_ok(self.ctx, args[0], args[1], remotes)):
+                raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=why)))
+
+    # ---------- dispatch ----------
+
+    def dispatch(self) -> int:
+        op = self.call.op
+        name = "op_" + op.replace("-", "_").replace(" ", "_")
+        fn = getattr(self, name, None)
+        if fn is None:
+            raise gb.Answer(_("git {sub} through the platform isn't built yet (a later step of the git broker); "
+                              "nothing was run", sub=self.sub))
+        return fn() or 0
+
+
+def head_folder_text(path: str) -> str:
+    return _("a sandbox here can't remove or rename a folder named HEAD ({path}); do this one outside the sandbox, with "
+             "no process of the project running; nothing was run", path=path)
+
+
+class Work:
+    """P2's working folder: files the broker writes as fresh files through its descriptor."""
+
+    def __init__(self, fd: int, path: pathlib.Path):
+        self.fd, self.dir = fd, path
+
+    def path(self, name: str) -> pathlib.Path:
+        return self.dir / name
+
+    def put(self, name: str, data: bytes, replace: bool = False) -> pathlib.Path:
+        if replace:
+            gb.unlink_at(self.fd, name)
+        f = os.open(name, LOCKF, 0o644, dir_fd=self.fd)
+        try:
+            gb.write_fd(f, data)
+        finally:
+            os.close(f)
+        return self.path(name)
+
+    def get(self, name: str) -> bytes | None:
+        return gb.read_at(self.fd, name, gb.INDEX_CAP)
+
+
+def _clear(dfd: int, depth: int = 0) -> None:
+    """Everything in an open folder removed, without following a link (a folder's entries first, a few levels deep)."""
+    for name in os.listdir(dfd):
+        try:
+            st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(st.st_mode) and depth < 8:
+            try:
+                sub = os.open(name, gb.DIRF, dir_fd=dfd)
+            except OSError:
+                continue
+            try:
+                _clear(sub, depth + 1)
+            finally:
+                os.close(sub)
+            try:
+                os.rmdir(name, dir_fd=dfd)
+            except OSError:
+                pass
+        else:
+            gb.unlink_at(dfd, name)
+
+
+def index_info(entries: dict) -> bytes:
+    """update-index -z --index-info input: each path set to (mode, oid) at stage 0, or removed (None)."""
+    zero = "0" * 40
+    out = []
+    for p in sorted(entries):
+        v = entries[p]
+        out.append(f"0 {zero}\t{p}" if v is None else f"{v[0]} {v[1]}\t{p}")
+    return b"".join(os.fsencode(x) + b"\0" for x in out)
+
+
+def stage_info(stages) -> bytes:
+    """The conflict paths: stage 0 removed, then each stage's entry (update-index --index-info's third form)."""
+    zero = "0" * 40
+    out, seen = [], set()
+    for path, st, mode, oid in sorted(stages, key=lambda s: (s[0], s[1])):
+        if path not in seen:
+            out.append(f"0 {zero}\t{path}")
+            seen.add(path)
+        out.append(f"{mode} {oid} {st}\t{path}")
+    return b"".join(os.fsencode(x) + b"\0" for x in out)
+
+
+# ---------- the operations ----------
+
+def _pos_split(call, table_key: str) -> tuple[list[str], list[str]]:
+    """(positionals before `--`, everything after it) of the call's own arguments."""
+    args = call.args
+    if call.op.startswith(("stash ", "worktree ")):
+        args = git_allow._action(call.sub, args)[1]
+    if "--" in args:
+        k = args.index("--")
+        table = git_allow.COMPOSED_TABLES.get(table_key, {})
+        _o, before = git_allow.parse(args[:k], {**table, **{n: 0 for n in git_allow.COMPOSED_INTERACTIVE.get(
+            table_key, ())}})
+        return before, args[k + 1:]
+    return list(call.pos), []
+
+
+class Ops(Compose):
+    # ----- switch / checkout <branch> -----
+
+    def op_switch(self) -> int:
+        return self.switch(checkout=False)
+
+    def op_checkout(self) -> int:
+        return self.switch(checkout=True)
+
+    def branch_ref(self, name: str) -> str:
+        r = self.p1("check-ref-format", "--branch", name)
+        if r.code or not r.text.strip() or r.text.strip().startswith("-"):
+            raise gb.Answer(_("fatal: '{name}' is not a valid branch name; nothing was run", name=name), 128)
+        return "refs/heads/" + r.text.strip()
+
+    def resolve_prev(self, name: str) -> str:
+        if name != "-":
+            return name
+        r = self.p1("rev-parse", "--symbolic-full-name", "@{-1}")
+        got = r.text.strip()
+        if r.code or not got:
+            raise gb.Answer(_("fatal: there is no previous branch; nothing was run"), 128)
+        return got.removeprefix("refs/heads/") if got.startswith("refs/heads/") else got
+
+    def remote_guess(self, name: str) -> str | None:
+        """The one remote-tracking branch of that name (git's --guess), else None."""
+        r = self.p1("for-each-ref", "--format=%(refname)", f"refs/remotes/*/{name}")
+        refs = [x for x in r.text.split() if x.count("/") >= 3]
+        return refs[0] if len(refs) == 1 else None
+
+    def switch(self, checkout: bool) -> int:
+        create = self.opt("-c", "--create", "-b")
+        recreate = self.opt("-C", "--force-create", "-B")
+        new = create if create is not None else recreate
+        detach = self.has("-d", "--detach")
+        force = self.has("-f", "--force", "--discard-changes")
+        track = self.has("-t", "--track") and not self.has("--no-track")
+        pos = list(self.call.pos)
+        if len(pos) > 1 and not checkout:
+            raise gb.Answer(_("fatal: git switch takes one branch or start point; nothing was run"), 128)
+        cur_ref, cur = self.head()
+        target_ref = start_name = None
+        creating = None
+        if new is not None:
+            target_ref = self.branch_ref(new)
+            start_name = pos[0] if pos else "HEAD"
+            exists = self.rev(target_ref) is not None
+            if exists and create is not None:
+                raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=new), 128)
+            if exists and cur_ref == target_ref:
+                raise gb.Answer(_("fatal: cannot force update the branch '{name}' used by this worktree; nothing was "
+                                  "run", name=new), 128)
+            oid = self.must(start_name)
+            creating = (target_ref, oid, self.rev(target_ref) if exists else None)
+        else:
+            if not pos:
+                if detach:
+                    pos = ["HEAD"]
+                elif checkout:
+                    pos = ["HEAD"]
+                else:
+                    raise gb.Answer(_("fatal: missing branch or commit argument; nothing was run"), 128)
+            name = self.resolve_prev(pos[0])
+            if name.startswith("refs/heads/"):
+                name = name[len("refs/heads/"):]
+            local = f"refs/heads/{name}"
+            if not detach and name != "HEAD" and self.rev(local) is not None:
+                target_ref, oid = local, self.must(local)
+            elif not detach and name != "HEAD" and not self.has("--no-guess") and (rem := self.remote_guess(name)) \
+                    and self.rev(name) is None:
+                target_ref, oid, start_name = local, self.must(rem), rem
+                creating = (local, oid, None)
+            elif not checkout and not detach:
+                if self.rev(name) is None:
+                    raise gb.Answer(_("fatal: invalid reference: {name}; nothing was run", name=name), 128)
+                raise gb.Answer(_("fatal: a branch is expected, got '{name}': use --detach to look at a commit; nothing "
+                                  "was run", name=name), 128)
+            else:
+                oid = self.must(name)
+        edits = []
+        if creating and track:
+            up = self.p1("rev-parse", "--symbolic-full-name", start_name or "HEAD").text.strip()
+            m = re.fullmatch(r"refs/remotes/([^/]+)/(.+)", up)
+            if m:
+                short = target_ref[len("refs/heads/"):]
+                edits = [[f"branch.{short}.remote", m.group(1)], [f"branch.{short}.merge", f"refs/heads/{m.group(2)}"]]
+        self.config_ok(edits)
+        old_tree, new_tree = self.tree(cur), self.tree(oid)
+        if force or old_tree != new_tree:
+            before = None
+            if force:
+                before = {**self.ls_tree(old_tree), **{p: v for (p, _s), v in self.ls_index(None).items()}}
+            self.transition(old_tree, new_tree, mode="reset" if force else "twoway", before=before)
+        frm = (cur_ref or "").removeprefix("refs/heads/") or (cur or "")[:7] or "HEAD"
+        to = target_ref[len("refs/heads/"):] if target_ref else oid[:7]
+        if creating:
+            ref, oid_new, prev = creating
+            self.update_refs([f"update {ref} {oid_new} {prev or '0' * 40}\n"],
+                             f"branch: Created from {start_name or 'HEAD'}")
+        self.set_head(target_ref, oid, f"checkout: moving from {frm} to {to}")
+        if edits:
+            self.config(edits)
+        if force:
+            self.clear_state()
+        if target_ref:
+            short = target_ref[len("refs/heads/"):]
+            self.say(_("Switched to a new branch '{name}'", name=short) if creating else
+                     _("Already on '{name}'", name=short) if target_ref == cur_ref else
+                     _("Switched to branch '{name}'", name=short))
+        else:
+            self.say(_("HEAD is now at {what}", what=self.short(oid)))
+        return 0
+
+    # ----- reset -----
+
+    def op_reset(self) -> int:
+        before, paths = _pos_split(self.call, "reset")
+        modes = [m for m in ("--soft", "--mixed", "--hard", "--merge", "--keep") if self.has(m)]
+        if len(modes) > 1:
+            raise gb.Answer(_("fatal: only one reset mode at a time; nothing was run"), 128)
+        mode = modes[0] if modes else "--mixed"
+        if mode in ("--soft", "--mixed") or paths or len(before) > 1:
+            return self.whole_p1()
+        _ref, cur = self.head()
+        target = self.must(before[0] if before else "HEAD")
+        old_tree, new_tree = self.tree(cur), self.tree(target)
+        if mode == "--hard":
+            idx = {p: v for (p, _s), v in self.ls_index(None).items()}
+            self.transition(old_tree, new_tree, mode="reset", before={**self.ls_tree(old_tree), **idx})
+        elif mode == "--keep":
+            self.transition(old_tree, new_tree, mode="twoway")
+        else:
+            self.reset_merge(old_tree, new_tree)
+        self.move_head(cur, target, f"reset: moving to {before[0] if before else 'HEAD'}")
+        self.clear_state()
+        if mode == "--hard":
+            self.say(_("HEAD is now at {what}", what=self.short(target)))
+        return 0
+
+    def move_head(self, cur: str | None, target: str, msg: str) -> None:
+        if cur and cur != target:
+            self.write_state({"ORIG_HEAD": (cur + "\n").encode()})
+        elif cur:
+            self.write_state({"ORIG_HEAD": (cur + "\n").encode()})
+        self.ok(self.p1("update-ref", "-m", msg, "HEAD", target), "update-ref")
+
+    def reset_merge(self, old_tree: str, new_tree: str) -> None:
+        """reset --merge (and merge --abort): the conflict paths, and every path whose index entry differs from HEAD's
+        or whose HEAD entry differs from the target's, are set to the target's; local changes elsewhere stay; a changed
+        path that also has unstaged changes stops it (git's own rule)."""
+        head, tgt = self.ls_tree(old_tree), self.ls_tree(new_tree)
+        idx = self.ls_index(None)
+        stage0 = {p: v for (p, s), v in idx.items() if s == 0}
+        unmerged = {p for (p, s) in idx if s}
+        dirty = set(self.p1("diff-files", "--name-only", "-z").lines())
+        paths = set(unmerged)
+        for p in set(head) | set(tgt) | set(stage0):
+            if p in unmerged:
+                continue
+            if stage0.get(p) != head.get(p) or head.get(p) != tgt.get(p):
+                if p in dirty and stage0.get(p) is not None:
+                    raise gb.Answer(_("error: Entry '{path}' not uptodate. Cannot merge; nothing was run", path=p), 128)
+                paths.add(p)
+        if paths:
+            self.transition(old_tree, new_tree, mode="paths", force={p: tgt.get(p) for p in paths},
+                            before={**head, **stage0, **{p: (None, None) for p in unmerged}}, after=tgt)
+
+    def whole_p1(self, *, user_stdin: bool = False) -> int:
+        """The call run whole under P1 (its worktree read-only to it)."""
+        r = self.git("p1", [self.call.sub, *self.call.args], user=True, cwd=self.ctx["cwd"],
+                     stdin=self.stdin if user_stdin else None)
+        self.echo(r.out)
+        if r.err:
+            gb.send(self.conn, b"E", r.err)
+        return r.code
+
+    # ----- restore, checkout <rev> -- <paths> -----
+
+    def op_restore(self) -> int:
+        _b, after_dd = _pos_split(self.call, "restore")
+        spec = list(self.call.pos)
+        if not spec:
+            raise gb.Answer(_("fatal: you must specify path(s) to restore; nothing was run"), 128)
+        staged = self.has("-S", "--staged")
+        worktree = self.has("-W", "--worktree") or not staged
+        source = self.opt("-s", "--source")
+        if staged and not worktree:
+            return self.whole_p1()
+        if source is None and staged:
+            source = "HEAD"
+        return self.restore_paths(spec, source, index_too=staged, overlay=False)
+
+    def op_checkout_paths(self) -> int:
+        before, paths = _pos_split(self.call, "checkout")
+        if self.has("-b", "-B", "--detach", "-t", "--track"):
+            raise gb.Answer(_("fatal: checkout with paths takes no branch options; nothing was run"), 128)
+        if paths or "--" in self.call.args:
+            rev = before[0] if before else None
+            spec = paths
+        else:
+            rev, spec = before[0], before[1:]
+        if not spec:
+            raise gb.Answer(_("fatal: you must specify path(s) to check out; nothing was run"), 128)
+        return self.restore_paths(spec, rev, index_too=rev is not None, overlay=True)
+
+    def restore_paths(self, spec: list[str], source: str | None, *, index_too: bool, overlay: bool) -> int:
+        """The named paths from a commit (or the index) into the worktree, and into the index when index_too
+        (checkout <rev> -- <paths>, restore -S -W): one transition of these paths; worktree only, P2 writes them from a
+        copy of the index holding the source's entries (r3 S-f) and the index doesn't move."""
+        idx = self.ls_index(None)
+        stage0 = {p: v for (p, s), v in idx.items() if s == 0}
+        if source is not None:
+            tree = self.must(source, "tree")
+            src = self.ls_tree(tree)
+            hits = self.match(spec, tree)
+        else:
+            tree, src = None, stage0
+            hits = self.match(spec)
+        if not hits:
+            raise gb.Answer(_("error: pathspec '{spec}' did not match any file(s) known to git; nothing was run",
+                              spec=" ".join(spec)), 1)
+        unmerged = {p for (p, s) in idx if s} & hits
+        if unmerged and source is None:
+            raise gb.Answer(_("error: path '{path}' is unmerged; nothing was run", path=sorted(unmerged)[0]), 1)
+        force = {}
+        for p in hits:
+            if p in src:
+                force[p] = src[p]
+            elif not overlay and (p in stage0 or p in unmerged):
+                force[p] = None
+        if not force:
+            return 0
+        if index_too:
+            _ref, cur = self.head()
+            old = self.tree(cur)
+            self.transition(old, old, mode="paths", force=force, before={**stage0, **{p: (None, None) for p in
+                                                                                     unmerged}},
+                            after={**stage0, **{p: v for p, v in force.items() if v}})
+            return 0
+        self.worktree_only(force, stage0)
+        return 0
+
+    def worktree_only(self, force: dict, stage0: dict) -> None:
+        """Paths written into the worktree only (the index stays): P2 on a copy of the index set to the source's
+        entries; checked as the protocol checks; the index isn't touched, so nothing is put back but what P2 says."""
+        after = {**stage0, **{p: v for p, v in force.items() if v}}
+        for p in [p for p, v in force.items() if v is None]:
+            after.pop(p, None)
+        self.precheck(stage0, after, set(force))
+        self.check_entries({p: v for p, v in force.items() if v})
+        with self.b.worktree_lock(self.git_dir), self.gitdir_fd() as fd, self.workdir() as wd:
+            current = gb.read_at(fd, "index", gb.INDEX_CAP) or b""
+            cur = wd.put("index", current)
+            r = self.force_paths(cur, force)
+            why = (r.err.decode("utf-8", errors="replace").strip() or _("exit {code}", code=r.code)) if r.code else None
+            if why is None:
+                self.p2("update-index", "-q", "--refresh", index=cur)
+                modified = set(self.p2("diff-files", "--name-only", "-z", index=cur).lines()) & set(force)
+                gone = sorted(p for p, v in force.items() if v is None)
+                left = self.p2("ls-files", "-z", "-o", "--", *gone, index=cur).lines() if gone else []
+                why = (_("{path} isn't as the operation wrote it", path=sorted(modified)[0]) if modified else
+                       _("{path} wasn't removed", path=left[0]) if left else None)
+            if why:
+                raise Fail(_("git {sub}: the worktree couldn't be written as the operation says ({why}); the index "
+                             "didn't move", sub=self.sub, why=why))
+        self.p1("update-index", "-q", "--refresh")
