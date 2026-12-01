@@ -1452,7 +1452,8 @@ note. Before the merge, a blind review (12-01) found no blocking issue; its five
 ## Step 13, in detail: long calls as tasks, whatever the client supports
 
 > r2, 12-01, after r1's blind review (three blocking, nine should-fix, all folded in below); r3 the same day after r2's
-> (two blocking, fourteen should-fix: "r3" at the end, which holds); nothing built. Asked by
+> (two blocking, fourteen should-fix: "r3" at the end); r4 after r3's (one blocking, which the owner decided: tasks
+> end with their session; "r4", which holds over all); nothing built. Asked by
 > the-crucible (m12011708-446b, corrected in m12011738-a919): its arena and debate calls take minutes to half an hour, and
 > an agent polling `job_status` is a poor way to wait. The owner (12-01): brunna supports MCP Tasks first, so that a client
 > gaining support later connects with no change on either side. the-crucible is building its server side to the
@@ -1682,6 +1683,59 @@ spec says; `tasks/update` always refused. M3 still runs it against the relay.
 **Measure first (M0, before 13a):** each existing service's time to its first answer (the-crucible, the review service,
 hetero-compute) and what it does with a `server/discover` before `initialize` (an error, silence or exit).
 
+#### r4 (12-01), after r3's blind review, and the owner's decision
+
+r3's review found 13a sound and one blocking point: r3's premise that a service's task outlives its session is false. A
+session's end stops the service's servers it started (`Services.stop()`, as the authors' guide says), and the-crucible runs
+its jobs inside its server, so a reconnect lost the task anyway; the adoption machinery would only have reported the loss
+later. **The owner (12-01): a service's tasks end with their session**, as they do today (a `start_job` job dies with its
+server) and as Claude Code's own tasks over stdio do; after step 12 a session's `brunna mcp` ends outside normal work (the
+owner closing the session, Claude Code restarting or updating, a crash, a newer brunna taken up). Should losing them bother
+the owner later, a service that declares tasks moves its work out of its server process; nothing else here changes then.
+Where r4 and the text above (r3 included) disagree, r4 holds.
+
+**What goes:** r3's owners, heartbeats, adoption, sweeper and `RECONNECT_GRACE_S`; the per-project table in the state
+folder, its per-task files and locks (r3 B2); open point 3 (only the session that made a task reads it). **The table is
+the process's own**, in memory, as r1 had it: brunna's task id → (service, the service's task id or the held call, the
+child's version, status, times, the filtered result). A task id from another `brunna mcp` is `-32602`.
+
+**The session's end:** `stop()` sends `tasks/cancel` for each open service task (`STOP_GRACE_S`, 5 s), then stops the
+children as today; brunna-made tasks end with their held calls. Each open task's call record is written then, as
+"ended with the session". A signal (SIGTERM, SIGHUP) only sets a flag the main loop reads and raises `SystemExit` there, so
+`stop()` runs in `atexit` on the main thread with no lock held (r3 review 3: `stop()` in the handler deadlocks on
+`Services.lock` or `_SEND`).
+
+**r3's should-fix items that stay, as amended:**
+- Admission (r3 item 10, r3 review 6): `TASK_OPEN` (32, per process) and `TASK_SLOTS` (8) are reserved at the call's start
+  under `Services.lock` (a placeholder counted at once), released if the answer comes inline. A `CreateTaskResult` can
+  then always be taken.
+- Results (r3 item 11, r3 review 7): the run is capped by `TASK_MAX_S`; a finished result is kept `TASK_KEEP_S` (1 h) after
+  it finished, the task's `ttlMs` extended to cover that (the spec lets `ttlMs` change). An unexpired task whose result
+  `TASK_KEEP_MB` evicted answers `-32602` "expired", never `failed`.
+- The era cache (r3 item 2, r3 review 9): keyed by (service, commit or HEAD); a project's own service runs from its working
+  tree, so when a cached era's first request fails the entry is dropped and the child probed once more. A child that exits
+  on `server/discover` is started again and served legacy, within `START_S`.
+- Per-request client state (r3 review 11): elicitation support and client info are read from each modern request's
+  `_meta`; the `initialize` values are a legacy session's only. An unsolicited `notifications/tools/list_changed` goes out
+  only to a legacy session; a modern one gets it on its subscription.
+- Kept as r3 wrote them: the era probe (1), caching hints (3), MRTR retries (4), the HMAC-bound connect question (5), eras
+  per request (6), the unchanged legacy answer (7), `subscriptions/listen` (8), the output filter on results (9), a swap to a
+  version without tasks (12), measuring the session's end (13), the child's whole error (14).
+
+**Tests, replacing the stale ones above (r3 review 10):**
+- 13a: a legacy session byte for byte; a modern session's discover with `ttlMs: 0` and `cacheScope: "private"`, a call at
+  its version, `-32022` with only modern versions; `list_changed` on a subscription only (none unsolicited to a modern
+  session); the connect question by MRTR and its refusals (state that doesn't verify, expired, the question unanswered);
+  the era probe's every outcome (a `DiscoverResult`, `-32022`, `-32601`, `{}`, silence, an exit) and the cache's re-probe;
+  a state-only `input_required` retried, one with `inputRequests` ending as a tool error.
+- 13b: a declaring request gets a task and its result; a non-declaring one gets the text and the fallback tools; a plain
+  call past `TASK_AFTER_S` becomes a task, runs to `TASK_MAX_S`, is cancelled by `task_cancel`; the poller ends a task's
+  record unasked; `tasks/get` after a swap reaches the new child, `-32601` from a version without tasks ends it `failed`;
+  `-32602` from the service after its restart ends it with the reason; an id from another process is `-32602`; an answered
+  request id's `notifications/cancelled` leaves the task; admission at the cap with parallel calls; a result kept
+  `TASK_KEEP_S`, eviction answering "expired"; SIGTERM while the main thread holds `Services.lock` ends cleanly, cancelling
+  the service's tasks; `-32021` for every non-declaring `tasks/*` and task listen; the filter on a stored result.
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1718,8 +1772,8 @@ Each gets its own blind review before it is built.
 12. **What a project consumes taken up by the sessions already open**: a consumes or callers change reaches an open
     session within a minute, with `tools/list_changed`. Built 12-01.
 13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
-    MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r3 12-01,
-    after two blind reviews.
+    MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r4 12-01,
+    after three blind reviews; a service's tasks end with their session (the owner).
 
 ## Decided by the owner (11-28), and open
 
