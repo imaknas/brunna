@@ -159,7 +159,9 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   The owner never runs either. Design in `docs/design/idea-sandboxes.md`
 - **Renaming a project** (after the GitHub repo has been renamed):
   `bin/rename-project.sh <old> <new> [--path <new path>]` — registration, memory bare repo / `~/.memory-copies` copy /
-  checkpoint / mirror and the local folder all change in one go, memory history kept. Dry-run first, then add `--apply`
+  checkpoint / mirror and the local folder all change in one go, memory history kept; a service project's runtime folder
+  (`<services_root>/<name>`) moves too, its old path left as a link to the new one, its labels and data paths follow, and
+  other entries' `consumes` and `callers` naming it are rewritten (listed in the dry-run). Dry-run first, then add `--apply`
 - **Scripts such as onboard/rename that touch the hub machine**: run on the hub machine they work locally; only run on
   the remote machine do they go through ssh (the shared logic is in `bin/minilib.sh`)
 - **A background service needs rebuilding on a new machine**: `bin/recover-service.sh <label>`

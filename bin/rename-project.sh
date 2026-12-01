@@ -72,6 +72,17 @@ OLD_MIRROR_NAME=$(basename "$OLD_ORIGIN" .git); NEW_MIRROR_NAME=$(basename "$NEW
 
 mini_sh "[ -d ~/git-origin/$OLD-memory.git ] && [ ! -e ~/git-origin/$NEW-memory.git ] && [ ! -e ~/.memory-copies/$NEW ]" \
   || fail "$(hub_msg "on the hub machine, the old bare repo is missing or a path with the new name already exists")"
+# its runtime folder (<services_root>/<name>: what its long-running services run in, its data under it) moves along,
+# and the old path is left as a link to the new one, so paths already handed to other projects keep working
+RUNTIMES=$(mini_sh "$(printf %q "$HUB")/bin/py $(printf %q "$HUB")/bin/hubconf.py path services_root" 2>/dev/null || true)
+if [ -n "$RUNTIMES" ] && mini_sh "[ -d $(printf %q "$RUNTIMES/$OLD") ] && [ ! -L $(printf %q "$RUNTIMES/$OLD") ]"; then
+  mini_sh "[ ! -e $(printf %q "$RUNTIMES/$NEW") ]" \
+    || fail "$(hub_msg "on the hub machine, {path} already exists" path="$RUNTIMES/$NEW")"
+  runtime_line="$(hub_msg "mv {old} → {new}, and {old} left as a link to it" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW")"
+else
+  RUNTIMES=""; runtime_line="$(hub_msg "(no runtime folder)")"
+fi
+REFS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-refs "$OLD" "$NEW")
 
 # remote: the name of the git remote (a token)
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then folder="mv $OLD_PATH → $NEW_PATH + git worktree repair"
@@ -87,9 +98,12 @@ hub_say "rename-project: {old} → {new}
                           mv .state/{old}.sha → {new}.sha
                           mirrors/{old_mirror}.git → {new_mirror}.git (if the name changes)
   this machine            remote {remote} → {url}
-                          {folder}" \
+                          {folder}
+  runtime folder          {runtime}
+  other entries           consumes and callers naming {old}: {refs}" \
   old="$OLD" new="$NEW" old_path="$OLD_PATH" new_path="$NEW_PATH" old_origin="$OLD_ORIGIN" new_origin="$NEW_ORIGIN" \
-  old_mirror="$OLD_MIRROR_NAME" new_mirror="$NEW_MIRROR_NAME" remote="$MEMORY_REMOTE" url="$(mini_memory_url "$NEW")" folder="$folder"
+  old_mirror="$OLD_MIRROR_NAME" new_mirror="$NEW_MIRROR_NAME" remote="$MEMORY_REMOTE" url="$(mini_memory_url "$NEW")" folder="$folder" \
+  runtime="$runtime_line" refs="${REFS:-$(hub_msg "none")}"
 # the platform credentials that move, if any (they are on the hub machine: listed here only when this is it)
 ! on_mini || "$HUB/bin/py" "$HUB/bin/credentials.py" rename "$OLD" "$NEW"
 $APPLY || { hub_say "(dry-run; add --apply to carry it out)"; exit 0; }
@@ -214,6 +228,15 @@ if [ "$NEW_PATH" != "$OLD_PATH" ]; then
 fi
 hub_say "[local] remote / folder / worktree updated"
 
+if [ -n "$RUNTIMES" ]; then
+  mini_bash_stdin <<EOF
+set -euo pipefail
+mv $(printf %q "$RUNTIMES/$OLD") $(printf %q "$RUNTIMES/$NEW")
+ln -s $(printf %q "$NEW") $(printf %q "$RUNTIMES/$OLD")
+EOF
+  hub_say "[hub machine] runtime folder moved to {new}; {old} links to it until the projects holding its paths have moved (then remove the link)" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW"
+fi
+
 # --- registry ---
 # the project registry is the source of truth (jobs, services, privacy labels are all in it and move together)
 "$HUB/bin/py" "$HUB/bin/registry.py" rename "$OLD" "$NEW" "$NEW_PATH" "$NEW_ORIGIN" "~/git-origin/$NEW-memory.git" \
@@ -226,7 +249,8 @@ if [ "$OLD_ORIGIN" != "$NEW_ORIGIN" ] && grep -qxF "$OLD_ORIGIN" "$MIRRORS"; the
   grep -vxF "$OLD_ORIGIN" "$MIRRORS" > "$MIRRORS.tmp"; echo "$NEW_ORIGIN" >> "$MIRRORS.tmp"; mv "$MIRRORS.tmp" "$MIRRORS"
 fi
 "$HUB/bin/gen-index-roster.sh"
+refs_files=(); for r in $REFS; do refs_files+=("projects/$r.yaml"); done
 "$HUB/bin/commit-hub-files.sh" "rename project $OLD → $NEW (rename-project.sh)" \
-    "projects/$OLD.yaml" "projects/$NEW.yaml" "projects/$OLD" "projects/$NEW" \
+    "projects/$OLD.yaml" "projects/$NEW.yaml" "projects/$OLD" "projects/$NEW" ${refs_files[@]+"${refs_files[@]}"} \
     legacy-paths.tsv mirror-list.txt index.md
 hub_say "Done: {old} → {new}. Open a new agent session in {path} (the old session's working directory is gone)." old="$OLD" new="$NEW" path="$NEW_PATH"

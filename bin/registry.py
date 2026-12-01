@@ -1943,6 +1943,7 @@ def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str
     doc = yaml.safe_load(text)
     doc["name"] = new
     doc.setdefault("paths", {}).update(workspace=tilde(workspace), origin=origin, memory_bare=tilde(memory_bare))
+    renamed_own(doc, old, new)
     # keep the header comments
     head = "".join(l for l in text.splitlines(keepends=True) if l.startswith("#")) if text.startswith("#") else header()
     hubconf.write_atomic(dst, head + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=200), keep=True)
@@ -1950,7 +1951,56 @@ def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str
     if (reg / old).is_dir():
         (reg / old).rename(reg / new)
     print(_("registry: {old} → {new}", old=old, new=new))
+    for other in renamed_refs(old, new, apply=True):
+        print(_("registry: {project}'s references to {old} now name {new}", project=other, old=old, new=new))
     return 0
+
+
+def renamed_own(doc: dict, old: str, new: str) -> None:
+    """The renamed entry's own names that carry the project's name: its services' labels (local.<old>.<x>, so
+    render-services brings the new unit up and takes the old one down) and its data paths in its runtime folder
+    (<services_root>/<old>, moved with the rename by rename-project.sh)."""
+    for svc in doc.get("services") or []:
+        if isinstance(svc, dict) and isinstance(svc.get("label"), str) and svc["label"].startswith(f"local.{old}."):
+            svc["label"] = f"local.{new}." + svc["label"][len(f"local.{old}."):]
+    root = hubconf.p("services_root")
+    for entry in doc.get("data") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            continue
+        at = hubconf.path(entry["path"])
+        if at is not None and root is not None and at.is_relative_to(root / old):
+            entry["path"] = tilde(str(root / new / at.relative_to(root / old)))
+
+
+def renamed_refs(old: str, new: str, apply: bool = False) -> list[str]:
+    """Every other entry that names the project being renamed: as a service it consumes (consumes: from) or among its
+    callers. Returns their names; with apply, rewrites each (the same project under its new name, no one added).
+    callers is the owner's field: rename-project.sh's plan lists these before --apply, for the owner to see."""
+    reg = hubconf.registry_dir()
+    changed = []
+    for f in sorted(reg.glob("*.yaml")) if reg and reg.is_dir() else []:
+        if f.stem in (old, new):
+            continue
+        text = f.read_text()
+        doc = yaml.safe_load(text)
+        if not isinstance(doc, dict):
+            continue
+        hit = False
+        for c in doc.get("consumes") or []:
+            if isinstance(c, dict) and c.get("from") == old:
+                c["from"] = new
+                hit = True
+        if isinstance(doc.get("callers"), list) and old in doc["callers"]:
+            doc["callers"] = [new if x == old else x for x in doc["callers"]]
+            hit = True
+        if not hit:
+            continue
+        changed.append(f.stem)
+        if apply:
+            head = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#")) \
+                if text.startswith("#") else header()
+            hubconf.write_atomic(f, head + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=200), keep=True)
+    return changed
 
 
 def cmd_apply_updates() -> int:
@@ -2178,6 +2228,9 @@ def main() -> int:
         return cmd_add(*args[1:])
     if args[:1] == ["rename"] and len(args) == 6:
         return cmd_rename(*args[1:])
+    if args[:1] == ["rename-refs"] and len(args) == 3:   # rename-project.sh's plan: who names <old>, nothing written
+        print(" ".join(renamed_refs(args[1], args[2])))
+        return 0
     if args[:1] == ["apply-updates"]:
         return cmd_apply_updates()
     if args and args[0] == "check":

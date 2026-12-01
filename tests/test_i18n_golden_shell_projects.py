@@ -22,6 +22,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import golden_lang  # noqa: E402
@@ -352,7 +354,27 @@ class Golden(unittest.TestCase):
             (rendered / "saved" / d).mkdir(parents=True)
             (rendered / "saved" / d / "before.json").write_text(json.dumps({"what": text, "workspace": str(alpha)}))
         (rendered / "alpha.json").write_text(json.dumps({"deny": ["x"], "workspace": str(alpha)}))
+        # a service project: its runtime folder, a service with its label, data in the runtime folder, and another
+        # project that consumes it and that it lets call it
+        (self.home / "services" / "alpha" / "jobs").mkdir(parents=True)
+        (self.home / "services" / "alpha" / "jobs" / "result.txt").write_text("r\n")
+        entry = self.hub / "projects" / "alpha.yaml"
+        entry.write_text(entry.read_text() + "services:\n- name: host\n  label: local.alpha.host\n  run: bin/host\n"
+                         "data:\n- path: ~/services/alpha/jobs\n  what: jobs\n- path: ~/elsewhere\n  what: other\n")
+        self.register("user1", self.ws / "user1", "(native)", "~/git-origin/user1-memory.git")
+        user1 = self.hub / "projects" / "user1.yaml"
+        user1.write_text(user1.read_text() + "consumes:\n- contract: service\n  from: alpha\n  v: 1\ncallers:\n- alpha\n- zeta\n")
+        self.call("dry-run, a service project", s, ["alpha", "beta"])
         self.call("renamed", s, ["alpha", "beta", "--apply"])
+        runtimes = self.home / "services"
+        self.assertTrue((runtimes / "beta" / "jobs" / "result.txt").is_file(), "the runtime folder moved")
+        self.assertTrue((runtimes / "alpha").is_symlink(), "the old path is a link to the new")
+        self.assertEqual((runtimes / "alpha" / "jobs" / "result.txt").read_text(), "r\n", "a path handed out still reads")
+        beta = yaml.safe_load((self.hub / "projects" / "beta.yaml").read_text())
+        self.assertEqual(beta["services"][0]["label"], "local.beta.host")
+        self.assertEqual([d["path"] for d in beta["data"]], ["~/services/beta/jobs", "~/elsewhere"])
+        u = yaml.safe_load(user1.read_text())
+        self.assertEqual((u["consumes"][0]["from"], u["callers"]), ("beta", ["beta", "zeta"]))
         moved = str(self.ws / "beta")
         self.assertEqual([p.name for p in rendered.glob("*.json")], ["beta.json"])
         self.assertEqual(json.loads((rendered / "beta.json").read_text()), {"deny": ["x"], "workspace": moved})

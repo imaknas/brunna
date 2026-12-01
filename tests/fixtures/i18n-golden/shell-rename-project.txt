@@ -85,6 +85,8 @@ rename-project: alpha → beta
                           mirrors/(native).git → (native).git(如果名稱有變)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
+  執行資料夾              (沒有執行資料夾)
+  其他登錄                consumes 和 callers 寫到 alpha 的:沒有
 (dry-run,加 --apply 才會執行)
 --- stderr
 
@@ -103,6 +105,8 @@ rename-project: zeta → zeta2
                           mirrors/zeta.git → zeta2.git(如果名稱有變)
   本機                    remote memory → <TMP>/home/git-origin/zeta2-memory.git
                           本機資料夾不搬
+  執行資料夾              (沒有執行資料夾)
+  其他登錄                consumes 和 callers 寫到 zeta 的:沒有
 (dry-run,加 --apply 才會執行)
 --- stderr
 
@@ -121,8 +125,30 @@ rename-project: alpha → beta
                           mirrors/(native).git → (native).git(如果名稱有變)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
+  執行資料夾              (沒有執行資料夾)
+  其他登錄                consumes 和 callers 寫到 alpha 的:沒有
 --- stderr
 rename-project: 還有程序的工作目錄在 <TMP>/home/workspace/alpha:claude(4242) ——先關掉那個專案的 Claude session / 終端機分頁再跑
+
+=== dry-run, a service project
+exit 0
+--- stdout
+rename-project: alpha → beta
+  projects/<name>.yaml    name alpha → beta
+                          path <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta
+                          origin (native) → (native)
+                          memory ~/git-origin/alpha-memory.git → ~/git-origin/beta-memory.git
+  mirror-list.txt         (native) → (native)
+  hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
+                          mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
+                          mv .state/alpha.sha → beta.sha
+                          mirrors/(native).git → (native).git(如果名稱有變)
+  本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
+                          mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
+  執行資料夾              mv <TMP>/home/services/alpha → <TMP>/home/services/beta,<TMP>/home/services/alpha 留一個指向它的連結
+  其他登錄                consumes 和 callers 寫到 alpha 的:user1
+(dry-run,加 --apply 才會執行)
+--- stderr
 
 === renamed
 exit 0
@@ -139,11 +165,15 @@ rename-project: alpha → beta
                           mirrors/(native).git → (native).git(如果名稱有變)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
+  執行資料夾              mv <TMP>/home/services/alpha → <TMP>/home/services/beta,<TMP>/home/services/alpha 留一個指向它的連結
+  其他登錄                consumes 和 callers 寫到 alpha 的:user1
 [hub 主機] bare repo / ~/.memory-copies / checkpoint / mirror 已改名
 [本機] auto memory 帶到新路徑(<TMP>/home/.claude)
 注意:這個專案如果有專案範圍的 MCP server(claude mcp list),設定是跟著舊路徑存的,要在新資料夾重新加
 [本機] remote / 資料夾 / worktree 已更新
+[hub 主機] 執行資料夾已搬到 <TMP>/home/services/beta;<TMP>/home/services/alpha 先留著連到它，等手上有舊路徑的專案都換過去，再把連結刪掉
 登錄:alpha → beta
+登錄:user1 裡寫到 alpha 的地方改成 beta
 commit-hub-files (stand-in): rename project alpha → beta (rename-project.sh)
 完成:alpha → beta。在 <TMP>/home/workspace/beta 開新的 Claude session(舊 session 的工作目錄已經不在了)。
 --- stderr
