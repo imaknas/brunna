@@ -35,10 +35,9 @@ its hooks, then triage on the default runtime.
 
 What hub-event and hubbus read from here besides the ports (each declared, never a runtime's name in their code):
   EVENTS_MAPPED            the platform events its hooks deliver (no open_session_attempt: no such tool)
-  TELLS_ON                 where a letter shown by a hook is measured to reach the model: SessionStart only (M2 on 0.165;
-                           on 0.169 every event's additionalContext is recorded in the thread as a developer message before
-                           the request, but whether the model reads it on UserPromptSubmit and PostToolUse needs the owner's
-                           login to measure). The other events record presence and tell nothing
+  TELLS_ON                 where a letter shown by a hook is measured to reach the model: SessionStart (M2 on 0.165),
+                           UserPromptSubmit and PostToolUse (12-01 on 0.172, the owner's login; conformance_codex's
+                           hook-context-turns checks it on every version). SessionEnd records presence and tells nothing
   LETTERS_AS_NOTICE        its injected context is developer-role (it outranks the user): letters are a notice with ids
                            and the `brunna inbox` pointer, never a letter's body
   RULES_AT_START           the platform's rules arrive as SessionStart context (rules_note() adds what is Codex's own)
@@ -76,7 +75,7 @@ MODELS = {"fast": "gpt-6-luna", "standard": "gpt-5.6-terra", "strong": "gpt-5.6-
 RULES_FILE_NAMES = ("AGENTS.md", "AGENTS.override.md")
 
 EVENTS_MAPPED = ("session_start", "prompt", "tool_used", "pre_compact", "session_end")
-TELLS_ON = ("session_start",)
+TELLS_ON = ("session_start", "prompt", "tool_used")
 LETTERS_AS_NOTICE = True
 RULES_AT_START = True
 PLATFORM_RUNS_FIRE_HOOKS = True

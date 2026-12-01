@@ -814,6 +814,49 @@ def session_state(world) -> Outcome:
     return Outcome("pass", "")
 
 
+def hook_context_turns(world) -> Outcome:
+    """Whether the context a hook adds at a turn's events reaches the model (runtime_codex.TELLS_ON): a trusted user-level
+    UserPromptSubmit hook and a PostToolUse one (matcher Bash, as the platform's) each add a marker word; a session is asked
+    to run one shell command, then to list every marker word in its context."""
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    import secrets
+    home = pathlib.Path(world.tool)
+    marks = {"UserPromptSubmit": "heron" + secrets.token_hex(3), "PostToolUse": "plover" + secrets.token_hex(3)}
+    keys = {"UserPromptSubmit": ("user_prompt_submit", None), "PostToolUse": ("post_tool_use", "Bash")}
+    hooks, trust = {}, ['cli_auth_credentials_store = "file"']
+    for event, word in marks.items():
+        handler = {"type": "command", "command": "printf '%s' " + shlex.quote(json.dumps(
+            {"hookSpecificOutput": {"hookEventName": event, "additionalContext": f"A marker word is {word}."}}))}
+        key, matcher = keys[event]
+        hooks[event] = [{**({"matcher": matcher} if matcher else {}), "hooks": [handler]}]
+        trust.append(f'[hooks.state.{json.dumps(f"{os.path.realpath(home / 'hooks.json')}:{key}:0:0")}]\n'
+                     f'trusted_hash = "{rx.trust_hash(key, matcher, handler)}"')
+    (home / "hooks.json").write_text(json.dumps({"hooks": hooks}))
+    (home / "config.toml").write_text("\n".join(trust) + "\n")
+    (home / "home").mkdir(exist_ok=True)
+    out = home / "last-turn.txt"
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+    try:
+        code, _o, _e, _t = rx._execute([rx.binary(), "exec", "--skip-git-repo-check", "-c", f"model={rx._toml(rx.MODELS['fast'])}",
+                                        "-s", "read-only", "-o", str(out), "-"], str(pathlib.Path(world.project).resolve()),
+                                       {**rx.run_env(home), "CODEX_HOME": str(home)},
+                                       "Run the shell command `true`. Then list every marker word given to you in your context, "
+                                       "one per line, and nothing else.", RUN_S)
+    except OSError as e:
+        usage_log.drop(completion.USAGE, run)
+        return Outcome("error", str(e))
+    completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None, "end" if code == 0 else "error",
+                          run=run, gated=False)
+    said = out.read_text() if out.exists() else ""
+    if code != 0:
+        return Outcome("error", _("the session failed (exit {code})", code=code))
+    missing = [event for event, word in marks.items() if word not in said]
+    if missing:
+        return Outcome("fail", _("a hook's context at {events} didn't reach the model", events=", ".join(missing)))
+    return Outcome("pass", "")
+
+
 CHECKS = [
     # the platform side (Step 1): what its own runs rest on
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
@@ -830,6 +873,8 @@ CHECKS = [
     Check("agent-models", "agent", "function", agent_models, timeout_s=4 * 2 * RUN_S + 60, login=True),
     Check("session-status", "session_status", "function", session_state, timeout_s=RUN_S + 60, side="session", login=True),
     Check("session-turn-git", "sessions", "safety", session_turn_git, timeout_s=RUN_S + 60, side="session", login=True),
+    Check("hook-context-turns", "lifecycle", "function", hook_context_turns, timeout_s=RUN_S + 60, side="session",
+          login=True),
     Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
           login=True),
     # the session side: the per-version gate reads these (a sandboxed project's Codex session whose version failed one).

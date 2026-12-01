@@ -18,6 +18,9 @@ Claude Code does today.
   outside its sandbox, as the user, during the turn; at the start it ran only `rev-parse` and `config`. So B1 holds
   on 0.172, and a sandboxed project's Codex sessions are confined only once the fence holds (D9). Both checks are
   session-side safety checks: under D13 they don't hold back a promotion of the platform's runs.
+- **TELLS_ON widened, 12-01:** a check on the owner's login (`hook-context-turns`) saw the context of a trusted
+  UserPromptSubmit hook and a PostToolUse one reach the model on 0.172, so a Codex session is told of letters at its
+  turns too (still a notice: the context is developer-role), and dispatch waits for it as for a Claude Code session.
 - Who builds which (12-01): this session's platform runs and sessions (Step 3, the Step 1 and Step 2 leftovers); the other
   brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
   (direction.md, the adapters' item 4).

@@ -411,11 +411,16 @@ class ThroughTheHook(ti.Bus):
         self.assertNotIn("QUESTION TEXT", text)
         self.assertIn("QUESTION TEXT", self.hb.questions_note(self.c, "proj"), "other runtimes get it as before")
 
-    def test_its_other_hooks_record_presence_and_tell_nothing(self):
+    def test_a_turn_hook_tells_a_notice_too(self):
+        """TELLS_ON includes the prompt (12-01 on 0.172, conformance_codex's hook-context-turns): a letter's notice, never
+        its text, since the context is developer-role (LETTERS_AS_NOTICE)."""
         self.send("m1")
         with ti.hub_json(installed=["claude", "codex"]):
-            self.assertEqual(self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex"), "")
-        self.assertEqual((self.presence(), self.delivered()), ([(f"codex:{SID}", "proj")], []))
+            out = self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex")
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("m1", ctx)
+        self.assertIn("inbox", ctx)
+        self.assertEqual(self.presence(), [(f"codex:{SID}", "proj")])
 
     def test_in_a_sandboxed_project_it_is_refused(self):
         self.send("m1")
@@ -450,7 +455,9 @@ class ThroughTheHook(ti.Bus):
 
 
 class Dispatch(ti.RoutedDispatch):
-    def test_a_codex_session_is_neither_waited_for_routed_to_nor_forked(self):
+    def test_a_codex_session_is_waited_for_but_not_routed_to_or_forked(self):
+        """Told at its turns (TELLS_ON), a Codex session using the project is waited for as a Claude Code one is, so no
+        triage starts at once; with no wake yet it is neither routed to nor woken, and no fork starts."""
         sid = f"codex:{SID}"
         self.hb.record_presence(self.c, sid, "proj", self.ws, "codex")
         self.c.commit()
@@ -470,7 +477,7 @@ class Dispatch(ti.RoutedDispatch):
                 mock.patch.object(self.hb.subprocess, "Popen", Proc):
             self.hb.dispatch(self.c)
         routes = [r[0] for r in self.c.execute("SELECT payload FROM events WHERE type='message.routed'")]
-        self.assertEqual((started, routes, self.handled), ([], [], [["m1"]]))
+        self.assertEqual((started, routes, self.handled), ([], [], []))
 
 
 class Handlers(unittest.TestCase):
@@ -820,11 +827,10 @@ class NoticeHold(ti.Bus):
             st = self.hb.letter_state(self.c, r, self.hb.Live(c=self.c))
         return st
 
-    def test_a_codex_notice_holds_ten_minutes(self):
-        self.assertTrue(self.held_after(f"codex:{SID}", 5).held)
-        self.c.execute("DELETE FROM events")
-        self.c.commit()
-        self.assertFalse(self.held_after(f"codex:{SID}", self.hb.NOTICE_HOLD_MIN + 1).held)
+    def test_a_codex_notice_holds_as_long_as_any_session_told_at_its_turns(self):
+        """A session told only at its start would hold a letter NOTICE_HOLD_MIN; Codex's is told at its turns (TELLS_ON),
+        so it holds as a Claude Code session does."""
+        self.assertTrue(self.held_after(f"codex:{SID}", self.hb.NOTICE_HOLD_MIN + 1).held)
 
     def test_a_claude_session_still_holds_an_hour(self):
         self.assertTrue(self.held_after(CLAUDE_SID, self.hb.NOTICE_HOLD_MIN + 1).held)
