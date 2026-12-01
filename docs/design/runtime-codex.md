@@ -1,5 +1,19 @@
 # The Codex runtime adapter (`bin/runtime_codex.py`)
 
+**The owner's decisions of 12-01** (they replace what the sections below say about D4, D10, D11 and D13): Codex does what
+Claude Code does today.
+- **D4:** a Codex session is woken for a letter under the conditions a Claude Code session is (the 11-08 "never" is
+  withdrawn); the 60 s after the last viewer leaves is the window to guard.
+- **D13:** fork and resume are built now, under Claude Code's conditions (a background fork only for a project that isn't
+  sandboxed), without waiting for the fence.
+- **D10:** Step 4 layer 1's r2 steps 3–5 are built now, as Claude Code's sandboxed sessions' settings are rendered now; what
+  it is called follows what Claude Code's are called.
+- **D11:** the owner's Codex login may be used for the measurements Step 1 and Step 2 left (B1 on 0.172, `--output-schema`
+  per schema, D14, `TELLS_ON`).
+- Who builds which (12-01): this session's platform runs and sessions (Step 3, the Step 1 and Step 2 leftovers); the other
+  brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
+  (direction.md, the adapters' item 4).
+
 Status (11-14): step 0 (fail closed) built 11-08; **Step 2 built 11-14** (`bin/runtime_codex.py`, lifecycle + sessions;
 "Step 2: progress (11-14)" below); steps 3, 4 not built. Step 4 layer 1 is planned ("Step 4 layer 1: plan (11-14)"),
 on measurements with the owner's login ("Measured 11-14 (with the owner's login)"), and revised after a cold review
