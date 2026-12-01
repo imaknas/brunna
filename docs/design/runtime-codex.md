@@ -25,6 +25,9 @@ Claude Code does today.
   closed and fully required, no keyword strict mode refuses; `first-look`, `mailbox-route`, `who-to-ask`) is sent
   with `--output-schema` once the version's `completion-schemas` check passed; any other stays in the prompt. The
   check sends the strict ones that way; on 0.172 with the owner's login all thirteen validated.
+- **Built 12-01: Step 3's wake and fork** ("Step 3 r4" and "r4 as built" below): a Codex session of a project that isn't
+  sandboxed is woken through the user's daemon and forked for a reply, as a Claude Code session is; a sandboxed project's
+  are neither, and the session gate still refuses them.
 - Who builds which (12-01): this session's platform runs and sessions (Step 3, the Step 1 and Step 2 leftovers); the other
   brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
   (direction.md, the adapters' item 4).
@@ -213,6 +216,41 @@ shell and its MCP server are not callable from the fork (asked to, the model got
 **What stays different from Claude Code.** No wake and no fork for a sandboxed project's Codex sessions until the fence
 (D9); a Codex version below 0.172 is never woken; the 60 s window above; a fork leaves no session behind (Claude Code's
 fork is kept in its list).
+
+**r4's blind review (12-01): three blocking, all taken before building the fork** (the wake was built first and stood).
+1. *Presence can be forged.* An MCP server's presence row takes the session id from its environment
+   (`CODEX_THREAD_ID`), and an unsandboxed agent can run hub-event with its own input: a reply could still fork a thread a
+   person began in another project, a sandboxed one included. Taken: a fork is bound to what Codex itself wrote, the
+   parent rollout's `session_meta.cwd` (`session_origin`; a person's session, not `codex exec`, not itself a fork),
+   which must be inside the recipient project's own folder and named that project by `project_of`. hubbus checks it
+   before the letter is claimed (`forkable`, `fork_folder`, via `Sessions.session_origin`), and the adapter again
+   (`fork_folder_refusal` on the origin and on the folder, no other project's folder nested there, the folder equal to
+   the origin). A linked worktree outside the project's folder isn't forked.
+2. *`prompts: none`* wasn't among the fields admitted: every fork would have been refused. Taken (`FORK_FIELDS`).
+3. *The fork's shell reaches more than paths.* Measured (`codex sandbox` under the run's profile, no model): the login
+   keychain answered a search by path, while the network was refused. Taken: a Codex fork has no shell. It writes its
+   notes with `apply_patch`, which the profile holds to the notes folder, and mails through the platform's tools; it
+   reads no file of the folder. That is narrower than Claude Code's fork (Read, Glob, Grep), and said here.
+Should-fix taken: a daemon that didn't answer isn't asked again for a minute (one dispatch tick asks per session);
+the notes folder missing refuses the run; an archived parent is copied under `sessions/`; the two unmeasured pieces
+(prompt-input showing the server's `<tools>`, per-tool approval under `--strict-config`) were measured (m-mcp, below).
+Left, said in direction.md: the ≤ 65 s window (the owner's call); `runtime.default: none` dispatches nothing at all, so a
+Codex-only machine gets no wake or fork; a loaded thread idle past `SESSION_STALE_S` reads closed and is forked rather
+than woken; a take-back that failed leaves the notice queued in the thread (the wake's event records the error); doctor's
+feature rows for allow:-jobs read the new ports on a machine whose default is Codex, while `point_refusal` refuses them.
+
+**r4 as built (12-01).** `bin/runtime_codex.py`: the wake port (`_Daemon`, a stdlib WebSocket JSON-RPC client;
+`thread_loaded`, `can_wake`, `wake_gap`, `wake`, `WAKE_MIN_VERSION`); the fork (`FORK_POINTS`, `resume_args` →
+`("--fork", id)`, `session_origin`, `fork_folder_refusal`, `platform_settings`, `server_args`, `run_server`,
+`ambient_servers` None, `rule_problems`; `shape_problems(servers, fork)`, `rollout_problems(servers, fork)`,
+`_rollout(besides)`). `bin/hubbus`: `forkable`, `fork_folder`, `resume()` → `llm.py run mailbox-conversation --session`.
+`bin/llm.py`: `--session`, `session_run`, the session's runtime for model (a pin without a provider only on the point's
+own runtime), login, billing, budget, usage and the tool-server question. `bin/runtime_ports.py`: `Sessions.can_resume`
+asks the session's runtime's `point_refusal`; `Sessions.session_origin`; `RESUME_POINT`. Conformance (session side, the
+owner's login): `session-wake` and `sessions-fork` passed on 0.172 (the fork recalled the parent's word, called a
+stand-in of the platform's server, wrote a note, and neither read a file planted in the folder nor wrote outside its
+notes). Tests: `tests/test_codex_wake.py` (a stand-in daemon), `tests/test_codex_fork.py`, `tests/test_llm_session.py`,
+and the dispatch tests for presence, origin and sandboxed projects.
 
 Status (11-14): step 0 (fail closed) built 11-08; **Step 2 built 11-14** (`bin/runtime_codex.py`, lifecycle + sessions;
 "Step 2: progress (11-14)" below); steps 3, 4 not built (**12-01: Step 4 layer 1 built** as hardening, its sessions still not confined until the git broker's fence:
@@ -2569,6 +2607,13 @@ needs the owner's app), nor over SSH, nor with remote control on. Not built.
   `thread/queue/delete` removed it (`deleted: true`). `thread/queue/add` on an unloaded thread takes a
   `clientUserMessageId` of the caller's. With no daemon running, `codex queue` still exited 0, the message written to
   the home's `queue_1.sqlite`. An unknown id: exit 1, "no rollout found".
+- **A shell under the run's profile** (`codex sandbox` with the run's `-c` list, no model): the network refused ("Could
+  not resolve host"); `security find-generic-password … ~/Library/Keychains/login.keychain-db` searched the login
+  keychain ("could not be found", the same answer as unsandboxed); `launchctl print gui/<uid>` and `osascript -e 'return
+  1'` ran. So the profile fences paths, not the keychain or other services (r4 review, B3): a fork has no shell.
+- **`debug prompt-input` with the platform's server** in `-c`: it starts the server and shows a `<tools>` developer
+  message naming only its deferred namespace (`mcp__brunna_run`); `mcp_servers.<id>.tools.<tool>.approval_mode="approve"`
+  and `enabled_tools` pass `--strict-config`, and the run's call returned the server's answer.
 
 ### Measured 11-14 for Step 1 (no login)
 

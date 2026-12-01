@@ -45,8 +45,9 @@ that day; they are listed at the end.
 1. Claude Code, native: all ports.
 2. Any CLI agent through `runtime_command`, and ACP agents through `runtime_acp`: in the throwaway copy only (propose,
    then the platform applies). Proven live with Antigravity CLI and Codex (10-29), and with two ACP agents (11-01).
-3. **Codex, a dedicated adapter**: designed and cold-reviewed 11-08. Step 2 (sessions the owner opens) built 11-14; the
-   rest after `runtime-versions.md` steps 1–4.
+3. **Codex, a dedicated adapter**: designed and cold-reviewed 11-08. Step 2 (sessions the owner opens) built 11-14; Step 1
+   (platform runs) 11-14; Step 3 (status, wake, fork) 12-01; Step 4 layer 1 12-01, its sessions not confined until the
+   git broker's fence (D9).
 4. Antigravity CLI: a later candidate (11-08). Check what it supports before designing. Its terms on personal plans
    (12-01, Google's own pages, undated): clause 6 now permits calling the unmodified `agy` headlessly (`agy -p`) as a
    tool or subagent from another harness, and still forbids using its credentials (OAuth tokens) in other software
@@ -100,7 +101,16 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      thread unloads 60 s after its last viewer leaves and `SessionEnd` fires then. The owner (12-01): Codex does what Claude
      Code does today, so a Codex session is woken, forked and resumed as a Claude Code session is (D4, D13), its sandboxed
      sessions' settings are rendered now (D10), and his Codex login may be used for the measurements left (D11);
-     `runtime-codex.md`'s head says what each means and who builds which.
+     `runtime-codex.md`'s head says what each means and who builds which. **Built 12-01 (r4, measured and blind-reviewed
+     twice):** status and summary from the rollout; a wake asked of the user's daemon over its socket (a thread it has
+     loaded, from 0.172, an unsandboxed project's; a message queued as the thread unloaded is taken back); a reply forked
+     as `codex exec fork` in a run home of its own, bound to the folder the parent's rollout records, with no shell (a
+     shell under the run profile still reaches the keychain), notes and mail only; `llm.py --session` runs the point on
+     the session's runtime; on every runtime a fork now needs the session recorded in the recipient project and that
+     project not sandboxed. Left: the ≤ 65 s after the last window closes, in which a wake runs a turn nobody watches
+     (Codex doesn't say whether a window is attached; the owner's call whether to accept it); a Codex-only machine
+     (`runtime.default: none`) dispatches nothing at all; a loaded thread idle past 2 h reads closed; a queued notice
+     whose take-back failed stays in the thread (logged, not retried).
    - **Step 4 layer 1** (Codex's own sandbox, rendered by the platform): planned and revised after a cold review (r2,
      11-14, on measurements with the owner's login). r2's steps 1–2 are built (11-14): `.codex` and `.agents` are
      protected in every sandbox, and a per-version probe (`conformance_codex.py`) runs. **Steps 3–5 built 12-01** as
