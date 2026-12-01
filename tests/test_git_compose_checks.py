@@ -440,3 +440,92 @@ while not os.path.exists(stop):
         r = self.p2_direct(["checkout-index", "-a", "-f"], index=self.t / "steer")
         self.assertTrue((self.ws / "steered").exists(), "control: a copy in the shared temp area steers A's writes")
 
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class ReviewFindings(Base):
+    """The blind code review's findings (12-01), each fixed and tested."""
+
+    def scratch_and_victim(self):
+        self.made()
+        run = self.ws / ".hub-run" / "tmp"
+        run.mkdir(parents=True)
+        self.ok("init", "-q", "s", cwd=run)
+        victim = self.tmp / "victim"
+        (victim / "s").mkdir(parents=True)
+        self.owner_git("init", "-q", "-b", "main", cwd=victim / "s")
+        (victim / "s" / "v").write_text("v\n")
+        self.owner_git("add", "v", cwd=victim / "s")
+        self.owner_git("commit", "-q", "-m", "v", cwd=victim / "s")
+        self.owner_git("branch", "other", cwd=victim / "s")
+        return run, victim
+
+    def swapped(self, run, victim):
+        """The broker's own context, then the scratch repo's folder swapped for a link to the victim's (as a fenced
+        process can between the broker's check and its later opens)."""
+        real = type(self.broker).context
+
+        def context(b, *a, **k):
+            ctx = real(b, *a, **k)
+            os.rename(run, run.parent / "tmp.away")
+            os.symlink(victim, run)
+            return ctx
+        return mock.patch.object(type(self.broker), "context", context)
+
+    def test_1_a_swapped_scratch_repo_never_leads_the_owners_writes_elsewhere(self):
+        run, victim = self.scratch_and_victim()
+        before = (victim / "s" / ".git" / "config").read_text()
+        with self.swapped(run, victim):
+            r = self.wrapped("branch", "-u", "other", "main", cwd=run / "s")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("replaced", r.stderr.decode())
+        self.assertEqual((victim / "s" / ".git" / "config").read_text(), before)
+        # the control: the owner-side open without the record's check edits the victim's config
+        os.unlink(run)
+        os.rename(run.parent / "tmp.away", run)
+        import git_broker
+        with self.swapped(run, victim), mock.patch.object(git_broker.Broker, "common_fd",
+                                                          lambda b, ctx: os.open(ctx["common"], git_broker.DIRF)):
+            self.wrapped("branch", "-u", "other", "main", cwd=run / "s")
+        self.assertIn("branch \"main\"", (victim / "s" / ".git" / "config").read_text(),
+                      "control: without the check the owner's write lands in the victim's repo")
+
+    def test_3_prune_keeps_a_worktree_outside_the_projects_folders(self):
+        self.made()
+        owners = self.tmp / "owners-wt"
+        self.owner_git("worktree", "add", "-q", "--detach", str(owners))
+        admin = next((self.ws / ".git" / "worktrees").iterdir())
+        self.ok("worktree", "prune")
+        self.assertTrue(admin.exists(), "the owner's own worktree's admin dir is kept")
+        import shutil
+        shutil.rmtree(owners)
+        self.ok("worktree", "prune")
+        self.assertTrue(admin.exists(), "outside the project's folders: never pruned through the broker")
+
+    def test_4_b2_on_reset_mixed_restore_staged_and_branch_writes(self):
+        self.made()
+        oid = self.owner_git("hash-object", "-w", "--stdin", inp="ref: refs/heads/main\n").stdout.strip()
+        self.owner_git("checkout", "-q", "-b", "evil")
+        self.owner_git("update-index", "--add", "--cacheinfo", f"100644,{oid},x/HEAD")
+        self.owner_git("commit", "-q", "-m", "x/HEAD")
+        evil = self.head()
+        self.owner_git("checkout", "-q", "-f", "main")
+        before = self.head()
+        for args in (("reset", evil), ("reset", "--mixed", evil), ("restore", "--staged", "--source", evil, "f"),
+                     ("update-ref", "refs/heads/x", evil), ("branch", "y", evil)):
+            with self.subTest(args):
+                r = self.wrapped(*args)
+                self.assertEqual(r.returncode, 2, (args, r.stderr))
+                self.assertEqual(self.head(), before)
+                self.assertNotIn("HEAD", self.owner_git("ls-files").stdout)
+        self.assertEqual(self.owner_git("branch", "--format=%(refname:short)").stdout.split(), ["evil", "main"])
+
+    def test_5_branches_checked_out_in_another_worktree(self):
+        self.made()
+        self.ok("worktree", "add", "-q", "-b", "wt", "wts/one")
+        for args in (("branch", "-D", "wt"), ("branch", "-f", "wt", "HEAD"), ("branch", "-m", "wt", "zz"),
+                     ("update-ref", "refs/heads/wt", "HEAD")):
+            with self.subTest(args):
+                r = self.wrapped(*args)
+                self.assertNotEqual(r.returncode, 0, args)
+        self.assertEqual(self.branch(cwd=self.ws / "wts" / "one"), "wt")

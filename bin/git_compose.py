@@ -642,7 +642,7 @@ class Compose:
     def config(self, edits: list[list[str]]) -> None:
         """Config edits through the config op's own rules (git_broker.config_value_ok) and machinery: config.lock, the
         edit on a copy, a rename. Checked before anything is taken."""
-        fd = os.open(self.ctx["common"], gb.DIRF)
+        fd = self.b.common_fd(self.ctx)
         try:
             lock = self.b.config_lock(fd)
             remotes = {gb.remote_of(k) for k, _v in self.b._pairs_of(fd)} - {None}
@@ -661,7 +661,7 @@ class Compose:
 
     def config_ok(self, edits: list[list[str]]) -> None:
         """The same checks as config(), nothing written (before an operation moves anything)."""
-        fd = os.open(self.ctx["common"], gb.DIRF)
+        fd = self.b.common_fd(self.ctx)
         try:
             remotes = {gb.remote_of(k) for k, _v in self.b._pairs_of(fd)} - {None}
         finally:
@@ -895,6 +895,9 @@ class Ops(Compose):
             raise gb.Answer(_("fatal: only one reset mode at a time; nothing was run"), 128)
         mode = modes[0] if modes else "--mixed"
         if mode in ("--soft", "--mixed") or paths or len(before) > 1:
+            if mode != "--soft" and (src := before[0] if before and (len(before) == 1 or paths) else "HEAD"):
+                if self.rev(src) is not None:
+                    self.check_tree(self.tree(self.must(src)))   # B2 on what enters the index (slice b's review, 4)
             return self.whole_p1()
         _ref, cur = self.head()
         target = self.must(before[0] if before else "HEAD")
@@ -960,6 +963,7 @@ class Ops(Compose):
         worktree = self.has("-W", "--worktree") or not staged
         source = self.opt("-s", "--source")
         if staged and not worktree:
+            self.check_tree(self.must(source or "HEAD", "tree"))   # B2 on what enters the index
             return self.whole_p1()
         if source is None and staged:
             source = "HEAD"
@@ -1393,7 +1397,7 @@ class Ops(Compose):
                 new = self.commit_index([cur], msg, author)
                 self.ok(self.p1("update-ref", "--no-deref", "-m", "rebase (continue)", "HEAD", new), "update-ref")
                 cur = new
-        commits = [x.split()[1] for x in st["todo"]]
+        commits = [x.split()[1] for x in st["todo"] if x.split()[0] in ("pick", "p") and len(x.split()) > 1]
         self.write_state({"REBASE_HEAD": None})
         return self.sequence_from(st, commits, cur)
 
@@ -1804,8 +1808,13 @@ class Ops(Compose):
     def scratch_place(self, target: pathlib.Path) -> None:
         """A new repo or worktree is made only where this project alone writes (r1 S7): inside its own folders, in none
         of another sandboxed project's, and never in the temp area every sandboxed project writes."""
+        self.place_ok(pathlib.Path(os.path.realpath(target.parent)) / target.name)
+
+    def place_ok(self, real: pathlib.Path) -> None:
+        """scratch_place's rules on a real path: checked once on the path as named, and again on the path the no-follow
+        walk reached (real_of), so a folder above it swapped in between leads nowhere the rules refuse (slice b's
+        review, 2)."""
         import isolation
-        real = pathlib.Path(os.path.realpath(target.parent)) / target.name
         if isolation.in_system_tmp(real):
             raise gb.Answer(_("a repo in the temp area every sandboxed project writes isn't served (another project "
                               "could swap it between the platform's check and its git): make it under TMPDIR in your "
@@ -1922,7 +1931,7 @@ class Ops(Compose):
         return r.code
 
     def made_repo(self, target: pathlib.Path) -> pathlib.Path:
-        real = self.b.make_repo(self.ctx["project"], target)
+        real = self.b.make_repo(self.ctx["project"], target, check=self.place_ok)
         rec = self.b.recorded(self.ctx["project"], real / ".git")
         if rec is None:
             raise Fail(_("the new repo wasn't recorded; nothing more was done"))
@@ -1987,7 +1996,7 @@ class Ops(Compose):
     # ----- worktrees -----
 
     def admin_names(self) -> list[str]:
-        fd = os.open(self.common, gb.DIRF)
+        fd = self.b.common_fd(self.ctx)
         try:
             try:
                 wfd = os.open("worktrees", gb.DIRF, dir_fd=fd)
@@ -2015,6 +2024,8 @@ class Ops(Compose):
         if new:
             bref = self.branch_ref(new)
             oid = self.must(commitish or "HEAD")
+            if bref in self.used_branches():
+                raise gb.Answer(_("fatal: '{name}' is already used by another worktree; nothing was run", name=new), 128)
             if self.rev(bref) is not None and self.opt("-B") is None:
                 raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=new), 128)
             creating = (bref, oid, self.rev(bref))
@@ -2036,18 +2047,25 @@ class Ops(Compose):
                                   name=bref[len("refs/heads/"):]), 128)
         self.check_tree(self.tree(oid))
         base = re.sub(r"[^A-Za-z0-9._-]", "-", target.name).lstrip(".-") or "wt"
-        taken = set(self.admin_names())
-        admin = next(f"{base}{i or ''}" for i in range(0, 1000) if f"{base}{i or ''}" not in taken)
-        real = self.make_worktree_dirs(target, admin, bref, oid)
+        with self.b.worktree_lock(("admin", str(self.common))):
+            taken = set(self.admin_names())
+            admin = next(f"{base}{i or ''}" for i in range(0, 1000) if f"{base}{i or ''}" not in taken)
+            real = self.make_worktree_dirs(target, admin, bref, oid)
         try:
             if creating:
                 ref, o, prev = creating
                 self.update_refs([f"update {ref} {o} {prev or '0' * 40}\n"], "branch: Created from HEAD")
+            saved = (self.git_dir, self.top, self.common, self.ctx)
             self.retarget(self.common / "worktrees" / admin, real, common=self.common)
             if not self.has("--no-checkout"):
                 self.transition(self.empty_tree(), self.tree(oid), mode="reset", before={})
         except BaseException:
+            if "saved" in locals():
+                self.git_dir, self.top, self.common, self.ctx = saved
+                self.profiles.clear()
             self.drop_worktree(real, admin, quiet=True)
+            if creating and creating[2] is None and self.rev(creating[0]) == creating[1]:
+                self.p1("update-ref", "-d", creating[0], creating[1])
             raise
         self.say(_("Preparing worktree ({what})", what=f"new branch '{new or target.name}'" if creating else
                    (f"checking out '{bref[len('refs/heads/'):]}'" if bref else "detached HEAD")))
@@ -2060,6 +2078,7 @@ class Ops(Compose):
         root = self.root_of(real_target)
         parent = gb.open_below(root, real_target.relative_to(root).parts[:-1], create=True)
         try:
+            self.place_ok(gb.real_of(parent) / real_target.name)
             os.mkdir(real_target.name, 0o755, dir_fd=parent)
             wfd = os.open(real_target.name, gb.DIRF, dir_fd=parent)
         finally:
@@ -2073,11 +2092,27 @@ class Ops(Compose):
                 os.close(f)
         finally:
             os.close(wfd)
-        cfd = os.open(self.common, gb.DIRF)
         try:
-            st = os.fstat(cfd)
-            if (st.st_dev, st.st_ino) != (self.ctx["record"].get("dev"), self.ctx["record"].get("ino")):
-                raise gb.Answer(_("this repo's git dir was replaced since the platform recorded it; nothing was run"))
+            self.make_admin(admin, bref, oid, real)
+        except BaseException:
+            parent = gb.open_below(root, real_target.relative_to(root).parts[:-1])
+            try:
+                wfd = os.open(real_target.name, gb.DIRF, dir_fd=parent)
+                try:
+                    gb.unlink_at(wfd, ".git")
+                finally:
+                    os.close(wfd)
+                os.rmdir(real_target.name, dir_fd=parent)
+            except OSError:
+                pass
+            finally:
+                os.close(parent)
+            raise
+        return real
+
+    def make_admin(self, admin: str, bref: str | None, oid: str, real: pathlib.Path) -> None:
+        cfd = self.b.common_fd(self.ctx)
+        try:
             try:
                 os.mkdir("worktrees", 0o755, dir_fd=cfd)
             except FileExistsError:
@@ -2100,7 +2135,6 @@ class Ops(Compose):
                 os.close(afd)
         finally:
             os.close(cfd)
-        return real
 
     def linked(self, target: pathlib.Path) -> tuple[pathlib.Path, str]:
         """(the worktree's real path, its admin dir's name), when its gitfile and its admin dir's gitdir name each other
@@ -2128,19 +2162,29 @@ class Ops(Compose):
             raise gb.Answer(_("fatal: '{path}''s admin dir doesn't name it back; nothing was run", path=target), 128)
         return real, admin
 
-    def read_admin(self, admin: str, name: str) -> bytes | None:
-        cfd = os.open(self.common, gb.DIRF)
+    def admin_fd(self, *parts: str) -> int:
+        """A folder below the common dir (worktrees/, an admin dir), walked from its checked descriptor without
+        following a link (FileNotFoundError when it isn't there)."""
+        fd = self.b.common_fd(self.ctx)
         try:
-            try:
-                afd = gb.open_below(self.common, ["worktrees", admin])
-            except OSError:
-                return None
-            try:
-                return gb.read_at(afd, name, 4096)
-            finally:
-                os.close(afd)
+            for part in parts:
+                nfd = os.open(part, gb.DIRF, dir_fd=fd)
+                os.close(fd)
+                fd = nfd
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def read_admin(self, admin: str, name: str) -> bytes | None:
+        try:
+            afd = self.admin_fd("worktrees", admin)
+        except (FileNotFoundError, NotADirectoryError, OSError):
+            return None
+        try:
+            return gb.read_at(afd, name, 4096)
         finally:
-            os.close(cfd)
+            os.close(afd)
 
     def op_worktree_remove(self) -> int:
         if len(self.call.pos) != 1:
@@ -2187,8 +2231,8 @@ class Ops(Compose):
 
     def drop_admin(self, admin: str) -> None:
         try:
-            wt = gb.open_below(self.common, ["worktrees"])
-        except OSError:
+            wt = self.admin_fd("worktrees")
+        except FileNotFoundError:
             return
         try:
             try:
@@ -2204,24 +2248,26 @@ class Ops(Compose):
             os.close(wt)
 
     def op_worktree_prune(self) -> int:
+        """Admin dirs whose worktree is gone: only one whose gitdir names a path inside the project's own folders where
+        nothing is left (git's own rule, without its expiry); one outside them (the owner's own), a locked one, or one
+        that can't be read is kept (slice b's review, 3). Under the same lock as worktree add."""
         dry = self.has("-n", "--dry-run")
         verbose = dry or self.has("-v", "--verbose")
-        for admin in self.admin_names():
-            if self.read_admin(admin, "locked") is not None:
-                continue
-            gitdir = (self.read_admin(admin, "gitdir") or b"").decode("utf-8", errors="replace").strip()
-            ok = False
-            if gitdir.endswith("/.git"):
-                try:
-                    ok = self.linked(pathlib.Path(gitdir[:-len("/.git")]))[1] == admin
-                except gb.Answer:
-                    ok = False
-            if ok:
-                continue
-            if verbose:
-                self.say(_("Removing worktrees/{name}: gitdir file points to non-existent location", name=admin))
-            if not dry:
-                self.drop_admin(admin)
+        roots = gb.project_roots(self.ctx["doc"])
+        with self.b.worktree_lock(("admin", str(self.common))):
+            for admin in self.admin_names():
+                if self.read_admin(admin, "locked") is not None:
+                    continue
+                gitdir = (self.read_admin(admin, "gitdir") or b"").decode("utf-8", errors="replace").strip()
+                if not gitdir.endswith("/.git") or not os.path.isabs(gitdir):
+                    continue
+                where = pathlib.Path(gitdir[:-len("/.git")])
+                if not any(gb.within(where, r) for r in roots) or os.path.lexists(gitdir) or os.path.lexists(where):
+                    continue
+                if verbose:
+                    self.say(_("Removing worktrees/{name}: gitdir file points to non-existent location", name=admin))
+                if not dry:
+                    self.drop_admin(admin)
         return 0
 
     # ----- by name, whole under P1 -----
@@ -2236,12 +2282,18 @@ class Ops(Compose):
             raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
                 "HEAD points only at a branch (refs/heads/…)"))))
 
+    def commit_ok(self, value: str) -> None:
+        """B2 on a branch about to be written by name: its commit's tree (a tag or a note isn't checked out)."""
+        if value and set(value) - set("0") and (oid := self.rev(value)) is not None:
+            self.check_tree(self.tree(oid))
+
     def op_update_ref(self) -> int:
         if self.has("--stdin"):
-            z = self.has("-z")
+            if self.has("-z"):
+                raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                    "update-ref --stdin takes lines here, not -z"))))
             data = self.stdin or b""
-            recs = data.split(b"\0") if z else data.split(b"\n")
-            for rec in recs:
+            for rec in data.split(b"\n"):
                 words = rec.decode("utf-8", errors="replace").split(" ")
                 verb = words[0].strip()
                 if verb in ("", "start", "prepare", "commit", "abort", "option"):
@@ -2250,10 +2302,17 @@ class Ops(Compose):
                     raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
                         "update-ref --stdin: only update, create, delete and verify lines"))))
                 self.ref_ok(words[1].strip())
+                if verb in ("update", "create") and len(words) > 2 and words[1].startswith("refs/heads/"):
+                    self.commit_ok(words[2].strip())
             return self.whole_p1(user_stdin=True)
         if not self.call.pos:
             raise gb.Answer(_("update-ref needs a ref; nothing was run"))
         self.ref_ok(self.call.pos[0])
+        if not self.has("-d") and self.call.pos[0].startswith("refs/heads/") and len(self.call.pos) > 1:
+            self.commit_ok(self.call.pos[1])
+        if self.call.pos[0].startswith("refs/heads/") and self.call.pos[0] in self.used_branches():
+            raise gb.Answer(_("fatal: '{name}' is checked out in a worktree: move it there; nothing was run",
+                              name=self.call.pos[0][len("refs/heads/"):]), 128)
         return self.whole_p1()
 
     def op_symbolic_ref(self) -> int:
@@ -2270,7 +2329,7 @@ class Ops(Compose):
         for p in self.call.pos[:1]:
             if not self.has("-d", "--delete"):
                 self.branch_ref(p)
-        return self.whole_p1()
+        return self.whole_p1(user_stdin=True)
 
     def op_write_tree(self) -> int:
         self.b.check_index(self.ctx)
@@ -2330,9 +2389,10 @@ class Ops(Compose):
         prev = self.rev(bref)
         if prev is not None and not self.has("-f", "--force"):
             raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=pos[0]), 128)
-        if prev is not None and bref == ref:
+        if prev is not None and (bref == ref or bref in self.used_branches()):
             raise gb.Answer(_("fatal: cannot force update the branch '{name}' used by this worktree; nothing was run",
                               name=pos[0]), 128)
+        self.commit_ok(oid)
         edits = self.upstream_edits(pos[0], start) if self.has("-t", "--track") else []
         self.config_ok(edits)
         self.update_refs([f"update {bref} {oid} {prev or '0' * 40}\n"], f"branch: Created from {start}")
@@ -2340,8 +2400,13 @@ class Ops(Compose):
             self.config(edits)
         return 0
 
+    def used_branches(self) -> set[str]:
+        """The branches checked out in any worktree of this repo (git refuses to force, delete or rename those)."""
+        r = self.p1("worktree", "list", "--porcelain")
+        return {line[len("branch "):] for line in r.text.splitlines() if line.startswith("branch ")}
+
     def config_pairs(self) -> list:
-        fd = os.open(self.ctx["common"], gb.DIRF)
+        fd = self.b.common_fd(self.ctx)
         try:
             return self.b._pairs_of(fd)
         finally:
@@ -2366,7 +2431,7 @@ class Ops(Compose):
             oid = self.rev(full)
             if oid is None:
                 raise gb.Answer(_("error: branch '{name}' not found; nothing was run", name=name), 1)
-            if full == ref:
+            if full == ref or (not remote and full in self.used_branches()):
                 raise gb.Answer(_("error: cannot delete branch '{name}' used by this worktree; nothing was run",
                                   name=name), 1)
             if not remote and not force and cur and not self.ancestor(oid, cur):
@@ -2390,6 +2455,9 @@ class Ops(Compose):
         if oid is None:
             raise gb.Answer(_("error: branch '{name}' not found; nothing was run", name=old), 1)
         prev = self.rev(nref)
+        if oref != ref and oref in self.used_branches() or nref in self.used_branches():
+            raise gb.Answer(_("fatal: '{name}' is checked out in a worktree: move it there; nothing was run",
+                              name=old if oref in self.used_branches() else new), 128)
         if prev is not None and not self.has("-M"):
             raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=new), 128)
         self.update_refs([f"update {nref} {oid} {prev or '0' * 40}\n", f"delete {oref} {oid}\n"],

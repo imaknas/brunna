@@ -631,7 +631,7 @@ COMPOSED_TABLES = {
     "rebase": {"--onto": 1, "-v": 0, "--verbose": 0, "--stat": 0, "-n": 0, "--no-stat": 0, "--no-verify": 0,
                "--verify": 0, "--keep-base": 0, "--no-fork-point": 0, **_SEQUENCE, **_STRATEGY, **_QUIET},
     "cherry-pick": {"-x": 0, "--allow-empty": 0, "-s": 0, "--signoff": 0, "--strategy": 1, "-X": 1,
-                    "--strategy-option": 1, "--ff": 0, **_SEQUENCE},
+                    "--strategy-option": 1, **_SEQUENCE},
     "revert": {"--no-edit": 0, "-s": 0, "--signoff": 0, "--strategy": 1, "-X": 1, "--strategy-option": 1,
                **_SEQUENCE},
     "stash push": {"-m": 1, "--message": 1, **_QUIET},

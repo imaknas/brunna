@@ -879,14 +879,37 @@ class Broker:
                             stdin_data=stdin)
         return self.finish(conn, code)
 
+    def common_fd(self, ctx: dict) -> int:
+        """The repo's common dir, its device and inode as recorded: a folder above it swapped for a link (a scratch
+        repo lives where the project writes) leads to another inode, which is refused (slice b's review, 1)."""
+        fd = os.open(ctx["common"], DIRF)
+        st = os.fstat(fd)
+        if (st.st_dev, st.st_ino) != ((ctx.get("record") or {}).get("dev"), (ctx.get("record") or {}).get("ino")):
+            os.close(fd)
+            raise Answer(_("this repo's git dir was replaced since the platform recorded it; nothing was run"))
+        return fd
+
     def git_dir_fd(self, ctx: dict) -> int:
-        """The request's git dir, without following a link; the common dir's device and inode as recorded."""
-        fd = os.open(ctx["git_dir"], DIRF)
-        if ctx["git_dir"] == ctx["common"]:
-            st = os.fstat(fd)
-            if (st.st_dev, st.st_ino) != (ctx["record"].get("dev"), ctx["record"].get("ino")):
+        """The request's git dir: the common dir as recorded (common_fd), and a linked worktree's admin dir walked
+        from it without following a link."""
+        fd = self.common_fd(ctx)
+        common = pathlib.Path(os.path.realpath(ctx["common"]))
+        gd = pathlib.Path(os.path.realpath(ctx["git_dir"]))
+        if gd == common:
+            return fd
+        try:
+            parts = gd.relative_to(common).parts
+        except ValueError:
+            os.close(fd)
+            raise Answer(_("this worktree's git dir isn't inside its repo's; nothing was run")) from None
+        try:
+            for part in parts:
+                nfd = os.open(part, DIRF, dir_fd=fd)
                 os.close(fd)
-                raise Answer(_("this repo's git dir was replaced since the platform recorded it; nothing was run"))
+                fd = nfd
+        except BaseException:
+            os.close(fd)
+            raise
         return fd
 
     def hash_len(self, ctx: dict) -> int:
@@ -1141,7 +1164,7 @@ class Broker:
 
     # ---------- making a repo ----------
 
-    def make_repo(self, project: str, path) -> pathlib.Path:
+    def make_repo(self, project: str, path, check=None) -> pathlib.Path:
         """A repo for the project at path (inside its own folders), made by the platform (r3 S-a): the folder made
         through no-follow descriptors and its real path taken from the descriptor; `git init --template=` under the
         init profile, whose only writable folder is <real path>/.git; then the config replaced whole (the keys init
@@ -1166,6 +1189,8 @@ class Broker:
         fd = open_below(base, rel.parts, create=True)
         try:
             real = real_of(fd)
+            if check is not None:   # the caller's rules again, on the folder the no-follow walk reached
+                check(real)
             try:
                 os.stat(".git", dir_fd=fd, follow_symlinks=False)
                 raise Answer(_("{path} already holds a .git; nothing was run", path=real))
