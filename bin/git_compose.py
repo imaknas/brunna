@@ -210,7 +210,8 @@ class Compose:
             else:
                 d = registry.dirs(self.ctx["doc"])
                 dirs = [pathlib.Path(p) for p in (d.get("workspace"), d.get("runtime")) if p]
-                self.profiles[key] = seatbelt.materialiser_profile(pol, dirs, self.b.git_paths)
+                self.profiles[key] = seatbelt.materialiser_profile(pol, dirs, self.b.git_paths) if kind == "p2" \
+                    else seatbelt.service_profile(pol, dirs)   # "own": the project's own profile, no exec guard
         return self.profiles[key]
 
     def timed_out(self) -> gb.Answer:
@@ -218,23 +219,25 @@ class Compose:
                            s=int(gb.setting("timeout_s", 600))), gb.TIMED_OUT)
 
     def git(self, kind: str, args: list, *, index=None, stdin: bytes | None = None, env: dict | None = None,
-            cwd=None, readable: tuple = (), user: bool = False, git_dir=None, top=None) -> Result:
+            cwd=None, readable: tuple = (), user: bool = False, git_dir=None, top=None, pin: bool = True,
+            stdout_to=None, profile: str | None = None) -> Result:
         """git under P1 ("p1") or P2 ("p2"), its environment from scratch (Broker.env), pinned to this repo; user: the
         caller's pathspec variables apply (its own pathspecs), else paths are literal (the broker's own lists)."""
         left = self.deadline - time.monotonic()
         if left <= 0:
             raise self.timed_out()
-        extra = {"GIT_DIR": str(git_dir or self.git_dir), "GIT_WORK_TREE": str(top or self.top), **(env or {})}
+        extra = {"GIT_DIR": str(git_dir or self.git_dir), "GIT_WORK_TREE": str(top or self.top)} if pin else {}
+        extra.update(env or {})
         if index is not None:
             extra["GIT_INDEX_FILE"] = str(index)
         if not user:
             extra["GIT_LITERAL_PATHSPECS"] = "1"
         e = self.b.env(self.call.env if user else self.env_user, extra)
-        argv = [gb.SANDBOX_EXEC, "-p", self.profile(kind, tuple(str(r) for r in readable)), self.b.git,
-                *self.b.hardened(), *args]
+        argv = [gb.SANDBOX_EXEC, "-p", profile or self.profile(kind, tuple(str(r) for r in readable)),
+                *([self.b.git, *self.b.hardened()] if kind != "own" else []), *args]
         proc = subprocess.Popen(argv, cwd=str(cwd or top or self.top), env=e,
                                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                                stdout=stdout_to or subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
             out, err = proc.communicate(stdin, timeout=left)
         except subprocess.TimeoutExpired:
@@ -242,7 +245,7 @@ class Compose:
             proc.communicate()
             raise self.timed_out() from None
         code = proc.returncode
-        return Result(128 - code if code < 0 else code, out, err)
+        return Result(128 - code if code < 0 else code, out or b"", err or b"")
 
     def p1(self, *args, **kw) -> Result:
         return self.git("p1", list(args), **kw)
@@ -363,8 +366,7 @@ class Compose:
             state = Locked(fd, None)
             try:
                 state.current = gb.read_at(fd, "index", gb.INDEX_CAP)
-                if state.current is not None:
-                    gb.write_fd(lk, state.current)
+                gb.write_fd(lk, state.current if state.current is not None else self.empty_index())
             finally:
                 os.close(lk)
             try:
@@ -375,6 +377,14 @@ class Compose:
                 gb.unlink_at(fd, "index.lock.lock")
         finally:
             os.close(fd)
+
+    def empty_index(self) -> bytes:
+        """An index with no entries (a repo that has none yet), as git writes one."""
+        import hashlib
+        import struct
+        head = b"DIRC" + struct.pack(">II", 2, 0)
+        h = hashlib.sha256 if self.b.hash_len(self.ctx) == 32 else hashlib.sha1
+        return head + h(head).digest()
 
     def read_lock(self, lk: Locked) -> bytes:
         data = gb.read_at(lk.fd, "index.lock", gb.INDEX_CAP)
@@ -1118,7 +1128,9 @@ class Ops(Compose):
         if msg_file not in (None, "-"):
             raise gb.Answer(_("merge -F <file>: give the message with -m, or on stdin with -F -; nothing was run"))
         name = self.call.pos[0]
-        theirs = self.must(name)
+        return self.merge_into(name, self.must(name))
+
+    def merge_into(self, name: str, theirs: str, message: bytes | None = None) -> int:
         ref, cur = self.head()
         squash, no_commit = self.has("--squash"), self.has("--no-commit")
         if cur is None:
@@ -1138,7 +1150,7 @@ class Ops(Compose):
             self.say(_("Updating {a}..{b}\nFast-forward", a=cur[:7], b=theirs[:7]))
             return 0
         tree, clean, stages = self.merge_tree(cur, theirs, unrelated=self.has("--allow-unrelated-histories"))
-        message = self.merge_message(name, ref)
+        message = message or self.merge_message(name, ref)
         if not clean:
             self.transition(old_tree, tree, stages=stages)
             self.write_merge_state(theirs, message, stages, squash)
@@ -1285,7 +1297,10 @@ class Ops(Compose):
         ref, cur = self.head()
         if cur is None:
             raise gb.Answer(_("fatal: no commit to rebase yet; nothing was run"), 128)
-        upstream = self.must(pos[0]) if pos else self.must("@{upstream}")
+        return self.rebase_commit(self.must(pos[0]) if pos else self.must("@{upstream}"))
+
+    def rebase_commit(self, upstream: str) -> int:
+        ref, cur = self.head()
         onto_name = self.opt("--onto")
         onto = self.must(onto_name) if onto_name else upstream
         if self.has("--keep-base"):
@@ -1767,4 +1782,615 @@ class Ops(Compose):
                              path=(heads or left or sorted(edits) or ["?"])[0]))
             self.install(lk)
         self.p1("update-index", "-q", "--refresh")
+        return 0
+
+    # ----- another repo: retargeting, scratch places, bundles -----
+
+    def retarget(self, git_dir, top, common=None, record=None) -> None:
+        """This call goes on in another repo of the project's (one it just made, or a linked worktree)."""
+        self.git_dir = pathlib.Path(os.path.realpath(git_dir))
+        self.top = pathlib.Path(os.path.realpath(top)) if top else None
+        self.common = pathlib.Path(os.path.realpath(common or git_dir))
+        self.ctx = {**self.ctx, "git_dir": self.git_dir, "common": self.common, "top": self.top,
+                    "record": record or self.ctx.get("record")}
+        self.profiles.clear()
+
+    def scratch_place(self, target: pathlib.Path) -> None:
+        """A new repo or worktree is made only where this project alone writes (r1 S7): inside its own folders, in none
+        of another sandboxed project's, and never in the temp area every sandboxed project writes."""
+        import isolation
+        real = pathlib.Path(os.path.realpath(target.parent)) / target.name
+        if isolation.in_system_tmp(real):
+            raise gb.Answer(_("a repo in the temp area every sandboxed project writes isn't served (another project "
+                              "could swap it between the platform's check and its git): make it under TMPDIR in your "
+                              "run folder, or in your own folders; nothing was run"))
+        if any(x.casefold() == ".git" for x in real.parts):
+            raise gb.Answer(_("{path} is inside a git dir; nothing was run", path=real))
+        projects = self.b.projects()
+        if self.b.claimant(real, projects) != self.ctx["project"]:
+            raise gb.Answer(_("{path} isn't inside {project}'s own folders; nothing was run", path=real,
+                              project=self.ctx["project"]))
+        for other, odoc in projects.items():
+            if other == self.ctx["project"] or (odoc.get("enforce") or {}).get("sandbox") is not True:
+                continue
+            if any(gb.within(real, r) for r in gb.project_roots({**odoc, "name": other})):
+                raise gb.Answer(_("{path} is also inside {other}'s folders, which {other} writes; nothing was run",
+                                  path=real, other=other))
+
+    def root_of(self, path: pathlib.Path) -> pathlib.Path:
+        roots = gb.project_roots(self.ctx["doc"])
+        best = max((r for r in roots if gb.within(path, r)), key=lambda r: len(r.parts), default=None)
+        if best is None:
+            raise gb.Answer(_("{path} isn't inside {project}'s own folders; nothing was run", path=path,
+                              project=self.ctx["project"]))
+        return best
+
+    @contextlib.contextmanager
+    def bundled(self, src: str, refs: list[str]):
+        """The source (a repo or a bundle file at a path) read under the project's own profile into a bundle that
+        goes out on stdout into the private temp folder (r1 S3, r2: a fetch from a path can't run under P1)."""
+        import tempfile
+        srcp = pathlib.Path(os.path.abspath(self.ctx["cwd"] / os.path.expanduser(src)))
+        d = pathlib.Path(tempfile.mkdtemp(prefix="git-broker-bundle-", dir=self.b.tmp()))
+        out = d / "src.bundle"
+        try:
+            with open(out, "wb") as fh:
+                is_bundle = self.git("p2", ["bundle", "list-heads", str(srcp)], pin=False, cwd=self.ctx["cwd"]).code == 0
+                if is_bundle:
+                    r = self.git("own", ["/bin/cat", "--", str(srcp)], pin=False, cwd=self.ctx["cwd"], stdout_to=fh)
+                else:
+                    env = {"GIT_CEILING_DIRECTORIES": str(srcp.parent)}
+                    probe = self.git("p2", ["rev-parse", "--git-dir"], pin=False, cwd=srcp, env=env)
+                    if probe.code:
+                        env = {"GIT_DIR": str(srcp)}
+                    r = self.git("p2", ["bundle", "create", "-q", "-", *refs], pin=False, cwd=srcp, env=env,
+                                 stdout_to=fh)
+            if r.code:
+                raise gb.Answer(_("{src} can't be read as a repo or a bundle from {project}'s sandbox ({why}); nothing "
+                                  "was run", src=src, project=self.ctx["project"],
+                                  why=r.err.decode("utf-8", errors="replace").strip()[-300:]), 128)
+            yield out
+        finally:
+            import shutil
+            shutil.rmtree(d, ignore_errors=True)
+
+    def heads_of(self, bundle: pathlib.Path) -> dict[str, str]:
+        r = self.ok(self.p1("bundle", "list-heads", str(bundle), readable=(str(bundle),)), "bundle list-heads")
+        out = {}
+        for line in r.text.splitlines():
+            oid, _sp, ref = line.partition(" ")
+            out[ref] = oid
+        return out
+
+    def fetch_bundle(self, bundle: pathlib.Path, specs: list[str], quiet: bool = True) -> Result:
+        r = self.p1("fetch", *(["-q"] if quiet else []), "--no-write-fetch-head", str(bundle), *specs,
+                    readable=(str(bundle),))
+        return self.ok(r, "fetch")
+
+    # ----- pull, fetch, clone from a path; init -----
+
+    def op_pull_path(self) -> int:
+        pos = list(self.call.pos)
+        if len(pos) > 2:
+            raise gb.Answer(_("pull from a path takes one branch; nothing was run"))
+        src, branch = pos[0], (pos[1] if len(pos) > 1 else None)
+        ref = branch if not branch or branch.startswith("refs/") else f"refs/heads/{branch}"
+        _r, cur = self.head()
+        with self.bundled(src, [ref or "HEAD"]) as bnd:
+            heads = self.heads_of(bnd)
+            oid = heads.get(ref or "HEAD") or next(iter(heads.values()), None)
+            if not oid:
+                raise gb.Answer(_("fatal: couldn't find remote ref {ref}; nothing was run", ref=ref or "HEAD"), 128)
+            self.fetch_bundle(bnd, [ref or "HEAD"])
+        rebase = self.has("-r") or self.opt("--rebase") not in (None, "false")
+        if rebase:
+            return self.rebase_commit(oid)
+        if cur and not self.ancestor(cur, oid) and not self.ancestor(oid, cur) \
+                and not self.has("--no-rebase", "--ff", "--no-ff", "--ff-only"):
+            raise gb.Answer(_("fatal: Need to specify how to reconcile divergent branches (--rebase, --no-rebase or "
+                              "--ff-only); nothing was run"), 128)
+        what = f"branch '{branch}'" if branch else "HEAD"
+        return self.merge_into(branch or "HEAD", oid, message=f"Merge {what} of {src}\n".encode())
+
+    def op_fetch_path(self) -> int:
+        pos = list(self.call.pos)
+        src, specs = pos[0], pos[1:]
+        cur_ref, _c = self.head()
+        srcs = []
+        for spec in specs:
+            s, _colon, dst = spec.lstrip("+").partition(":")
+            if dst and (not dst.startswith(("refs/heads/", "refs/tags/", "refs/remotes/")) or dst == cur_ref
+                        or ".." in dst):
+                raise gb.Answer(_("fetch into {ref} isn't served: only refs/heads/ (not the checked-out branch), "
+                                  "refs/tags/ and refs/remotes/; nothing was run", ref=dst))
+            srcs.append(s)
+        refs = ["--branches", "--tags"] if any("*" in s for s in srcs) else (srcs or ["HEAD"])
+        with self.bundled(src, refs) as bnd:
+            args = ["fetch", *(["-q"] if self.has("-q", "--quiet") else []),
+                    *(["--no-write-fetch-head"] if self.has("--no-write-fetch-head") else []),
+                    *(["--no-tags"] if self.has("--no-tags") else []), str(bnd), *(specs or ["HEAD"])]
+            r = self.p1(*args, readable=(str(bnd),))
+        self.echo(r.out)
+        if r.err:
+            gb.send(self.conn, b"E", r.err.replace(os.fsencode(str(bnd)), os.fsencode(src)))
+        return r.code
+
+    def made_repo(self, target: pathlib.Path) -> pathlib.Path:
+        real = self.b.make_repo(self.ctx["project"], target)
+        rec = self.b.recorded(self.ctx["project"], real / ".git")
+        if rec is None:
+            raise Fail(_("the new repo wasn't recorded; nothing more was done"))
+        self.retarget(real / ".git", real, record=rec)
+        return real
+
+    def op_init(self) -> int:
+        pos = list(self.call.pos)
+        if len(pos) > 1:
+            raise gb.Answer(_("init takes one folder; nothing was run"))
+        target = pathlib.Path(os.path.abspath(self.ctx["cwd"] / pos[0])) if pos else self.ctx["cwd"]
+        self.scratch_place(target)
+        real = self.made_repo(target)
+        if (b := self.opt("-b", "--initial-branch")):
+            self.ok(self.p1("symbolic-ref", "HEAD", self.branch_ref(b)), "symbolic-ref")
+        if not self.has("-q", "--quiet"):
+            self.echo(f"Initialized empty Git repository in {real}/.git/\n".encode())
+        return 0
+
+    def op_clone(self) -> int:
+        pos = list(self.call.pos)
+        if len(pos) > 2:
+            raise gb.Answer(_("clone takes a source and a folder; nothing was run"))
+        src = pos[0]
+        name = pos[1] if len(pos) > 1 else os.path.basename(src.rstrip("/")).removesuffix(".git") or "repo"
+        target = pathlib.Path(os.path.abspath(self.ctx["cwd"] / name))
+        if os.path.lexists(target) and (not target.is_dir() or target.is_symlink() or any(target.iterdir())):
+            raise gb.Answer(_("fatal: destination path '{name}' already exists and is not an empty directory; nothing "
+                              "was run", name=name), 128)
+        self.scratch_place(target)
+        quiet = self.has("-q", "--quiet")
+        if not quiet:
+            self.say(_("Cloning into '{name}'...", name=name))
+        with self.bundled(src, ["--branches", "--tags", "HEAD"]) as bnd:
+            real = self.made_repo(target)
+            heads = self.heads_of(bnd)
+            specs = ["+refs/heads/*:refs/remotes/origin/*"] + ([] if self.has("--no-tags") else
+                                                               ["+refs/tags/*:refs/tags/*"])
+            self.fetch_bundle(bnd, specs)
+        want = self.opt("-b", "--branch")
+        branches = {r[len("refs/heads/"):]: o for r, o in heads.items() if r.startswith("refs/heads/")}
+        if want:
+            if want not in branches:
+                raise Fail(_("fatal: Remote branch {name} not found; the repo was made at {path} without a checkout",
+                             name=want, path=real), 128)
+            branch = want
+        else:
+            hd = heads.get("HEAD")
+            same = [b for b, o in branches.items() if o == hd]
+            branch = next((b for b in ("main", "master") if b in same), same[0] if same else
+                          next(iter(branches), None))
+        if branch is None:
+            self.say(_("warning: You appear to have cloned an empty repository."))
+            return 0
+        oid = branches[branch]
+        self.update_refs([f"update refs/heads/{branch} {oid} {'0' * 40}\n"], f"clone: from {src}")
+        self.ok(self.p1("symbolic-ref", "HEAD", f"refs/heads/{branch}"), "symbolic-ref")
+        if not self.has("-n", "--no-checkout"):
+            self.transition(self.empty_tree(), self.tree(oid), mode="reset", before={})
+        return 0
+
+    # ----- worktrees -----
+
+    def admin_names(self) -> list[str]:
+        fd = os.open(self.common, gb.DIRF)
+        try:
+            try:
+                wfd = os.open("worktrees", gb.DIRF, dir_fd=fd)
+            except FileNotFoundError:
+                return []
+            try:
+                return sorted(os.listdir(wfd))
+            finally:
+                os.close(wfd)
+        finally:
+            os.close(fd)
+
+    def op_worktree_add(self) -> int:
+        pos = list(self.call.pos)
+        if not pos or len(pos) > 2:
+            raise gb.Answer(_("worktree add takes a path and at most one commit; nothing was run"))
+        target = pathlib.Path(os.path.abspath(self.ctx["cwd"] / pos[0]))
+        if os.path.lexists(target):
+            raise gb.Answer(_("fatal: '{path}' already exists; nothing was run", path=pos[0]), 128)
+        self.scratch_place(target)
+        commitish = pos[1] if len(pos) > 1 else None
+        new = self.opt("-b") or self.opt("-B")
+        creating = None
+        bref = None
+        if new:
+            bref = self.branch_ref(new)
+            oid = self.must(commitish or "HEAD")
+            if self.rev(bref) is not None and self.opt("-B") is None:
+                raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=new), 128)
+            creating = (bref, oid, self.rev(bref))
+        elif self.has("--detach") or (commitish and self.rev(f"refs/heads/{commitish}") is None):
+            oid = self.must(commitish or "HEAD")
+        elif commitish:
+            bref, oid = f"refs/heads/{commitish}", self.must(f"refs/heads/{commitish}")
+        else:
+            bref = self.branch_ref(target.name)
+            oid = self.must("HEAD")
+            if self.rev(bref) is not None:
+                raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=target.name),
+                                128)
+            creating = (bref, oid, None)
+        if bref and not creating and not self.has("-f", "--force"):
+            used = self.p1("worktree", "list", "--porcelain").text
+            if f"branch {bref}\n" in used + "\n":
+                raise gb.Answer(_("fatal: '{name}' is already used by another worktree; nothing was run",
+                                  name=bref[len("refs/heads/"):]), 128)
+        self.check_tree(self.tree(oid))
+        base = re.sub(r"[^A-Za-z0-9._-]", "-", target.name).lstrip(".-") or "wt"
+        taken = set(self.admin_names())
+        admin = next(f"{base}{i or ''}" for i in range(0, 1000) if f"{base}{i or ''}" not in taken)
+        real = self.make_worktree_dirs(target, admin, bref, oid)
+        try:
+            if creating:
+                ref, o, prev = creating
+                self.update_refs([f"update {ref} {o} {prev or '0' * 40}\n"], "branch: Created from HEAD")
+            self.retarget(self.common / "worktrees" / admin, real, common=self.common)
+            if not self.has("--no-checkout"):
+                self.transition(self.empty_tree(), self.tree(oid), mode="reset", before={})
+        except BaseException:
+            self.drop_worktree(real, admin, quiet=True)
+            raise
+        self.say(_("Preparing worktree ({what})", what=f"new branch '{new or target.name}'" if creating else
+                   (f"checking out '{bref[len('refs/heads/'):]}'" if bref else "detached HEAD")))
+        return 0
+
+    def make_worktree_dirs(self, target: pathlib.Path, admin: str, bref: str | None, oid: str) -> pathlib.Path:
+        """The broker makes the worktree's folder and its gitfile through no-follow descriptors from the project's own
+        folder, and the admin dir's HEAD, commondir and gitdir through the common dir's (r1 S2, S-a)."""
+        real_target = pathlib.Path(os.path.realpath(target.parent)) / target.name
+        root = self.root_of(real_target)
+        parent = gb.open_below(root, real_target.relative_to(root).parts[:-1], create=True)
+        try:
+            os.mkdir(real_target.name, 0o755, dir_fd=parent)
+            wfd = os.open(real_target.name, gb.DIRF, dir_fd=parent)
+        finally:
+            os.close(parent)
+        try:
+            real = gb.real_of(wfd)
+            f = os.open(".git", LOCKF, 0o644, dir_fd=wfd)
+            try:
+                gb.write_fd(f, f"gitdir: {self.common}/worktrees/{admin}\n".encode())
+            finally:
+                os.close(f)
+        finally:
+            os.close(wfd)
+        cfd = os.open(self.common, gb.DIRF)
+        try:
+            st = os.fstat(cfd)
+            if (st.st_dev, st.st_ino) != (self.ctx["record"].get("dev"), self.ctx["record"].get("ino")):
+                raise gb.Answer(_("this repo's git dir was replaced since the platform recorded it; nothing was run"))
+            try:
+                os.mkdir("worktrees", 0o755, dir_fd=cfd)
+            except FileExistsError:
+                pass
+            wt = os.open("worktrees", gb.DIRF, dir_fd=cfd)
+            try:
+                os.mkdir(admin, 0o755, dir_fd=wt)
+                afd = os.open(admin, gb.DIRF, dir_fd=wt)
+            finally:
+                os.close(wt)
+            try:
+                for name, data in (("HEAD", f"ref: {bref}\n" if bref else f"{oid}\n"), ("commondir", "../..\n"),
+                                   ("gitdir", f"{real}/.git\n")):
+                    f = os.open(name, LOCKF, 0o644, dir_fd=afd)
+                    try:
+                        gb.write_fd(f, data.encode())
+                    finally:
+                        os.close(f)
+            finally:
+                os.close(afd)
+        finally:
+            os.close(cfd)
+        return real
+
+    def linked(self, target: pathlib.Path) -> tuple[pathlib.Path, str]:
+        """(the worktree's real path, its admin dir's name), when its gitfile and its admin dir's gitdir name each other
+        exactly, read through descriptors."""
+        real = pathlib.Path(os.path.realpath(target))
+        root = self.root_of(real)
+        try:
+            fd = gb.open_below(root, real.relative_to(root).parts)
+        except OSError:
+            raise gb.Answer(_("fatal: '{path}' is not a working tree; nothing was run", path=target), 128) from None
+        try:
+            data = gb.read_at(fd, ".git", 4096) or b""
+        except OSError:
+            data = b""
+        finally:
+            os.close(fd)
+        m = re.fullmatch(rb"gitdir: (.+)\n?", data)
+        admin_dir = pathlib.Path(os.fsdecode(m.group(1))) if m else None
+        if not admin_dir or admin_dir.parent != self.common / "worktrees":
+            raise gb.Answer(_("fatal: '{path}' is not a linked working tree of this repo; nothing was run",
+                              path=target), 128)
+        admin = admin_dir.name
+        back = self.read_admin(admin, "gitdir")
+        if back is None or back.decode().strip() != f"{real}/.git":
+            raise gb.Answer(_("fatal: '{path}''s admin dir doesn't name it back; nothing was run", path=target), 128)
+        return real, admin
+
+    def read_admin(self, admin: str, name: str) -> bytes | None:
+        cfd = os.open(self.common, gb.DIRF)
+        try:
+            try:
+                afd = gb.open_below(self.common, ["worktrees", admin])
+            except OSError:
+                return None
+            try:
+                return gb.read_at(afd, name, 4096)
+            finally:
+                os.close(afd)
+        finally:
+            os.close(cfd)
+
+    def op_worktree_remove(self) -> int:
+        if len(self.call.pos) != 1:
+            raise gb.Answer(_("worktree remove takes one path; nothing was run"))
+        real, admin = self.linked(pathlib.Path(os.path.abspath(self.ctx["cwd"] / self.call.pos[0])))
+        if self.read_admin(admin, "locked") is not None:
+            raise gb.Answer(_("fatal: the worktree is locked; nothing was run"), 128)
+        if not self.has("-f", "--force"):
+            r = self.p1("status", "--porcelain", "-z", "--untracked-files=normal",
+                        git_dir=self.common / "worktrees" / admin, top=real)
+            if r.code or r.out:
+                raise gb.Answer(_("fatal: '{path}' contains modified or untracked files, use --force to delete it; "
+                                  "nothing was run", path=self.call.pos[0]), 128)
+        self.drop_worktree(real, admin)
+        return 0
+
+    def drop_worktree(self, real: pathlib.Path, admin: str, quiet: bool = False) -> None:
+        """The worktree's files removed as the project, under its own profile (as session_worktree.drop's removal job);
+        only when nothing but the gitfile is left does the broker remove it, the folder, and the admin dir."""
+        script = ("import os, shutil, sys\nos.chdir(sys.argv[1])\nfor n in os.listdir('.'):\n"
+                  "    if n == '.git':\n        continue\n"
+                  "    shutil.rmtree(n) if os.path.isdir(n) and not os.path.islink(n) else os.unlink(n)\n")
+        r = self.git("own", [sys.executable, "-I", "-c", script, str(real)], pin=False, cwd=self.ctx["cwd"])
+        root = self.root_of(real)
+        parent = gb.open_below(root, real.relative_to(root).parts[:-1])
+        try:
+            wfd = os.open(real.name, gb.DIRF, dir_fd=parent)
+            try:
+                left = sorted(set(os.listdir(wfd)) - {".git"})
+                if left or r.code:
+                    if quiet:
+                        return
+                    raise Fail(_("the worktree's files couldn't all be removed ({path} is left); git's files for it "
+                                 "were kept", path=left[0] if left else real))
+                st = os.stat(".git", dir_fd=wfd, follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode):
+                    os.unlink(".git", dir_fd=wfd)
+            finally:
+                os.close(wfd)
+            os.rmdir(real.name, dir_fd=parent)
+        finally:
+            os.close(parent)
+        self.drop_admin(admin)
+
+    def drop_admin(self, admin: str) -> None:
+        try:
+            wt = gb.open_below(self.common, ["worktrees"])
+        except OSError:
+            return
+        try:
+            try:
+                afd = os.open(admin, gb.DIRF, dir_fd=wt)
+            except FileNotFoundError:
+                return
+            try:
+                _clear(afd)
+            finally:
+                os.close(afd)
+            os.rmdir(admin, dir_fd=wt)
+        finally:
+            os.close(wt)
+
+    def op_worktree_prune(self) -> int:
+        dry = self.has("-n", "--dry-run")
+        verbose = dry or self.has("-v", "--verbose")
+        for admin in self.admin_names():
+            if self.read_admin(admin, "locked") is not None:
+                continue
+            gitdir = (self.read_admin(admin, "gitdir") or b"").decode("utf-8", errors="replace").strip()
+            ok = False
+            if gitdir.endswith("/.git"):
+                try:
+                    ok = self.linked(pathlib.Path(gitdir[:-len("/.git")]))[1] == admin
+                except gb.Answer:
+                    ok = False
+            if ok:
+                continue
+            if verbose:
+                self.say(_("Removing worktrees/{name}: gitdir file points to non-existent location", name=admin))
+            if not dry:
+                self.drop_admin(admin)
+        return 0
+
+    # ----- by name, whole under P1 -----
+
+    def ref_ok(self, ref: str, symbolic_target: bool = False) -> None:
+        """S1: only refs/heads/, refs/tags/ and refs/notes/ (HEAD → refs/heads/… for symbolic-ref)."""
+        if not ref.startswith(("refs/heads/", "refs/tags/", "refs/notes/")) or ".." in ref or ref.endswith("/"):
+            raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                "{ref}: only refs/heads/, refs/tags/ and refs/notes/ are written by name (root refs, pseudo-refs and "
+                "refs/replace/ change what the owner's git sees)", ref=ref))))
+        if symbolic_target and not ref.startswith("refs/heads/"):
+            raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                "HEAD points only at a branch (refs/heads/…)"))))
+
+    def op_update_ref(self) -> int:
+        if self.has("--stdin"):
+            z = self.has("-z")
+            data = self.stdin or b""
+            recs = data.split(b"\0") if z else data.split(b"\n")
+            for rec in recs:
+                words = rec.decode("utf-8", errors="replace").split(" ")
+                verb = words[0].strip()
+                if verb in ("", "start", "prepare", "commit", "abort", "option"):
+                    continue
+                if verb not in ("update", "create", "delete", "verify") or len(words) < 2:
+                    raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                        "update-ref --stdin: only update, create, delete and verify lines"))))
+                self.ref_ok(words[1].strip())
+            return self.whole_p1(user_stdin=True)
+        if not self.call.pos:
+            raise gb.Answer(_("update-ref needs a ref; nothing was run"))
+        self.ref_ok(self.call.pos[0])
+        return self.whole_p1()
+
+    def op_symbolic_ref(self) -> int:
+        pos = self.call.pos
+        if len(pos) == 1:
+            return self.whole_p1()
+        if len(pos) != 2 or pos[0] != "HEAD":
+            raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                "symbolic-ref writes only HEAD"))))
+        self.ref_ok(pos[1], symbolic_target=True)
+        return self.whole_p1()
+
+    def op_tag(self) -> int:
+        for p in self.call.pos[:1]:
+            if not self.has("-d", "--delete"):
+                self.branch_ref(p)
+        return self.whole_p1()
+
+    def op_write_tree(self) -> int:
+        self.b.check_index(self.ctx)
+        return self.whole_p1()
+
+    def op_update_index(self) -> int:
+        return self.index_op(user_stdin=True)
+
+    def op_read_tree(self) -> int:
+        return self.index_op()
+
+    def index_op(self, user_stdin: bool = False) -> int:
+        """update-index and read-tree without -u: under P1 on the lock (a copy of the index), checked (B2, no gitlink),
+        and only then renamed into place."""
+        with self.locked() as lk:
+            nxt = self.git_dir / "index.lock"
+            r = self.git("p1", [self.call.sub, *self.call.args], index=nxt, user=True, cwd=self.ctx["cwd"],
+                         stdin=self.stdin if user_stdin else None)
+            self.echo(r.out)
+            if r.err:
+                gb.send(self.conn, b"E", r.err)
+            if r.code:
+                return r.code
+            if self.has("-n", "--dry-run"):
+                return 0
+            heads, links = self.b.bad_entries(self.read_lock(lk), self.ctx)
+            if heads or links:
+                self.say(_("a tracked path named HEAD or a submodule entry can't enter the index through the platform "
+                           "({path}); the index is unchanged", path=(heads or links)[0]))
+                return gb.NOT_RUN
+            self.install(lk)
+        return 0
+
+    def op_branch(self) -> int:
+        pos = list(self.call.pos)
+        ref, cur = self.head()
+        if self.has("-d", "-D", "--delete"):
+            return self.branch_delete(pos, ref)
+        if self.has("-m", "-M", "--move"):
+            return self.branch_move(pos, ref)
+        if (up := self.opt("-u", "--set-upstream-to")) is not None:
+            name = pos[0] if pos else (ref or "").removeprefix("refs/heads/")
+            edits = self.upstream_edits(name, up)
+            self.config(edits)
+            return 0
+        if self.has("--unset-upstream"):
+            name = pos[0] if pos else (ref or "").removeprefix("refs/heads/")
+            have = {k.lower() for k, _v in self.config_pairs()}
+            self.config([["--unset", f"branch.{name}.{k}"] for k in ("remote", "merge")
+                         if f"branch.{name}.{k}".lower() in have])
+            return 0
+        if not pos or len(pos) > 2:
+            raise gb.Answer(_("branch takes a name and at most a start point; nothing was run"))
+        bref = self.branch_ref(pos[0])
+        start = pos[1] if len(pos) > 1 else "HEAD"
+        oid = self.must(start)
+        prev = self.rev(bref)
+        if prev is not None and not self.has("-f", "--force"):
+            raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=pos[0]), 128)
+        if prev is not None and bref == ref:
+            raise gb.Answer(_("fatal: cannot force update the branch '{name}' used by this worktree; nothing was run",
+                              name=pos[0]), 128)
+        edits = self.upstream_edits(pos[0], start) if self.has("-t", "--track") else []
+        self.config_ok(edits)
+        self.update_refs([f"update {bref} {oid} {prev or '0' * 40}\n"], f"branch: Created from {start}")
+        if edits:
+            self.config(edits)
+        return 0
+
+    def config_pairs(self) -> list:
+        fd = os.open(self.ctx["common"], gb.DIRF)
+        try:
+            return self.b._pairs_of(fd)
+        finally:
+            os.close(fd)
+
+    def upstream_edits(self, name: str, up: str) -> list[list[str]]:
+        full = self.p1("rev-parse", "--symbolic-full-name", up).text.strip()
+        m = re.fullmatch(r"refs/remotes/([^/]+)/(.+)", full)
+        if m:
+            return [[f"branch.{name}.remote", m.group(1)], [f"branch.{name}.merge", f"refs/heads/{m.group(2)}"]]
+        if full.startswith("refs/heads/"):
+            return [[f"branch.{name}.remote", "."], [f"branch.{name}.merge", full]]
+        raise gb.Answer(_("fatal: the upstream {up} isn't a branch; nothing was run", up=up), 128)
+
+    def branch_delete(self, names: list[str], ref: str | None) -> int:
+        remote = self.has("-r", "--remotes")
+        force = self.has("-D") or self.has("-f", "--force")
+        _r, cur = self.head()
+        pairs = {k.lower() for k, _v in self.config_pairs()}
+        for name in names:
+            full = f"refs/remotes/{name}" if remote else self.branch_ref(name)
+            oid = self.rev(full)
+            if oid is None:
+                raise gb.Answer(_("error: branch '{name}' not found; nothing was run", name=name), 1)
+            if full == ref:
+                raise gb.Answer(_("error: cannot delete branch '{name}' used by this worktree; nothing was run",
+                                  name=name), 1)
+            if not remote and not force and cur and not self.ancestor(oid, cur):
+                raise gb.Answer(_("error: the branch '{name}' is not fully merged (use -D); nothing was run",
+                                  name=name), 1)
+            self.update_refs([f"delete {full} {oid}\n"], "branch: deleted")
+            if not remote and any(k.startswith(f"branch.{name.lower()}.") for k in pairs):
+                self.config([["--remove-section", f"branch.{name}"]])
+            self.say(_("Deleted branch {name} (was {oid}).", name=name, oid=oid[:7]))
+        return 0
+
+    def branch_move(self, pos: list[str], ref: str | None) -> int:
+        if len(pos) == 1:
+            old, new = (ref or "").removeprefix("refs/heads/"), pos[0]
+        elif len(pos) == 2:
+            old, new = pos
+        else:
+            raise gb.Answer(_("branch -m takes the old and the new name; nothing was run"))
+        oref, nref = self.branch_ref(old), self.branch_ref(new)
+        oid = self.rev(oref)
+        if oid is None:
+            raise gb.Answer(_("error: branch '{name}' not found; nothing was run", name=old), 1)
+        prev = self.rev(nref)
+        if prev is not None and not self.has("-M"):
+            raise gb.Answer(_("fatal: a branch named '{name}' already exists; nothing was run", name=new), 128)
+        self.update_refs([f"update {nref} {oid} {prev or '0' * 40}\n", f"delete {oref} {oid}\n"],
+                         f"Branch: renamed {oref} to {nref}")
+        if ref == oref:
+            self.ok(self.p1("symbolic-ref", "-m", f"Branch: renamed {oref} to {nref}", "HEAD", nref), "symbolic-ref")
+        pairs = {k.lower() for k, _v in self.config_pairs()}
+        if any(k.startswith(f"branch.{old.lower()}.") for k in pairs):
+            self.config([["--rename-section", f"branch.{old}", f"branch.{new}"]])
         return 0

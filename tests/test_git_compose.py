@@ -378,6 +378,109 @@ class Worktree(Base):
         self.assertEqual(self.status(), "")
 
 
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Repos(Base):
+    def source(self) -> pathlib.Path:
+        """A repo of the project's own, outside its workspace repo (its runtime-like folder in the workspace)."""
+        src = self.ws / "src"
+        src.mkdir()
+        self.owner_git("init", "-q", "-b", "main", cwd=src)
+        (src / "s").write_text("s1\n")
+        self.owner_git("add", "s", cwd=src)
+        self.owner_git("commit", "-q", "-m", "s1", cwd=src)
+        return src
+
+    def test_clone_then_pull_from_a_path(self):
+        self.made()
+        src = self.source()
+        (self.ws / "scratch").mkdir()
+        self.ok("clone", "-q", "../src", "copy", cwd=self.ws / "scratch")
+        copy = self.ws / "scratch" / "copy"
+        self.assertEqual((copy / "s").read_text(), "s1\n")
+        self.assertEqual(self.branch(cwd=copy), "main")
+        self.assertEqual(self.status(cwd=copy), "")
+        (src / "s").write_text("s2\n")
+        self.owner_git("commit", "-q", "-am", "s2", cwd=src)
+        self.ok("pull", "--ff-only", "../../src", "main", cwd=copy)
+        self.assertEqual((copy / "s").read_text(), "s2\n")
+        self.assertEqual(self.status(cwd=copy), "")
+        self.assertFalse(any(self.priv.iterdir()), "no bundle is left in the private temp folder")
+
+    def test_fetch_from_a_path_and_its_refspec_rules(self):
+        self.made()
+        self.source()
+        self.ok("fetch", "./src", "main:refs/remotes/src/main")
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s", "refs/remotes/src/main").stdout.strip(), "s1")
+        for dst in ("refs/replace/x", "refs/heads/main", "HEAD"):
+            r = self.wrapped("fetch", "./src", f"main:{dst}")
+            self.assertEqual(r.returncode, 2, dst)
+        self.assertEqual(self.owner_git("for-each-ref", "refs/replace").stdout, "")
+
+    def test_init_in_the_run_folder_and_not_in_the_shared_temp_area(self):
+        self.made()
+        run = self.ws / ".hub-run" / "tmp"
+        run.mkdir(parents=True)
+        self.ok("init", "-q", "scratchrepo", cwd=run)
+        self.assertTrue((run / "scratchrepo" / ".git" / "HEAD").exists())
+        (run / "scratchrepo" / "x").write_text("x\n")
+        self.ok("add", "x", cwd=run / "scratchrepo")
+        self.ok("commit", "-q", "-m", "x", cwd=run / "scratchrepo")
+        r = self.wrapped("init", str(self.t / "tmprepo"))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("temp area", r.stderr.decode())
+        self.assertFalse((self.t / "tmprepo").exists())
+
+    def test_worktree_add_and_remove(self):
+        self.made()
+        self.ok("worktree", "add", "-b", "wt", "wts/one")
+        wt = self.ws / "wts" / "one"
+        self.assertEqual((wt / "f").read_text(), "x\n")
+        self.assertEqual(self.branch(cwd=wt), "wt")
+        self.assertEqual(self.status(cwd=wt), "")
+        (wt / "f").write_text("in wt\n")
+        self.ok("commit", "-q", "-am", "from the worktree", cwd=wt)
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s", "wt").stdout.strip(), "from the worktree")
+        self.assertEqual(self.owner_git("worktree", "list", "--porcelain").stdout.count("worktree "), 2)
+        (wt / "junk").write_text("j\n")
+        r = self.wrapped("worktree", "remove", "wts/one")
+        self.assertEqual(r.returncode, 128, r.stderr)
+        self.ok("worktree", "remove", "--force", "wts/one")
+        self.assertFalse(wt.exists())
+        self.assertFalse((self.ws / ".git" / "worktrees").exists() and any((self.ws / ".git" / "worktrees").iterdir()))
+        self.assertEqual(self.owner_git("worktree", "list", "--porcelain").stdout.count("worktree "), 1)
+
+    def test_worktree_prune(self):
+        self.made()
+        self.ok("worktree", "add", "--detach", "wts/two")
+        self.owner_git("worktree", "list")
+        import shutil
+        shutil.rmtree(self.ws / "wts" / "two")
+        self.ok("worktree", "prune")
+        self.assertFalse(any((self.ws / ".git" / "worktrees").iterdir()))
+
+    def test_branch_tag_and_refs_by_name(self):
+        self.made()
+        self.ok("branch", "b1")
+        self.ok("branch", "-m", "b1", "b2")
+        self.assertEqual(self.owner_git("branch", "--format=%(refname:short)").stdout.split(), ["b2", "main"])
+        self.ok("branch", "-d", "b2")
+        self.ok("tag", "v1")
+        self.ok("tag", "-a", "-m", "annotated", "v2")
+        self.assertEqual(self.owner_git("tag").stdout.split(), ["v1", "v2"])
+        self.ok("update-ref", "refs/heads/x", "HEAD")
+        self.ok("symbolic-ref", "HEAD", "refs/heads/x")
+        self.assertEqual(self.branch(), "x")
+        self.ok("update-ref", "--stdin", stdin=b"delete refs/tags/v1\n")
+        self.assertEqual(self.owner_git("tag").stdout.split(), ["v2"])
+        oid = self.owner_git("hash-object", "-w", "--stdin", inp="n\n").stdout.strip()
+        self.ok("update-index", "--add", "--cacheinfo", f"100644,{oid},new")
+        self.assertIn("new", self.owner_git("ls-files").stdout.split())
+        tree = self.ok("write-tree").stdout.decode().strip()
+        self.assertEqual(self.owner_git("rev-parse", "HEAD:new" if False else f"{tree}:new").stdout.strip(), oid)
+        self.ok("read-tree", "HEAD")
+        self.assertNotIn("new", self.owner_git("ls-files").stdout.split())
+
+
 RACE_ROUNDS = int(os.environ.get("GIT_BROKER_RACE_ROUNDS") or 3)
 RACE_SECONDS = float(os.environ.get("GIT_BROKER_RACE_SECONDS") or 0)
 MARK = "racefile"
