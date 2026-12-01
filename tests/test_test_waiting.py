@@ -219,13 +219,18 @@ class StatusPage(unittest.TestCase):
                          "runner": {"tiers": {"busy/full": {"runs": 4, "hits": 1}},
                                     "callers": {"merge-branch": {"median_s": 31.5}},
                                     "flaky": {"test_surface": {"n": 3}, "test_hang": {"n": 1}}}},
-                "<odd>": {"sessions": None, "runner": {"unavailable": "sandbox refused"}}}}
+                "<odd>": {"sessions": None, "runner": {"unavailable": "sandbox refused"}},
+                "unread": {"sessions": {"tests_min": 5, "agent_min": 50},
+                           "runner": {"tiers": {"unread/full": {"runs": 1, "hits": 0}}, "flaky_unavailable": "x"}}}}
             (tmp / "test-waiting" / "2026-11-02.json").write_text(json.dumps(rep))
-            html = m.waiting_html()
+            with mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"}):
+                html = m.waiting_html()
         self.assertIn("busy", html)
         self.assertIn("(25%)", html)
         self.assertIn("31.5", html)
         self.assertIn("test_surface 3×, test_hang 1×", html)
+        row = next(r for r in html.split("<tr>") if "unread" in r)
+        self.assertIn("could not be read", row, "a flaky log that can't be read is never shown as none")
         self.assertIn("&lt;odd&gt;", html)
         self.assertNotIn("quiet", html)
 
@@ -257,23 +262,31 @@ class Flaky(unittest.TestCase):
                          "a linked folder is not followed")
         self.assertNotIn("first", got[0], "the failure's output stays in the project")
 
-    def test_summary_per_module_coerced(self):
-        recs = [{"module": "test_a", "tier": "p-full", "beside": ["test_b", "test_c"]},
-                {"module": "test_a", "tier": "p-full", "beside": ["test_b"]},
-                {"module": "test_z", "tier": "p-full", "beside": []},
-                {"module": "../evil", "tier": "p-full"}, "not a dict"]
+    def test_summary_per_module_counts_runs_coerced(self):
+        mon, sun = "2026-11-30T10:00:00+08:00", "2026-11-29T10:00:00+08:00"
+        recs = [{"at": mon, "run": "r1", "module": "test_a", "item": "test_a.A.test_1", "tier": "p-full",
+                 "beside": ["test_b", "test_c"]},
+                {"at": mon, "run": "r1", "module": "test_a", "item": "test_a.A.test_2", "tier": "p-full",
+                 "beside": ["test_b"]},
+                {"at": sun, "run": "r0", "module": "test_a", "tier": "p-full", "beside": ["test_b"]},
+                {"at": mon, "run": "r2", "module": "test_z", "tier": "p-full", "beside": []},
+                {"at": mon, "module": "../evil", "tier": "p-full"}, {"module": "test_q"}, "not a dict"]
         self.assertEqual(self.m.flaky_summary(recs), {
-            "test_a": {"n": 2, "tiers": ["p-full"], "beside": ["test_b", "test_c"]},
-            "test_z": {"n": 1, "tiers": ["p-full"], "beside": []}})
+            "test_a": {"n": 2, "weeks": {"2026W48": 1, "2026W49": 1}, "tiers": ["p-full"],
+                       "beside": ["test_b", "test_c"]},
+            "test_z": {"n": 1, "weeks": {"2026W49": 1}, "tiers": ["p-full"], "beside": []}},
+            "a split module's two items in one run are one flaky run; a line with no time is dropped")
 
-    def test_a_letter_once_a_week_for_a_module_flaky_three_times(self):
+    def test_a_letter_once_a_week_for_a_module_flaky_in_three_runs_of_that_week(self):
         rep = {"to": "2026-12-02T00:00:00+08:00", "days": 7, "projects": {
-            "p": {"runner": {"flaky": {"test_a": {"n": 3, "tiers": ["p-full"], "beside": ["test_b"]},
-                                       "test_z": {"n": 2, "tiers": ["p-full"], "beside": []}}}},
+            "p": {"runner": {"flaky": {
+                "test_a": {"n": 3, "weeks": {"2026W49": 3}, "tiers": ["p-full"], "beside": ["test_b"]},
+                "test_w": {"n": 4, "weeks": {"2026W48": 3, "2026W49": 1}, "tiers": ["p-full"], "beside": []},
+                "test_z": {"n": 2, "weeks": {"2026W49": 2}, "tiers": ["p-full"], "beside": []}}}},
             "q": {"runner": {"unavailable": "x"}}, "r": {"runner": None}}}
         calls = []
         with mock.patch.object(self.m.alert, "_hubbus", lambda *a: calls.append(a) or True):
-            self.assertEqual(self.m.ask_flaky(rep), 1)
+            self.assertEqual(self.m.ask_flaky(rep), 1, "last week's three, already asked about, are not asked again")
         (args,) = calls
         self.assertEqual(args[:8], ("send", "--from", self.m.hubconf.hub_project(), "--to", "p", "--type", "request",
                                     "--id"))

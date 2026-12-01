@@ -103,9 +103,15 @@ import names  # noqa: E402
 class Flaky(Suite):
     """A failed item runs once more alone; a pass makes it flaky, not failed (docs/design/merge-throughput.md step 1)."""
 
+    def marker(self, name):
+        """Outside the tests folder: a test that changes that folder is never retried."""
+        m = self.tmp.parent / f"{self.tmp.name}-{name}.ran"
+        self.addCleanup(m.unlink, missing_ok=True)
+        return m
+
     def once_failing(self, name, leak=False):
-        """A module that fails the first time it runs and passes after (a marker beside it says it ran)."""
-        marker = self.tmp / f"{name}.ran"
+        """A module that fails the first time it runs and passes after (a marker says it ran)."""
+        marker = self.marker(name)
         self.module(name, f"""\
             import pathlib
             class F(unittest.TestCase):
@@ -129,6 +135,24 @@ class Flaky(Suite):
         self.assertIn("AssertionError: first time", r.stdout, "the first failure's output is shown")
         self.assertRegex(r.stdout, r"(?m)^OK \(flaky=1\)$")
         self.assertRegex(r.stdout, r"(?m)^Ran 2 tests in", "the retry's counts replace the first run's")
+
+    def test_a_test_that_wrote_its_own_golden_is_not_retried(self):
+        """the golden tests write a missing golden and fail ("review it, then rerun"): a retry would pass on a golden
+        nobody reviewed, in an export thrown away, every merge after"""
+        (self.tmp / "fixtures").mkdir()
+        self.module("test_g", f"""\
+            import pathlib
+            class G(unittest.TestCase):
+                def test_1(self):
+                    f = pathlib.Path({str(self.tmp / 'fixtures' / 'g.txt')!r})
+                    if not f.exists():
+                        f.write_text('new')
+                        self.fail('new golden written: review it, then rerun')
+            """)
+        r = self.run_()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertNotIn("FLAKY", r.stdout)
+        self.assertIn("not retried: the tests changed the tree they test (fixtures/g.txt)", r.stdout)
 
     def test_failing_twice_fails(self):
         self.module("test_bad", "class B(unittest.TestCase):\n    def test_1(self): self.assertEqual(1, 2)\n")
@@ -160,7 +184,7 @@ class Flaky(Suite):
         r = self.run_(TEST_FLAKY=str(log), **self.caller_env("session"))
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertFalse(log.exists(), "a session's own run of work in progress isn't the suite's flakiness")
-        (self.tmp / "test_f.ran").unlink()
+        self.marker("test_f").unlink()
         r = self.run_(TEST_FLAKY=str(log), **self.caller_env("merge-branch"),
                       **names.env_set({}, "TIER_TREE", "abcdef0123456789"))
         self.assertEqual(r.returncode, 0, r.stdout)

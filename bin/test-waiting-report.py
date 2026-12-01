@@ -278,19 +278,33 @@ def runner_summary(recs: list[dict]) -> dict:
 MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,100}$")
 
 
+def iso_week(day: datetime.date) -> str:
+    year, week, _d = day.isocalendar()
+    return f"{year}W{week:02d}"
+
+
 def flaky_summary(recs: list) -> dict:
-    """The flaky logs' lines (bin/run-tests: failed, then passed alone; a project's data, coerced) → per module: how
-    many times, in which tiers, and the modules most often running beside it (interference is the usual cause)."""
+    """The flaky logs' lines (bin/run-tests: failed, then passed alone; a project's data, coerced) → per module: in how
+    many runs (several items of one module in one run are one: a split module's tests each have a line), in which
+    tiers, how many runs each ISO week (the letter counts its own week only), and the modules most often running beside
+    it (interference is the usual cause)."""
     per: dict[str, dict] = {}
     for r in recs if isinstance(recs, list) else []:
         if not isinstance(r, dict) or not MODULE.match(str(r.get("module"))):
             continue
-        m = per.setdefault(str(r["module"]), {"n": 0, "tiers": set(), "beside": collections.Counter()})
-        m["n"] += 1
+        try:
+            day = datetime.datetime.fromisoformat(str(r.get("at"))).date()
+        except (ValueError, TypeError):
+            continue
+        m = per.setdefault(str(r["module"]), {"runs": {}, "tiers": set(), "beside": collections.Counter()})
+        run = str(r.get("run") or r.get("at"))[:80]
+        if run not in m["runs"]:
+            m["runs"][run] = iso_week(day)
+            m["beside"].update({b for b in (r.get("beside") or []) if isinstance(b, str) and MODULE.match(b)})
         m["tiers"].add(str(r.get("tier"))[:80])
-        m["beside"].update(b for b in (r.get("beside") or []) if isinstance(b, str) and MODULE.match(b))
-    return {k: {"n": v["n"], "tiers": sorted(v["tiers"]), "beside": [b for b, _n in v["beside"].most_common(3)]}
-            for k, v in sorted(per.items(), key=lambda kv: (-kv[1]["n"], kv[0]))}
+    return {k: {"n": len(v["runs"]), "weeks": dict(sorted(collections.Counter(v["runs"].values()).items())),
+                "tiers": sorted(v["tiers"]), "beside": [b for b, _n in v["beside"].most_common(3)]}
+            for k, v in sorted(per.items(), key=lambda kv: (-len(kv[1]["runs"]), kv[0]))}
 
 
 def as_project(name: str) -> str | None:
@@ -420,22 +434,24 @@ FLAKY_ASK = 3   # times in the report's days before the project is asked to fix 
 
 
 def ask_flaky(rep: dict) -> int:
-    """A letter to the project for each module flaky FLAKY_ASK times or more in the report's days: once per module per
-    week (the letter's id carries the ISO week, and the bus keeps one letter per id). Returns how many were sent."""
-    year, week, _day = datetime.date.fromisoformat(rep["to"][:10]).isocalendar()
+    """A letter to the project for each module flaky in FLAKY_ASK runs or more of one ISO week: the week of the report's
+    last day, counted within that week only (the rolling window would count a week's flakes again in the next week's
+    first report), once per module per week (the letter's id carries the week, and the bus keeps one letter per id).
+    Returns how many were sent."""
+    week = iso_week(datetime.date.fromisoformat(rep["to"][:10]) - datetime.timedelta(days=1))
     sent = 0
     for project, p in rep["projects"].items():
         for module, v in ((p.get("runner") or {}).get("flaky") or {}).items():
-            if v["n"] < FLAKY_ASK:
+            n = (v.get("weeks") or {}).get(week, 0)
+            if n < FLAKY_ASK:
                 continue
-            text = _("{module} failed and then passed alone {n} times in the last {days} days ({tiers}: merges and the "
+            text = _("{module} failed and then passed alone in {n} runs of the week {week} ({tiers}: merges and the "
                      "nightly run). A test that passes alone is often disturbed by another module running beside it; "
                      "most often beside it: {beside}. Each time is a line of the tier's flaky.jsonl, in the tier-cache "
                      "folder of the repo's git dir, with the first failure's output. Fix the test, or the race it found "
                      "in the code; nothing is retried twice, and a module that keeps failing alone fails the merge.",
-                     module=module, n=v["n"], days=rep["days"], tiers=", ".join(v["tiers"]),
-                     beside=", ".join(v["beside"]) or "-")
-            lid = f"flaky-{project}-{module}-{year}W{week:02d}"
+                     module=module, n=n, week=week, tiers=", ".join(v["tiers"]), beside=", ".join(v["beside"]) or "-")
+            lid = f"flaky-{project}-{module}-{week}"
             if alert._hubbus("send", "--from", hubconf.hub_project(), "--to", project, "--type", "request",
                              "--id", lid, "--text", text):
                 sent += 1

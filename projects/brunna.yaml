@@ -28,7 +28,7 @@ tests:
 # the checks that read every tracked file (personal names, CJK, hard-coded hub paths, runtime syntax), and the whole-repo
 # rules a branch breaks in seconds (literal ratchets, the catalogs, services' code, the Python floor, tool neutrality,
 # fresh-install names, the system temp folder; docs/design/merge-throughput.md step 1): any change, a README or docs one
-# included, runs them, so a broken rule shows at its commit, not at the merge; about 11 s. They run in `full` too
+# included, runs them, so a broken rule shows at its commit, not at the merge; 10-17 s. They run in `full` too
 - tier: static
   run: >-
     bin/py -m unittest tests.test_personal_boundary tests.test_i18n_static tests.test_hub_location tests.test_runtime_boundary

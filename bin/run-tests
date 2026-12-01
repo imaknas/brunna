@@ -190,8 +190,9 @@ def print_stopped() -> None:
     with RUNNING_LOCK:
         now = time.monotonic()
         was = sorted([(now - t0, k) for k, t0 in RUNNING.values()] + [(secs, k) for k, secs in CUT], reverse=True)
-        cut = {k for _secs, k in was}
-        done = {k: v for k, v in RESULTS.items() if k not in cut}
+        # what had finished on its own: a result the stop produced isn't one, but an item whose retry the stop cut keeps
+        # its first, real failure (the retry never replaces a failure with anything but a pass)
+        done = {k: v for k, v in RESULTS.items() if v[0] not in CUT_CODES}
     for k in sorted(done):
         if done[k][0] != 0:
             print_failed(k, *done[k][:2])
@@ -199,16 +200,38 @@ def print_stopped() -> None:
     print("\n".join(f"{secs:8.1f} s  {k}" for secs, k in was), flush=True)
 
 
+def tree_state(tree: pathlib.Path) -> dict[str, tuple[int, int]]:
+    """Every file under the tests folder (its goldens and fixtures included), by size and modification time: a test
+    that changed what it is checked against may pass the second time because of its own change."""
+    out = {}
+    for d, dirs, files in os.walk(tree):
+        dirs[:] = [x for x in dirs if x != "__pycache__"]
+        for f in files:
+            p = os.path.join(d, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            out[os.path.relpath(p, tree)] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
 def retry_alone(by_key: dict[str, tuple[str, str | None]], results: dict[str, tuple[int, str, float]],
-                tests: pathlib.Path) -> list[tuple[str, str, list[str]]]:
+                tests: pathlib.Path, before: dict[str, tuple[int, int]] | None = None) -> list[tuple[str, str, list[str]]]:
     """The failed items run once more, one at a time, with nothing else of this run beside them. A pass replaces the
     failure (its tests counted from the second run, its duration kept from the first) and is returned as (key, the first
     failure's output, the items that ran beside it then). Not when the run is being stopped, an item was cut by the
-    stop, or more than FLAKY_RETRY_MAX failed."""
+    stop, more than FLAKY_RETRY_MAX failed, or the tree under test changed during the run (`before`, tree_state at the
+    start): a golden test writes its missing golden and fails, and would pass the second time on a golden nobody
+    reviewed."""
     if STOPPING.is_set():
         return []
     failed = sorted(k for k, (code, _out, _secs) in results.items() if code != 0 and code not in CUT_CODES)
     if not failed or len(failed) > FLAKY_RETRY_MAX:
+        return []
+    if before is not None and (changed := sorted(set(before.items()) ^ set(tree_state(tests).items()))):
+        print(f"======== not retried: the tests changed the tree they test ({', '.join(sorted({c[0] for c in changed})[:5])})"
+              "; a second run would pass on that change\n", flush=True)
         return []
     flaky = []
     for k in failed:
@@ -232,10 +255,11 @@ def record_flaky(flaky: list[tuple[str, str, list[str]]]) -> None:
     if not flaky or not path or caller not in FLAKY_CALLERS:
         return
     tree = names.env("TIER_TREE", "") or ""
+    run = f"{os.getpid()}-{int(time.time())}"   # one per run: several items of one module in one run are one flaky run
     for k, first, beside in flaky:
         try:
             tiers.append_jsonl(pathlib.Path(path), {
-                "at": tiers.now_iso(), "module": module_of(k), "item": k, "tree": tree[:12], "caller": caller,
+                "at": tiers.now_iso(), "run": run, "module": module_of(k), "item": k, "tree": tree[:12], "caller": caller,
                 "beside": sorted({module_of(b) for b in beside})[:40], "first": first[-2000:]})
         except OSError as e:
             print(f"run-tests: the flaky log could not be written ({e})", file=sys.stderr)
@@ -287,6 +311,7 @@ def main(argv: list[str]) -> int:
                 results[key(it)] = res
                 SPANS[key(it)] = (started, time.monotonic())
 
+    before = tree_state(tests)
     t0 = time.monotonic()
     threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(jobs, len(work)))]
     for t in threads:
@@ -294,7 +319,7 @@ def main(argv: list[str]) -> int:
     for t in threads:
         t.join()
     durations = {k: v[2] for k, v in results.items()}   # the pool's own times order the next run, not a retry's
-    flaky = retry_alone({key(it): it for it in work}, results, tests)
+    flaky = retry_alone({key(it): it for it in work}, results, tests, before)
     wall = time.monotonic() - t0
 
     total = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "expected failures": 0, "unexpected successes": 0}

@@ -409,8 +409,10 @@ def waiting_html() -> str:
                       _("{hits} of {runs} tier runs were hits", hits=hits, runs=runs) if runs else "—")
         median = merge.get("median_s")
         flaky = r.get("flaky") if isinstance(r.get("flaky"), dict) else {}
-        flaky_txt = ", ".join(f"{m} {v.get('n', 0)}×" for m, v in list(flaky.items())[:3]
-                              if isinstance(v, dict)) or "—"
+        # a log that can't be read is said so, never shown as none (the report's own rule)
+        flaky_txt = (_("could not be read") if "flaky_unavailable" in r else
+                     ", ".join(_("{module} {n}×", module=m, n=v.get("n", 0)) for m, v in list(flaky.items())[:3]
+                               if isinstance(v, dict)) or "—")
         rows.append(f"<tr><td>{proj_html(name)}</td><td>{esc(_('{min} min', min=agent))}</td>"
                     f"<td>{esc(_('{min} min', min=tests) + share)}</td>"
                     f"<td>{esc(_('{min} min', min=s.get('owner_waited_min') or 0))}</td>"

@@ -94,7 +94,7 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           most 200): what a sandboxed project tracks among the control names
   test-runs <repo> <since>                JSON [run log lines at or after <since> (ISO time)]: the test runner's
                                           measurements in the repo's git common dir (tiers.RunLog), newest MAX_RUNS
-  flaky <repo> <since>                    JSON [{at, tier, module, caller, beside}]: the tiers' flaky logs (a test that
+  flaky <repo> <since>                    JSON [{at, run, tier, module, caller, beside}]: the tiers' flaky logs (a test that
                                           failed, then passed alone; tiers.flaky_records) at or after <since>, newest
                                           MAX_RUNS; counts and module names only, not the failure's output
   memory-remotes <ws> <branch>            JSON {remote: [urls]}: the remotes known here to have <branch>
@@ -952,7 +952,7 @@ def op_flaky(repo: str, since: str) -> int:
     for r in tiers.flaky_records(pathlib.Path(common)):
         try:
             if datetime.datetime.fromisoformat(str(r.get("at"))) >= cut:
-                keep.append({k: r.get(k) for k in ("at", "tier", "module", "caller", "beside")})
+                keep.append({k: r.get(k) for k in ("at", "run", "tier", "module", "caller", "beside")})
         except (ValueError, TypeError):
             continue
     return emit(sorted(keep, key=lambda r: str(r.get("at")))[-MAX_RUNS:])

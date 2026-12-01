@@ -76,9 +76,10 @@ is tested.** The lock already serializes; the session only has to stop blocking 
   modules flaky in the last 7 days; the nightly `brunna/test-waiting` job writes brunna a letter (`--type request`) for
   a module flaky three times in 7 days, once per module per week.
 - **The flaky log's place is passed explicitly**, as `TEST_DURATIONS` is: the tier's run line gives `TEST_FLAKY=<tier
-  cache>/flaky.jsonl`; run-tests reads the tree id and the caller from the runner (`AGENTHUB_TIER_TREE`, new, and
-  `AGENTHUB_TEST_CALLER`). **The tier's variables are removed from what tests see** (testguard's environment for each
-  module drops `TEST_DURATIONS`, `TEST_FLAKY`, `AGENTHUB_TIER_TREE`, `AGENTHUB_TIER_CACHE`): today
+  cache>/flaky.jsonl`; run-tests reads the tree id and the caller from the runner (`TIER_TREE`, new, and
+  `TEST_CALLER`, both through `bin/names.py`'s spellings). **The tier's variables are removed from what tests see**
+  (testguard's environment for each module drops `TEST_DURATIONS`, `TEST_FLAKY`, and `TIER_TREE`, `TIER_CACHE`,
+  `TEST_CALLER` in both spellings): today
   `tests/test_run_tests.py` passes its whole environment to the run-tests it starts, and on 12-01 the live
   `durations.json` held only that test's three fixture modules for a few minutes (found by the review).
 - **The store**: a pass with flaky items is recorded as a pass (B3); the nightly run's failure still overrides it.
@@ -96,7 +97,13 @@ keeps the first run's duration for the next run's ordering, and the summary line
 new `project-git-job.py flaky` op (module names and counts only; the failure's output stays in the project) into the
 waiting report (`flaky_summary`, per project's runner section), its status page column, and `ask_flaky`'s letter (its
 id carries the ISO week, so the bus keeps one a week). `test_agent_folder_git.SystemTempIsNoPlaceForIt` is now
-`tests/test_system_temp.py`; the `static` tier runs the seven rule modules (about 11 s together).
+`tests/test_system_temp.py`; the `static` tier runs the seven rule modules (10 s alone, 17 s through the commit gate).
+The code's blind review found one blocking bug, fixed before the merge: a golden test writes its missing golden and
+fails, so a retry passed on a golden nobody reviewed; the tests folder (goldens and fixtures included) is now listed
+before the pool, and a run whose tests changed it retries nothing. Also from it: the flakes counted per run (a split
+module's items in one run are one), the letter counting its own ISO week only (the rolling window would ask again the
+next Monday), an unreadable flaky log shown as such on the status page, and a stop during a retry keeping the first
+failure's output.
 
 ## 4. Step 2. The gate works beside the session
 
