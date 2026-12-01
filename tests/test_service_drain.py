@@ -260,6 +260,93 @@ class Drain(Base):
         self.assertTrue(self.old.stopped)
 
 
+class Now:
+    """threading.Thread that runs its target at start(): an admission's thread, in the test's own."""
+    def __init__(self, target, args=(), daemon=None):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)
+
+
+class Reconsume(Base):
+    """What the project consumes, taken up while the session runs (step 12)."""
+    def setUp(self):
+        super().setUp()
+        self.consumes = ["svc"]
+        self.callers = None
+        self.allowed = ["svc"]
+        self.index = lambda: {"proj": {"consumes": [{"contract": "service", "from": n, "v": 1} for n in self.consumes]}}
+        for p in (mock.patch.object(self.s, "_index", lambda: self.index()),
+                  mock.patch("service_index.consumed", lambda *a, **k: ([self.svc(n) for n in self.allowed], [])),
+                  mock.patch("service_index.services", lambda *a, **k: {n: self.svc(n) for n in ("svc", "two")}),
+                  mock.patch.object(service_tools.threading, "Thread", Now)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def svc(self, name):
+        s = Svc(name)
+        s.callers = self.callers
+        return s
+
+    def test_a_service_consumed_since_is_started_and_the_client_told(self):
+        self.consumes, self.allowed = ["svc", "two"], ["svc", "two"]
+        self.next.append(Fake("t1", tools=("b",)))
+        self.s._reconsume()
+        self.assertIn("two", self.s.children)
+        self.assertIn(("two", "b"), self.s.routes.values())
+        self.assertEqual(self.told, [1])
+        self.s._reconsume()
+        self.assertEqual(self.told, [1], "started once")
+
+    def test_no_longer_consumed_is_stopped(self):
+        self.consumes, self.allowed = [], []
+        self.s._reconsume()
+        self.assertTrue(self.old.stopped)
+        self.assertNotIn("svc", self.s.children)
+        self.assertEqual(self.told, [1])
+
+    def test_a_callers_list_without_the_project_stops_it(self):
+        self.callers, self.allowed = ["other"], []
+        self.s._reconsume()
+        self.assertTrue(self.old.stopped)
+
+    def test_an_index_that_cant_be_read_changes_nothing(self):
+        self.index = lambda: None
+        self.allowed = []
+        self.s._reconsume()
+        self.assertFalse(self.old.stopped)
+
+    def test_a_service_that_cant_be_read_just_now_keeps_running(self):
+        self.allowed = []   # consumed() leaves it out (its manifest mid-edit), its consumes entry is still there
+        with mock.patch("service_index.services", lambda *a, **k: {}):
+            self.s._reconsume()
+        self.assertFalse(self.old.stopped)
+
+    def test_a_failed_start_waits_until_it_leaves_and_comes_back(self):
+        self.consumes, self.allowed = ["svc", "two"], ["svc", "two"]
+        self.next.append(Fake("t1", start_fails=True))
+        self.s._reconsume()
+        self.s._reconsume()   # not again: nothing left in self.next would raise here
+        self.assertNotIn("two", self.s.children)
+        self.consumes, self.allowed = ["svc"], ["svc"]
+        self.s._reconsume()
+        self.consumes, self.allowed = ["svc", "two"], ["svc", "two"]
+        self.next.append(Fake("t2"))
+        self.s._reconsume()
+        self.assertIn("two", self.s.children)
+
+    def test_a_project_that_consumed_nothing_runs_its_checks_once_it_does(self):
+        s = service_tools.Services("proj", None, why_later=lambda: "confined here")
+        s.started, s.on_tools_changed = True, lambda: None
+        with mock.patch.object(s, "_index", lambda: self.index()):
+            self.assertFalse(s.listed())
+            self.consumes, self.allowed = ["two"], ["two"]
+            s._reconsume()
+        self.assertEqual((s.why_not, s.children), ("confined here", {}), "nothing started")
+        self.assertTrue(s.listed(), "the services tool says why")
+
+
 class Manifests(unittest.TestCase):
     def test_the_v2_and_v3_examples_are_valid_and_drain_is_read_from_v3_only(self):
         import service_index

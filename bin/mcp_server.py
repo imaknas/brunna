@@ -946,20 +946,27 @@ def _services(project: str | None):
     """What serves this session's services (bin/service_tools.py), with why it serves none where it mustn't: a
     platform run, a lease, a gated session, a project told by the variable rather than the folder, or a process the
     positive probe finds confined (docs/design/service-ecosystem.md, step 3a)."""
-    import isolation
     import service_tools
+    if not project:
+        return None
     if not service_tools.Services(project, None).wanted_any():
-        return None   # a project that consumes no service: its session's tools are as before, nothing probed
-    why = None
+        # a project that consumes no service yet: its session's tools are as before and nothing is probed until it
+        # consumes one (step 12), then these checks run once
+        return service_tools.Services(project, None, why_later=lambda: _why_no_services(project))
+    return service_tools.Services(project, _why_no_services(project))
+
+
+def _why_no_services(project: str) -> str | None:
+    import isolation
     if os.environ.get("HUB_LLM_POINT") or os.environ.get("HUBBUS_LEASE"):
-        why = _("this is a run the platform started")
-    elif names.env("PROJECT"):
-        why = _("the project is named by a variable, not by the folder this server runs in")
-    elif project and gated_here():
-        why = _("this session's tool version failed the platform's sandbox check")
-    elif not isolation.platform_readable():
-        why = _("this server runs inside a sandbox")
-    return service_tools.Services(project, why)
+        return _("this is a run the platform started")
+    if names.env("PROJECT"):
+        return _("the project is named by a variable, not by the folder this server runs in")
+    if gated_here():
+        return _("this session's tool version failed the platform's sandbox check")
+    if not isolation.platform_readable():
+        return _("this server runs inside a sandbox")
+    return None
 
 
 SERVICE_CALLS = 16   # service calls one server relays at once
@@ -985,11 +992,12 @@ def serve(run_file: str | None = None) -> int:
     log(_("project: {project}", project=project or _("(unrecognized)")))
     presence = Presence(None if run is not None else project)
     client = Client()
-    services = None if run is not None else _services(project)   # None for a project that consumes no service
+    services = None if run is not None else _services(project)   # None outside a project and for a platform run
     if services is not None:
         import atexit
         atexit.register(services.stop)
-        # a newer version of a service took over with other tools (step 11): the client asks for the list again
+        # a newer version of a service took over with other tools (step 11), or one consumed since or no longer (step
+        # 12): the client asks for the list again
         services.on_tools_changed = lambda: send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
     while (line := client.line()):
         try:
@@ -1009,7 +1017,9 @@ def serve(run_file: str | None = None) -> int:
             # by AGENTHUB_PROJECT keeps the project tools. A run: its own
             tools = run_tool_list(run) if run is not None else TOOLS if project else TOOLS_OUTSIDE
             if services is not None and project:
-                tools = [*tools, SERVICES_TOOL, *services.tools()]
+                served = services.tools()
+                if services.listed():
+                    tools = [*tools, SERVICES_TOOL, *served]
             send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}})
         elif method == "tools/call":
             params = msg.get("params") or {}

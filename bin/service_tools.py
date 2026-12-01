@@ -15,6 +15,15 @@ replace the old one's in one step, the old child is told notifications/brunna/dr
 or DRAIN_S passes. At most one draining child per service, SWAP_FLOOR_S between swaps; a new version that fails to
 start is not tried again and the old keeps serving. A draining child keeps its hold on its code and is checked for
 withdrawal at its own commit; a service whose entry is gone is stopped, both children.
+
+What the project consumes, taken up while the session runs (step 12): every VERSION_S the registry's index is read
+again. A service it may now call (a consumes entry added, or its callers came to name the project) is started on a
+thread of its own and its tools added; one it may no longer call is stopped, but only on what the index says outright
+(its consumes entry gone, or a callers list without the project): an index that can't be read, or a service that can't
+be read just now, changes nothing. Either way the client is told notifications/tools/list_changed. A start that fails
+isn't tried again until the service has left the list and come back. A project that consumed nothing when the session
+started is served the same way (bin/mcp_server.py builds its Services with why_later: the checks of the session run
+only once something is consumed).
 """
 from __future__ import annotations
 
@@ -69,8 +78,9 @@ def _let_go(child) -> None:
 
 
 class Services:
-    def __init__(self, project: str | None, why_not: str | None):
+    def __init__(self, project: str | None, why_not: str | None, why_later=None):
         self.project, self.why_not = project, why_not
+        self.why_later = why_later   # why_not, asked only once the project consumes something (mcp_server's checks)
         self.started = False
         self.children: dict[str, object] = {}     # service -> mcp_relay.Child
         self.routes: dict[str, tuple[str, str]] = {}   # served name -> (service, its own tool name)
@@ -84,6 +94,8 @@ class Services:
         self.last_swap: dict[str, float] = {}
         self.failed: dict[str, str] = {}      # service -> a version whose new child didn't start: not tried again
         self.wanted: dict[str, object] = {}
+        self.refused: list[str] = []          # why each service it consumes can't be called, as last read
+        self.tried: set[str] = set()          # started (or tried) since it was last allowed: not started again
         self.on_tools_changed = None          # set by brunna mcp: tells the client its tool list changed
         self.stopped = False                  # the session ended: nothing starts after it
 
@@ -161,6 +173,22 @@ class Services:
             self.children[s.name] = child
             self._adopt(s.name, child)
 
+    def _resolve_why(self) -> bool:
+        """The session's checks, made once something is consumed; whether services may be served here."""
+        if self.why_later is not None:
+            ask, self.why_later = self.why_later, None
+            try:
+                self.why_not = ask()
+            except Exception as e:   # noqa: BLE001 (a check that fails serves nothing)
+                self.why_not = str(e)
+        return not self.why_not
+
+    def listed(self) -> bool:
+        """Whether the services tool is listed: the project consumes something, or did (a stopped one's note)."""
+        self.start()
+        with self.lock:
+            return not self.why_later and bool(self.wanted or self.children or self.refused or self.notes or self.why_not)
+
     def start(self) -> None:
         if self.started or self.why_not or not self.project:
             return
@@ -172,8 +200,11 @@ class Services:
         except Exception as e:   # noqa: BLE001
             self.notes.append(_("the services can't be read: {e}", e=e))
             return
-        self.notes += why
+        self.refused = why
+        if (ok or why) and not self._resolve_why():
+            return
         self.wanted = {s.name: s for s in ok}
+        self.tried = set(self.wanted)
         deadline = time.monotonic() + START_S
         threads = [threading.Thread(target=self._start_one, args=(s, deadline), daemon=True) for s in ok]
         for t in threads:
@@ -251,6 +282,7 @@ class Services:
                 self._end_drain(name)
         if recheck:
             self._recheck_once()
+        self._reconsume()
         with self.lock:
             running = dict(self.children)
         for name, child in running.items():
@@ -275,6 +307,90 @@ class Services:
                 continue
             if why:
                 self._stop_service(name, why)
+
+    # ---------- what the project consumes, taken up while it runs (step 12) ----------
+    def _index(self) -> dict | None:
+        """The registry as its index says, read whole; None when it can't be (never hubconf.projects()'s fallback,
+        whose entries carry no consumes: read as a removal, it would stop every service)."""
+        try:
+            got = json.loads(hubconf.REGISTRY_INDEX.read_text())["projects"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return got if isinstance(got, dict) else None
+
+    def _reconsume(self) -> None:
+        import runtime_ports
+        import service_index
+        if self.stopped or not self.project or self.why_not:
+            return
+        projects = self._index()
+        doc = (projects or {}).get(self.project)
+        if not isinstance(doc, dict):
+            return
+        try:
+            ok, why = service_index.consumed(self.project, projects, runtime=runtime_ports.session_runtime())
+            have = service_index.services(projects)
+        except Exception:   # noqa: BLE001 (one bad read changes nothing)
+            return
+        froms = {str(c.get("from")) for c in doc.get("consumes") or []
+                 if isinstance(c, dict) and c.get("contract") == service_index.CONTRACT}
+        with self.lock:
+            self.refused = why
+            running = set(self.children) | set(self.draining)
+        for name in sorted(running):
+            s = have.get(name)
+            if name not in froms:
+                gone = _("{service}: {project} no longer consumes it: stopped", service=name, project=self.project)
+            elif s is not None and s.callers is not None and self.project not in s.callers:
+                gone = _("{service}: {project} is no longer among its callers: stopped", service=name,
+                         project=self.project)
+            else:
+                continue   # still consumed, or not readable just now: as it is
+            self._stop_service(name, gone)
+            with self.lock:
+                self.wanted.pop(name, None)
+                self.tried.discard(name)
+            self._tell()
+        allowed = {s.name for s in ok}
+        with self.lock:
+            for name in [n for n in self.tried if n not in allowed and n not in self.children]:
+                self.tried.discard(name)   # left the list: a later return is tried again
+            new = [s for s in ok if s.name not in self.tried and s.name not in self.children]
+        if new and not self._resolve_why():
+            return
+        for s in new:
+            with self.lock:
+                self.tried.add(s.name)
+                self.wanted[s.name] = s
+            threading.Thread(target=self._admit, args=(s,), daemon=True).start()
+
+    def _admit(self, s) -> None:
+        """A service the project may call now, started and its tools added."""
+        with self.lock_for(s.name):
+            if self.stopped:
+                return
+            self._start_one(s, time.monotonic() + START_S)
+            with self.lock:
+                child = self.children.get(s.name)
+                if child is None:
+                    return
+                if self.stopped:
+                    self.children.pop(s.name, None)
+                else:
+                    self._route(s.name, child)
+                    child = None
+            if child is not None:   # the session ended meanwhile
+                child.stop()
+                _let_go(child)
+                return
+        self._tell()
+
+    def _tell(self) -> None:
+        if self.on_tools_changed:
+            try:
+                self.on_tools_changed()
+            except Exception:   # noqa: BLE001
+                pass
 
     def _replace_routes(self, name: str, child) -> bool:
         """This service's routes made from child's tools in one step (the caller holds self.lock); whether what the
@@ -410,7 +526,7 @@ class Services:
             return _("No services in this session: {why}", why=self.why_not)
         self.start()
         with self.lock:
-            routes, names_, notes = dict(self.routes), sorted(self.children), list(self.notes)
+            routes, names_, notes = dict(self.routes), sorted(self.children), [*self.refused, *self.notes]
         lines = []
         for name in names_:
             tools = [s for s, (n, _t) in sorted(routes.items()) if n == name]

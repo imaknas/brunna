@@ -1404,6 +1404,45 @@ after the swap goes to the new; the old drains, exits by itself or is stopped af
 `list_changed` only when the set changed; a draining child withdrawn is stopped at once; the drain declared by the old
 version's manifest decides; check's idle-exit test.
 
+## Step 12, in detail: what a project consumes, taken up by the sessions already open
+
+> Built 12-01, from the-crucible's question m12011212-d919: virtual-cell added `consumes: the-crucible` at 11:50 and
+> the-crucible's callers named it the same hour, but its open session's tool list had been read before, so the agent
+> took the CLI (`brunna service run`) instead: one call at a time, and a model's timeout lost the answer.
+
+**What was wrong**: the relay read what the project consumes once, at its first `tools/list`. A service consumed since,
+or whose callers came to name the project, reached a session only when it restarted `brunna mcp` (and some sessions
+can't restart it themselves); one no longer consumed, or dropped from callers, went on being served until then; a
+project that consumed nothing when the session started had no relay at all.
+
+**Now** (`bin/service_tools.py` `_reconsume`, on the relay's timer, every `VERSION_S`):
+
+- The registry's index is read whole, directly (never `hubconf.projects()`'s fallback: its entries carry no
+  `consumes`, and read as a removal it would stop every service). An index that can't be read changes nothing.
+- A service the project may call now and doesn't run (its consumes entry added, its callers came to name it, its
+  interface now matches) is started on a thread of its own, under the service's lock, and its tools added; the client
+  is told `notifications/tools/list_changed` (the relay has said `tools.listChanged` since step 11). A start that
+  fails isn't tried again until the service has left the list and come back.
+- A running (or draining) one is stopped only on what the index says outright: the project's consumes entry for it is
+  gone, or the service's callers is a list without the project. A service that can't be read just now (its manifest
+  mid-edit, its folder missing) keeps running, as a withdrawal or a version read that fails changes nothing. The
+  client is told the same way. A caller taken out of a service's callers is so cut off within a minute in every open
+  session, not at its next start.
+- What `consumed()` refuses (and why) is replaced at each read, not appended: the `services` tool shows the latest.
+- A project that consumed nothing at the session's start gets a relay too, dormant: the session's checks (a platform
+  run, a variable-named project, a gated session, a confined process) and the `services` tool wait until it consumes
+  something, so a session of such a project is as before (nothing probed) until then.
+
+**What it doesn't do**: a client that ignores `list_changed` still needs `brunna mcp` reconnected for a service added
+since; the relay can't make it re-read. Claude Code's interactive sessions re-read the list (its MCP docs, "Dynamic
+tool updates"); its headless `-p` runs and Codex have open reports that they don't (12-01), so the rules keep the
+reconnect line.
+
+**Tests** (`tests/test_service_drain.py` `Reconsume`): one consumed since is started once and the client told; one no
+longer consumed is stopped; a callers list without the project stops it; an index that can't be read, and a service
+that can't be read just now, change nothing; a failed start waits until it leaves and comes back; a project that
+consumed nothing runs its checks only once it does.
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1435,6 +1474,10 @@ Each gets its own blind review before it is built.
    taken after three days, one run check, the check workflow in brunna's repository, the line in `init`.
 9. **Linux egress, the same as macOS**: a seccomp supervisor for `connect`, no UDP or raw sockets, no network where it
    can't run. Built 11-29.
+10. **A service's earlier data brought in** (`import`, manifest v2): built 11-30.
+11. **A new version taken up by the sessions already open** (drain, manifest v3): built 11-30.
+12. **What a project consumes taken up by the sessions already open**: a consumes or callers change reaches an open
+    session within a minute, with `tools/list_changed`. Built 12-01.
 
 ## Decided by the owner (11-28), and open
 
