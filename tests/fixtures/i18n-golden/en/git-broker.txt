@@ -395,6 +395,7 @@ git-broker: <root> is a linked worktree of the hub; the rebuild and the restore 
 <project> wasn't rebuilt; nothing was changed:
 <name> can't be opened (<why>)
 <name> isn't a regular file
+<name> has more than one name (a hard link)
 <name> is over <cap> bytes
 <path>/.git isn't a folder the rebuild can open without following a link (<why>)
 <path> is shallow: a shallow repo isn't rebuilt (fetch its whole history first)
@@ -408,8 +409,10 @@ git-broker: <root> is a linked worktree of the hub; the rebuild and the restore 
 <project> can't be rebuilt now:
 <project> can be rebuilt (the branches' trees are checked during the rebuild):
 <name> is a link
+<path> keeps its refs in a reftable: not rebuilt
 <path>: its config can't be read: <why>
 <path>: the index tracks <entry>, whose name folds to HEAD (a git-dir shape): remove it, or accept it with --accept <full>
+<path>: an admin dir's name holds a control character
 <path> isn't on the same volume as the platform's state: the swap can't be one rename
 the platform's state can't be compared with <path> (<why>)
 a split index
@@ -437,8 +440,10 @@ git <what> failed in the rebuild of <path>: <why>
 <path>: refs not carried: <refs>
 <path>: a branch tracks <entries>, whose name folds to HEAD (a git-dir shape): remove it from the branches, or accept each with --accept <path>
 <path>: intent-to-add entries whose file is gone weren't carried: <paths>
+<path> not carried: folders nested over <n> deep
 the worktree <wt>: its gitfile and its admin dir's gitdir don't name each other after they were written (changed meanwhile); nothing was swapped
 the scheduler's lock wasn't free within 5 minutes (a long tick): try again
+<label> didn't start again after the rebuild (<why>): brunna config apply loads it
 <project>: rebuilt before it stopped: <repos> (undo with brunna git-broker restore <project> --at <at>, after switching the project off)
 <path> isn't a kept git dir of the platform's
 <project> wasn't restored: <why>
@@ -450,13 +455,18 @@ the worktree <wt> isn't where its admin dir says
 <wt>/.git isn't a gitfile
 <path> was replaced while it was rebuilt; nothing was swapped
 <path> isn't on the same volume as the platform's state: the swap can't be one rename
+<path> is already there; nothing was swapped
+<path> was rebuilt, but it couldn't be recorded (<why>); the old one is kept in <kept>
 the worktree <wt> is gone: its admin dir wasn't carried
 programs still run in <project>'s folders (<who>): nothing was changed
+files named HEAD appeared in <project>'s folders since the check (<paths>): nothing was changed
 <path> or <kept> isn't a folder; nothing was swapped
 <path>/info isn't a folder: not carried
-<path> not carried: it isn't a regular file or a folder
-the worktree <wt> is left detached: re-attach it with git worktree add at the same path
+<path> not carried: it has more than one name (a hard link)
+<path> was swapped, but the old one couldn't be moved to where it is kept: it is in <build>; nothing was removed
+the worktree <wt> is left detached: its files stay, git there says it isn't a repository; move its work out, then remove the folder (a new worktree of the same name would be found by its old gitfile)
 <path>/info/exclude not carried: <why>
 <path>/<name> isn't a folder: not carried
 <path> not carried (it changed while it was read)
+<path> not carried: it isn't a regular file or a folder
 <path> not carried: <why>

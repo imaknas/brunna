@@ -395,6 +395,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建和還原只從主 checkout(
 <project> 沒有重建;什麼都沒改:
 <name> 打不開(<why>)
 <name> 不是一般檔案
+<name> 有不只一個名字(hard link)
 <name> 超過 <cap> bytes
 <path>/.git 不是重建能不跟著連結打開的資料夾(<why>)
 <path> 是 shallow 的:shallow repo 不重建(先把整個歷史 fetch 下來)
@@ -408,8 +409,10 @@ git-broker:<root> 是 hub 的 linked worktree;重建和還原只從主 checkout(
 <project> 現在不能重建:
 <project> 可以重建(各分支的 tree 在重建時檢查):
 <name> 是連結
+<path> 的 ref 存在 reftable 裡:不重建
 <path>:它的 config 讀不了:<why>
 <path>:index 追蹤著 <entry>,它的名字折起來是 HEAD(git dir 的形狀):刪掉它,或用 --accept <full> 接受
+<path>:有個 admin dir 的名字含控制字元
 <path> 跟平台的狀態不在同一個磁碟區:交換沒辦法一次 rename 完成
 沒辦法拿平台的狀態跟 <path> 比對(<why>)
 split index
@@ -437,8 +440,10 @@ worktree <wt> 不是平台認得的(不是 .agent-memory、coding agent 的 work
 <path>:沒帶過去的 ref:<refs>
 <path>:有分支追蹤著 <entries>,名字折起來是 HEAD(git dir 的形狀):從分支裡拿掉,或每個都用 --accept <路徑> 接受
 <path>:檔案已經不在的 intent-to-add 項目沒帶過去:<paths>
+<path> 沒帶過去:資料夾巢狀超過 <n> 層
 worktree <wt>:寫完之後它的 gitfile 跟 admin dir 的 gitdir 沒有互相指到對方(中間被改了);什麼都沒交換
 排程器的鎖 5 分鐘內沒空出來(某次 tick 跑很久):再試一次
+重建之後 <label> 沒有重新啟動(<why>):brunna config apply 會把它載入
 <project>:停下來之前已經重建了:<repos>(要復原:把專案切回來之後跑 brunna git-broker restore <project> --at <at>)
 <path> 不是平台留著的 git dir
 <project> 沒有還原:<why>
@@ -450,13 +455,18 @@ worktree <wt> 不在它的 admin dir 說的地方
 <wt>/.git 不是 gitfile
 重建的時候 <path> 被換掉了;什麼都沒交換
 <path> 跟平台的狀態不在同一個磁碟區:交換沒辦法一次 rename 完成
+<path> 已經存在;什麼都沒交換
+<path> 重建了,但記錄不了(<why>);舊的留在 <kept>
 worktree <wt> 已經不在了:它的 admin dir 沒帶過去
 <project> 的資料夾裡還有程式在跑(<who>):什麼都沒改
+檢查之後 <project> 的資料夾裡出現了名叫 HEAD 的檔案(<paths>):什麼都沒改
 <path> 或 <kept> 不是資料夾;什麼都沒交換
 <path>/info 不是資料夾:沒帶過去
-<path> 沒帶過去:它不是一般檔案也不是資料夾
-worktree <wt> 留著斷開:在同一個路徑用 git worktree add 接回來
+<path> 沒帶過去:它有不只一個名字(hard link)
+<path> 交換了,但舊的沒辦法搬到留存的地方:它在 <build>;什麼都沒刪
+worktree <wt> 留著斷開:檔案還在,git 在那裡會說不是 repository;把工作搬出來,再刪掉那個資料夾(同名的新 worktree 會被它舊的 gitfile 找到)
 <path>/info/exclude 沒帶過去:<why>
 <path>/<name> 不是資料夾:沒帶過去
 <path> 沒帶過去(讀的時候變了)
+<path> 沒帶過去:它不是一般檔案也不是資料夾
 <path> 沒帶過去:<why>

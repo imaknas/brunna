@@ -34,9 +34,16 @@
  "{path} or {kept} isn't a folder; nothing was swapped": "{path} 或 {kept} 不是資料夾;什麼都沒交換",
  "{path}/info isn't a folder: not carried": "{path}/info 不是資料夾:沒帶過去",
  "{path} not carried: it isn't a regular file or a folder": "{path} 沒帶過去:它不是一般檔案也不是資料夾",
- "the worktree {wt} is left detached: re-attach it with git worktree add at the same path": "worktree {wt} 留著斷開:在同一個路徑用 git worktree add 接回來",
  "{path}/info/exclude not carried: {why}": "{path}/info/exclude 沒帶過去:{why}",
  "{path}/{name} isn't a folder: not carried": "{path}/{name} 不是資料夾:沒帶過去",
  "{path} not carried (it changed while it was read)": "{path} 沒帶過去(讀的時候變了)",
- "{path} not carried: {why}": "{path} 沒帶過去:{why}"
+ "{path} not carried: {why}": "{path} 沒帶過去:{why}",
+ "{path} is already there; nothing was swapped": "{path} 已經存在;什麼都沒交換",
+ "{path} was swapped, but the old one couldn't be moved to where it is kept: it is in {build}; nothing was removed": "{path} 交換了,但舊的沒辦法搬到留存的地方:它在 {build};什麼都沒刪",
+ "{path} was rebuilt, but it couldn't be recorded ({why}); the old one is kept in {kept}": "{path} 重建了,但記錄不了({why});舊的留在 {kept}",
+ "the worktree {wt} is left detached: its files stay, git there says it isn't a repository; move its work out, then remove the folder (a new worktree of the same name would be found by its old gitfile)": "worktree {wt} 留著斷開:檔案還在,git 在那裡會說不是 repository;把工作搬出來,再刪掉那個資料夾(同名的新 worktree 會被它舊的 gitfile 找到)",
+ "{label} didn't start again after the rebuild ({why}): brunna config apply loads it": "重建之後 {label} 沒有重新啟動({why}):brunna config apply 會把它載入",
+ "files named HEAD appeared in {project}'s folders since the check ({paths}): nothing was changed": "檢查之後 {project} 的資料夾裡出現了名叫 HEAD 的檔案({paths}):什麼都沒改",
+ "{path} not carried: it has more than one name (a hard link)": "{path} 沒帶過去:它有不只一個名字(hard link)",
+ "{path} not carried: folders nested over {n} deep": "{path} 沒帶過去:資料夾巢狀超過 {n} 層"
 }

@@ -2995,8 +2995,9 @@ swap → record), with these readings:
   flags are parsed in the broker (`git_rebuild.index_entries`, versions 2 to 4; a split or sparse index refuses).
   Then P1 runs `update-index -z --index-info`, `--skip-worktree`, `add -N` (an intent-to-add entry whose file is gone
   is said and left), and `update-index --refresh`. B2 and the gitlink check run on the entries again.
-- **Files:** `info/exclude` and both spellings of the platform folder are copied: regular files only, 64 MB each, no
-  link followed; anything else is said and left. The platform folder's `git-broker/` (P2's working copies) isn't
+- **Files:** `info/exclude` and both spellings of the platform folder are copied: regular files with one name only
+  (a hard link is said and left: its content would be read as the owner), 64 MB each, 64 folders deep, no link
+  followed; anything else is said and left. The platform folder's `git-broker/` (P2's working copies) isn't
   carried.
 - **Worktrees:** as the text says. The gitfile is written as a fresh file beside it and renamed over `.git`, inside the
   worktree's folder opened through no-follow descriptors from the project's root. An admin `gitdir` git wrote
@@ -3004,16 +3005,21 @@ swap → record), with these readings:
   admin dir, and that is said.
 - **The swap:** `renameatx_np(RENAME_SWAP)` through ctypes, resolved when called (the module imports on Linux). Before
   it, the `.git` there must still be the folder the facts were read from (device and inode) and on the platform
-  state's volume. Anything that fails before the swap removes the build folder; the old repo is as it was. The
-  gitfiles, rewritten with the same target, are the one exception.
-- **Records:** `repos.json` as `make_repo` records, written after the swap from an `fstat` of the swapped-in dir. Each
-  rebuild goes in `rebuilds.json` (each repo's kept `before-<time>`), which `restore` reads.
+  state's volume, and the name it is kept under (`before-<time>-workspace` or `-runtime`, one per repo) must be free.
+  Anything that fails before the swap removes the build folder; the old repo is as it was. The gitfiles, rewritten
+  with the same target, are the one exception. Once swapped, the build folder holds the old repo: it is never removed
+  until the old repo is where it is kept, and a failure in between says where it is.
+- **Records:** each rebuild goes in `rebuilds.json` first (each repo's kept dir), which `restore` reads; then
+  `repos.json` as `make_repo` records, from an `fstat` of the swapped-in dir. A failure there says where the old one
+  is kept.
 
 **The command, as built:**
 - The order: services stopped (launchd's `bootout` of each of the project's labels, through `render-services.py`'s own
   functions, imported and unchanged); the scheduler's lock held (`.state/scheduler.lock`), so no tick runs while the
-  rebuild runs; the folders checked again with no process excepted; each repo rebuilt; the services bootstrapped again
-  in a `finally`; then `git_fence.py --report --project`. Nothing in `scheduler.py` or `render-services.py` changed.
+  rebuild runs; the folders checked again with no process excepted, and walked again for files named `HEAD`; each
+  repo rebuilt; the services bootstrapped again in a `finally` (each added to the list as it is stopped, so one that
+  fails midway still starts the others; one that doesn't load again is said, with `brunna config apply` as the way);
+  then `git_fence.py --report --project`. Nothing in `scheduler.py` or `render-services.py` changed.
   The lock holds every project's jobs, not only this one's, for the rebuild's minutes.
 - **"No session open"** is `hubconf.cwd_users` over the project's folders. The pids launchd runs its services as are
   excepted in `preconditions`, since the command stops them itself; children of those services aren't excepted.
@@ -3027,7 +3033,14 @@ swap → record), with these readings:
   because a sandbox can't be applied inside a sandbox (measured: `sandbox_apply: Operation not permitted`). So
   `--check` covers the index's entries, and the rebuild covers the branches.
 - **`restore`** also refuses while anything runs in the project's folders. The rebuilt dir is kept beside the old one
-  as `rebuilt-<time>`. A rebuild is restored once.
+  as `rebuilt-<time>-<workspace|runtime>` (refused before the swap if that name is taken). A rebuild is restored once.
+- **A worktree left detached** keeps its files, and git there says it isn't a repository. The owner moves its work out
+  and removes the folder. `git worktree add` at the same path refuses a folder that isn't empty, and a new worktree
+  given the same admin name would be found by the old gitfile. Decision 9's "re-attach it with `git worktree add`"
+  works only after the folder is emptied.
+- **What `--check` runs:** no git in any repo, and no sandbox. Doctor's precondition is read with the owner's
+  `git config --global --get safe.bareRepository`, from `/` with `GIT_CEILING_DIRECTORIES=/`, so no repo is found
+  from the caller's folder.
 
 **Measured** (`tests/test_git_rebuild.py`; every refused probe with its control):
 - **Survives:**
@@ -3076,6 +3089,32 @@ swap → record), with these readings:
 - **Restore:** refused while the switch is on. Switched off, the old dir is back exactly (every entry's kind, mode,
   link target, content hash and inode), the record is gone, the scan ran, and a second restore is refused.
 - **The index reader:** versions 2, 3 and 4, with both flags, as git wrote them; a split index refuses.
+- **Two repos at one time** (the workspace's and another): both kept under their own names, both restored exactly.
+- **A failure after the swap,** before the old repo is kept: refused, the old repo whole in the build folder, which the
+  text names.
+- **A file named `HEAD` that appears after the check** stops the command inside the hold (the control: without it, the
+  command goes on).
+
+**After the slice's blind code review (12-01).** One blocking finding and six should-fix items. Each is fixed, and the
+blocking one is tested:
+- **Blocking: a project with two repos lost the second one's old `.git`.** Every repo of one rebuild was kept as
+  `before-<time>`. The second repo's rename failed after its swap, and the cleanup then removed the build folder,
+  which by then held that repo's original. The kept names are now one per repo, and the name is checked free before
+  the swap. The cleanup knows whether the swap happened and never removes the build folder after it. `restore` had
+  the same clash, with the same fix.
+- The `HEAD` walk is repeated inside the hold: a service still running between the check and the stop could make one.
+- The platform folder's and `info/exclude`'s copies refuse a file with more than one name. Seatbelt refuses a
+  sandboxed `ln` of a file the project can't read (measured by the reviewer), so this is for links made any other
+  way.
+- Doctor's precondition is read by the owner's git from `/`, never from the caller's folder.
+- A service that doesn't start again is said, and a stop that fails midway still starts what it stopped.
+- The kept dir is noted in `rebuilds.json` before anything else after the swap.
+- The detached worktree's advice was corrected (above).
+- Nits taken: a reftable repo refused in `--check` too; a worktree `HEAD` holding `..` and an admin dir whose name
+  holds a control character refused; `--accept` compared by real path; the copy's depth capped. Left, said here: a
+  rebuilt index drops assume-unchanged bits, resolve-undo, and `core.sparseCheckout` with `info/sparse-checkout`;
+  `core.*` comes from `init` only, so `core.autocrlf`, `core.eol`, `core.excludesFile` and `core.attributesFile` don't
+  carry, and a CRLF repo's `status` can change. A gitfile whose rename fails leaves its temp file beside it.
 
 **The live check (12-01).**
 - `bin/seatbelt.py`, `bin/policy.py`, `bin/sandboxed-run`, `bin/isolation.py`, `bin/registry.py`,

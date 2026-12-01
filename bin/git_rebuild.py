@@ -131,7 +131,7 @@ def open_dir(base, parts=()) -> int:
     return fd
 
 
-def read_file(dfd: int, name: str, cap: int) -> bytes | None:
+def read_file(dfd: int, name: str, cap: int, one_name: bool = False) -> bytes | None:
     """A regular file in an open folder; None when it is missing. Unreadable for a link, a FIFO or another kind, or
     a file over cap (never blocking on a FIFO)."""
     try:
@@ -146,6 +146,8 @@ def read_file(dfd: int, name: str, cap: int) -> bytes | None:
         st = os.fstat(f)
         if not stat.S_ISREG(st.st_mode):
             raise Unreadable(_("{name} isn't a regular file", name=name))
+        if one_name and st.st_nlink > 1:
+            raise Unreadable(_("{name} has more than one name (a hard link)", name=name))
         if st.st_size > cap:
             raise Unreadable(_("{name} is over {cap} bytes", name=name, cap=cap))
         chunks, n = [], 0
@@ -316,7 +318,7 @@ def stops_in(dfd: int) -> list[str]:
 
 def head_of(text: bytes) -> bool:
     """A HEAD as git writes it: a symbolic ref under refs/, or a commit id."""
-    return bool(re.fullmatch(rb"ref: refs/[!-~]+\n?|[0-9a-f]{40}\n?|[0-9a-f]{64}\n?", text))
+    return bool(re.fullmatch(rb"ref: refs/[!-~]+\n?|[0-9a-f]{40}\n?|[0-9a-f]{64}\n?", text)) and b".." not in text
 
 
 def admin_path(common: pathlib.Path, admin: str, data: bytes) -> pathlib.Path | None:
@@ -355,6 +357,8 @@ def repo_facts(project: str, doc: dict, root: pathlib.Path, workspace: bool, acc
         try:
             config = read_file(fd, "config", CONFIG_CAP) or b""
             rep.sha256 = bool(re.search(rb"(?im)^\s*objectformat\s*=\s*sha256\s*$", config))
+            if re.search(rb"(?im)^\s*refstorage\s*=", config):
+                say(_("{path} keeps its refs in a reftable: not rebuilt", path=common))
         except Unreadable as e:
             say(_("{path}: its config can't be read: {why}", path=common, why=e))
         index_refusals(fd, common, rep, accepted, say)
@@ -402,6 +406,9 @@ def worktree_facts(project, doc, fd, common, rep: Repo, accepted, detached, say)
     try:
         for admin in sorted(os.listdir(wfd)):
             where = common / "worktrees" / admin
+            if not re.fullmatch(r"[^\x00-\x1f\x7f/]+", admin):
+                say(_("{path}: an admin dir's name holds a control character", path=common / "worktrees"))
+                continue
             try:
                 afd = os.open(admin, DIRF, dir_fd=wfd)
             except OSError:
@@ -523,7 +530,7 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
     import policy
     projects = projects if projects is not None else hubconf.projects()
     state = pathlib.Path(state or hubconf.STATE)
-    accepted = {os.path.abspath(os.path.expanduser(a)) for a in accepted}
+    accepted = {os.path.realpath(os.path.expanduser(a)) for a in accepted}
     detached = {os.path.realpath(os.path.expanduser(a)) for a in detached}
     doc = projects.get(project)
     plan = Plan(project, {**(doc or {}), "name": project}, [], [], [], [])

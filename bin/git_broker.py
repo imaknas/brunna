@@ -341,9 +341,10 @@ def not_ready(project: str, doc: dict) -> list[str]:
 def owner_setting(key: str) -> str | None:
     """A value of the owner's global git config (read, never written)."""
     r = subprocess.run(["git", "config", "--global", "--get", key], capture_output=True, text=True, timeout=20,
-                       stdin=subprocess.DEVNULL,
-                       env={k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "XDG_CONFIG_HOME",
-                                                                         "GIT_CONFIG_GLOBAL")})
+                       stdin=subprocess.DEVNULL, cwd="/",   # never a project's repo found from the caller's folder
+                       env={**{k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "XDG_CONFIG_HOME",
+                                                                            "GIT_CONFIG_GLOBAL")},
+                            "GIT_CEILING_DIRECTORIES": "/"})
     return r.stdout.strip() if r.returncode == 0 else None
 
 
@@ -417,7 +418,7 @@ class Broker:
             r = subprocess.run([self.git, "config", "--global", "--get", key], capture_output=True, text=True,
                                timeout=20, stdin=subprocess.DEVNULL,
                                env={k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "XDG_CONFIG_HOME",
-                                                                                "GIT_CONFIG_GLOBAL")})
+                                                                                "GIT_CONFIG_GLOBAL")} | {"GIT_CEILING_DIRECTORIES": "/"})
             if r.returncode == 0 and r.stdout.strip() and "\n" not in r.stdout.strip():
                 owner[key] = r.stdout.strip()
         pairs = [*((k, owner[k]) for k in ("user.name", "user.email") if k in owner),

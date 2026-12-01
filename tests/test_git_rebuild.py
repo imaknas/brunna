@@ -177,6 +177,7 @@ class Survives(Base):
                 if stat.S_ISREG(st.st_mode):
                     self.assertEqual(st.st_nlink, 1, os.path.join(dirpath, n))
         self.assertFalse((g / "brunna" / "outbox" / "lnk").exists())
+        self.assertFalse((g / "brunna" / "hard").exists())   # a hard link's content isn't read as the owner
 
 
 @unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
@@ -442,10 +443,58 @@ class Restore(Base):
         self.assertEqual(scans, ["pa"])
         self.assertIsNone(git_broker.rebuilt("pa", self.state))
         self.assertFalse(pathlib.Path(got["before"]).exists())
-        self.assertTrue((self.state / "git-broker" / "pa" / "rebuilt-20261201-120000").is_dir())
+        self.assertTrue((self.state / "git-broker" / "pa" / "rebuilt-20261201-120000-workspace").is_dir())
         self.assertEqual(len(self.owner_git("stash", "list").stdout.splitlines()), 2)
         with self.assertRaises(w.Refused):   # once
             w.restore("pa", "20261201-120000", projects=self.docs, state=self.state, scan_=scans.append)
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class TwoRepos(Base):
+    """A project with two repos (the workspace's and another the fence names) rebuilt at one time, then restored (the
+    review's B1: the second one's kept dir took the first one's name, and its old repo was removed)."""
+
+    def test_both_kept_and_both_restored(self):
+        import git_rebuild_write as w
+        self.old_repo()
+        rt = self.ws / "rt"
+        rt.mkdir()
+        self.owner_git("init", "-q", "-b", "main", cwd=rt)
+        (rt / "r").write_text("r\n")
+        self.owner_git("add", "r", cwd=rt)
+        self.owner_git("commit", "-q", "-m", "rt", cwd=rt)
+        digests = {p: tree_digest(p / ".git") for p in (self.ws, rt)}
+        at = "20261201-130000"
+        a = self.rebuild(at=at)
+        b = w.rebuild_repo(self.broker, "pa", rt, at=at)
+        self.assertNotEqual(a["before"], b["before"])
+        self.assertEqual(tree_digest(pathlib.Path(b["before"])), digests[rt])
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s", cwd=rt).stdout.strip(), "rt")
+        log = json.loads((self.state / "git-broker" / "pa" / "rebuilds.json").read_text())
+        self.assertEqual(len(log["rebuilds"]), 1)
+        self.assertEqual(len(log["rebuilds"][0]["repos"]), 2)
+        self.docs["pa"]["enforce"] = {"sandbox": True}
+        with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []):
+            put = w.restore("pa", at, projects=self.docs, state=self.state, scan_=lambda p: None)
+        self.assertEqual(sorted(put), sorted([str(self.ws / ".git"), str(rt / ".git")]))
+        for p, d in digests.items():
+            self.assertEqual(tree_digest(p / ".git"), d)
+
+    def test_a_failure_after_the_swap_keeps_the_old_repo(self):
+        import git_rebuild_write as w
+        self.old_repo()
+        digest = tree_digest(self.ws / ".git")
+        real = os.rename
+
+        def fail_keep(src, dst, *a, **k):
+            if str(dst).startswith("before-"):
+                raise OSError(28, "No space left on device")
+            return real(src, dst, *a, **k)
+        with mock.patch.object(w.os, "rename", fail_keep), self.assertRaises(w.Refused) as e:
+            self.rebuild()
+        self.assertIn("nothing was removed", str(e.exception))
+        build = next((self.state / "git-broker" / "pa").glob("build-*"))
+        self.assertEqual(tree_digest(build / "w" / ".git"), digest)   # the old repo, whole, where the text says
 
 
 class Command(unittest.TestCase):
@@ -488,7 +537,7 @@ class Command(unittest.TestCase):
         calls = []
         env = {k: "1" for k in ("BRUNNA_GIT_REBUILD_FORCE", "AGENT_HUB_GIT_REBUILD_FORCE", "GIT_BROKER_FORCE",
                                 "BRUNNA_FORCE", "FORCE")}
-        with mock.patch.object(w, "rebuild_repo", lambda *a, **k: calls.append(a)), \
+        with mock.patch.object(w, "rebuild_repo", lambda *a, **k: calls.append(a) or {"git": "g", "before": "b"}), \
                 mock.patch.object(w, "command", lambda *a, **k: calls.append(a) or 0), \
                 mock.patch.dict(os.environ, env), \
                 mock.patch.object(hubconf, "get", lambda key, default=None: True if "git_broker" in key else default):
@@ -552,6 +601,22 @@ class Command(unittest.TestCase):
                                                   lock=lock):
             ev.append("ran")
         self.assertEqual(ev, ["lock", "start ['svc1']", "unlock"])
+
+    def test_a_head_file_that_appears_after_the_check_stops_it(self):
+        import git_rebuild_write as w
+        plan = gr.Plan("pa", self.docs["pa"], [gr.Repo(root=self.tmp / "a", workspace=True)], [], [], [])
+        calls, out = [], io.StringIO()
+        nohold = contextlib.contextmanager(lambda p, d: (yield))
+        with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []), \
+                mock.patch.object(w, "rebuild_repo", lambda *a, **k: calls.append(a) or {"git": "g", "before": "b"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=nohold,
+                                       scan_=lambda p: None), 0)   # the control
+            (self.tmp / "a" / "HEAD").write_text("x\n")
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=nohold,
+                                       scan_=lambda p: None), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("appeared", out.getvalue())
 
     def test_unsupported_here_is_a_refusal(self):
         with mock.patch.object(git_broker, "unsupported", lambda: "no adapter"):

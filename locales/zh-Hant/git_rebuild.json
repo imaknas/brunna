@@ -36,5 +36,8 @@
  "{path}: its gitdir or HEAD isn't as git writes them": "{path}:它的 gitdir 或 HEAD 不是 git 寫的樣子",
  "{path}: an operation is in progress in the worktree {wt} ({what}): finish or abort it first": "{path}:worktree {wt} 裡有操作做到一半({what}):先做完或放棄",
  "the worktree {wt} isn't one the platform knows (not .agent-memory, a coding agent's worktree folder or a registry path): remove it, or leave it detached with --accept-detached {wt} (its gitfile then points nowhere; re-attach it later with git worktree add at the same path)": "worktree {wt} 不是平台認得的(不是 .agent-memory、coding agent 的 worktree 資料夾,也不是登記裡的路徑):刪掉它,或用 --accept-detached {wt} 讓它斷開(它的 gitfile 之後指向不存在的地方;之後在同一個路徑用 git worktree add 接回來)",
- "{path}: {why}": "{path}:{why}"
+ "{path}: {why}": "{path}:{why}",
+ "{name} has more than one name (a hard link)": "{name} 有不只一個名字(hard link)",
+ "{path} keeps its refs in a reftable: not rebuilt": "{path} 的 ref 存在 reftable 裡:不重建",
+ "{path}: an admin dir's name holds a control character": "{path}:有個 admin dir 的名字含控制字元"
 }

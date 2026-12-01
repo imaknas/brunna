@@ -72,7 +72,8 @@ RENAME_SWAP = 0x2                  # <sys/stdio.h>: renameatx_np's flag
 LOCKF = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_CAP = 64 << 20                # a file of the platform folder, info/exclude
 CARRIED = ("refs/heads/", "refs/tags/", "refs/remotes/", "refs/notes/")
-KEEP_OUT = ("git-broker",)         # the platform folder's entries not carried (P2's working copies)
+KEEP_OUT = ("git-broker",)
+COPY_DEPTH = 64                    # the platform folder's nesting the copy follows         # the platform folder's entries not carried (P2's working copies)
 
 
 class Refused(Exception):
@@ -126,7 +127,7 @@ class Rebuild:
         self.pol = broker.policy_for(project, self.doc, self.projects)
         self.root = pathlib.Path(os.path.realpath(root))
         self.old = self.root / ".git"
-        self.accepted = {os.path.abspath(os.path.expanduser(a)) for a in accepted}
+        self.accepted = {os.path.realpath(os.path.expanduser(a)) for a in accepted}
         self.detached = {os.path.realpath(os.path.expanduser(a)) for a in detached}
         self.at = at or stamp()
         self.between = between or (lambda wt: None)
@@ -141,6 +142,8 @@ class Rebuild:
         self.dirs = [pathlib.Path(p) for p in (d.get("workspace"), d.get("runtime")) if p]
         ws = d.get("workspace")
         self.workspace = bool(ws) and self.root == pathlib.Path(os.path.realpath(ws))
+        self.kept_name = f"before-{self.at}-{'workspace' if self.workspace else 'runtime'}"
+        self.swapped = False
 
     # ---------- running git ----------
 
@@ -372,7 +375,7 @@ class Rebuild:
                 ifd = None
             if ifd is not None:
                 try:
-                    data = gr.read_file(ifd, "exclude", FILE_CAP)
+                    data = gr.read_file(ifd, "exclude", FILE_CAP, one_name=True)
                 except gr.Unreadable as e:
                     self.say(_("{path}/info/exclude not carried: {why}", path=self.old, why=e))
                     data = None
@@ -401,7 +404,10 @@ class Rebuild:
         finally:
             os.close(ofd)
 
-    def copy_tree(self, sfd: int, dfd: int, where: pathlib.Path, top: bool = False) -> None:
+    def copy_tree(self, sfd: int, dfd: int, where: pathlib.Path, top: bool = False, depth: int = 0) -> None:
+        if depth > COPY_DEPTH:
+            self.say(_("{path} not carried: folders nested over {n} deep", path=where, n=COPY_DEPTH))
+            return
         for e in sorted(os.scandir(sfd), key=lambda x: x.name):
             if top and e.name in KEEP_OUT:
                 continue
@@ -414,13 +420,15 @@ class Rebuild:
                     continue
                 nfd = mkdir_at(dfd, e.name)
                 try:
-                    self.copy_tree(cfd, nfd, where / e.name)
+                    self.copy_tree(cfd, nfd, where / e.name, depth=depth + 1)
                 finally:
                     os.close(nfd)
                     os.close(cfd)
+            elif stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                self.say(_("{path} not carried: it has more than one name (a hard link)", path=where / e.name))
             elif stat.S_ISREG(st.st_mode):
                 try:
-                    data = gr.read_file(sfd, e.name, FILE_CAP)
+                    data = gr.read_file(sfd, e.name, FILE_CAP, one_name=True)
                 except gr.Unreadable as err:
                     self.say(_("{path} not carried: {why}", path=where / e.name, why=err))
                     continue
@@ -475,10 +483,13 @@ class Rebuild:
     # ---------- the swap ----------
 
     def swap_in(self, rep: gr.Repo) -> pathlib.Path:
-        """The new dir and the repo's .git exchanged in one rename; the old one moved to before-<time>."""
+        """The new dir and the repo's .git exchanged in one rename; the old one moved to before-<time>-<which> (one
+        name per repo of the project: the workspace's and the runtime folder's never meet). Once swapped, the build
+        folder holds the old repo: it is never removed until the old one is where it is kept (self.swapped)."""
         cfd = os.open(self.root, gr.DIRF)
         bfd = gr.open_dir(self.build, ["w"])
         pfd = os.open(self.dir, gr.DIRF)
+        before = self.kept_name
         try:
             st = os.stat(".git", dir_fd=cfd, follow_symlinks=False)
             if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != (rep.dev, rep.ino):
@@ -486,9 +497,12 @@ class Rebuild:
             if not gr.same_volume(self.dir, self.old):
                 raise Refused(_("{path} isn't on the same volume as the platform's state: the swap can't be one "
                                 "rename", path=self.old))
+            if gr.exists_at(pfd, before):
+                raise Refused(_("{path} is already there; nothing was swapped", path=self.dir / before))
             swap(bfd, ".git", cfd, ".git")
-            before = f"before-{self.at}"
+            self.swapped = True
             os.rename(".git", before, src_dir_fd=bfd, dst_dir_fd=pfd)
+            self.swapped = False   # the old one is kept: the build folder holds nothing of the project's any more
         finally:
             for f in (cfd, bfd, pfd):
                 os.close(f)
@@ -525,23 +539,32 @@ class Rebuild:
                 os.close(nfd)
             kept = self.swap_in(rep)
         except BaseException:
-            shutil.rmtree(self.build, ignore_errors=True)
+            if not self.swapped:
+                shutil.rmtree(self.build, ignore_errors=True)
+            else:   # swapped, the old repo not yet kept: it is in the build folder, which stays (never removed)
+                raise Refused(_("{path} was swapped, but the old one couldn't be moved to where it is kept: it is in "
+                                "{build}; nothing was removed", path=self.old, build=self.build / "w" / ".git"))
             raise
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        fd = gr.open_dir(self.root, [".git"])
-        try:
-            st = os.fstat(fd)
-        finally:
-            os.close(fd)
-        self.b.record(self.project, self.old, st, workspace=self.workspace)
-        note_rebuild(self.b.state, self.project, self.at, [{"git": str(self.old), "before": str(kept)}])
+        try:   # after the swap: the record of where the old one is kept comes first
+            note_rebuild(self.b.state, self.project, self.at, [{"git": str(self.old), "before": str(kept)}])
+            fd = gr.open_dir(self.root, [".git"])
+            try:
+                st = os.fstat(fd)
+            finally:
+                os.close(fd)
+            self.b.record(self.project, self.old, st, workspace=self.workspace)
+        except (OSError, ValueError) as e:
+            raise Refused(_("{path} was rebuilt, but it couldn't be recorded ({why}); the old one is kept in {kept}",
+                            path=self.old, why=e, kept=kept)) from None
         for w in rep.worktrees:
             if w.gone:
                 self.say(_("the worktree {wt} is gone: its admin dir wasn't carried", wt=w.path))
             elif not w.known:
-                self.say(_("the worktree {wt} is left detached: re-attach it with git worktree add at the same path",
-                           wt=w.path))
+                self.say(_("the worktree {wt} is left detached: its files stay, git there says it isn't a repository; "
+                           "move its work out, then remove the folder (a new worktree of the same name would be "
+                           "found by its old gitfile)", wt=w.path))
         return {"git": str(self.old), "before": str(kept)}
 
 
@@ -634,8 +657,16 @@ def stop_services(project: str, doc: dict, stopped: list) -> None:
 
 
 def start_services(stopped: list[tuple]) -> None:
+    """Each stopped service loaded again; one that doesn't load is said (never silent)."""
     for rs, uid, label in stopped:
-        rs.bootstrap(uid, label, rs.AGENTS / f"{label}.plist")
+        try:
+            r = rs.bootstrap(uid, label, rs.AGENTS / f"{label}.plist")
+            why = None if r.returncode == 0 else (r.stderr or "").strip()[:200] or f"exit {r.returncode}"
+        except (OSError, RuntimeError) as e:
+            why = str(e)
+        if why:
+            print(_("{label} didn't start again after the rebuild ({why}): brunna config apply loads it", label=label,
+                    why=why), file=sys.stderr)
 
 
 def scan(project: str) -> int:
@@ -656,10 +687,15 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
             if (who := gr.users(doc)):
                 raise Refused(_("programs still run in {project}'s folders ({who}): nothing was changed",
                                 project=project, who=", ".join(who)))
+            heads, capped = gr.head_entries(gr.roots_of(doc))   # again, with nothing of the project's running
+            new = [h for h in heads if str(h) not in {os.path.realpath(a) for a in accepted}]
+            if new or capped:
+                raise Refused(_("files named HEAD appeared in {project}'s folders since the check ({paths}): nothing "
+                                "was changed", project=project, paths=", ".join(map(str, new)) or "…"))
             for rep in plan.repos:
                 done.append(rebuild_repo(broker, project, rep.root, accepted, [str(p) for p in plan.detached], at,
                                          say=print))
-    except (Refused, gb.Answer, OSError) as e:
+    except (Refused, gb.Answer, OSError, RuntimeError, RecursionError) as e:
         failed = e
     if failed is not None:
         print(_("{project}: the rebuild stopped: {why}", project=project, why=failed), file=sys.stderr)
@@ -703,7 +739,7 @@ def restore(project: str, at: str, projects=None, state=None, scan_=None) -> lis
     put = []
     for r in entry["repos"]:
         git, kept = pathlib.Path(r["git"]), pathlib.Path(r["before"])
-        if kept.parent != pdir or not re.fullmatch(r"before-[0-9-]+", kept.name):
+        if kept.parent != pdir or not re.fullmatch(r"before-[0-9-]+-(workspace|runtime)", kept.name):
             raise Refused(_("{path} isn't a kept git dir of the platform's", path=kept))
         pfd = os.open(pdir, gr.DIRF)
         cfd = os.open(git.parent, gr.DIRF)
@@ -712,8 +748,11 @@ def restore(project: str, at: str, projects=None, state=None, scan_=None) -> lis
             cur = os.stat(".git", dir_fd=cfd, follow_symlinks=False)
             if not (stat.S_ISDIR(st.st_mode) and stat.S_ISDIR(cur.st_mode)):
                 raise Refused(_("{path} or {kept} isn't a folder; nothing was swapped", path=git, kept=kept))
+            rebuilt = "rebuilt-" + kept.name.removeprefix("before-")
+            if gr.exists_at(pfd, rebuilt):
+                raise Refused(_("{path} is already there; nothing was swapped", path=pdir / rebuilt))
             swap(pfd, kept.name, cfd, ".git")
-            os.rename(kept.name, f"rebuilt-{at}", src_dir_fd=pfd, dst_dir_fd=pfd)
+            os.rename(kept.name, rebuilt, src_dir_fd=pfd, dst_dir_fd=pfd)
         finally:
             os.close(pfd)
             os.close(cfd)
