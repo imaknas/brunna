@@ -72,17 +72,30 @@ OLD_MIRROR_NAME=$(basename "$OLD_ORIGIN" .git); NEW_MIRROR_NAME=$(basename "$NEW
 
 mini_sh "[ -d ~/git-origin/$OLD-memory.git ] && [ ! -e ~/git-origin/$NEW-memory.git ] && [ ! -e ~/.memory-copies/$NEW ]" \
   || fail "$(hub_msg "on the hub machine, the old bare repo is missing or a path with the new name already exists")"
-# its runtime folder (<services_root>/<name>: what its long-running services run in, its data under it) moves along,
-# and the old path is left as a link to the new one, so paths already handed to other projects keep working
-RUNTIMES=$(mini_sh "$(printf %q "$HUB")/bin/py $(printf %q "$HUB")/bin/hubconf.py path services_root" 2>/dev/null || true)
-if [ -n "$RUNTIMES" ] && mini_sh "[ -d $(printf %q "$RUNTIMES/$OLD") ] && [ ! -L $(printf %q "$RUNTIMES/$OLD") ]"; then
-  mini_sh "[ ! -e $(printf %q "$RUNTIMES/$NEW") ]" \
-    || fail "$(hub_msg "on the hub machine, {path} already exists" path="$RUNTIMES/$NEW")"
-  runtime_line="$(hub_msg "mv {old} → {new}, and {old} left as a link to it" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW")"
-else
-  RUNTIMES=""; runtime_line="$(hub_msg "(no runtime folder)")"
-fi
-REFS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-refs "$OLD" "$NEW")
+# The hub's own scripts on the hub machine: from another machine taken to sit where this machine's does under home
+# (as the checkpoint's path below)
+case "$HUB" in
+  "$HOME"/*) on_mini && hubdir=$(printf %q "$HUB") || hubdir="~/$(printf %q "${HUB#"$HOME"/}")" ;;
+  *) hubdir=$(printf %q "$HUB") ;;
+esac
+# its runtime folder (<services_root>/<name>: what its long-running services run in, its data and secrets under it)
+# moves along, first of all, and the old path is left as a link to the new one, so paths already handed to other
+# projects keep working; a folder that is itself a link (another disk) moves as the link
+RUNTIMES=$(mini_sh "$hubdir/bin/py $hubdir/bin/hubconf.py path services_root") \
+  || fail "$(hub_msg "the hub machine's services_root can't be read; nothing was changed")"
+o=$(printf %q "$RUNTIMES/$OLD"); n=$(printf %q "$RUNTIMES/$NEW")
+RUNTIME_STATE=$(mini_sh "if [ -L $o ] && [ \"\$(readlink $o)\" = $(printf %q "$NEW") ] && [ -e $n ]; then echo moved
+elif [ -e $n ] || [ -L $n ]; then echo taken
+elif [ -e $o ] || [ -L $o ]; then echo move
+else echo none; fi") || fail "$(hub_msg "the hub machine can't be asked about {path}; nothing was changed" path="$RUNTIMES/$OLD")"
+case "$RUNTIME_STATE" in
+  move) runtime_line="$(hub_msg "mv {old} → {new}, and {old} left as a link to it" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW")" ;;
+  moved) runtime_line="$(hub_msg "already moved to {new} (an earlier run)" new="$RUNTIMES/$NEW")" ;;
+  taken) fail "$(hub_msg "on the hub machine, {path} already exists" path="$RUNTIMES/$NEW")" ;;
+  *) runtime_line="$(hub_msg "(no runtime folder)")" ;;
+esac
+REFS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-refs "$OLD" "$NEW") || fail "$(hub_msg "the registry can't be read; nothing was changed")"
+LITS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-literals "$OLD")
 
 # remote: the name of the git remote (a token)
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then folder="mv $OLD_PATH → $NEW_PATH + git worktree repair"
@@ -100,10 +113,11 @@ hub_say "rename-project: {old} → {new}
   this machine            remote {remote} → {url}
                           {folder}
   runtime folder          {runtime}
-  other entries           consumes and callers naming {old}: {refs}" \
+  other entries           consumes and callers naming {old}: {refs}
+  by hand                 service run/env strings that spell the runtime folder out: {lits}" \
   old="$OLD" new="$NEW" old_path="$OLD_PATH" new_path="$NEW_PATH" old_origin="$OLD_ORIGIN" new_origin="$NEW_ORIGIN" \
   old_mirror="$OLD_MIRROR_NAME" new_mirror="$NEW_MIRROR_NAME" remote="$MEMORY_REMOTE" url="$(mini_memory_url "$NEW")" folder="$folder" \
-  runtime="$runtime_line" refs="${REFS:-$(hub_msg "none")}"
+  runtime="$runtime_line" refs="${REFS:-$(hub_msg "none")}" lits="${LITS:-$(hub_msg "none")}"
 # the platform credentials that move, if any (they are on the hub machine: listed here only when this is it)
 ! on_mini || "$HUB/bin/py" "$HUB/bin/credentials.py" rename "$OLD" "$NEW"
 $APPLY || { hub_say "(dry-run; add --apply to carry it out)"; exit 0; }
@@ -125,6 +139,18 @@ if [ "$NEW_PATH" != "$OLD_PATH" ]; then
   [ -z "$users" ] || { hub_say "rename-project: processes still have their working directory in {path}: {users}(close that project's agent sessions / terminal tabs first, then run again)" path="$OLD_PATH" users="$users" >&2; exit 75; }
 fi
 
+# --- the runtime folder, first: if it can't move, nothing else has ---
+if [ "$RUNTIME_STATE" = move ]; then
+  mini_bash_stdin <<EOF || fail "$(hub_msg "moving the runtime folder {old} → {new} failed (see above); nothing else was changed, so fix that and run again" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW")"
+set -euo pipefail
+[ ! -e $n ] && [ ! -L $n ] || { echo "$n exists" >&2; exit 1; }
+mv $o $n
+ln -s $(printf %q "$NEW") $o
+EOF
+  hub_say "[hub machine] runtime folder moved to {new}; {old} links to it until the projects holding its paths have moved (then remove the link)" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW"
+fi
+RUNTIME_MOVED=(); [ "$RUNTIME_STATE" = none ] || RUNTIME_MOVED=(--runtime-moved)
+
 # --- hub machine ---
 # The librarian's checkpoint (<name>.sha) is in the hub's run state (hubpaths.sh HUB_STATE). From another machine the
 # hub machine's hub is taken to sit where this machine's does under home, the same assumption as the other ~ paths
@@ -136,10 +162,6 @@ esac
 # The copy is moved holding its writer lock (bin/memlock.py: refused at once while the librarian, the registrar,
 # consolidate or a restore writes in it), and not while a restore that stopped waits to be finished (its record is
 # named after the old name). The hub's own scripts on the hub machine: the same assumption as the checkpoint's
-case "$HUB" in
-  "$HOME"/*) on_mini && hubdir=$(printf %q "$HUB") || hubdir="~/$(printf %q "${HUB#"$HOME"/}")" ;;
-  *) hubdir=$(printf %q "$HUB") ;;
-esac
 unfinished=$(printf %q "$(hub_msg "a restore of {name} didn't finish; run brunna state restore {name} first" name="$OLD")")
 # exit 75 from memlock (busy) or 74 (a restore to finish): nothing was moved; anything else may have moved part of it
 mini_bash_stdin <<EOF || { rc=$?; [ $rc = 75 ] || [ $rc = 74 ] && fail "$(hub_msg "nothing was moved on the hub machine (see above); try again")"; fail "$(hub_msg "moving the memory repo and copy on the hub machine stopped partway (see above): check ~/git-origin and ~/.memory-copies there before trying again")"; }
@@ -228,18 +250,9 @@ if [ "$NEW_PATH" != "$OLD_PATH" ]; then
 fi
 hub_say "[local] remote / folder / worktree updated"
 
-if [ -n "$RUNTIMES" ]; then
-  mini_bash_stdin <<EOF
-set -euo pipefail
-mv $(printf %q "$RUNTIMES/$OLD") $(printf %q "$RUNTIMES/$NEW")
-ln -s $(printf %q "$NEW") $(printf %q "$RUNTIMES/$OLD")
-EOF
-  hub_say "[hub machine] runtime folder moved to {new}; {old} links to it until the projects holding its paths have moved (then remove the link)" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW"
-fi
-
 # --- registry ---
 # the project registry is the source of truth (jobs, services, privacy labels are all in it and move together)
-"$HUB/bin/py" "$HUB/bin/registry.py" rename "$OLD" "$NEW" "$NEW_PATH" "$NEW_ORIGIN" "~/git-origin/$NEW-memory.git" \
+"$HUB/bin/py" "$HUB/bin/registry.py" rename "$OLD" "$NEW" "$NEW_PATH" "$NEW_ORIGIN" "~/git-origin/$NEW-memory.git" ${RUNTIME_MOVED[@]+"${RUNTIME_MOVED[@]}"} \
   || fail "$(hub_msg "renaming the registry entry failed (projects/{old}.yaml → {new}.yaml); the other steps are done, so fix the registry entry by hand" old="$OLD" new="$NEW")"
 # transcripts under the old name count toward the new name: rename it in legacy-paths.tsv and record the old path
 # that moved away too
@@ -254,3 +267,6 @@ refs_files=(); for r in $REFS; do refs_files+=("projects/$r.yaml"); done
     "projects/$OLD.yaml" "projects/$NEW.yaml" "projects/$OLD" "projects/$NEW" ${refs_files[@]+"${refs_files[@]}"} \
     legacy-paths.tsv mirror-list.txt index.md
 hub_say "Done: {old} → {new}. Open a new agent session in {path} (the old session's working directory is gone)." old="$OLD" new="$NEW" path="$NEW_PATH"
+# its services come up under the new name at the next render (every 15 minutes); a sandboxed one is denied its moved
+# folder until then
+[ "$RUNTIME_STATE" = none ] || hub_say "Now run: brunna config apply (its services, under their new labels)"

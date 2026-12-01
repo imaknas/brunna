@@ -87,6 +87,7 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              (沒有執行資料夾)
   其他登錄                consumes 和 callers 寫到 alpha 的:沒有
+  要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:沒有
 (dry-run,加 --apply 才會執行)
 --- stderr
 
@@ -107,6 +108,7 @@ rename-project: zeta → zeta2
                           本機資料夾不搬
   執行資料夾              (沒有執行資料夾)
   其他登錄                consumes 和 callers 寫到 zeta 的:沒有
+  要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:沒有
 (dry-run,加 --apply 才會執行)
 --- stderr
 
@@ -127,6 +129,7 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              (沒有執行資料夾)
   其他登錄                consumes 和 callers 寫到 alpha 的:沒有
+  要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:沒有
 --- stderr
 rename-project: 還有程序的工作目錄在 <TMP>/home/workspace/alpha:claude(4242) ——先關掉那個專案的 Claude session / 終端機分頁再跑
 
@@ -147,6 +150,7 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              mv <TMP>/home/services/alpha → <TMP>/home/services/beta,<TMP>/home/services/alpha 留一個指向它的連結
   其他登錄                consumes 和 callers 寫到 alpha 的:user1
+  要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:host.env.JOBS
 (dry-run,加 --apply 才會執行)
 --- stderr
 
@@ -167,16 +171,24 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              mv <TMP>/home/services/alpha → <TMP>/home/services/beta,<TMP>/home/services/alpha 留一個指向它的連結
   其他登錄                consumes 和 callers 寫到 alpha 的:user1
+  要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:host.env.JOBS
+[hub 主機] 執行資料夾已搬到 <TMP>/home/services/beta;<TMP>/home/services/alpha 先留著連到它，等手上有舊路徑的專案都換過去，再把連結刪掉
 [hub 主機] bare repo / ~/.memory-copies / checkpoint / mirror 已改名
 [本機] auto memory 帶到新路徑(<TMP>/home/.claude)
 注意:這個專案如果有專案範圍的 MCP server(claude mcp list),設定是跟著舊路徑存的,要在新資料夾重新加
 [本機] remote / 資料夾 / worktree 已更新
-[hub 主機] 執行資料夾已搬到 <TMP>/home/services/beta;<TMP>/home/services/alpha 先留著連到它，等手上有舊路徑的專案都換過去，再把連結刪掉
 登錄:alpha → beta
 登錄:user1 裡寫到 alpha 的地方改成 beta
 commit-hub-files (stand-in): rename project alpha → beta (rename-project.sh)
 完成:alpha → beta。在 <TMP>/home/workspace/beta 開新的 Claude session(舊 session 的工作目錄已經不在了)。
+接著跑:brunna config apply(讓它的服務用新的 label 起來)
 --- stderr
+
+=== again
+exit 1
+--- stdout
+--- stderr
+rename-project: 專案登錄裡沒有 'alpha'
 
 === legacy-paths.tsv
 name	path	note

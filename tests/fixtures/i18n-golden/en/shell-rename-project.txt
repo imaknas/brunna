@@ -87,6 +87,7 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          (no runtime folder)
   other entries           consumes and callers naming alpha: none
+  by hand                 service run/env strings that spell the runtime folder out: none
 (dry-run; add --apply to carry it out)
 --- stderr
 
@@ -107,6 +108,7 @@ rename-project: zeta → zeta2
                           the local folder stays where it is
   runtime folder          (no runtime folder)
   other entries           consumes and callers naming zeta: none
+  by hand                 service run/env strings that spell the runtime folder out: none
 (dry-run; add --apply to carry it out)
 --- stderr
 
@@ -127,6 +129,7 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          (no runtime folder)
   other entries           consumes and callers naming alpha: none
+  by hand                 service run/env strings that spell the runtime folder out: none
 --- stderr
 rename-project: processes still have their working directory in <TMP>/home/workspace/alpha: claude(4242) (close that project's agent sessions / terminal tabs first, then run again)
 
@@ -147,6 +150,7 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          mv <TMP>/home/services/alpha → <TMP>/home/services/beta, and <TMP>/home/services/alpha left as a link to it
   other entries           consumes and callers naming alpha: user1
+  by hand                 service run/env strings that spell the runtime folder out: host.env.JOBS
 (dry-run; add --apply to carry it out)
 --- stderr
 
@@ -167,16 +171,24 @@ rename-project: alpha → beta
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          mv <TMP>/home/services/alpha → <TMP>/home/services/beta, and <TMP>/home/services/alpha left as a link to it
   other entries           consumes and callers naming alpha: user1
+  by hand                 service run/env strings that spell the runtime folder out: host.env.JOBS
+[hub machine] runtime folder moved to <TMP>/home/services/beta; <TMP>/home/services/alpha links to it until the projects holding its paths have moved (then remove the link)
 [hub machine] bare repo / ~/.memory-copies / checkpoint / mirror renamed
 [local] auto memory carried to the new path (<TMP>/home/.claude)
 Note: if this project has project-scoped MCP servers (claude mcp list), their settings are stored under the old path; add them again in the new folder
 [local] remote / folder / worktree updated
-[hub machine] runtime folder moved to <TMP>/home/services/beta; <TMP>/home/services/alpha links to it until the projects holding its paths have moved (then remove the link)
 registry: alpha → beta
 registry: user1's references to alpha now name beta
 commit-hub-files (stand-in): rename project alpha → beta (rename-project.sh)
 Done: alpha → beta. Open a new agent session in <TMP>/home/workspace/beta (the old session's working directory is gone).
+Now run: brunna config apply (its services, under their new labels)
 --- stderr
+
+=== again
+exit 1
+--- stdout
+--- stderr
+rename-project: 'alpha' is not in the project registry
 
 === legacy-paths.tsv
 name	path	note

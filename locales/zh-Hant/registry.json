@@ -259,5 +259,6 @@
  "{name} is an installed service's name; pick another name": "{name} 是已安裝服務的名稱;請取別的名字",
  "callers must be a list of project names (who may call this project's service)": "callers 要是專案名稱的清單(誰可以呼叫這個專案提供的服務)",
  "confined agent jobs don't run on this runtime: {why}": "受限的 agent 工作不在這個 runtime 上跑:{why}",
- "registry: {project}'s references to {old} now name {new}": "登錄:{project} 裡寫到 {old} 的地方改成 {new}"
+ "registry: {project}'s references to {old} now name {new}": "登錄:{project} 裡寫到 {old} 的地方改成 {new}",
+ "registry rename: {file} can't be read ({e}); fix it first, nothing was changed": "登錄改名:{file} 讀不了({e});先修好它，什麼都沒改"
 }

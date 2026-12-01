@@ -360,10 +360,13 @@ class Golden(unittest.TestCase):
         (self.home / "services" / "alpha" / "jobs" / "result.txt").write_text("r\n")
         entry = self.hub / "projects" / "alpha.yaml"
         entry.write_text(entry.read_text() + "services:\n- name: host\n  label: local.alpha.host\n  run: bin/host\n"
-                         "data:\n- path: ~/services/alpha/jobs\n  what: jobs\n- path: ~/elsewhere\n  what: other\n")
+                         "  env:\n    JOBS: ~/services/alpha/jobs\n"
+                         "data:\n- path: ~/services/alpha/jobs\n  what: jobs\n- path: ~/elsewhere\n  what: other\n"
+                         "secrets:\n- name: alpha-key\n  path: ~/services/alpha/secrets/key\n- name: alpha-rel\n  path: secrets/rel\n")
         self.register("user1", self.ws / "user1", "(native)", "~/git-origin/user1-memory.git")
         user1 = self.hub / "projects" / "user1.yaml"
-        user1.write_text(user1.read_text() + "consumes:\n- contract: service\n  from: alpha\n  v: 1\ncallers:\n- alpha\n- zeta\n")
+        user1.write_text(user1.read_text() + "consumes:\n- contract: service\n  from: alpha  # its pool\n  v: 1\n"
+                         "callers:\n- alpha\n- zeta  # the owner's\n")
         self.call("dry-run, a service project", s, ["alpha", "beta"])
         self.call("renamed", s, ["alpha", "beta", "--apply"])
         runtimes = self.home / "services"
@@ -373,8 +376,14 @@ class Golden(unittest.TestCase):
         beta = yaml.safe_load((self.hub / "projects" / "beta.yaml").read_text())
         self.assertEqual(beta["services"][0]["label"], "local.beta.host")
         self.assertEqual([d["path"] for d in beta["data"]], ["~/services/beta/jobs", "~/elsewhere"])
+        self.assertEqual([d["path"] for d in beta["secrets"]], ["~/services/beta/secrets/key", "secrets/rel"])
+        self.assertEqual(beta["services"][0]["env"]["JOBS"], "~/services/alpha/jobs", "a run/env string: listed, by hand")
         u = yaml.safe_load(user1.read_text())
         self.assertEqual((u["consumes"][0]["from"], u["callers"]), ("beta", ["beta", "zeta"]))
+        self.assertIn("from: beta  # its pool", user1.read_text(), "the other entry's comments stay")
+        self.assertIn("- zeta  # the owner's", user1.read_text())
+        # a second run finds the folder already moved, and the registry already renamed: refused, nothing moves
+        self.call("again", s, ["alpha", "beta", "--apply"])
         moved = str(self.ws / "beta")
         self.assertEqual([p.name for p in rendered.glob("*.json")], ["beta.json"])
         self.assertEqual(json.loads((rendered / "beta.json").read_text()), {"deny": ["x"], "workspace": moved})

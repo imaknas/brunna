@@ -1934,8 +1934,9 @@ def cmd_add(name: str, workspace: str, origin: str, memory_bare: str, extra: str
     return 0
 
 
-def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str) -> int:
+def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str, runtime_moved: bool = False) -> int:
     reg = hubconf.registry_dir()
+    renamed_refs(old, new)   # every entry read before anything is written: a bad one stops here
     src, dst = reg / f"{old}.yaml", reg / f"{new}.yaml"
     if not src.exists() or dst.exists():
         sys.exit(_("registry rename: {src} must exist and {dst} must not", src=src, dst=dst))
@@ -1943,7 +1944,7 @@ def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str
     doc = yaml.safe_load(text)
     doc["name"] = new
     doc.setdefault("paths", {}).update(workspace=tilde(workspace), origin=origin, memory_bare=tilde(memory_bare))
-    renamed_own(doc, old, new)
+    renamed_own(doc, old, new, runtime_moved)
     # keep the header comments
     head = "".join(l for l in text.splitlines(keepends=True) if l.startswith("#")) if text.startswith("#") else header()
     hubconf.write_atomic(dst, head + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=200), keep=True)
@@ -1956,33 +1957,85 @@ def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str
     return 0
 
 
-def renamed_own(doc: dict, old: str, new: str) -> None:
+def renamed_own(doc: dict, old: str, new: str, runtime_moved: bool) -> None:
     """The renamed entry's own names that carry the project's name: its services' labels (local.<old>.<x>, so
-    render-services brings the new unit up and takes the old one down) and its data paths in its runtime folder
-    (<services_root>/<old>, moved with the rename by rename-project.sh)."""
+    render-services brings the new unit up and takes the old one down) and, when rename-project.sh moved its runtime
+    folder (<services_root>/<old> → <new>), its data and secret paths in it. Paths it can't know (a service's run or env
+    strings) are rename-project.sh's dry-run to list (runtime_literals)."""
     for svc in doc.get("services") or []:
         if isinstance(svc, dict) and isinstance(svc.get("label"), str) and svc["label"].startswith(f"local.{old}."):
             svc["label"] = f"local.{new}." + svc["label"][len(f"local.{old}."):]
     root = hubconf.p("services_root")
-    for entry in doc.get("data") or []:
-        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+    if not runtime_moved or root is None:
+        return
+    for key in ("data", "secrets"):
+        for entry in doc.get(key) or []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                continue
+            at = hubconf.path(entry["path"]) if entry["path"].startswith(("~", "/")) else None
+            if at is not None and at.is_relative_to(root / old):
+                entry["path"] = tilde(str(root / new / at.relative_to(root / old)))
+
+
+def runtime_literals(old: str) -> list[str]:
+    """The renamed entry's service run and env strings that spell its runtime folder out (`<services_root name>/<old>`
+    as a path): moved by hand, the owner told in the dry-run."""
+    import re
+    reg = hubconf.registry_dir()
+    root = hubconf.p("services_root")
+    f = reg / f"{old}.yaml" if reg else None
+    if root is None or f is None or not f.exists():
+        return []
+    spelled = re.compile(rf"{re.escape(root.name)}/{re.escape(old)}(?=$|[/'\"\s:])")
+    out = []
+    for svc in (yaml.safe_load(f.read_text()) or {}).get("services") or []:
+        if not isinstance(svc, dict):
             continue
-        at = hubconf.path(entry["path"])
-        if at is not None and root is not None and at.is_relative_to(root / old):
-            entry["path"] = tilde(str(root / new / at.relative_to(root / old)))
+        for where, text in [("run", svc.get("run")), *[(f"env.{k}", v) for k, v in (svc.get("env") or {}).items()]]:
+            if isinstance(text, str) and spelled.search(text):
+                out.append(f"{svc.get('name')}.{where}")
+    return out
+
+
+def _rewrite_refs_text(text: str, old: str, new: str) -> str:
+    """Only the lines that name <old> as a consumed service or a caller, so the file's comments and layout stay."""
+    import re
+    out, in_callers = [], False
+    for line in text.splitlines(keepends=True):
+        bare = line.split("#", 1)[0].rstrip()
+        if re.match(r"^callers:\s*$", bare):
+            in_callers = True
+        elif bare and not bare.startswith((" ", "-")):
+            in_callers = False
+        m = re.match(rf"^(\s*(?:-\s+)?from:\s*['\"]?){re.escape(old)}(['\"]?\s*(?:#.*)?)$", line.rstrip("\n"))
+        if m:
+            line = m.group(1) + new + m.group(2) + ("\n" if line.endswith("\n") else "")
+        elif in_callers:
+            m = re.match(rf"^(\s*-\s*['\"]?){re.escape(old)}(['\"]?\s*(?:#.*)?)$", line.rstrip("\n"))
+            if m:
+                line = m.group(1) + new + m.group(2) + ("\n" if line.endswith("\n") else "")
+        elif re.match(r"^callers:\s*\[", bare):
+            line = re.sub(rf"(?<=[\[,\s]){re.escape(old)}(?=\s*[,\]])", new, line, count=1)
+        out.append(line)
+    return "".join(out)
 
 
 def renamed_refs(old: str, new: str, apply: bool = False) -> list[str]:
     """Every other entry that names the project being renamed: as a service it consumes (consumes: from) or among its
-    callers. Returns their names; with apply, rewrites each (the same project under its new name, no one added).
+    callers. Returns their names; with apply, rewrites each (the same project under its new name, no one added), line
+    by line so its comments stay; a file whose result doesn't parse to exactly that change is rewritten whole instead.
+    Reads every entry first: one that can't be read stops the rename before anything is written (SystemExit).
     callers is the owner's field: rename-project.sh's plan lists these before --apply, for the owner to see."""
     reg = hubconf.registry_dir()
-    changed = []
+    found = []
     for f in sorted(reg.glob("*.yaml")) if reg and reg.is_dir() else []:
         if f.stem in (old, new):
             continue
         text = f.read_text()
-        doc = yaml.safe_load(text)
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            sys.exit(_("registry rename: {file} can't be read ({e}); fix it first, nothing was changed", file=f, e=e))
         if not isinstance(doc, dict):
             continue
         hit = False
@@ -1993,14 +2046,21 @@ def renamed_refs(old: str, new: str, apply: bool = False) -> list[str]:
         if isinstance(doc.get("callers"), list) and old in doc["callers"]:
             doc["callers"] = [new if x == old else x for x in doc["callers"]]
             hit = True
-        if not hit:
-            continue
-        changed.append(f.stem)
-        if apply:
-            head = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#")) \
-                if text.startswith("#") else header()
-            hubconf.write_atomic(f, head + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=200), keep=True)
-    return changed
+        if hit:
+            found.append((f, text, doc))
+    if apply:
+        for f, text, doc in found:
+            edited = _rewrite_refs_text(text, old, new)
+            try:
+                same = yaml.safe_load(edited) == doc
+            except yaml.YAMLError:
+                same = False
+            if not same:   # a layout the line edit doesn't know: the whole file, its comments past the header lost
+                head = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#")) \
+                    if text.startswith("#") else header()
+                edited = head + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=200)
+            hubconf.write_atomic(f, edited, keep=True)
+    return [f.stem for f, _t, _d in found]
 
 
 def cmd_apply_updates() -> int:
@@ -2226,10 +2286,13 @@ def main() -> int:
         return cmd_add(*args[1:5], extra=args[6])
     if args[:1] == ["add"] and len(args) == 5:
         return cmd_add(*args[1:])
-    if args[:1] == ["rename"] and len(args) == 6:
-        return cmd_rename(*args[1:])
+    if args[:1] == ["rename"] and len(args) in (6, 7) and args[6:] in ([], ["--runtime-moved"]):
+        return cmd_rename(*args[1:6], runtime_moved=args[6:] == ["--runtime-moved"])
     if args[:1] == ["rename-refs"] and len(args) == 3:   # rename-project.sh's plan: who names <old>, nothing written
         print(" ".join(renamed_refs(args[1], args[2])))
+        return 0
+    if args[:1] == ["rename-literals"] and len(args) == 2:   # the plan: run/env strings that spell its runtime folder
+        print(" ".join(runtime_literals(args[1])))
         return 0
     if args[:1] == ["apply-updates"]:
         return cmd_apply_updates()
