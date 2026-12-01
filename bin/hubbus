@@ -2282,15 +2282,38 @@ def can_resume(rt, sid) -> bool:
     return not gated(rt, sid) and (bool(fn(sid)) if callable(fn) else True)
 
 
-def forkable(c, proj, sid) -> bool:
-    """Whether a background fork of this session may answer a letter of proj (docs/design/runtime-codex.md, Step 3 r4): its
-    hooks recorded it in this project (the presence table, which only hooks write: a letter's to_session is a hint any
-    unsandboxed sender can set, and a runtime's fork can find an id anywhere in the user's home), and the project's
-    sessions aren't sandboxed (D13: a background fork only for a project that isn't; on every runtime)."""
+def forkable(c, proj, sid, rt=None) -> bool:
+    """Whether a background fork of this session may answer a letter of proj (docs/design/runtime-codex.md, Step 3 r4): the
+    project's sessions aren't sandboxed (D13: a background fork only for a project that isn't; on every runtime); the
+    session is on record in this project (presence); and, for a runtime whose resume finds an id anywhere in the user's
+    home (Codex: session_origin), the folder the runtime itself recorded for the session is this project's own, inside its
+    folder (fork_folder). A letter's to_session is a hint its sender sets, and presence an unsandboxed agent can write too
+    (r4's blind review, B1): what the runtime wrote is what binds the fork."""
     if not sid or str(sid).startswith("mcp:") or outboxed(now_named(proj)):
         return False
     r = c.execute("SELECT project FROM presence WHERE session=?", (sid,)).fetchone()
-    return bool(r) and r["project"] in own_names(proj)
+    if not r or r["project"] not in own_names(proj):
+        return False
+    fn = getattr(rt, "session_origin", None)
+    has, _folder = fn(sid) if callable(fn) else (False, None)
+    return not has or fork_folder(c, rt, proj, sid, projects().get(now_named(proj))) is not None
+
+
+def fork_folder(c, rt, proj, sid, ws) -> pathlib.Path | None:
+    """Where to start a fork of this session of proj: the folder its runtime recorded for it (session_origin), when the
+    runtime says one, only if that folder is inside the project's own (not a linked worktree elsewhere) and project_of
+    names this project for it; else where its hooks last were (session_cwd). None when there is none."""
+    fn = getattr(rt, "session_origin", None)
+    has, folder = fn(sid) if callable(fn) else (False, None)
+    if not has:
+        return session_cwd(c, sid, ws) if ws else None
+    if not folder or not ws:
+        return None
+    try:
+        p, main = pathlib.Path(folder).resolve(), pathlib.Path(ws).resolve()
+    except (OSError, RuntimeError):
+        return None
+    return p if p.is_dir() and p.is_relative_to(main) and project_of(p) == now_named(proj) else None
 
 
 def recent_session(c, proj, live, rt=None, keep=None) -> str | None:
@@ -2301,7 +2324,7 @@ def recent_session(c, proj, live, rt=None, keep=None) -> str | None:
     mine = own_names(proj)
     for r in c.execute(f"SELECT session FROM presence WHERE project IN ({','.join('?' * len(mine))}) AND seen >= ?"
                        " AND session NOT LIKE 'mcp:%' ORDER BY seen DESC", (*mine, cutoff)):
-        if r["session"] in live and forkable(c, proj, r["session"]) and (rt is None or can_resume(rt, r["session"])) \
+        if r["session"] in live and forkable(c, proj, r["session"], rt) and (rt is None or can_resume(rt, r["session"])) \
                 and (keep is None or keep(r["session"])):
             return r["session"]
     return None
@@ -3306,7 +3329,7 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             sid = None
             if not has_via(c, r["id"], "resume") and not outboxed(sender_of(r)):
                 if conversation:
-                    sid = to_s if forkable(c, proj, to_s) and can_resume(rt, to_s) \
+                    sid = to_s if forkable(c, proj, to_s, rt) and can_resume(rt, to_s) \
                         and (to_s not in live or t.no_wake_port(to_s)) else None
                 else:
                     sid = recent_session(c, proj, live, rt, keep=t.no_wake_port)
@@ -3327,7 +3350,8 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
                 continue
             if fork:
                 one_a_tick(held)
-                resume(c, r, sid, session_cwd(c, sid, ws) or ws, rt, ws, prompt=None if conversation else DELEGATE_PROMPT)
+                resume(c, r, sid, fork_folder(c, rt, proj, sid, ws) or ws, rt, ws,
+                       prompt=None if conversation else DELEGATE_PROMPT)
                 continue
             if not r["delivered"] and mcp:
                 log(_("{project}: {id} was held {minutes} {minutes:minute|minutes} while an MCP session used the "

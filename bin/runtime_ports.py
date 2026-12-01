@@ -1177,6 +1177,15 @@ class Sessions:
         m, native = self._mod(sid)
         return m.resume_args(native)
 
+    def session_origin(self, sid) -> tuple[bool, str | None]:
+        """Where the session's own runtime recorded it began, for a runtime whose resume finds an id anywhere (its optional
+        session_origin; Codex): (True, the folder resolved) or (True, None) when that can't be read; (False, None) for a
+        runtime that doesn't say, whose resume the tool itself binds to the session's folder. hubbus
+        forks a session only in its project's folder (forkable; docs/design/runtime-codex.md, Step 3 r4)."""
+        m, native = self._mod(sid)
+        fn = getattr(m, "session_origin", None) if m else None
+        return (True, fn(native)) if callable(fn) else (False, None)
+
     def wake(self, sid, text) -> bool:
         m, native = self._mod(sid)
         fn = getattr(m, "wake", None) if m else None

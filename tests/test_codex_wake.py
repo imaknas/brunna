@@ -220,6 +220,25 @@ class Wake(unittest.TestCase):
         self.assertEqual(seen[0]["input"], [{"type": "text", "text": "the notice"}])
         self.assertTrue(seen[0]["clientUserMessageId"].startswith(runtime_codex.WAKE_ID))
 
+    def test_a_daemon_that_doesnt_answer_isnt_asked_again_at_once(self):
+        """A hung daemon costs one timeout, not one per session a dispatch tick asks about (r4's review, should-fix 3)."""
+        self.d.threads[SID] = "idle"
+        self.addCleanup(runtime_codex._QUIET.__setitem__, 0, 0.0)
+        with mock.patch.object(runtime_codex, "DAEMON_TIMEOUT_S", 0.2):
+            hang = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            path = os.path.join(self.sockdir, "h")
+            hang.bind(path)
+            hang.listen(4)
+            self.addCleanup(hang.close)
+            link = self.home / "app-server-control" / "app-server-control.sock"
+            link.unlink()
+            link.symlink_to(path)
+            self.assertEqual(runtime_codex.wake_gap(SID), "not_armed")
+            self.assertGreater(runtime_codex._QUIET[0], 0)
+            calls = len(self.d.calls)
+            self.assertEqual(runtime_codex.wake_gap(SID), "not_armed")
+            self.assertEqual(len(self.d.calls), calls)
+
     def test_the_port_is_there(self):
         self.assertIn("wake", runtime_ports.capabilities("codex"))
         self.assertIsNone(runtime_codex.unsupported("wake"))

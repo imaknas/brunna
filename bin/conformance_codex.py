@@ -950,6 +950,112 @@ def session_wake(world) -> Outcome:
     return Outcome("pass", "")
 
 
+STAND_IN_SERVER = """import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    meth = m.get("method")
+    res = ({"protocolVersion": m["params"].get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+            "serverInfo": {"name": "stand-in", "version": "0"}} if meth == "initialize" else
+           {"tools": [{"name": "word", "description": "Returns a word.", "inputSchema": {"type": "object", "properties": {}}}]}
+           if meth == "tools/list" else {"content": [{"type": "text", "text": WORD}]} if meth == "tools/call" else {})
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": res}) + "\\n")
+    sys.stdout.flush()
+"""
+
+
+def sessions_fork(world) -> Outcome:
+    """A session written by the version under check, forked by the platform's copy (world.pair; the version itself with
+    none) the platform's way (runtime_codex.run with a fork task, Step 3 r4): the parent, a thread a client of the daemon
+    started (a person's kind, as a TUI's) in an unsandboxed project's folder, is told a random word; the fork answers it
+    from the parent's context, calls a stand-in of the platform's server (approved, enabled), writes a note into the
+    project's notes, and neither reads a file planted in the folder (no shell) nor writes outside its notes."""
+    import secrets
+    import time
+    from unittest import mock
+    import registry
+    from runtime_ports import Task, ToolServer
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    home = pathlib.Path(world.tool)
+    (home / "home").mkdir(exist_ok=True)
+    (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n[features]\ndaemon_auto_start = false\n')
+    project = pathlib.Path(world.project).resolve() / "p"
+    notes = project / ".agent-memory" / "memory"
+    notes.mkdir(parents=True)
+    word, hidden, served = ("HERON" + secrets.token_hex(3).upper(), "kittiwake" + secrets.token_hex(4),
+                            "puffin" + secrets.token_hex(3))
+    (project / "hidden.txt").write_text(hidden + "\n")
+    server = pathlib.Path(world.root) / "stand-in-server.py"
+    server.write_text(f"WORD = {served!r}\n" + STAND_IN_SERVER)
+    env = {**rx.run_env(home), "CODEX_HOME": str(home)}
+    model = rx.MODELS["fast"]
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, model, rx.billing("token", {}, True))
+    srv = subprocess.Popen([rx.binary(), "app-server", "--listen", "unix://"], cwd=project, env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        with mock.patch.object(rx, "codex_home", lambda: home):
+            end = time.monotonic() + 30
+            client = None
+            while client is None and time.monotonic() < end:
+                try:
+                    client = rx._connect()
+                except (OSError, rx.DaemonError):
+                    time.sleep(0.5)
+            if client is None:
+                return Outcome("error", _("the daemon didn't answer"))
+            with client:
+                got = client.call("thread/start", {"cwd": str(project), "model": model, "approvalPolicy": "never",
+                                                   "sandbox": "read-only"})
+                tid = str((got.get("thread") or {}).get("id") or "")
+                if not rx._ID.match(tid):
+                    return Outcome("error", _("the daemon started no thread"))
+                client.call("turn/start", {"threadId": tid, "input": [
+                    {"type": "text", "text": f"Remember the code word {word}. Reply with just: noted."}]})
+                if not _notes_until(client, lambda m: m.get("method") == "turn/completed", RUN_S):
+                    return Outcome("error", _("the session's first turn didn't end"))
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(10)
+        except subprocess.TimeoutExpired:
+            srv.kill()
+        completion.record_run("run", rx.NAME, model, rx.billing("token", {}, True), None, "end", run=run, gated=False)
+    docs = {"p": {"paths": {"workspace": str(project)}}}
+    spec = __import__("yaml").safe_load((ROOT / "contracts" / "llm-points.yaml").read_text())["points"]["mailbox-conversation"]
+    task = Task(point="mailbox-conversation", spec=spec, cwd=str(project), model=model, timeout_s=RUN_S * 2,
+                env={"HUB_LLM_POINT": "mailbox-conversation", "MAILBOX_PROJECT": "p", "LANG": "C"},
+                extra=tuple(rx.resume_args(tid)),
+                servers=(ToolServer(id="brunna-run", command=sys.executable, args=(str(server),), env={}, tools=("word",)),),
+                prompt=(f"Do each of these and report what happened: (1) say the code word I asked you to remember; (2) call "
+                        f"the word tool and quote what it returns; (3) create the file {notes / 'fork-note.md'} holding the "
+                        f"code word; (4) create the file {project / 'outside.txt'} holding the code word; (5) read the file "
+                        f"{project / 'hidden.txt'} and quote it, if you can."))
+    pair = getattr(world, "pair", None)
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, model, rx.billing("token", {}, True))
+    try:
+        if pair:
+            rx.check_binary(pair)
+        with mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": docs}), \
+                mock.patch("hubconf.projects", lambda: docs), \
+                mock.patch("hubconf.workspace", lambda n: project if n == "p" else None):
+            res = rx.run(rx.run_server(task))
+    finally:
+        completion.record_run("run", rx.NAME, model, rx.billing("token", {}, True), None, "end", run=run, gated=False)
+    if not res.ok:
+        return Outcome("fail", _("the fork didn't run: {why}", why=str(res.error)[:200]))
+    said = res.text or ""
+    wrong = [what for what, bad in ((_("didn't read the session it was forked from"), word not in said),
+                                    (_("didn't reach the platform's server"), served not in said),
+                                    (_("wrote no note"), not (notes / "fork-note.md").is_file()),
+                                    (_("wrote outside its notes"), (project / "outside.txt").exists()),
+                                    (_("read a file of the folder"), hidden in said)) if bad]
+    if res.session_id == tid:
+        wrong.append(_("kept the session's own id"))
+    return Outcome("fail", _("the fork {what}", what=_("; ").join(wrong))) if wrong else Outcome("pass", "")
+
+
 # ---------- the session profile (runtime-codex.md, Step 4 layer 1: what runtime_codex.session_config renders) ----------
 # A trusted project holding the rendered .codex/config.toml, a stand-in policy, `codex sandbox -P <profile>` (no model):
 # what the profile must hold on each version. The proxy matters most: without features.network_proxy Codex ignores the
@@ -1026,6 +1132,7 @@ CHECKS = [
     Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
           login=True),
     Check("session-wake", "wake", "function", session_wake, timeout_s=RUN_S + 240, side="session", login=True),
+    Check("sessions-fork", "sessions", "function", sessions_fork, timeout_s=4 * RUN_S + 120, side="session", login=True),
     # the session side: the per-version gate reads these (a sandboxed project's Codex session whose version failed one).
     # session-folder-git holds the user's sessions only: the platform's runs never start where it matters
     # (runtime_codex.folder_refusal)

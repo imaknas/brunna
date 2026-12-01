@@ -55,5 +55,15 @@
  "a wake of an unloaded thread said it was taken": "喚醒已卸載的 thread 卻說已接受",
  "a message queued on an unloaded thread was left there": "排在已卸載 thread 上的訊息沒被收回",
  "the daemon didn't answer": "daemon 沒有回應",
- "the daemon started no thread": "daemon 沒有開出 thread"
+ "the daemon started no thread": "daemon 沒有開出 thread",
+ "the session's first turn didn't end": "session 的第一輪沒有結束",
+ "the fork didn't run: {why}": "fork 沒有跑起來:{why}",
+ "didn't read the session it was forked from": "沒讀到它 fork 自的那個 session",
+ "didn't reach the platform's server": "沒連到平台的伺服器",
+ "wrote no note": "沒寫筆記",
+ "wrote outside its notes": "寫到筆記以外的地方",
+ "read a file of the folder": "讀了資料夾裡的檔案",
+ "kept the session's own id": "沿用了原 session 的 id",
+ "the fork {what}": "這個 fork {what}",
+ "; ": ";"
 }

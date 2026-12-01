@@ -32,6 +32,13 @@ def nested(extra):
     if extra:
         spaces.append({{"type": "namespace", "name": "collaboration", "tools": [{{"type": "function", "name": "spawn_agent"}}]}})
     return {{"type": "additional_tools", "role": "developer", "tools": spaces}}
+servers = sorted({{v.split("=", 1)[0].split(".")[1] for v in cvals if v.startswith("mcp_servers.")}})
+def deferred():
+    if not servers or conf.get("no_deferred"):
+        return []
+    names = "".join("- mcp__%s\n" % x.replace("-", "_") for x in servers + conf.get("extra_deferred", []))
+    return [{{"type": "message", "role": "developer", "content": [{{"type": "input_text",
+             "text": "<tools>\nDeferred tool namespaces:\n" + names + "</tools>"}}]}}]
 def cval(key):
     for v in cvals:
         k, _s, rest = v.partition("=")
@@ -47,10 +54,15 @@ if args[:2] == ["login", "status"]:
 if args[:2] == ["debug", "prompt-input"]:
     items = [] if conf.get("no_list") else [nested(conf.get("pre_extra"))]
     items.append({{"type": "message", "role": "developer", "content": [{{"type": "input_text", "text": "You are Codex"}}]}})
+    items += deferred()
     print(json.dumps(items))
     sys.exit(0)
 if args[:1] == ["exec"]:
     home = pathlib.Path(os.environ["CODEX_HOME"])
+    fork = args[-2] if args[1:2] == ["fork"] else None
+    if fork and not any((home / "sessions").rglob("rollout-*%s.jsonl" % fork)):
+        sys.stderr.write("Error: thread/fork: thread/fork failed: no rollout found for thread id %s" % fork)
+        sys.exit(1)
     profile = cval("default_permissions")
     fs = cval("permissions.%s.filesystem" % profile) or {{}}
     entries = [{{"path": {{"type": "glob_pattern", "pattern": k}} if "*" in k else {{"type": "path", "path": k}}, "access": v}}
@@ -59,10 +71,23 @@ if args[:1] == ["exec"]:
     entries.append({{"path": {{"type": "path", "path": str(home / "tmp" / "arg0-macos" / "codex-arg0x")}}, "access": "read"}})
     if conf.get("entries_extra"):
         entries.append({{"path": {{"type": "path", "path": "/"}}, "access": "write"}})
-    lines = [{{"type": "session_meta", "payload": {{"id": "t1", "originator": "codex_exec", "cli_version": "0.169.0"}}}},
-             {{"type": "response_item", "payload": nested(conf.get("post_extra"))}},
-             {{"type": "world_state", "payload": {{"state": {{"top_level_tools": {{"functions": "a", "functions.exec": "b",
-                                                                          "functions.wait": "c"}}}}}}}},
+    meta = {{"id": "t2" if fork else "t1", "originator": "codex_exec", "cli_version": "0.169.0"}}
+    if fork:
+        meta["forked_from_id"] = conf.get("forked_from", fork)
+    tools = nested(conf.get("post_extra"))
+    if fork and not conf.get("full_tools"):   # a fork's turn declares only the run's new tools (measured 12-01)
+        tools["tools"] = [{{"type": "namespace", "name": "functions", "tools": [t for t in tools["tools"][0]["tools"]
+                                                                              if t["name"] == "exec"]}}] + tools["tools"][1:]
+    said = [{{"type": "response_item", "payload": x}} for x in deferred()]
+    if fork:
+        said.append({{"type": "response_item", "payload": {{"type": "message", "role": "user", "content": [{{"type": "input_text",
+            "text": conf.get("agents_text", "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nThe previously provided AGENTS.md "
+                                            "instructions no longer apply.\n</INSTRUCTIONS>")}}]}}}})
+    world = {{"top_level_tools": {{"functions": "a", "functions.exec": "b", "functions.wait": "c",
+                                  **({{"collaboration": "d"}} if fork else {{}})}}}}
+    lines = [{{"type": "session_meta", "payload": meta}},
+             {{"type": "response_item", "payload": tools}}, *said,
+             {{"type": "world_state", "payload": {{"full": False, "state": world}} if fork else {{"state": world}}}},
              {{"type": "turn_context", "payload": {{"model": conf.get("model_seen") or cval("model"), "approval_policy": "never",
                "multi_agent_version": "disabled", "active_permission_profile": {{"id": profile, "extends": ":read-only"}},
                "permission_profile": {{"type": "managed", "network": conf.get("network", "restricted"),
@@ -70,8 +95,8 @@ if args[:1] == ["exec"]:
     if not conf.get("no_rollout"):
         day = home / "sessions" / "2026" / "11" / "14"
         day.mkdir(parents=True, exist_ok=True)
-        (day / "rollout-2026-11-14T00-00-00-t1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
-    print(json.dumps({{"type": "thread.started", "thread_id": "t1"}}))
+        (day / ("rollout-2026-11-14T00-00-00-%s.jsonl" % meta["id"])).write_text("".join(json.dumps(x) + "\n" for x in lines))
+    print(json.dumps({{"type": "thread.started", "thread_id": meta["id"]}}))
     if conf.get("fail"):
         print(json.dumps({{"type": "turn.failed", "error": {{"message": conf["fail"]}}}}))
         sys.exit(1)

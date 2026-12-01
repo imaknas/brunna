@@ -22,14 +22,19 @@ Ports (runtime_ports infers them from the functions below):
                package installed into a prefix of its own, the native binary returned (Step 1)
   completion   complete / health: the platform's own runs on the store's checked copy, in a run home of their own
                (HOME_CONFIG), tool-free, checked before (prompt-input) and after (the rollout) against the pinned shape
-  agent        run / describe: only the judgment points that work in a copy of a memory branch (point_refusal), in a
+  agent        run / describe: the judgment points that work in a copy of a memory branch (point_refusal), in a
                folder whose git config the platform owns (folder_refusal: Codex runs git as you there, B1), the shell
-               under a per-run permission profile
+               under a per-run permission profile; and mailbox-conversation as a fork of a session (resume_args,
+               FORK_POINTS; Step 3 r4): `exec fork` in a run home holding a copy of the parent's rollout, bound to the
+               folder Codex recorded for it (session_origin), only in a project that isn't sandboxed, with no shell
+  confine / rule_check / tool_servers / run_server   platform_settings (a settings: platform run's whole profile, from
+               the policy), rules_problems, ambient_servers (none: sealed) and server_args (the platform's mail tools,
+               each approved): only a fork uses them. Not the session gate: a sandboxed project's sessions are refused by
+               confinement(), which asks unconfined() first
   auth         auth_env / clean_env / credentials / is_login_error / billing, login_window, login_check: the user's
                login file, linked into each run's home (M9); never `codex login` or `logout` with a run's home
 Absent (Unsupported; doctor's feature table names each, with unsupported(port)'s reason): instructions (the rules arrive by
-the SessionStart injection, so nothing writes the tracked AGENTS.md), confine (it would let the platform's own runs start in a
-project's folder while B1 holds; its sessions are checked by confinement() instead), stream, tool_servers, rule_check, run_server.
+the SessionStart injection, so nothing writes the tracked AGENTS.md), stream.
   wake         can_wake / wake_gap / wake: asked of the user's daemon over its control socket (thread/read, thread/queue/add,
                thread/queue/delete; Step 3 r4): a session of a project that isn't sandboxed, from 0.172, whose thread the
                daemon has loaded; a message queued on a thread that unloaded meanwhile is taken back
@@ -165,12 +170,7 @@ def unsupported(port: str) -> str | None:
     why = {
         "instructions": _("Codex reads no untracked rules file, so the platform's rules arrive by its session-start hook "
                           "instead"),
-        "confine": _("Codex runs git as you in a run's folder (B1), so the platform's own Codex runs start only in folders "
-                     "whose git config it owns; its sessions are checked another way (runtime-codex.md, Step 4)"),
         "stream": _("leases stay on Claude Code"),
-        "tool_servers": _("the platform's Codex runs load no tool server at all"),
-        "rule_check": _("the platform's Codex runs hold no project's own rules"),
-        "run_server": _("the platform's Codex runs get no mail tools"),
         "session_write": _("its sessions' profile doesn't give them the push request folder yet, so they can't ask the "
                            "platform to push: push requests are not supported for Codex sessions"),
     }
@@ -1203,6 +1203,26 @@ def rollout(sid: str) -> pathlib.Path | None:
     return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
 
 
+def session_origin(sid: str) -> str | None:
+    """The folder Codex recorded for this session when a person started it (its rollout's session_meta cwd), resolved:
+    where a fork of it is bound (Step 3 r4, the blind review's B1: `exec fork <id>` finds an id anywhere in the user's
+    home, and the id a letter names can be any). None when the rollout can't be read, isn't this session's, or is a
+    program's run (`codex exec`)."""
+    f = rollout(sid)
+    if not f:
+        return None
+    try:
+        with open(f, errors="replace") as fh:
+            meta = (json.loads(fh.readline(META_LINE_MAX) or "null") or {}).get("payload") or {}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(meta, dict) or sid not in (meta.get("session_id"), meta.get("id")) \
+            or meta.get("originator") == EXEC_ORIGINATOR or meta.get("forked_from_id"):
+        return None
+    cwd = meta.get("cwd")
+    return os.path.realpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
+
+
 LAST_CHARS = 500              # how much of a session's last reply session_summary gives, as Claude Code's wait keeps
 CHUNK_BYTES = 1 << 20         # a rollout is read from its end in chunks of this, until the turn event looked for
 MAX_BACK_BYTES = 64 << 20     # and no further back than this: a long session's file is large
@@ -1363,11 +1383,11 @@ class _Daemon:
     """One JSON-RPC connection to Codex's app-server daemon: WebSocket text frames over its unix socket (M11), standard
     library only. Every read is bounded by the socket's timeout."""
 
-    def __init__(self, path: str, timeout: float = DAEMON_TIMEOUT_S):
+    def __init__(self, path: str, timeout: float | None = None):
         import base64
         import socket
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.s.settimeout(timeout)
+        self.s.settimeout(DAEMON_TIMEOUT_S if timeout is None else timeout)
         try:
             self.s.connect(path)
             key = base64.b64encode(os.urandom(16)).decode()
@@ -1487,18 +1507,31 @@ def daemon_socket() -> str | None:
         return None
 
 
+DAEMON_QUIET_S = 60   # a daemon that didn't answer isn't asked again for this long in the same process (a dispatch tick
+_QUIET = [0.0]        # asks per session, and one that hangs would cost DAEMON_TIMEOUT_S each)
+
+
 def _connect() -> _Daemon:
     """A connection to the user's daemon, initialized with the experimental methods (the queue's). OSError or DaemonError
-    when there is none to reach."""
+    when there is none to reach, or it didn't answer within DAEMON_QUIET_S."""
+    import time
+    if time.monotonic() < _QUIET[0]:
+        raise DaemonError("the daemon didn't answer a moment ago")
     path = daemon_socket()
     if not path:
         raise DaemonError("no daemon socket")
-    d = _Daemon(path)
+    try:
+        d = _Daemon(path)
+    except TimeoutError:
+        _QUIET[0] = time.monotonic() + DAEMON_QUIET_S
+        raise
     try:
         d.call("initialize", {"clientInfo": {"name": "brunna", "version": "1"}, "capabilities": {"experimentalApi": True}})
         d._send(0x1, json.dumps({"jsonrpc": "2.0", "method": "initialized"}).encode())
-    except BaseException:
+    except BaseException as e:
         d.close()
+        if isinstance(e, TimeoutError) or "no answer in time" in str(e):
+            _QUIET[0] = time.monotonic() + DAEMON_QUIET_S
         raise
     return d
 
@@ -2425,20 +2458,71 @@ def _texts(items) -> list[str]:
     return out
 
 
-def shape_problems(items, shell: bool = False) -> list[str]:
-    """What in a run's input (prompt-input's list, or the rollout's response items) is more than the pinned shape."""
+def server_namespace(server_id: str) -> str:
+    """The namespace Codex gives an MCP server's tools (measured 12-01: brunna-run → mcp__brunna_run)."""
+    return "mcp__" + re.sub(r"[^A-Za-z0-9_]", "_", server_id)
+
+
+_ADDED = re.compile(r"^(?:Added deferred tool namespaces|Deferred tool namespaces):\s*$")
+_LISTED = re.compile(r"^- ([A-Za-z0-9_]+)(?::|\s*$)")
+# what a fork's own turn says of the parent's context (measured 12-01): a retraction, never new instructions
+FORK_RETRACTS = {"# AGENTS.md instructions": "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nThe previously provided AGENTS.md "
+                                             "instructions no longer apply"}
+
+
+def _deferred_added(text: str) -> list[str] | None:
+    """The deferred tool namespaces a <tools> context message adds (its "Deferred" or "Added deferred" list; a "Removed"
+    list adds none), or None when the message says anything else."""
+    added, listing = [], False
+    for line in text.strip().splitlines()[1:]:
+        line = line.strip()
+        if line == "</tools>":
+            continue
+        if _ADDED.match(line):
+            listing = True
+        elif line.startswith("Removed deferred tool namespaces:"):
+            listing = False
+        elif (m := _LISTED.match(line)):
+            if listing:
+                added.append(m[1])
+        elif line:
+            return None
+    return added
+
+
+def _skills_listed(text: str) -> bool:
+    """Whether a <skills_instructions> message lists any skill (a fork's update of the parent's says none are listed)."""
+    return any(line.lstrip().startswith("- ") for line in text.splitlines())
+
+
+def shape_problems(items, shell: bool = False, servers=(), fork: bool = False) -> list[str]:
+    """What in a run's input (prompt-input's list, or the rollout's response items) is more than the pinned shape.
+    servers: the platform's tool servers the run was given (their namespaces may be announced as deferred tools, and
+    nothing else may). fork: the items are a fork's own turn (runtime-codex.md, Step 3 r4): its tools are a delta, each
+    within the pinned ones, and what it says of the parent's context (a retraction of its AGENTS.md, a skills update
+    listing none) is allowed."""
     got = tools_shape(items)
     if got is None:
         return [_("no tool list to check: the model's tools aren't shown before the run")]
     spaces, nested = got
     out = []
-    if spaces != PINNED_NAMESPACES:
+    within = all(ns in PINNED_NAMESPACES and set(tools) <= set(PINNED_NAMESPACES[ns]) for ns, tools in spaces.items())
+    if (spaces != PINNED_NAMESPACES) if not fork else not within:
         out.append(_("tool namespaces {got}, pinned {want}", got=json.dumps(spaces, sort_keys=True),
                      want=json.dumps(PINNED_NAMESPACES)))
     if (extra := sorted(nested - PINNED_NESTED - (SHELL_NESTED if shell else frozenset()))):
         out.append(_("nested tools beyond the pinned ones: {tools}", tools=", ".join(extra[:8])))
+    allowed = {server_namespace(i) for i in servers}
     for t in _texts(items):
-        if (hit := next((m for m in FORBIDDEN_CONTEXT if t.lstrip().startswith(m)), None)):
+        text = t.lstrip()
+        hit = next((m for m in FORBIDDEN_CONTEXT if text.startswith(m)), None)
+        if hit == "<tools>" and (added := _deferred_added(text)) is not None and set(added) <= allowed:
+            continue
+        if fork and hit == "<skills_instructions>" and not _skills_listed(text):
+            continue
+        if fork and hit in FORK_RETRACTS and text.startswith(FORK_RETRACTS[hit]):
+            continue
+        if hit:
             out.append(_("context the run doesn't ask for: {what}", what=hit))
     return out
 
@@ -2452,12 +2536,15 @@ def _entries_of(profile) -> set:
     return out
 
 
-def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: str | None = None) -> list[str]:
+def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: str | None = None, servers=(),
+                     fork: str | None = None) -> list[str]:
     """What the rollout of a run says it was sent beyond the pinned shape: its additional_tools and context, each turn's
     settings (the model asked for, approval never, sub-agents disabled, the network restricted, the run's own profile with
     exactly the rendered entries, beside the root read and Codex's own read of its arg0 folder in the run's home), and
-    every world_state's top-level tools."""
-    items, turns, worlds = [], [], []
+    every world_state's top-level tools. fork: the parent's id, for a fork's rollout (Step 3 r4): it holds only the fork's
+    own lines (measured 12-01), its session_meta names that parent, its tools are a delta (shape_problems fork), and a
+    world_state that isn't full (the parent's world plus the delta) isn't read."""
+    items, turns, worlds, metas = [], [], [], []
     try:
         with open(path) as f:
             for line in f:
@@ -2473,10 +2560,15 @@ def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: st
                 elif e.get("type") == "turn_context":
                     turns.append(p)
                 elif e.get("type") == "world_state":
-                    worlds.append(p.get("state") or {})
+                    if not (fork and p.get("full") is False):
+                        worlds.append(p.get("state") or {})
+                elif e.get("type") == "session_meta":
+                    metas.append(p)
     except OSError as e:
         return [_("the run's rollout can't be read: {error}", error=e.strerror or e)]
-    out = shape_problems(items, shell)
+    out = shape_problems(items, shell, servers, fork=bool(fork))
+    if fork and (len(metas) != 1 or metas[0].get("forked_from_id") != fork):
+        out.append(_("the rollout isn't a fork of the session asked for"))
     if not turns:
         out.append(_("the rollout holds no turn settings"))
     want = {(k, v) for k, v in entries.items()} | {("special:root", "read")}
@@ -2500,14 +2592,17 @@ def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: st
         if got != want:
             out.append(_("permission entries differ from the rendered ones: {extra}",
                          extra=", ".join(f"{a} {p}" for p, a in sorted(got ^ want))[:300]))
+    tops = {"functions", "functions.exec", "functions.wait"} | {server_namespace(i) for i in servers}
     for world in worlds:
-        if not set(world.get("top_level_tools") or {}) <= {"functions", "functions.exec", "functions.wait"}:
+        if not set(world.get("top_level_tools") or {}) <= tops:
             out.append(_("top-level tools {got}", got=", ".join(sorted(world.get("top_level_tools") or {}))))
     return list(dict.fromkeys(out))
 
 
-def _rollout(home) -> pathlib.Path | None:
-    hits = sorted((pathlib.Path(home) / "sessions").glob("*/*/*/rollout-*.jsonl"))
+def _rollout(home, besides: pathlib.Path | None = None) -> pathlib.Path | None:
+    """The run's one rollout in its home; besides: a parent's copied in for a fork, which isn't counted."""
+    hits = [h for h in sorted((pathlib.Path(home) / "sessions").glob("*/*/*/rollout-*.jsonl"))
+            if besides is None or h.resolve() != pathlib.Path(besides).resolve()]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -2647,9 +2742,13 @@ SCHEMA_ASK = "Answer with only a JSON value that matches this JSON Schema, and n
 
 
 def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeout_s: float, shell: bool,
-             entries: dict, base_env=None, model: str | None = None, schema=None) -> dict:
+             entries: dict, base_env=None, model: str | None = None, schema=None, servers=(), fork: str | None = None,
+             parent: pathlib.Path | None = None) -> dict:
     """prompt-input with args, then the run with them, then the rollout: {"ok", "text", "error", "tokens", "refused"}.
-    schema: sent with --output-schema on the run (prompt-input takes no such flag); None: none."""
+    schema: sent with --output-schema on the run (prompt-input takes no such flag); None: none. servers: the ids of the
+    platform's tool servers args attach. fork: the id of the session the run forks (`exec fork`), whose rollout is parent,
+    already copied into home (Step 3 r4); prompt-input then shows the fork's own tools, what a fresh thread of these args
+    gets (measured 12-01: a fork's tools are its run's)."""
     env = run_env(home, base_env)
     pre = subprocess.run([exe, "debug", "prompt-input", *args, "x"], cwd=folder, env=env, capture_output=True, text=True,
                          timeout=120, stdin=subprocess.DEVNULL)
@@ -2660,7 +2759,7 @@ def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeou
     if not isinstance(items, list):
         return {"ok": False, "started": False, "error": _("the check before the run couldn't read what Codex would send (exit {code})",
                                                           code=pre.returncode)}
-    if (why := shape_problems(items, shell)):
+    if (why := shape_problems(items, shell, servers)):
         refused = _("the run of {point} would get more than its pinned tools ({what}): not run", point=point,
                     what="; ".join(why)[:300])
         _tools_alert(point, refused)
@@ -2671,22 +2770,26 @@ def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeou
         schema_file = pathlib.Path(home) / "output-schema.json"
         schema_file.write_text(json.dumps(schema))
         extra = ["--output-schema", str(schema_file)]
-    argv = [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json", *args, *extra, "-o", str(out_file), "-"]
+    argv = [exe, "exec", *(["fork"] if fork else []), "--strict-config", "--skip-git-repo-check", "--json", *args, *extra,
+            "-o", str(out_file), *([fork] if fork else []), "-"]
     code, stdout, stderr, timed_out = _execute(argv, folder, env, prompt, timeout_s)
     if code is None and not timed_out:   # never started
         return {"ok": False, "started": False, "error": _("the run could not start: {error}", error=stderr[:200])}
     try:
-        return _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model)
+        return _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model,
+                          servers=servers, fork=fork, parent=parent)
     except (OSError, ValueError) as e:   # it ran: what it used counts, whatever its output was
         return {"ok": False, "error": _("the run's output could not be read: {error}", error=type(e).__name__),
                 "tokens": _usage(_events(stdout))}
 
 
-def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model) -> dict:
+def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model, servers=(),
+               fork=None, parent=None) -> dict:
     events = _events(stdout)
     tokens = _usage(events)
-    rollout = _rollout(home)
-    why = rollout_problems(rollout, shell, entries, home, model) if rollout else [_("the run left no single rollout to check")]
+    rollout = _rollout(home, parent)
+    why = rollout_problems(rollout, shell, entries, home, model, servers, fork) if rollout \
+        else [_("the run left no single rollout to check")]
     # what the run was sent was more than pinned (whatever became of it), or can't be told of a run that answered: refused
     if (why and rollout) or (why and code == 0):
         refused = _("the run of {point} was sent more than its pinned tools ({what}): its result refused", point=point,
@@ -2776,6 +2879,11 @@ FILE_TOOLS = frozenset({"Read", "Write", "Edit", "Glob", "Grep"})
 KNOWN_FIELDS = frozenset({"caller", "shape", "model_group", "purpose", "output", "timeout_s", "on_failure", "max_tokens",
                           "max_attempts", "tools", "allowed_tools", "permission_mode", "extra_args", "restricted",
                           "works_in", "auth"})
+# A fork of a session (Step 3 r4): the points Codex runs only as a fork of a session of a project that isn't sandboxed, in
+# that project's folder, and the fields only such a run holds (settings: platform is its own profile; the mail its tools)
+FORK_POINTS = ("mailbox-conversation",)
+FORK_FIELDS = frozenset({"settings", "project_env", "mail", "letters_env", "prompt_source", "tool_servers", "prompts"})
+FORK_FLAG = "--fork"
 MODES = ("dontAsk", "acceptEdits")
 ARGS_HELD = ("--strict-mcp-config", "--no-session-persistence")   # what the run's home always does
 _EDIT_RULE = re.compile(r"^Edit\(\./([^()*?\[\]{}\s]+?)(/\*\*)?\)$")
@@ -2796,11 +2904,17 @@ def point_refusal(point: str, spec: dict) -> str | None:
     to what Codex can hold (docs/design/runtime-codex.md, Step 1 (1d) and its r2)."""
     if spec.get("shape") == "completion":
         return None
-    extra = sorted(set(spec) - KNOWN_FIELDS)
+    fork = point in FORK_POINTS
+    extra = sorted(set(spec) - KNOWN_FIELDS - (FORK_FIELDS if fork else frozenset()))
     if extra:
         return _("{point} declares {fields}, which a Codex run can't hold: it runs on another runtime", point=point,
                  fields=", ".join(extra))
-    if spec.get("works_in") != "memory":
+    if fork:
+        if spec.get("settings") != "platform" or not spec.get("project_env") or spec.get("works_in") \
+                or spec.get("prompts") not in (None, "none") \
+                or spec.get("mail") not in (None, "tools", "none") or spec.get("tool_servers") not in (None, "allowed_only"):
+            return _("{point} runs on Codex only as a fork confined to the platform's profile for its project", point=point)
+    elif spec.get("works_in") != "memory":
         return _("{point} doesn't work in a copy of a memory branch, and Codex runs git as you in its folder (B1): only "
                  "those points run on Codex", point=point)
     tools = {t for t in str(spec.get("tools") or "").split(",") if t}
@@ -2901,6 +3015,117 @@ def folder_refusal(cwd) -> str | None:
     return None
 
 
+def resume_args(sid: str) -> list[str]:
+    """The arguments a fork of this session is run with (runtime_ports' Sessions.resume_args → llm.py --session → run()'s
+    task.extra): the session forked, the original untouched (Step 3 r4). Only run() reads them."""
+    return [FORK_FLAG, sid]
+
+
+def _fork_of(task) -> str | None:
+    """The session a run forks: task.extra exactly as resume_args gives it, for a FORK_POINTS point (any other extra, or
+    such a point without it, is refused: Unsupported)."""
+    import runtime_ports
+    fork = task.point in FORK_POINTS
+    if not task.extra and not fork:
+        return None
+    ex = list(task.extra)
+    if not fork or len(ex) != 2 or ex[0] != FORK_FLAG or not _ID.match(str(ex[1])):
+        raise runtime_ports.Unsupported(
+            _("{point} hands Codex arguments of another runtime", point=task.point) if not fork or task.extra
+            else _("{point} runs on Codex only as a fork of a session", point=task.point))
+    return str(ex[1])
+
+
+def _fork_project(task) -> tuple[str, dict]:
+    """(the project a fork works for, its registry entry): the one its point's project_env names; Unsupported when there is
+    none, it isn't in the registry, or its sessions are sandboxed (D13; B1: no platform Codex run in such a folder)."""
+    import registry
+    import runtime_ports
+    project = (task.env or {}).get(task.spec.get("project_env") or "")
+    doc = registry.refresh()["projects"].get(project) if project else None
+    if not doc:
+        raise runtime_ports.Unsupported(_("{point}'s project isn't in the registry: a fork of a Codex session runs only "
+                                          "for a project that is", point=task.point))
+    if registry.sandbox_enforced(doc) or runtime_ports._sessions_sandboxed(project):
+        raise runtime_ports.Unsupported(_("{project} is sandboxed: Codex runs git as you in its folder (B1), so no Codex "
+                                          "session of it is forked", project=project))
+    return project, doc
+
+
+def _project_folder(name: str) -> pathlib.Path | None:
+    import hubconf
+    ws = hubconf.MAIN if name == hubconf.hub_project() else hubconf.workspace(name)
+    return pathlib.Path(os.path.realpath(ws)) if ws else None
+
+
+def fork_folder_refusal(project: str, cwd) -> str | None:
+    """Why a fork of a session of project (one that isn't sandboxed) may not run in cwd, or None: only inside the
+    project's own folder, resolved, and in no other project's folder nested there (S7 restated for Step 3 r4). There
+    Codex's git runs the repo's config as the user, as the owner's own session there does."""
+    import hubconf
+    if not cwd:
+        return _("a Codex run needs a folder")
+    root = _project_folder(project)
+    if not root:
+        return _("{project} has no folder on this machine", project=project)
+    real = pathlib.Path(os.path.realpath(cwd))
+    if real != root and root not in real.parents:
+        return _("{folder} isn't inside {project}'s folder: a fork of its session runs only there", folder=real,
+                 project=project)
+    for other in hubconf.projects():
+        if other != project and (f := _project_folder(other)) and root in f.parents and (real == f or f in real.parents):
+            return _("{folder} is inside {other}'s folder, nested in {project}'s: no fork runs there", folder=real,
+                     other=other, project=project)
+    return None
+
+
+def platform_settings(project: str, spec: dict, run_dir=None, keep=None, cwd=None, folders=(),
+                      exe: str | None = None) -> dict[str, str]:
+    """The confine port: a settings: platform run's whole permission profile, from the neutral policy (Codex honours the
+    declaration with its own profile, never a file of the project's). For a fork of a session of project (Step 3 r4): the
+    folder read; the project's notes written, only when the point's rules write them, with git's files and every runtime's
+    rules-file names under them denied; the project's declared secrets denied, at any depth too; and, its prompt being
+    anyone's, the conventional credential names under the folder. The platform's own denies around all of it
+    (platform_denies). ValueError when it can't be computed."""
+    import policy
+    import registry
+    import runtime_ports
+    doc = registry.refresh()["projects"].get(project)
+    if not doc or not cwd:
+        raise ValueError(_("{project}: the run's profile can't be computed", project=project))
+    here = pathlib.Path(os.path.realpath(cwd))
+    out = profile_entries(read=[here, *folders], exe=exe)
+    notes = policy.notes_dir(project)
+    if MEMORY_NOTES_RULE in (spec.get("allowed_tools") or []):
+        if notes is None:
+            raise ValueError(_("{project} has no notes folder to write", project=project))
+        n = os.path.realpath(notes)
+        out[n] = "write"
+        out[f"{n}/**/.git*"] = "deny"
+        for name in runtime_ports.rules_file_names():
+            for spelled in _folds(name):
+                out[f"{n}/**/{spelled}"] = "deny"
+    dirs, files = policy.secret_paths(project, doc)
+    for x in [*dirs, *files]:
+        for p in dict.fromkeys([str(x), os.path.realpath(x)]):
+            out[p] = "deny"
+    for base, rel in policy.secret_names(project, doc):
+        for b in dict.fromkeys([str(base), os.path.realpath(base)]):
+            out[f"{b}/**/{rel}"] = "deny"
+            out[f"{b}/**/{rel}/**"] = "deny"
+    if spec.get("prompt_source") == "untrusted":
+        deep, top = policy.credential_names()
+        for name in deep:
+            out[f"{here}/**/{name}"] = "deny"
+            out[f"{here}/**/{name}/**"] = "deny"
+        for name in top:
+            out[f"{here}/{name}"] = "deny"
+    return out
+
+
+MEMORY_NOTES_RULE = "Edit(./.agent-memory/memory/**)"   # the rule that lets a run write its project's notes
+
+
 def _writes(task, cwd: pathlib.Path, make: bool) -> list[pathlib.Path]:
     """The paths a run may write, from its Edit(./…) rules, resolved under its folder; make: a folder rule's folder made
     first, since the profile can't make what doesn't exist (r2 S1). ValueError for one that leaves the folder."""
@@ -2917,18 +3142,113 @@ def _writes(task, cwd: pathlib.Path, make: bool) -> list[pathlib.Path]:
 
 
 def _agent_plan(task, exe: str, make: bool = True) -> tuple:
-    """(cwd, args, entries, shell) of an agent run; ValueError / Unsupported with the reason when it can't run."""
+    """(cwd, args, entries, shell, fork) of an agent run; ValueError / Unsupported with the reason when it can't run.
+    fork: the session it forks (Step 3 r4), else None."""
     import runtime_ports
     if (why := point_refusal(task.point, task.spec)):
         raise runtime_ports.Unsupported(why)
-    if task.extra:
-        raise runtime_ports.Unsupported(_("{point} hands Codex arguments of another runtime", point=task.point))
-    if (why := folder_refusal(task.cwd)):
-        raise runtime_ports.Unsupported(why)
-    cwd = pathlib.Path(os.path.realpath(task.cwd))
+    fork = _fork_of(task)
     shell = bool({t for t in str(task.spec.get("tools") or "").split(",") if t})
-    entries = profile_entries(read=[cwd], write=_writes(task, cwd, make) if shell else [], exe=exe)
-    return cwd, run_args(task.model, entries, shell=shell), entries, shell
+    if fork:
+        project, _doc = _fork_project(task)
+        origin = session_origin(fork)
+        if not origin:
+            raise runtime_ports.Unsupported(_("the session {sid} isn't one a person started, as its rollout says: not forked",
+                                              sid=fork))
+        # bound to the folder Codex recorded for the session, never only to what the caller named (review B1)
+        if (why := fork_folder_refusal(project, origin) or fork_folder_refusal(project, task.cwd)):
+            raise runtime_ports.Unsupported(why)
+        if os.path.realpath(task.cwd) != origin:
+            raise runtime_ports.Unsupported(_("a fork of {sid} runs in the folder its session began in, {folder}",
+                                              sid=fork, folder=origin))
+        cwd = pathlib.Path(origin)
+        # no shell: under the run's profile a shell still reaches the keychain (measured 12-01, review B3); the fork writes
+        # its notes with apply_patch, which the profile holds, and mails through the platform's tools
+        shell = False
+        entries = platform_settings(project, task.spec, cwd=cwd, exe=exe)
+    else:
+        if (why := folder_refusal(task.cwd)):
+            raise runtime_ports.Unsupported(why)
+        cwd = pathlib.Path(os.path.realpath(task.cwd))
+        entries = profile_entries(read=[cwd], write=_writes(task, cwd, make) if shell else [], exe=exe)
+    return cwd, run_args(task.model, entries, shell=shell) + server_args(task), entries, shell, fork
+
+
+def _copy_parent(sid: str, home) -> pathlib.Path:
+    """The forked session's rollout, copied into the run's home at its path under the user's Codex home (measured 12-01:
+    `exec fork` finds a thread only by a rollout in its own CODEX_HOME, and a copy is enough). The user's own files are only
+    read. Unsupported when the session has no rollout."""
+    import runtime_ports
+    import shutil
+    src = rollout(sid)
+    if src is None:
+        raise runtime_ports.Unsupported(_("the session {sid} has no rollout to fork", sid=sid))
+    rel = None
+    for d in ("sessions", "archived_sessions"):
+        base = pathlib.Path(os.path.realpath(codex_home() / d))
+        if base in pathlib.Path(os.path.realpath(src)).parents:
+            rel = pathlib.Path(os.path.realpath(src)).relative_to(base)
+    if rel is None or len(rel.parts) != 4:
+        rel = pathlib.Path("0000", "00", "00", src.name)
+    dst = pathlib.Path(home) / "sessions" / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dst)
+    return dst
+
+
+def server_args(task) -> list[str]:
+    """The -c list that attaches the platform's tool servers to a run (run_server made their tools final): each server's
+    command, arguments and environment as given (llm.py refuses a $ in any), its tools the only ones enabled, each
+    approved (under approval never an MCP call is refused otherwise, measured 12-01)."""
+    out = []
+    for sv in task.servers:
+        key = f"mcp_servers.{sv.id}"
+        env = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in sv.env.items())
+        out += ["-c", f"{key}.command={_toml(sv.command)}", "-c", f"{key}.args=[{', '.join(_toml(a) for a in sv.args)}]",
+                "-c", f"{key}.env={{{env}}}", "-c", f"{key}.enabled_tools=[{', '.join(_toml(t) for t in sv.tools)}]"]
+        for t in sv.tools:
+            out += ["-c", f"{key}.tools.{t}.approval_mode=\"approve\""]
+    return out
+
+
+def run_server(task):
+    """The platform's tool servers for this run, made final: note only for a run whose rules write the notes (as
+    runtime_claude.run_server). Their tools reach the run through server_args."""
+    if not task.servers:
+        return task
+    notes = MEMORY_NOTES_RULE in (task.spec.get("allowed_tools") or [])
+    return task._replace(servers=tuple(sv._replace(tools=tuple(t for t in sv.tools if t != "note" or notes))
+                                       for sv in task.servers))
+
+
+def ambient_servers(task) -> list[str] | None:
+    """None: a run loads no tool server of its environment (sealed). Its home names none and trusts no folder, so neither
+    the user's servers nor a project's .codex/config.toml load; only those server_args attaches."""
+    return None
+
+
+def servers_named(task) -> list[str]:
+    return []
+
+
+def command_rules(rules) -> list[str]:
+    """A Codex run's rules start no command: its file tools are its shell, held by the profile."""
+    return []
+
+
+def rules_problems(rules, *, sandboxed: bool, network, untrusted: bool, cwd=None, servers: bool = True) -> list[str]:
+    """Why a confined run with these rules doesn't start on Codex, one sentence each: only Edit(./…) rules naming a path
+    below its folder have a counterpart in its profile (point_refusal's table), and a sandboxed project's run never runs
+    here."""
+    out = [_("{rule} has no counterpart in Codex's profile", rule=r) for r in rules or [] if not _edit_rule_ok(str(r))]
+    if sandboxed:
+        out.append(_("a sandboxed project's confined run doesn't run on Codex (B1)"))
+    return out
+
+
+def rule_problems(task, *, sandboxed: bool, network, untrusted: bool) -> list[str]:
+    return rules_problems(task.spec.get("allowed_tools") or [], sandboxed=sandboxed, network=network,
+                          untrusted=untrusted, cwd=task.cwd)
 
 
 def describe(task) -> list:
@@ -2938,8 +3258,9 @@ def describe(task) -> list:
         exe = binary()
     except runtime_ports.Unsupported:
         exe = NAME
-    _cwd, args, _entries, _shell = _agent_plan(task, exe, make=False)
-    return [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json", *args, "-o", "<file>", "-"]
+    _cwd, args, _entries, _shell, fork = _agent_plan(task, exe, make=False)
+    return [exe, "exec", *(["fork"] if fork else []), "--strict-config", "--skip-git-repo-check", "--json", *args,
+            "-o", "<file>", *([fork] if fork else []), "-"]
 
 
 def run(task):
@@ -2954,10 +3275,12 @@ def run(task):
         return TaskResult(False, error=_(NOT_LOGGED_IN), runtime_version=version, started=False)
     home = None
     try:
-        cwd, args, entries, shell = _agent_plan(task, exe)
+        cwd, args, entries, shell, fork = _agent_plan(task, exe)
         home = run_home()
+        parent = _copy_parent(fork, home) if fork else None
         got = _one_run(task.point, exe, cwd, home, args, _schema_prompt(task.prompt, task.output_schema), task.timeout_s,
-                       shell, entries, task.env, model=task.model)
+                       shell, entries, task.env, model=task.model, servers=tuple(sv.id for sv in task.servers),
+                       fork=fork, parent=parent)
     except (ValueError, runtime_ports.Unsupported) as e:
         return TaskResult(False, error=str(e), runtime_version=version, started=False)
     except (OSError, subprocess.SubprocessError) as e:

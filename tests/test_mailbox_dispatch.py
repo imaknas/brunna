@@ -333,6 +333,24 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(self.resumed, [])
         self.assertEqual(sorted(i for _p, ids in self.handled for i in ids), ["m1", "m2"])
 
+    def test_a_runtimes_own_record_of_where_the_session_began_binds_the_fork(self):
+        """A runtime whose resume finds an id anywhere (Codex: session_origin) has its session forked only when the folder
+        it recorded is the recipient project's own: presence an unsandboxed agent can forge isn't enough (r4's review B1),
+        and the fork starts in that folder."""
+        started = []
+        self.m.resume = lambda c, r, sid, cwd, rt, ws=None, prompt=None: started.append((r["id"], sid, cwd))
+        (self.ws / "sub").mkdir()
+        origins = {"A": str(self.ws / "sub"), "B": str(self.tmp / "elsewhere"), "C": None}
+        (self.tmp / "elsewhere").mkdir()
+        self.rt.session_origin = lambda sid: (True, origins.get(sid))
+        self.m.project_of = lambda p: "proj" if p.is_relative_to(self.ws.resolve()) else None
+        for i, sid in enumerate("ABC"):
+            self.rt.tokens[sid] = 1_000
+            self.seen(sid, minutes_ago=600)
+            self.send(f"m{i}", "proj", "question", to_session=sid, minutes_ago=10)
+        self.dispatch()
+        self.assertEqual(started, [("m0", "A", (self.ws / "sub").resolve())])
+
     def test_a_sandboxed_projects_session_is_never_forked(self):
         """D13: a background fork only for a project that isn't sandboxed, on every runtime."""
         self.rt.tokens["A"] = 1_000

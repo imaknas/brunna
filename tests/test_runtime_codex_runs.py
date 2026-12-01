@@ -436,7 +436,7 @@ class Grace(Temp):
 class Points(unittest.TestCase):
     def test_every_declared_point_maps_fully_or_is_refused(self):
         runs = {p for p, spec in POINTS.items() if spec.get("shape") != "completion" and rx.point_refusal(p, spec) is None}
-        self.assertEqual(runs, {"librarian-state", "librarian-todo-format", "consolidate"})
+        self.assertEqual(runs, {"librarian-state", "librarian-todo-format", "consolidate", "mailbox-conversation"})
         for p, spec in POINTS.items():
             if spec.get("shape") == "completion":
                 self.assertIsNone(rx.point_refusal(p, spec))

@@ -938,11 +938,12 @@ class Control(Home):
     """Codex's control port (runtime-codex.md, Step 4 r2, S1/S3): .codex and .agents, protected in every sandbox
     whether or not Codex is installed; no confine port (B1), and its sessions unconfined until the fence."""
 
-    def test_it_has_the_control_port_and_no_confine_port(self):
-        """No confine port: the platform's own runs never start in a project's folder (B1); its sessions are refused by
-        confinement() until the git broker's fence (the owner, 12-01), its profile rendered all the same."""
+    def test_it_has_the_control_port_and_its_sessions_stay_unconfined(self):
+        """The confine port is for the platform's own runs (Step 3 r4: a fork, only in an unsandboxed project's folder),
+        never the session gate: its sessions are refused by confinement() until the git broker's fence (the owner,
+        12-01), its profile rendered all the same."""
         self.assertIn("control", runtime_ports.capabilities("codex"))
-        self.assertNotIn("confine", runtime_ports.capabilities("codex"))
+        self.assertIn("confine", runtime_ports.capabilities("codex"))
         self.assertIn("session_files", runtime_ports.capabilities("codex"))
         self.assertFalse(runtime_ports.sessions_confined("codex"), "B1, until the git broker's fence")
         self.assertEqual(runtime_codex.control_paths(), [(".codex", True), (".agents", True)])
