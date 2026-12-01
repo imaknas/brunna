@@ -207,6 +207,22 @@ class MergeLanding(Base):
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.git(self.hub, "log", "--format=%s", "-1"), "chore: hub")
 
+    def test_a_commit_made_while_the_tests_run_is_not_merged(self):
+        """main moves to the commit the tests ran on, never to where the branch's name points by the time they pass: a
+        commit the session makes meanwhile (here, the tier itself makes one) stays on the branch for the next merge"""
+        later = f"git -C '{self.wt}' -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'feat: later'"
+        (self.wt / "projects" / "brunna.yaml").write_text(HUB_ENTRY.replace("run: 'true'", f'run: "{later}"'))
+        self.git(self.wt, "commit", "-q", "-am", "test: a tier that commits")
+        r = self.merge()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git(self.wt, "log", "--format=%s", "-1"), "feat: later", "the tier did commit")
+        self.assertEqual(self.git(self.hub, "log", "--format=%s", "-1"), "test: a tier that commits",
+                         "main stops at the tested commit")
+        self.assertEqual(self.git(self.hub, "rev-parse", "HEAD"), self.events("merge.done")[0]["head"])
+        want = i18n.translate("merge-branch", "{n} {n:commit|commits} made on {branch} while the tests ran {n:was|were} "
+                              "not merged: run this again to merge {n:it|them}", {"n": 1, "branch": "feature"}, "zh-Hant")
+        self.assertIn(want, r.stdout)
+
     def test_dry_run_does_not_land(self):
         r = subprocess.run([PY, str(BIN / "merge-branch"), "--dry-run"], cwd=self.wt, env=self.env,
                            capture_output=True, text=True, timeout=180)

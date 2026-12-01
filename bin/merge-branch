@@ -25,9 +25,12 @@ Run in the session's own worktree:
       one doesn't.
   2c. The platform's own repo: no commit message names a private project (bin/private_names.py), hooks
       skipped or not; stop if one does.
-  3. Run the affected `merge` tiers through the main checkout's runner (`brunna test --when merge`; no tests declared:
+  3. Run the affected `merge` tiers on the rebased commit through the main checkout's runner (`brunna test --when
+     merge --rev <commit>`; no tests declared:
      skipped and noted): on failure attach the last 40 lines, record merge.failed, stop.
-  4. In the main checkout, `git merge --ff-only --no-overwrite-ignore <branch>` (stop if uncommitted changes in the main
+  4. In the main checkout, `git merge --ff-only --no-overwrite-ignore <the rebased commit>`: the commit step 3
+     tested by its id (`--rev`), never the branch's name, which a commit made while the tests ran has moved on (that
+     commit is left on the branch for the next merge, and the summary says so) (stop if uncommitted changes in the main
      checkout get in the way, or files git doesn't track there, ignored ones too, where the branch brings its own: they
      are the owner's, to commit there, never an agent's to move or remove, and the refusal says so). In
      the hub's own repo, then `brunna land` from the merged code (the registry index; a problem is reported, the merge
@@ -300,8 +303,10 @@ def main() -> int:
             cmd = f"{names.current('cli')} test --when merge"
             t0 = time.monotonic()
             # the runner's run log counts this as the merge's run, not the agent's own (the waiting report, B7)
-            # (a dry run's rebased commit is tested by its id: the temporary worktree is not the session's)
-            rev = ["--rev", head] if a.dry_run else []
+            # the rebased commit is tested by its id, and step 4 merges that id: a commit the session makes while the
+            # tests run is neither tested nor merged (it waits for the next merge; a dry run's worktree isn't the
+            # session's either)
+            rev = ["--rev", head]
             t = subprocess.run([*hubconf.launch(hubconf.MAIN / "bin" / "test-runner.py"), "--when", "merge", *rev], cwd=wt,
                                capture_output=True, text=True, env=names.env_set(dict(os.environ), "TEST_CALLER", "merge-branch"))
             tail = "\n".join((t.stdout + t.stderr).strip().splitlines()[-40:])
@@ -319,7 +324,7 @@ def main() -> int:
         if git(main_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != base:
             return fail("main", _("the main checkout ({path}) is not on {base}", path=main_dir, base=base))
         # --no-overwrite-ignore: git otherwise overwrites a file it ignores there with the branch's file of that name
-        r = git(main_dir, "merge", "--ff-only", "--no-overwrite-ignore", branch)
+        r = git(main_dir, "merge", "--ff-only", "--no-overwrite-ignore", head)
         if r.returncode != 0:
             owners = _("The owner's uncommitted files in the main checkout are the owner's to commit there: an agent never moves, "
                        "changes or removes them, whatever git suggests. Tell the owner, and run this again when they have")
@@ -366,6 +371,9 @@ def main() -> int:
         _("not pushed") + (_(" (push_on_merge is false)") if not info.get("push_on_merge") else "")
     print(_("✓ {n} {n:commit|commits} of {branch} merged into {base} (tests: {tests}; {push})",
             n=len(commits), branch=branch, base=base, tests=report["tests"]["ok"], push=push))
+    if later := git(wt, "rev-list", "--count", f"{head}..HEAD").stdout.strip().lstrip("0"):
+        print(_("{n} {n:commit|commits} made on {branch} while the tests ran {n:was|were} not merged: run this again "
+                "to merge {n:it|them}", n=int(later), branch=branch))
     return 0
 
 
