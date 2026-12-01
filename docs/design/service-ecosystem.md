@@ -1451,92 +1451,161 @@ note. Before the merge, a blind review (12-01) found no blocking issue; its five
 
 ## Step 13, in detail: long calls as tasks, whatever the client supports
 
-> Design r1, 12-01, not reviewed, nothing built. Asked by the-crucible (m12011708-446b): its arena and debate calls take
-> minutes to half an hour, and an agent polling `job_status` is a poor way to wait. The owner (12-01): brunna supports MCP
-> Tasks first, so that a client gaining support later connects with no change on either side.
+> r2, 12-01, after r1's blind review (three blocking, nine should-fix, all folded in below); nothing built. Asked by
+> the-crucible (m12011708-446b, corrected in m12011738-a919): its arena and debate calls take minutes to half an hour, and
+> an agent polling `job_status` is a poor way to wait. The owner (12-01): brunna supports MCP Tasks first, so that a client
+> gaining support later connects with no change on either side. the-crucible is building its server side to the
+> 2026-07-28 extension now (its task id is its job id, kept in its database).
 
-**What MCP offers** (the Tasks extension `io.modelcontextprotocol/tasks`, schema `2026-07-28`, stable; read 12-01 from
-its overview, SEP-2663 and `schema/2026-07-28/schema.ts`):
-- A client declares support **per request**, in `params._meta["io.modelcontextprotocol/clientCapabilities"].extensions`;
-  a server declares it in `server/discover`'s capabilities. Only `tools/call` can become a task, and only the server
-  decides: it answers either the tool's result or a `CreateTaskResult` (`resultType: "task"`, `taskId`, `status`,
-  `createdAt`, `lastUpdatedAt`, `ttlMs`, `pollIntervalMs`). It must never send one to a request that didn't declare.
-- `tasks/get {taskId}` gives the task, with the tool's result inlined once `completed`; `tasks/cancel` and
-  `tasks/update` (answers to `input_required`) acknowledge. Statuses: `working`, `input_required`, `completed`, `failed`,
-  `cancelled` (the last three final). An unknown or expired id is `-32602`. No `tasks/list`, no `tasks/result`.
-  `notifications/tasks` only after `subscriptions/listen`. Task ids are bearer-like: unguessable, no session scope.
-- The base protocol it needs is 2026-06-30 or later (`server/discover`); under 2025-11-25 it doesn't apply, and the older
-  experimental form (a `task` param on `tools/call`) isn't wire-compatible and is ignored.
+**What MCP offers** (read 12-01: the extension's overview, SEP-2663, `ext-tasks` `specification/2026-07-28/tasks.md` and
+`schema/2026-07-28/schema.ts`, and the 2026-07-28 core pages on versioning, stdio, `server/discover` and subscriptions):
+- **2026-07-28 is a new era of the protocol, not a revision negotiated at `initialize`.** A modern client never sends
+  `initialize`: it may probe with `server/discover`, and every request carries
+  `_meta["io.modelcontextprotocol/protocolVersion"]`, `…/clientInfo` and `…/clientCapabilities`. A request at a version the
+  server doesn't serve gets `-32022`. Every result carries `resultType`. On stdio the server never writes a request to
+  stdout: what it needs from the client comes back as `resultType: "input_required"` (MRTR). Notifications go only on a
+  `subscriptions/listen` stream the client opened (`notifications/tools/list_changed` included). 2025-11-25 and earlier
+  are "legacy" (`initialize`). A dual-era client probes `server/discover` first; a `DiscoverResult` means modern, an error
+  or no answer means legacy.
+- **The Tasks extension** (`io.modelcontextprotocol/tasks`, schema 2026-07-28, stable), modern era only: a request declares
+  it in `_meta[…clientCapabilities].extensions`; a server in `server/discover`. Only `tools/call` can become a task, and
+  only the server decides; it never sends a `CreateTaskResult` (`resultType: "task"`, `taskId`, `status`, `createdAt`,
+  `lastUpdatedAt`, `ttlMs`, `pollIntervalMs`) to a request that didn't declare. `tasks/get {taskId}` gives the task, the
+  tool's result inlined once `completed`, a JSON-RPC `error` once `failed`; `tasks/cancel` and `tasks/update` acknowledge;
+  `notifications/tasks` only after `subscriptions/listen` (a non-declaring one gets `-32021`). Statuses `working`,
+  `input_required`, `completed`, `failed` (only for JSON-RPC errors), `cancelled`. An unknown or expired id is `-32602`.
+  No `tasks/list`, no `tasks/result`. Ids are bearer-like and durable across disconnects. The 2025-11-25 experimental
+  form (a `task` param, `tasks/result`) isn't wire-compatible and is ignored.
 
-**Who supports it** (12-01): Claude Code from 2.1.304, against a server on revision 2026-07-28. In an interactive session
-a call over about two minutes goes to the background and its result comes back as a notification; it polls with
-`tasks/get`. `claude -p` doesn't (only with stream-json input and `CLAUDE_AUTO_BACKGROUND_TASKS=1`); a stdio server's task
-ends with the session. Codex: none found. The extension is still moving.
+**Who supports it** (12-01): Claude Code from 2.1.304 against a 2026-07-28 server (interactive: a call over about two
+minutes goes to the background, polled with `tasks/get`, its result a notification; `claude -p` not, unless stream-json
+with `CLAUDE_AUTO_BACKGROUND_TASKS=1`; a stdio server's task ends with the session). Codex: none found (its MCP calls
+time out by `tool_timeout_sec`, 60 s by default). the-crucible's SDK (mcp 2.3.0, FastMCP 4.1.3) speaks the 2026-07-28
+extension.
 
-**brunna today**: `brunna mcp` answers `initialize` with whatever revision the client asks for and serves
-`2025-06-18` semantics; it starts each service's server at `2025-06-18` with empty capabilities, forwards only a tool's
-name and arguments, answers every other method with an empty result, and holds a call at most `CALL_S` (900 s).
+**brunna today**: `brunna mcp` echoes the `protocolVersion` a client asks for and behaves as 2025-06-18 (legacy); it
+starts each service's server with `initialize` at 2025-06-18 and empty capabilities, forwards only a tool's name and
+arguments, and holds a call at most `CALL_S` (900 s). Until 12-01 it answered every method it doesn't serve with an empty
+result, which a dual-era client's probe can't read; it now refuses them (`-32601`, ping still answered), found by this
+review.
 
-### The design: brunna ends tasks at both sides
+The step is built in two parts, each merged on its own.
 
-`brunna mcp` is a task host toward the client and a task client toward each service, and keeps its own table between
-them. A service is written once, to the extension; every client gets the same thing, natively where it declares support
-and through brunna's own tools where it doesn't; a client that starts declaring gets the native path by that alone.
+### 13a: both eras, in `brunna mcp` and in its relay (no tasks yet)
 
-**Toward the service** (the relay, `bin/service_tools.py`, `bin/mcp_relay.py`):
-- The relay starts each service's server at a revision that has `server/discover` and reads whether the server declares
-  tasks. To one that does, every `tools/call` goes with the declaration, whatever the client declared: the relay can
-  always hold a task.
-- A `CreateTaskResult` from the service is recorded: brunna's own task id (random, 128 bits) → (service, the service's
-  task id, the commit or HEAD of the child that made it, the client's request). The service's id never reaches the client.
-- `tasks/get` / `tasks/cancel` go to the service's **current** child (after a swap, the new one): the service keeps its
-  tasks where every server reads them, as drain already asks of jobs (step 11). A service that declares tasks must
-  declare drain too (`brunna service check` says so).
-- A service's `input_required` is answered by nothing: requests to the client (elicitation, sampling) aren't supported
-  (as today). The relay cancels the task and ends it `failed`, with that reason. Revisited when brunna relays
-  elicitation.
+**Toward the client** (`bin/mcp_server.py`): a dual-era server.
+- Legacy, as today: `initialize`, then requests; the version answered is one brunna implements (2025-06-18), never an
+  echo of another.
+- Modern: `server/discover` answers `supportedVersions` (2026-07-28 at first), the capabilities (tools, list-changed
+  through subscriptions) and the `instructions` that `initialize` gives today (the rules line, the open letters); each
+  request is served at the version its `_meta` names (`-32022` otherwise) and its result carries `resultType`.
+- What `initialize` does today, done for a modern session too: presence is touched at `server/discover` or a session's
+  first request; `tools/list_changed` (steps 11 and 12) is sent only on a `subscriptions/listen` stream the client opened
+  for it, with that stream's id, after its acknowledgment, and kept until then for a client that hasn't; the questions
+  `Client.confirm` asks by elicitation (the connect flow) are asked by MRTR (`input_required`) in the modern era, never by
+  writing `elicitation/create` to stdout.
+- Which era a session is in is decided by what it sent first (`initialize` or a modern request) and recorded; a legacy
+  session's `_meta` keys are ignored.
 
-**Toward the client** (`bin/mcp_server.py`):
-- `server/discover` declares the extension; `brunna mcp` serves the revision the client asks for from a list it
-  implements (2025-06-18 and 2026-07-28 at first), never an echo of a revision it doesn't.
-- **A request that declares tasks**: a service's task comes back as brunna's `CreateTaskResult`; `tasks/get`,
-  `tasks/cancel`, `subscriptions/listen` and `notifications/tasks` are brunna's, over its table. A plain (non-task)
-  service call that is still running after `TASK_AFTER_S` (60 s) is turned into a brunna task too: the relay keeps the
-  service's call open and answers `tasks/get` from it. So every slow call can go to the background, whether or not the
-  service implements tasks.
-- **A request that doesn't**: brunna waits, as today, up to `CALL_S`; past `TASK_AFTER_S` it answers with a short text
-  naming brunna's task id, and the client polls with brunna's own tools, listed beside `services`: `task_status`,
-  `task_result`, `task_cancel` (`{task_id}`). They read the same table. The rules file tells agents what these mean.
-- A task id is honoured only by the `brunna mcp` that made it (its table is in that process): another project's session
-  can't read it even if it learns the id.
-- Results: what a finished task returns is passed on as a tool's result is today (text and images, the same caps).
+**Toward each service** (`bin/mcp_relay.py`, `bin/service_tools.py`): a dual-era client.
+- A child is probed with `server/discover` within `PROBE_S` (3 s, out of `START_S`); a `DiscoverResult` makes it modern,
+  anything else falls back to `initialize` at 2025-06-18. `brunna service check` reports which, and how long the probe took.
+- To a modern child every request carries the `_meta` keys; its capabilities (tasks among them) are recorded on the child.
+- A modern child's `input_required` on a plain `tools/call` (it wants the user: elicitation or sampling, which brunna
+  doesn't relay) ends the call as an error that says so (`-32021`, naming the capability), as a legacy child's server
+  request is refused today.
+- A swap (step 11) probes the new child the same way; the two versions of a service may be in different eras.
 
-**Limits and accounting**: a task's lifetime is the service's `ttlMs`, capped at `TASK_MAX_S` (2 h, as `DRAIN_S`); a
-brunna-made task is bounded by `CALL_S` as its call is. Every task ends in one call record (`record_call`), with its
-whole time. The session's end ends its tasks (stdio: the relay's children stop); this matches Claude Code's own
-behaviour for stdio servers. A table that survives a session (a task resumed in a new one) is open point 3.
+**Measure before 13a** (M1): Claude Code (dual-era) against `brunna mcp` in the modern era: it probes, discovers, gets the
+instructions, the project tools, the `services` tool and the services' tools; it subscribes to list changes and gets one
+after a swap; the connect flow still asks. And with the probe refused (today's `brunna mcp`): it falls back to legacy
+unchanged. Codex and `claude -p`: legacy, unchanged.
+
+**Tests (13a)**: a legacy session as today, byte for byte (goldens); a modern session's discover, instructions, a call at
+its version, `-32022` at another, `resultType` on every result; `list_changed` only on a subscribed stream; the connect
+flow's question by MRTR; a modern and a legacy child probed and served each in its own era, a child that doesn't answer
+the probe within `PROBE_S` served legacy within `START_S`; MRTR on a plain call ends it with the error.
+
+### 13b: tasks, ended at both sides
+
+`brunna mcp` is a task host toward the client and a task client toward each service, with its own table between them. A
+service implements the extension once; a declaring request is served natively; every other client gets the same tasks
+through brunna's own tools; a client that starts declaring gets the native path by that alone.
+
+**The table**: brunna's task id (random, 128 bits) → (project, service, the service's task id or the relay's held call,
+the child's version, status, created, last updated, the finished result). It is kept per project in its state folder
+(`<state>/services/tasks/<project>.json`, written atomically), so a reconnected or restarted `brunna mcp` of the same
+project reads the same tasks (r1 S6: step 12's rule to reconnect `brunna mcp` makes reconnects routine). A task id is
+served only to a `brunna mcp` of the project that made it; the service's own id never reaches the client.
+
+**Toward the service**:
+- To a modern child that declares tasks, every `tools/call` goes with the declaration, whatever the client declared.
+- **brunna polls each open service task itself** (one poller per session, honouring `pollIntervalMs`, at least 2 s): this
+  is what writes the table, ends a task's call record, sends `notifications/tasks` and enforces the caps, whether or not
+  the client ever asks again (r1 S3).
+- `tasks/get` / `tasks/cancel` go to the service's current child (a swap's new one). A transient failure (no child, a
+  restart under way, a timeout) never ends a task; it is asked again. A service stopped as removed, withdrawn or no longer
+  consumed (steps 8, 12) ends its open tasks `failed` with that reason. A `-32602` from the service for a task brunna holds
+  as open ends it `failed`: "lost when the service restarted (its tasks aren't kept where a new server reads them)".
+- A service that declares tasks must declare drain (`brunna service check` refuses otherwise).
+- A service task's `input_required` is cancelled at the service and ends `failed` with a JSON-RPC error `-32021` naming
+  the capability brunna doesn't relay (r1 S4: `failed` carries only JSON-RPC errors).
+
+**Toward the client**:
+- `server/discover` declares the extension. Only a modern request can declare it (a legacy session never gets a task).
+- **A declaring request**: a service's task comes back as brunna's `CreateTaskResult`; `tasks/get`, `tasks/cancel`,
+  `tasks/update` (refused: no task of brunna's asks for input), `subscriptions/listen` and `notifications/tasks` are
+  brunna's, over its table. A plain service call still running after `TASK_AFTER_S` becomes a brunna task too.
+- **A non-declaring request** (legacy, or modern without the extension): brunna waits up to `TASK_AFTER_S` and then
+  answers with a short text naming brunna's task id; the client polls with brunna's tools, listed beside `services` once
+  the project consumes a service: `task_status`, `task_result` (waits up to `TASK_WAIT_S` for the end, under every
+  measured client's call timeout, so an agent doesn't spin through turns), `task_cancel` (`{task_id}`).
+- `TASK_AFTER_S` is set under the shortest call timeout measured (M2), so a client never times a call out before brunna
+  answers. Under it, a call ends inline as today; past it, as a task. This changes today's behaviour for calls between
+  `TASK_AFTER_S` and `CALL_S` for clients without the extension (they now poll), said in the release notes and the rules.
+- **Detaching a call from its request** (r1 S5): once a request id has been answered with a task, the call's thread
+  sends nothing more to that id; its record moves from the request id to the task id; a later `notifications/cancelled`
+  naming that request id is ignored (ids may be reused once answered, and the spec keeps it from task cancellation);
+  `tasks/cancel` / `task_cancel` cancel a brunna-made task's held call (`Child.cancel`) or a service task (the service's
+  `tasks/cancel`).
+- A service task's `failed` reaches a non-declaring client as a tool error (`isError`) with the error's message; a
+  declaring one gets it as the task's `error`.
+
+**Limits** (r1 S1, S8):
+- A brunna-made task's held call may run to `TASK_MAX_S` (2 h, as `DRAIN_S`), not `CALL_S`: that is what makes a long
+  call of a service without tasks (the-crucible before its server side lands) work at all. It holds one of the
+  `SERVICE_CALLS` slots meanwhile; brunna-made tasks get their own pool (`TASK_SLOTS`, 8) so 16 long calls can't block every
+  other call.
+- A service task lives its `ttlMs`, capped at `TASK_MAX_S`; at the cap brunna cancels it at the service and ends it `failed`.
+- At most `TASK_OPEN` (32) open tasks per project and `TASK_KEEP_MB` (64 MB) of finished results kept; a finished result is
+  kept until fetched once or its TTL ends. Past either cap a new call is refused with the reason (not made a task).
+- Every task ends in one call record (`record_call`), written by the poller at the end, with its whole time.
+
+**The session's end** (r1 S6): `Services.stop()` first sends `tasks/cancel` for every open service task of this session
+that no other `brunna mcp` of the project holds (`STOP_GRACE_S`, 5 s, then the children are stopped as today); a
+brunna-made task ends with its held call. A task another session of the project still polls is left to it.
 
 **Tool neutrality**: which path a request takes is decided by what that request declares, never by which agent sent it;
-the fallback tools give every agent the same capability; no runtime syntax is involved. A runtime adapter may say in
-doctor whether its client declares tasks (measured, like the other ports).
+the fallback tools give every agent the same tasks; the call timeouts measured per client are data in the runtime adapters
+(each declares its client's MCP call timeout, a port like the others), read only to set `TASK_AFTER_S`'s ceiling.
 
-**Before building, measure**:
-- M1: Claude Code with `brunna mcp` at 2026-07-28: does it declare per request, background after two minutes, poll, and
-  does anything else of `brunna mcp` change for it (its project tools, the `services` tool)?
-- M2: Codex and `claude -p` with the same server: no declaration, the fallback tools work.
-- M3: the-crucible's FastMCP 4.1.3: which form it speaks (2026-07-28 or the older experimental one). A service on the
-  older form is served as a plain service (no declaration from the relay), and its own job tools stay.
+**Measure before 13b**: M2, every runtime's client call timeout (Codex's `tool_timeout_sec`, Claude Code's per-server
+timeout, `claude -p`); M3, the-crucible's server against the relay: discover, a task, `tasks/get` after a swap, and whether
+its tasks survive a restart.
 
-**Open points**:
-1. `TASK_AFTER_S` (60 s): shorter backgrounds more, but turns quick calls into polling for clients without tasks.
-2. Whether the fallback tools are listed always, or only once a call turned into a task in this session.
-3. A table that survives the session (in the state folder, per project), so a resumed session can still read a task.
-4. Whether `brunna service run` (the CLI) gains a `--task` form; recommended no: the CLI is for people and scripts.
+**Open points (the owner's)**:
+1. `TASK_AFTER_S`'s value (under M2's shortest timeout; shorter backgrounds more, longer keeps more calls inline).
+2. Whether `brunna service run` (the CLI) gains a task form; recommended no: the CLI is for people and scripts.
+3. Whether a project's other sessions may read its tasks (as designed: yes, the table is per project), or only the one
+   that made them.
 
-**Tests**: a declaring client gets `CreateTaskResult` and the result through `tasks/get`; a non-declaring one never
-does, and gets the text and the fallback tools; a plain service call past `TASK_AFTER_S` becomes a brunna task either
-way; `tasks/get` after a swap reaches the new child; an id from another session is `-32602`; `input_required` ends
-`failed` with the reason; `TASK_MAX_S` ends a task; the session's end cancels its tasks; one call record per task.
+**Tests (13b)**: a declaring request gets `CreateTaskResult` and the result through `tasks/get`; a non-declaring one never
+does, and gets the text and the fallback tools; a plain call past `TASK_AFTER_S` becomes a brunna task either way and runs
+to `TASK_MAX_S`; the poller ends a task's record with no client asking; `tasks/get` after a swap reaches the new child; a
+service's `-32602` after a restart ends the task with the reason; a task id from another project is `-32602`, from a
+reconnected session of the same project is served; `notifications/cancelled` for an answered request id leaves the task
+running; `input_required` ends `failed` with `-32021`; the caps refuse with the reason; the session's end cancels its own
+tasks within `STOP_GRACE_S`; one call record per task.
 
 ## Steps
 
@@ -1573,8 +1642,9 @@ Each gets its own blind review before it is built.
 11. **A new version taken up by the sessions already open** (drain, manifest v3): built 11-30.
 12. **What a project consumes taken up by the sessions already open**: a consumes or callers change reaches an open
     session within a minute, with `tools/list_changed`. Built 12-01.
-13. **Long calls as tasks, whatever the client supports**: MCP Tasks ended at both sides by `brunna mcp`, with
-    brunna's own task tools for clients without the extension. Design r1 12-01, not reviewed.
+13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
+    MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r2 12-01,
+    after one blind review.
 
 ## Decided by the owner (11-28), and open
 
