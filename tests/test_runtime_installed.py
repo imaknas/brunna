@@ -259,6 +259,26 @@ class CurrentSession(WithHalf):
             with mock.patch.object(runtime_ports, "ancestors", lambda: iter([])):
                 self.assertEqual(runtime_ports.current_session({"FAKE_RUNTIME_SESSION": FAKE_SID}), "fake:F1")
 
+    def test_with_no_walk_the_one_runtime_whose_sandbox_this_is_decides(self):
+        """A tool's own sandbox can refuse reading the process table (Codex's does): the walk yields nothing, and a runtime
+        that alone says this process runs in its sandbox answers."""
+        env = {"CLAUDE_CODE_SESSION_ID": SID, "FAKE_RUNTIME_SESSION": FAKE_SID}
+        with hub_json(installed=["claude", "fake"]), mock.patch.object(runtime_ports, "ancestors", lambda: iter([])):
+            self.assertIsNone(runtime_ports.current_session(env), "nobody says: unknown")
+            with mock.patch.object(runtime_fake, "inside_own_sandbox", lambda e: True, create=True):
+                self.assertEqual(runtime_ports.current_session(env), "fake:F1")
+                with mock.patch.object(runtime_claude, "inside_own_sandbox", lambda e: True, create=True):
+                    self.assertIsNone(runtime_ports.current_session(env), "two say so: unknown")
+        with hub_json(installed=["claude", "fake"]), \
+                mock.patch.object(runtime_ports, "ancestors", lambda: iter([(9, "/bin/zsh"), (8, "launchd")])), \
+                mock.patch.object(runtime_fake, "inside_own_sandbox", lambda e: True, create=True):
+            self.assertIsNone(runtime_ports.current_session(env), "a walk that ran and found no one isn't overruled")
+
+    def test_codex_says_its_own_sandbox_by_the_variable_it_sets(self):
+        import runtime_codex
+        self.assertTrue(runtime_codex.inside_own_sandbox({"CODEX_SANDBOX": "seatbelt"}))
+        self.assertFalse(runtime_codex.inside_own_sandbox({}))
+
     def test_claude_claims_its_own_processes(self):
         self.assertTrue(runtime_claude.session_process("/Users/x/.local/bin/claude --resume abc"))
         self.assertTrue(runtime_claude.session_process("node /x/node_modules/@anthropic-ai/claude-code/cli.js"))

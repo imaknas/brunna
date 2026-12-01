@@ -142,6 +142,8 @@ The current interfaces (the other layers get added one at a time, following the 
     wake_gap(sid) -> str | None: why can_wake is false, one of WAKE_GAPS (the status page says it); unsupported(port) ->
     str | None: why it lacks a port (doctor shows it in the feature table instead of only the port's name);
     note(port) -> str | None: what to know about a port it has (doctor shows it after "available"); and
+    inside_own_sandbox(env) -> bool: whether this process runs in that tool's own sandbox, which may refuse reading the
+    process table (current_session's word then);
     session_pid(env) -> int | None: the session's own process, from a hook's environment, which the platform records
     beside the session's id (record_session below; its live_sessions adds recorded_sessions(<its name>)), so a session
     whose id is on no command line (a fork) still counts as live; with person_session(pid, env) -> bool: whether that
@@ -1635,7 +1637,8 @@ def current_session(env=None) -> str | None:
     answers from the environment, as before A1. With several, each that has session state may find an id in the
     environment (a session started inside another runtime's session inherits that one's variables), so the nearest
     ancestor process that one of them claims as its session (its session_process(command)) decides; nobody claiming
-    one = unknown rather than a guess.
+    one = unknown rather than a guess. When the walk can't run at all (a tool's own sandbox refuses reading the process
+    table), a runtime whose inside_own_sandbox(env) says this process runs in its sandbox decides, if it alone says so.
     No session interface (runtime_none) = unknown, not an error: mail is sent and presence recorded as usual, just
     without a sending session."""
     env = os.environ if env is None else env
@@ -1655,9 +1658,15 @@ def current_session(env=None) -> str | None:
             found[n] = sid
     if len(found) <= 1:
         return next((qualify(n, s) for n, s in found.items()), None)
+    walked = False
     for _pid, cmd in ancestors():
+        walked = True
         for n, sid in found.items():
             claims = getattr(_module(n), "session_process", None)
             if callable(claims) and claims(cmd):
                 return qualify(n, sid)
+    if not walked:
+        inside = [n for n in found if callable(f := getattr(_module(n), "inside_own_sandbox", None)) and f(env)]
+        if len(inside) == 1:
+            return qualify(inside[0], found[inside[0]])
     return None

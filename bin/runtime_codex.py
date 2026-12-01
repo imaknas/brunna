@@ -500,6 +500,12 @@ def current_session(env) -> str | None:
     return sid if isinstance(sid, str) and sid else None
 
 
+def inside_own_sandbox(env) -> bool:
+    """Whether this process is a command Codex's own sandbox runs (runtime_ports.current_session's word when the process
+    table can't be read, which that sandbox refuses): Codex sets CODEX_SANDBOX in it."""
+    return bool(env.get("CODEX_SANDBOX"))
+
+
 def session_pid(env, ancestors=None) -> int | None:
     """The process the session runs in, as its hook sees it: the nearest ancestor that is Codex's (the hook's parent was the
     native codex process, measured on 0.169; under the Desktop app or a TUI, the shared daemon, M7). The environment
