@@ -29,6 +29,89 @@ Claude Code does today.
   brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
   (direction.md, the adapters' item 4).
 
+### Step 3 r3 (12-01): wake, fork and resume as Claude Code's (D4, D13 as the owner decided)
+
+Design, not built. What Claude Code does today, and what Codex lacks for it:
+
+**Wake (D4).** A Claude Code session is woken while its waiter heartbeats (`can_wake`): the platform knows the session's
+process is there, not whether a person watches. For Codex the same fact is its live record: a thread is loaded from its
+first hook until `SessionEnd`, which fires when the last viewer has been gone 60 s and the thread unloads (measured 11-25
+on 0.172). So:
+- `can_wake(sid)`: the session is in `live_sessions()` (a record not ended), its version is at least 0.172 (the unload
+  and `SessionEnd` were measured there), and its project isn't sandboxed (its sessions aren't served: B1). `wake_gap`
+  says which of these is missing (`not_armed` for no record, a new gap for the version).
+- `wake(sid, text)`: `codex queue --thread <sid> <text>` on the checked copy, the id checked against `_ID` first; True on
+  exit 0. Measured: on a loaded thread a queued message starts a turn at once (or after the running one); on an unloaded
+  one it exits 0, starts nothing and stays queued until the thread is next loaded. A wake asked of a thread that unloaded
+  in the instant between `can_wake` and the queue would surprise its next opening, so `wake` asks `live_sessions()` again
+  after queueing and, when the record ended meanwhile, deletes the queued message (the app-server's `thread/queue/delete`;
+  how it is reached from a CLI without a daemon client is the one thing to measure first) and returns False.
+- The notice is the same text Claude Code's wake gives (`hubbus.wake_notice`, one line, ids only).
+- hub-event is not changed: Codex has no waiter. hubbus's dispatch already asks `can_wake` per runtime.
+- A conformance check `wake` (session side, the owner's login): a `codex exec` session kept loaded by a running turn of
+  `sleep`; `wake` queues a marker; the next turn's reply holds it. And: after the thread unloads, `can_wake` is False.
+
+**Fork and resume (D13).** A Claude Code session that is idle or closed and gets a reply is continued by a background
+fork: `llm.py run mailbox-conversation --cwd <its folder> -- --resume <sid> --fork-session`, on `runtime.default` only,
+settings: platform, no shell, the mail as the platform's MCP tools (`mail: tools`). For Codex four things are missing:
+1. **The point runs on the session's runtime.** `Sessions.can_resume` asks `name == default_name()`; `RUNTIME_ARG_POINTS`
+   pins `mailbox-conversation` to the default. It becomes: the session's own runtime, when that runtime has the agent port,
+   `resume_args`, and a `point_refusal` that lets the point run. llm.py takes the runtime from the session (`--session`),
+   never from the letter.
+2. **Codex runs in an unsandboxed project's folder.** `folder_refusal` admits only memory copies and the private temp
+   folder (B1). For `mailbox-conversation` only, it also admits the main checkout of a project that isn't sandboxed: there
+   Codex's git runs the repo's own config as the user, which any session the owner opens there does already. A sandboxed
+   project's folder stays refused (B1, measured again 12-01: a turn ran every planted driver), as Claude Code's fork of a
+   sandboxed project's session is refused. S7's invariant is restated: no Codex platform run starts in a *sandboxed*
+   project's folder, so `holds = "sessions"` stays sound.
+3. **The mail as MCP tools (`run_server`).** `codex exec` takes the platform's server as `-c mcp_servers.<id>.command=…`,
+   `args`, `env`, with `--ignore-user-config` so the user's servers don't load, and the run's `tool_servers` check reads the
+   rollout's tool list against exactly that server's tools. `shape_problems` gains the server's tools as pinned for a run
+   that asked for them.
+4. **`resume_args(sid)`**: `["exec", "fork", sid]` (the original untouched, as `--fork-session`); `exec resume` is not used.
+   The per-version pair check `sessions-fork` (runtime-versions.md section 5, `fork_refusal`) gets a Codex entry: the
+   platform's copy forks a session written by that version and the fork's reply is read.
+
+**Order.** (1) and (4) with their tests; (3) behind its own check (the server's tools reach the model, no other server
+loads); (2) last, with a test over every folder kind. Wake is independent and goes first.
+
+**What stays different from Claude Code.** No wake for a sandboxed project's Codex sessions, no fork there, until the
+fence (D9); a Codex version below 0.172 is never woken.
+
+**r3's blind review (12-01): five blocking, so r3 is not built as written.** Against the code:
+1. `mailbox-conversation` (`settings: platform`, `mail: tools`) makes llm.py load `agent`, `confine`, `rule_check`,
+   `run_server` and `tool_servers` (llm.py ~407-409, `deny_unnamed_servers`). Codex has none but `agent`. Giving it
+   `confine` would satisfy `CONFINED_SESSION_PORTS` and make hub-event serve a sandboxed project's Codex sessions while B1
+   holds. A confinement for platform runs separate from the session gate is needed first.
+2. A fork needs the thread's rollout, which is in the owner's `~/.codex`; `run()` uses a fresh run home. Forking in the
+   owner's home writes the owner's Codex state (the forked thread in their list, its sqlite files); copying the rollout
+   into the run home makes `_rollout(home)` see two files and refuse; `--ignore-user-config` would drop `HOME_CONFIG`, and
+   `debug prompt-input` doesn't take it. To measure: what `codex exec fork` needs, and where it writes.
+3. The pinned-shape checks (`rollout_problems`, `world_state.top_level_tools`) read every turn, and a fork carries the
+   parent's turns (its model, approvals, profile, tools, AGENTS.md and skills context): every fork would be refused, with
+   an alert. To measure: what a fork's rollout holds and whether it takes the run's `-c` profile; the design must say
+   which turns are checked.
+4. **A letter can choose the thread.** On the conversation path dispatch takes `to_session` without checking it is the
+   recipient project's (hubbus ~3296; the notice path checks `of_project`), and an unsandboxed sender's `from_session`
+   comes from its environment, where an agent can set `CODEX_THREAD_ID`. Claude's `--resume` is tied to its folder;
+   Codex's `exec fork <id>` finds an id anywhere in the home. `can_resume` must require a hook-recorded session of the
+   recipient project that isn't sandboxed.
+5. `run()` refuses `task.extra` and hard-codes the `exec … -` argv; `point_refusal` refuses the point (`works_in`, and
+   several fields not in `KNOWN_FIELDS`).
+
+Should-fix, kept for r4: Claude Code's fork of a sandboxed project's session is not refused today (only a sandboxed
+sender's letter is), so the stricter rule goes in `Sessions.can_resume`, before `resume()` claims the letter; llm.py,
+spending, usage, `llm_ready` and `completion.py` take the default runtime for the point (model, budget, servers), and
+llm.py has no `--session`; "no shell" doesn't carry over (Codex's file tools are a shell reading the folder, so the
+project's declared secrets need the same denial Claude's platform settings give); wake: the re-check races SessionEnd,
+a thread idle over `SESSION_STALE_S` reads closed and would be forked, the Desktop app and `thread/queue/delete` are
+unmeasured, `codex queue` should pass `-c features.daemon_auto_start=false`, a `--no-daemon` TUI's thread isn't in the
+daemon, asking the daemon (`thread/read`) beats reading records, the 60 s window isn't addressed, and the measured syntax
+is `--message <text>`; the `wake` check can't use `codex exec` (no record, not on the daemon).
+
+**Next (r4):** measure with the owner's login first (fork: home, rollout, profile; queue: delete, the daemon's loaded
+state, the Desktop app), then redesign from the measurements, then another blind review.
+
 Status (11-14): step 0 (fail closed) built 11-08; **Step 2 built 11-14** (`bin/runtime_codex.py`, lifecycle + sessions;
 "Step 2: progress (11-14)" below); steps 3, 4 not built (**12-01: Step 4 layer 1 built** as hardening, its sessions still not confined until the git broker's fence:
 "Step 4 layer 1 as built (12-01)"). Step 4 layer 1 is planned ("Step 4 layer 1: plan (11-14)"),
