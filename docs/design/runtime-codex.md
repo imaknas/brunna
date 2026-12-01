@@ -3,7 +3,9 @@
 **The owner's decisions of 12-01** (they replace what the sections below say about D4, D10, D11 and D13): Codex does what
 Claude Code does today.
 - **D4:** a Codex session is woken for a letter under the conditions a Claude Code session is (the 11-08 "never" is
-  withdrawn); the 60 s after the last viewer leaves is the window to guard.
+  withdrawn); the 60 s after the last viewer leaves is the window to guard. The owner, 12-01 (m12011648-5d54): that window
+  is accepted, as Claude Code's is (a Claude Desktop session keeps running unwatched and is woken all the while); if
+  waking an unwatched session is ever changed, it changes for Claude Code and Codex together.
 - **D13:** fork and resume are built now, under Claude Code's conditions (a background fork only for a project that isn't
   sandboxed), without waiting for the fence.
 - **D10:** Step 4 layer 1's r2 steps 3–5 are built now, as Claude Code's sandboxed sessions' settings are rendered now; what
