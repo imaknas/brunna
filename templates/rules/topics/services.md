@@ -19,6 +19,13 @@ write to brunna with the service and port. Before declaring it, you can test the
 service the platform runs: declare `consumes: [{contract: service, from: <service>, v: <its interface>}]` in this
 project's registry entry (a `manifest.update`), and the service's own entry must name this project among its `callers`
 (that is {{owner}}'s to set: ask with a `request` to brunna). The tools then appear in this project's `brunna mcp` as
-`<service>__<tool>`, and `brunna service run <service> -- …` runs its command line; the platform tells the service which
-project calls (so its costs are this project's). Never register that project's MCP server in your coding agent's
-settings, or run its code from its folder: that skips who may call it, and the service can't tell who called.
+`<service>__<tool>`; the platform tells the service which project calls (so its costs are this project's). Never
+register that project's MCP server in your coding agent's settings, or run its code from its folder: that skips who may
+call it, and the service can't tell who called.
+
+**A session with `brunna mcp` uses the `<service>__<tool>` tools**, not `brunna service run <service> -- …`: the CLI
+runs a fresh process for each call, one at a time, without the jobs, the parallel calls or the answers kept past a
+timeout the service's MCP server may have, so the choice decides cost and reliability. `brunna service run` is for
+{{owner}}, scripts, and a coding agent with no MCP. When a service consumed or allowed just now isn't in your tool list
+yet (the platform adds it within a minute, and tells your coding agent), reconnect `brunna mcp`, or ask {{owner}} to
+reopen the session; don't take the CLI instead.

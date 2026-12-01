@@ -1377,5 +1377,28 @@ class RegistryRefuses(Instance):
         self.assertIn("Echo-Svc", added[0])
 
 
+class RunHint(unittest.TestCase):
+    """brunna service run from a coding agent's session: the MCP tools are named on stderr, and the run goes on."""
+    def hint(self, runtime):
+        import contextlib
+        import importlib.machinery
+        import importlib.util
+        import io
+        loader = importlib.machinery.SourceFileLoader("svccmd_hint", str(ROOT / "bin" / "service-cmd.py"))
+        spec = importlib.util.spec_from_loader("svccmd_hint", loader)
+        m = importlib.util.module_from_spec(spec)
+        loader.exec_module(m)
+        err = io.StringIO()
+        with mock.patch("runtime_ports.session_runtime", lambda *a: runtime), contextlib.redirect_stderr(err):
+            m._hint_mcp("box")
+        return err.getvalue()
+
+    def test_an_agents_session_is_told_the_mcp_tools(self):
+        self.assertIn("box__", self.hint("claude"))
+
+    def test_a_persons_terminal_isnt(self):
+        self.assertEqual(self.hint(None), "")
+
+
 if __name__ == "__main__":
     unittest.main()

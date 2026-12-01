@@ -170,5 +170,6 @@
  "its import of {folder} (exit {rc})": "它對 {folder} 的匯入(exit {rc})",
  "it declares no import, so {folder} isn't imported": "它沒有宣告匯入，所以不匯入 {folder}",
  "told to drain while idle, its MCP server exits by itself": "閒置時收到排空通知，它的 MCP server 自己退出了",
- "told to drain while idle, its MCP server didn't exit in 30 seconds": "閒置時收到排空通知，它的 MCP server 30 秒內沒有退出"
+ "told to drain while idle, its MCP server didn't exit in 30 seconds": "閒置時收到排空通知，它的 MCP server 30 秒內沒有退出",
+ "brunna: in a session with brunna mcp, call {name}'s tools as {name}__<tool> instead: they keep jobs, parallel calls and answers past a timeout this command line may not. Not in your tool list yet? Reconnect brunna mcp (a service consumed just now is added within a minute). This command is for people, scripts and coding agents with no MCP.": "brunna:有 brunna mcp 的 session 請改用 {name}__<工具> 叫 {name} 的工具：它們有 job、能並行，逾時後也會補回答案，這個命令列不一定有。工具清單裡還沒有？重新連線 brunna mcp(剛加的服務一分鐘內會加進去)。這個指令是給人、腳本和沒有 MCP 的 coding agent 用的。"
 }

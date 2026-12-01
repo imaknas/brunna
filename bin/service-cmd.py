@@ -1408,6 +1408,7 @@ def cmd_run(args: list[str]) -> int:
         rest = rest[1:]
     if not svc.NAME.match(name):
         return err(_("{name} is not an installed service", name=name))
+    _hint_mcp(name)
     if not isolation.platform_readable():   # inside a sandbox: through the runner, by the folder
         hr = _hub_run()
         ws = hr.find_workspace()
@@ -1420,6 +1421,22 @@ def cmd_run(args: list[str]) -> int:
             return err(_("run it from a project's folder (the project is the caller), or at your own terminal"))
         return _run_as("owner", name, rest, owner=True)
     return _run_as(project, name, rest, owner=False, runtime_checked=False)
+
+
+def _hint_mcp(name: str) -> None:
+    """Run from a coding agent's session: the service's MCP tools are the way there (templates/rules/topics/services.md),
+    said on stderr; the run goes on (the owner, 12-01: a hint, not a refusal). Told by the process tree, as the services
+    are (runtime_ports.session_runtime); a person's own terminal has no session above it."""
+    try:
+        import runtime_ports
+        runtime = runtime_ports.session_runtime()
+    except Exception:   # noqa: BLE001 (a hint that can't be decided isn't given)
+        return
+    if runtime is not None:
+        print(_("brunna: in a session with brunna mcp, call {name}'s tools as {name}__<tool> instead: they keep jobs, "
+                "parallel calls and answers past a timeout this command line may not. Not in your tool list yet? "
+                "Reconnect brunna mcp (a service consumed just now is added within a minute). This command is for "
+                "people, scripts and coding agents with no MCP.", name=name), file=sys.stderr)
 
 
 def cmd_runner(args: list[str]) -> int:

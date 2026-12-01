@@ -54,8 +54,8 @@ user and loads into every session). brunna's notes and that memory hold differen
   session is fine.
 - **Don't call `claude` or a model provider with the platform's credentials**: the platform runs this project's model
   calls.
-- **Another project's tools are reached through the platform's services**, never by registering that project's MCP
-  server or running its code yourself: `brunna rules services`.
+- **Another project's tools are reached through the platform's services**, as their MCP tools, never by registering
+  that project's MCP server or running its code yourself: `brunna rules services`.
 - **Another project's files are never this session's to change** (brunna's included), nor read to find out what it
   knows: write to that project's mailbox with `brunna send` (never a direct message between sessions), or tell the
   user. To have it do something (change files, answer, decide), send a `request` or a `question`, never an `info`,
