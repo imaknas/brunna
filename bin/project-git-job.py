@@ -94,6 +94,9 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           most 200): what a sandboxed project tracks among the control names
   test-runs <repo> <since>                JSON [run log lines at or after <since> (ISO time)]: the test runner's
                                           measurements in the repo's git common dir (tiers.RunLog), newest MAX_RUNS
+  flaky <repo> <since>                    JSON [{at, tier, module, caller, beside}]: the tiers' flaky logs (a test that
+                                          failed, then passed alone; tiers.flaky_records) at or after <since>, newest
+                                          MAX_RUNS; counts and module names only, not the failure's output
   memory-remotes <ws> <branch>            JSON {remote: [urls]}: the remotes known here to have <branch>
   memory-sync <memdir> <bare> <branch> [--lock] [--rules=<name>,…]
                                           commit memory/ and STATE.md, merge what <bare>'s <branch> has, then stdout: a
@@ -932,7 +935,30 @@ def op_test_runs(repo: str, since: str) -> int:
     return emit(keep[-MAX_RUNS:])
 
 
-OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add,
+def op_flaky(repo: str, since: str) -> int:
+    """Read here, as the project, like test-runs: the tier cache is in the project's git dir."""
+    common = out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    if not common:
+        sys.stderr.write("not a git repo\n")
+        return 1
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import tiers
+    try:
+        cut = datetime.datetime.fromisoformat(since)
+    except ValueError:
+        sys.stderr.write(f"since: not an ISO time: {since}\n")
+        return 2
+    keep = []
+    for r in tiers.flaky_records(pathlib.Path(common)):
+        try:
+            if datetime.datetime.fromisoformat(str(r.get("at"))) >= cut:
+                keep.append({k: r.get(k) for k in ("at", "tier", "module", "caller", "beside")})
+        except (ValueError, TypeError):
+            continue
+    return emit(sorted(keep, key=lambda r: str(r.get("at")))[-MAX_RUNS:])
+
+
+OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "flaky": op_flaky, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add,
        "worktree-remove": op_worktree_remove, "worktree-plan": op_worktree_plan, "session-worktree": op_session_worktree,
        "session-worktree-undo": op_session_worktree_undo, "session-worktree-remove": op_session_worktree_remove, "branch-delete": op_branch_delete, "remove-dep": op_remove_dep,
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,

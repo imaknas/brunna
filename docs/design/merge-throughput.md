@@ -1,6 +1,6 @@
 # Merge throughput: flaky retries, rule checks at commit, and a gate that works beside the session
 
-> Design r5 (12-01), not built. Asked by the owner (12-01): sessions keep waiting on `merge-branch`, and agent
+> Design r5 (12-01). **Step 1 built (12-01)**; step 2 not built. Asked by the owner (12-01): sessions keep waiting on `merge-branch`, and agent
 > development merges more every week. This settles `test-waiting.md` B8 (asynchronous merge) on the numbers.
 >
 > **How it got here.** r1–r2 integrated merges on a second ref (`next`), ran the whole suite after the merge and dropped
@@ -88,6 +88,15 @@ is tested.** The lock already serializes; the session only has to stop blocking 
   reviewer. A branch that breaks one finds out at its commit.
 
 Step 1 stands alone and changes nothing for other projects but the retry.
+
+**As built (12-01).** `bin/run-tests` (`retry_alone`, `record_flaky`, `FLAKY_RETRY_MAX`, `FLAKY_CALLERS`): the retry
+keeps the first run's duration for the next run's ordering, and the summary line says `flaky=n`. The runner passes
+`TIER_TREE` and `TEST_CALLER` into every tier (`run_tier`'s facts, never part of the key); `bin/testguard.py` drops
+`TEST_DURATIONS`, `TEST_FLAKY` and the runner's tier variables from what tests see. The flaky logs are read through a
+new `project-git-job.py flaky` op (module names and counts only; the failure's output stays in the project) into the
+waiting report (`flaky_summary`, per project's runner section), its status page column, and `ask_flaky`'s letter (its
+id carries the ISO week, so the bus keeps one a week). `test_agent_folder_git.SystemTempIsNoPlaceForIt` is now
+`tests/test_system_temp.py`; the `static` tier runs the seven rule modules (about 11 s together).
 
 ## 4. Step 2. The gate works beside the session
 

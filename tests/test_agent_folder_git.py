@@ -838,62 +838,6 @@ while time.time() < end:
             self.assertEqual(self.ran_as_the_user(), [])
 
 
-class SystemTempIsNoPlaceForIt(unittest.TestCase):
-    """The system's temp folder is every sandboxed project's to write. What the platform runs, loads or trusts as the user goes in
-    hubconf.private_tmp; these are the uses left, each with its reason in docs/design/mailbox-session-first.md. A new one has to say why.
-    A hint, not a proof: it reads lines, so a call split over lines or a path built elsewhere goes unseen."""
-    LEFT = {"bin/gen-index-roster.sh", "bin/config-check", "bin/testguard.py", "bin/test-runner.py", "bin/sync-local-setup.sh", "bin/runtime_acp.py", "bin/seatbelt.py", "bin/landlock.py",
-            "bin/cap-runner.py", "bin/linux-test", "bin/lint", "bin/conformance.py",
-            # they name the temp area only to deny control names there, and a canary stages a tree there to prove it
-            # (docs/design/runtime-codex.md, Step 4 r2, review A-B2); nothing of the platform's goes there
-            "bin/runtime_claude.py", "bin/conformance_claude.py",
-            # Codex's runs deny the temp roots to their tools and keep their own TMPDIR in the run's home; a profile
-            # canary writes /tmp to prove it refused (runtime-codex.md, Step 1 r2, S2)
-            "bin/runtime_codex.py", "bin/conformance_codex.py",
-            # it only reads the temp area, to report folders shaped like a git dir there (git-config-fence.md r2 S1);
-            # its own copies go in private_tmp
-            "bin/git_fence.py",
-            # brunna push names the temp areas only to refuse a local origin there (git-broker.md, "Owner-run push");
-            # its own bundle goes in private_tmp
-            "bin/git_remote.py",
-            # a print's TMPDIR is its job's scratch folder in platform state, never a temp area (capabilities.md, "pdf"
-            # r1); its download stages in private_tmp
-            "bin/pdf_renderer.py",
-            # it names TMPDIR only as an environment name a service's secret may not take (service-ecosystem.md,
-            # step 1); it makes no temp folder
-            "bin/service_manifest.py",
-            # an installed service's TMPDIR is its own cache/tmp, never a temp area (service-ecosystem.md, step 2a):
-            # policy names it, sandboxed-run makes the folder
-            "bin/policy.py", "bin/sandboxed-run",
-            # service check's import try (service-ecosystem.md, step 10): two folders that hold nothing (empty, or one
-            # fixed sentence), removed at once, and outside every instance folder, which an import refuses by design
-            "bin/service-cmd.py"}
-    USE = __import__("re").compile(r"tempfile[.](?:mkdtemp|TemporaryDirectory|NamedTemporaryFile|mkstemp|gettempdir|TemporaryFile)[(]"
-                                   r"|[$][(]mktemp|[\"' ]/tmp[/\"' ]|/private/tmp|/var/folders|TMPDIR")
-    MOVED = __import__("re").compile(r"dir=(?:hubconf[.])?(?:private_tmp[(][)]|STATE\b)")   # both denied to every sandbox
-
-    def test_only_those_two_folders_count_as_moved(self):
-        for line in ("tempfile.mkdtemp(dir=other)", "tempfile.mkdtemp(prefix='x', dir=hubconf.STATEFUL)", 'TMPDIR="$tmp" run'):
-            self.assertTrue(self.USE.search(line) and not self.MOVED.search(line), line)
-        for line in ("tempfile.mkdtemp(dir=hubconf.private_tmp())", "tempfile.mkdtemp(dir=hubconf.STATE)", "tempfile.mkdtemp(dir=private_tmp())"):
-            self.assertTrue(self.MOVED.search(line), line)
-
-    def test_no_new_one(self):
-        found = set()
-        for f in sorted((ROOT / "bin").rglob("*")):
-            rel = str(f.relative_to(ROOT))
-            if not f.is_file() or rel.startswith("bin/evals/") or "__pycache__" in rel:
-                continue
-            try:
-                text = f.read_text()
-            except UnicodeDecodeError:
-                continue
-            for line in text.splitlines():
-                if self.USE.search(line) and not self.MOVED.search(line) and not line.lstrip().startswith("#"):
-                    found.add(rel)
-        self.assertEqual(sorted(found - self.LEFT), [])
-
-
 class ThePlatformsOwnSync(twp.Fixture):
     def test_a_sandboxed_projects_goes_as_the_project(self):
         import project_git

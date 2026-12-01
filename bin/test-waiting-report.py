@@ -22,6 +22,10 @@ Two sources:
   run log       the runner's own measurements (tiers.RunLog: every tier per invocation, hits included, seconds, who
                 called), read as each project through a project_git job (test-runs), since the file sits in the
                 project-writable git dir. A project whose log can't be read is said so, never shown as zero.
+  flaky logs    bin/run-tests' record of tests that failed and then passed alone, in merges and the nightly run
+                (tiers.flaky_records, the flaky job): per module, how many times and what ran beside it. A module
+                flaky FLAKY_ASK times in the report's days gets its project a letter, once a week
+                (docs/design/merge-throughput.md step 1).
 
 Only counts and durations are written: no command text, no paths (the status page is readable from other machines).
 
@@ -45,6 +49,7 @@ import sys
 
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+import alert  # noqa: E402  (the mailbox call as the platform: a letter about a flaky module)
 import hubconf  # noqa: E402
 import hublib  # noqa: E402
 import i18n  # noqa: E402
@@ -270,6 +275,24 @@ def runner_summary(recs: list[dict]) -> dict:
                         "p90_s": pct(v["totals"], 0.9)} for k, v in sorted(callers.items())}}
 
 
+MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,100}$")
+
+
+def flaky_summary(recs: list) -> dict:
+    """The flaky logs' lines (bin/run-tests: failed, then passed alone; a project's data, coerced) → per module: how
+    many times, in which tiers, and the modules most often running beside it (interference is the usual cause)."""
+    per: dict[str, dict] = {}
+    for r in recs if isinstance(recs, list) else []:
+        if not isinstance(r, dict) or not MODULE.match(str(r.get("module"))):
+            continue
+        m = per.setdefault(str(r["module"]), {"n": 0, "tiers": set(), "beside": collections.Counter()})
+        m["n"] += 1
+        m["tiers"].add(str(r.get("tier"))[:80])
+        m["beside"].update(b for b in (r.get("beside") or []) if isinstance(b, str) and MODULE.match(b))
+    return {k: {"n": v["n"], "tiers": sorted(v["tiers"]), "beside": [b for b, _n in v["beside"].most_common(3)]}
+            for k, v in sorted(per.items(), key=lambda kv: (-kv[1]["n"], kv[0]))}
+
+
 def as_project(name: str) -> str | None:
     """Who reads the log: the project, or the platform in its own checkout."""
     return None if name == hubconf.hub_project() else name
@@ -298,7 +321,20 @@ def runner(start: datetime.datetime, end: datetime.datetime) -> dict[str, dict]:
             except (ValueError, TypeError):
                 continue
         out[name] = runner_summary(keep)
+        try:
+            flaky = project_git.data(as_project(name), repo, "flaky", repo, start.isoformat())
+            out[name]["flaky"] = flaky_summary([r for r in flaky if isinstance(r, dict) and in_window(r, end)]
+                                               if isinstance(flaky, list) else [])
+        except project_git.Unavailable as e:
+            out[name]["flaky_unavailable"] = str(e)[:300]
     return out
+
+
+def in_window(r: dict, end: datetime.datetime) -> bool:
+    try:
+        return datetime.datetime.fromisoformat(str(r.get("at"))) < end
+    except (ValueError, TypeError):
+        return False
 
 
 def report(days: int, end_day: datetime.date) -> dict:
@@ -372,7 +408,38 @@ def text(rep: dict) -> str:
                                n=v["invocations"], hits=v["all_hits"], failed=v["failed"],
                                median=v["median_s"] if v["median_s"] is not None else "-",
                                p90=v["p90_s"] if v["p90_s"] is not None else "-"))
+        if r and r.get("flaky"):
+            lines.append(_("  flaky (failed, then passed alone): {modules}", modules=", ".join(
+                _("{module} {n}×", module=m, n=v["n"]) for m, v in r["flaky"].items())))
+        if r and "flaky_unavailable" in r:
+            lines.append(_("  flaky log: could not be read ({why})", why=r["flaky_unavailable"]))
     return "\n".join(lines)
+
+
+FLAKY_ASK = 3   # times in the report's days before the project is asked to fix a module
+
+
+def ask_flaky(rep: dict) -> int:
+    """A letter to the project for each module flaky FLAKY_ASK times or more in the report's days: once per module per
+    week (the letter's id carries the ISO week, and the bus keeps one letter per id). Returns how many were sent."""
+    year, week, _day = datetime.date.fromisoformat(rep["to"][:10]).isocalendar()
+    sent = 0
+    for project, p in rep["projects"].items():
+        for module, v in ((p.get("runner") or {}).get("flaky") or {}).items():
+            if v["n"] < FLAKY_ASK:
+                continue
+            text = _("{module} failed and then passed alone {n} times in the last {days} days ({tiers}: merges and the "
+                     "nightly run). A test that passes alone is often disturbed by another module running beside it; "
+                     "most often beside it: {beside}. Each time is a line of the tier's flaky.jsonl, in the tier-cache "
+                     "folder of the repo's git dir, with the first failure's output. Fix the test, or the race it found "
+                     "in the code; nothing is retried twice, and a module that keeps failing alone fails the merge.",
+                     module=module, n=v["n"], days=rep["days"], tiers=", ".join(v["tiers"]),
+                     beside=", ".join(v["beside"]) or "-")
+            lid = f"flaky-{project}-{module}-{year}W{week:02d}"
+            if alert._hubbus("send", "--from", hubconf.hub_project(), "--to", project, "--type", "request",
+                             "--id", lid, "--text", text):
+                sent += 1
+    return sent
 
 
 def main(argv: list[str]) -> int:
@@ -398,6 +465,7 @@ def main(argv: list[str]) -> int:
     tmp.replace(f)
     print(text(rep))
     print(f)
+    ask_flaky(rep)
     return 0
 
 

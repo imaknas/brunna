@@ -159,6 +159,20 @@ class RunLog:
         return read_jsonl(self.path)
 
 
+def flaky_records(common_dir: pathlib.Path) -> list[dict]:
+    """Every tier's flaky log (bin/run-tests, TEST_FLAKY in a tier's cache folder: a failed item that passed alone), each
+    line with its tier's folder name as `tier`. Read as whoever reads the store: never followed through a link."""
+    cache = names.repo_dir(common_dir) / "tier-cache"
+    out = []
+    try:
+        folders = sorted(p for p in cache.iterdir() if p.is_dir() and not p.is_symlink())
+    except OSError:
+        return []
+    for folder in folders:
+        out += [{**r, "tier": folder.name} for r in read_jsonl(folder / "flaky.jsonl")]
+    return out
+
+
 class Store:
     def __init__(self, common_dir: pathlib.Path):
         self.path = names.repo_dir(common_dir) / "test-results.jsonl"

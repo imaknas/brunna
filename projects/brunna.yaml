@@ -25,17 +25,24 @@ tests:
   run: bin/lint . && AGENT_HUB_CONFIG=. AGENT_HUB_STATE="$TMPDIR/config-check" bin/py bin/config-check --child
   when: [commit, merge, nightly]
   paths: &platform ["bin/**", "tests/**", "contracts/**", "templates/**", "locales/**", "githooks/**", "launchd/**", "capabilities/**", "agent-jobs/**", "modules/**", "integrations/**", ".claude-plugin/**", "projects/**", "oauth/**", "brunna.example.json", "ruff.toml"]
-# the checks that read every tracked file (personal names, CJK, hard-coded hub paths, runtime syntax): any change,
-# a README or docs one included, runs them; a few seconds
+# the checks that read every tracked file (personal names, CJK, hard-coded hub paths, runtime syntax), and the whole-repo
+# rules a branch breaks in seconds (literal ratchets, the catalogs, services' code, the Python floor, tool neutrality,
+# fresh-install names, the system temp folder; docs/design/merge-throughput.md step 1): any change, a README or docs one
+# included, runs them, so a broken rule shows at its commit, not at the merge; about 11 s. They run in `full` too
 - tier: static
-  run: bin/py -m unittest tests.test_personal_boundary tests.test_i18n_static tests.test_hub_location tests.test_runtime_boundary
+  run: >-
+    bin/py -m unittest tests.test_personal_boundary tests.test_i18n_static tests.test_hub_location tests.test_runtime_boundary
+    tests.test_name_pairs tests.test_i18n_catalog tests.test_service_code tests.test_python_floor tests.test_tool_agnostic
+    tests.test_fresh_install_names tests.test_system_temp
   when: [commit, merge, nightly]
 # every test, under the runner's fresh HOME; a test that wrote into it fails the tier (a real run would write real files), and
 # bin/run-tests fails on what a test leaves in the HOME and the private temp folder it gives them.
-# run-tests keeps each module's duration in the tier's cache folder, to start the slow ones first and split them
+# run-tests keeps each module's duration in the tier's cache folder, to start the slow ones first and split them, and
+# there the modules that failed and then passed alone (flaky.jsonl, read by the waiting report)
 - tier: full
   run: >-
-    mkdir -p "$HOME/workspace" && TEST_DURATIONS="$AGENTHUB_TIER_CACHE/durations.json" bin/py bin/run-tests tests &&
+    mkdir -p "$HOME/workspace" && TEST_DURATIONS="$AGENTHUB_TIER_CACHE/durations.json"
+    TEST_FLAKY="$AGENTHUB_TIER_CACHE/flaky.jsonl" bin/py bin/run-tests tests &&
     { leaks=$(find "$HOME" -type f); [ -z "$leaks" ] || { echo "tests wrote to HOME:"; echo "$leaks"; exit 1; }; }
   when: [merge, nightly]
   paths: *platform

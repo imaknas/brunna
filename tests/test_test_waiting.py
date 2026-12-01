@@ -217,15 +217,69 @@ class StatusPage(unittest.TestCase):
                 "quiet": {"sessions": {"tests_min": 0, "agent_min": 10}, "runner": None},
                 "busy": {"sessions": {"tests_min": 30, "agent_min": 120, "owner_waited_min": 12},
                          "runner": {"tiers": {"busy/full": {"runs": 4, "hits": 1}},
-                                    "callers": {"merge-branch": {"median_s": 31.5}}}},
+                                    "callers": {"merge-branch": {"median_s": 31.5}},
+                                    "flaky": {"test_surface": {"n": 3}, "test_hang": {"n": 1}}}},
                 "<odd>": {"sessions": None, "runner": {"unavailable": "sandbox refused"}}}}
             (tmp / "test-waiting" / "2026-11-02.json").write_text(json.dumps(rep))
             html = m.waiting_html()
         self.assertIn("busy", html)
         self.assertIn("(25%)", html)
         self.assertIn("31.5", html)
+        self.assertIn("test_surface 3×, test_hang 1×", html)
         self.assertIn("&lt;odd&gt;", html)
         self.assertNotIn("quiet", html)
+
+
+class Flaky(unittest.TestCase):
+    """The flaky logs (bin/run-tests: failed, then passed alone; docs/design/merge-throughput.md step 1): read as the
+    project, counted per module, and a letter for a module flaky FLAKY_ASK times, once a week."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.m = load("twr_flaky", "test-waiting-report.py")
+
+    def test_the_op_reads_every_tiers_log_since_a_time_without_the_output(self):
+        subprocess.run(["git", "init", "-q", str(self.tmp / "r")], check=True)
+        cache = self.tmp / "r" / ".git" / "agent-hub" / "tier-cache"
+        (cache / "p-full").mkdir(parents=True)
+        (cache / "p-full" / "flaky.jsonl").write_text(
+            '{"at": "2026-11-01T10:00:00+08:00", "module": "test_old"}\n'
+            '{"at": "2026-11-02T10:00:00+08:00", "module": "test_new", "first": "a traceback", "beside": ["test_x"]}\n')
+        (self.tmp / "elsewhere").mkdir()
+        (cache / "p-link").symlink_to(self.tmp / "elsewhere")
+        (self.tmp / "elsewhere" / "flaky.jsonl").write_text('{"at": "2026-11-02T11:00:00+08:00", "module": "test_linked"}\n')
+        r = subprocess.run([PY, str(ROOT / "bin" / "project-git-job.py"), "flaky", str(self.tmp / "r"),
+                            "2026-11-02T00:00:00+08:00"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual([(x["tier"], x["module"], x["beside"]) for x in got], [("p-full", "test_new", ["test_x"])],
+                         "a linked folder is not followed")
+        self.assertNotIn("first", got[0], "the failure's output stays in the project")
+
+    def test_summary_per_module_coerced(self):
+        recs = [{"module": "test_a", "tier": "p-full", "beside": ["test_b", "test_c"]},
+                {"module": "test_a", "tier": "p-full", "beside": ["test_b"]},
+                {"module": "test_z", "tier": "p-full", "beside": []},
+                {"module": "../evil", "tier": "p-full"}, "not a dict"]
+        self.assertEqual(self.m.flaky_summary(recs), {
+            "test_a": {"n": 2, "tiers": ["p-full"], "beside": ["test_b", "test_c"]},
+            "test_z": {"n": 1, "tiers": ["p-full"], "beside": []}})
+
+    def test_a_letter_once_a_week_for_a_module_flaky_three_times(self):
+        rep = {"to": "2026-12-02T00:00:00+08:00", "days": 7, "projects": {
+            "p": {"runner": {"flaky": {"test_a": {"n": 3, "tiers": ["p-full"], "beside": ["test_b"]},
+                                       "test_z": {"n": 2, "tiers": ["p-full"], "beside": []}}}},
+            "q": {"runner": {"unavailable": "x"}}, "r": {"runner": None}}}
+        calls = []
+        with mock.patch.object(self.m.alert, "_hubbus", lambda *a: calls.append(a) or True):
+            self.assertEqual(self.m.ask_flaky(rep), 1)
+        (args,) = calls
+        self.assertEqual(args[:8], ("send", "--from", self.m.hubconf.hub_project(), "--to", "p", "--type", "request",
+                                    "--id"))
+        self.assertEqual(args[8], "flaky-p-test_a-2026W49", "the id carries the ISO week: one letter a week")
+        self.assertIn("test_a", args[10])
+        self.assertIn("test_b", args[10])
 
 
 if __name__ == "__main__":

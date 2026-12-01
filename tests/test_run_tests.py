@@ -17,7 +17,9 @@ import unittest
 RUNNER = pathlib.Path(__file__).resolve().parents[1] / "bin" / "run-tests"
 
 
-class RunTests(unittest.TestCase):
+class Suite(unittest.TestCase):
+    """A folder of test modules and a run of bin/run-tests over it."""
+
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -26,9 +28,13 @@ class RunTests(unittest.TestCase):
         (self.tmp / f"{name}.py").write_text("import os\nimport unittest\n\n" + textwrap.dedent(body))
 
     def run_(self, **env):
+        # the tier's own files are never this test's to write unless it names its own (testguard drops them too)
+        base = {k: v for k, v in os.environ.items() if k not in ("TEST_DURATIONS", "TEST_FLAKY")}
         return subprocess.run([sys.executable, str(RUNNER), str(self.tmp)], capture_output=True, text=True, timeout=120,
-                              env={**os.environ, "TEST_JOBS": "3", **env})
+                              env={**base, "TEST_JOBS": "3", **env})
 
+
+class RunTests(Suite):
     def test_all_pass(self):
         self.module("test_a", "class A(unittest.TestCase):\n    def test_1(self): pass\n    def test_2(self): pass\n")
         self.module("test_b", "class B(unittest.TestCase):\n    @unittest.skip('no')\n    def test_1(self): pass\n")
@@ -88,6 +94,92 @@ class RunTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("(3 modules, 3 items,", r.stdout)
         self.assertIn("test_i18n_golden_x@en", durations.read_text())
+
+
+sys.path.insert(0, str(RUNNER.parent))
+import names  # noqa: E402
+
+
+class Flaky(Suite):
+    """A failed item runs once more alone; a pass makes it flaky, not failed (docs/design/merge-throughput.md step 1)."""
+
+    def once_failing(self, name, leak=False):
+        """A module that fails the first time it runs and passes after (a marker beside it says it ran)."""
+        marker = self.tmp / f"{name}.ran"
+        self.module(name, f"""\
+            import pathlib
+            class F(unittest.TestCase):
+                def test_1(self):
+                    m = pathlib.Path({str(marker)!r})
+                    if not m.exists():
+                        m.write_text('x')
+                        {"(pathlib.Path(os.environ['HOME']) / 'left-behind').write_text('x')" if leak else "pass"}
+                        self.fail('first time')
+            """)
+
+    def caller_env(self, caller):
+        return names.env_set({}, "TEST_CALLER", caller)
+
+    def test_a_failure_that_passes_alone_is_flaky_and_the_run_passes(self):
+        self.module("test_ok", "class A(unittest.TestCase):\n    def test_1(self): pass\n")
+        self.once_failing("test_f")
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("======== FLAKY: test_f failed, then passed alone", r.stdout)
+        self.assertIn("AssertionError: first time", r.stdout, "the first failure's output is shown")
+        self.assertRegex(r.stdout, r"(?m)^OK \(flaky=1\)$")
+        self.assertRegex(r.stdout, r"(?m)^Ran 2 tests in", "the retry's counts replace the first run's")
+
+    def test_failing_twice_fails(self):
+        self.module("test_bad", "class B(unittest.TestCase):\n    def test_1(self): self.assertEqual(1, 2)\n")
+        r = self.run_()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertNotIn("FLAKY", r.stdout)
+        self.assertIn("failed modules: test_bad", r.stdout)
+
+    def test_more_failures_than_the_retry_limit_are_not_retried(self):
+        for i in range(4):
+            self.once_failing(f"test_f{i}")
+        r = self.run_()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertNotIn("FLAKY", r.stdout)
+        self.assertIn("failed modules: test_f0, test_f1, test_f2, test_f3", r.stdout)
+
+    def test_a_leak_still_fails_after_a_passing_retry(self):
+        self.once_failing("test_f", leak=True)
+        r = self.run_()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("FLAKY: test_f", r.stdout)
+        self.assertIn("======== tests left files behind", r.stdout)
+        self.assertIn("HOME: left-behind", r.stdout)
+
+    def test_the_flaky_log_counts_only_the_merge_and_nightly_runs(self):
+        log = self.tmp.parent / f"{self.tmp.name}-flaky.jsonl"
+        self.addCleanup(log.unlink, missing_ok=True)
+        self.once_failing("test_f")
+        r = self.run_(TEST_FLAKY=str(log), **self.caller_env("session"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertFalse(log.exists(), "a session's own run of work in progress isn't the suite's flakiness")
+        (self.tmp / "test_f.ran").unlink()
+        r = self.run_(TEST_FLAKY=str(log), **self.caller_env("merge-branch"),
+                      **names.env_set({}, "TIER_TREE", "abcdef0123456789"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        lines = [__import__("json").loads(l) for l in log.read_text().splitlines()]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual((lines[0]["module"], lines[0]["item"], lines[0]["caller"], lines[0]["tree"]),
+                         ("test_f", "test_f", "merge-branch", "abcdef012345"))
+        self.assertIn("first time", lines[0]["first"])
+
+    def test_the_tiers_own_variables_never_reach_a_test(self):
+        """12-01: a test that started bin/run-tests with its whole environment wrote the live durations.json"""
+        names_ = [n for v in ("TIER_CACHE", "TIER_TREE", "TEST_CALLER") for n in names.env_names(v)]
+        self.module("test_env", "class E(unittest.TestCase):\n    def test_1(self):\n"
+                                f"        seen = [v for v in {['TEST_DURATIONS', 'TEST_FLAKY', *names_]!r} if v in os.environ]\n"
+                                "        self.assertEqual(seen, [])\n")
+        durations, log = self.tmp.parent / f"{self.tmp.name}-d.json", self.tmp.parent / f"{self.tmp.name}-f.jsonl"
+        self.addCleanup(durations.unlink, missing_ok=True)
+        r = self.run_(TEST_DURATIONS=str(durations), TEST_FLAKY=str(log), **{n: "x" for n in names_})
+        self.assertEqual(r.returncode, 0, r.stdout)
 
 
 class Stopped(unittest.TestCase):

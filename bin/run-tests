@@ -20,10 +20,20 @@ The output ends like unittest's own (people and agents read it): `Ran <n> tests 
 `FAILED (failures=…, errors=…, skipped=…)`; before it, the full output of every module that failed (its `FAIL:` /
 `ERROR:` blocks at the start of a line). Exit 1 when any module failed.
 
+A failed item is run once more, alone, after the pool has drained (docs/design/merge-throughput.md step 1): a pass makes
+it flaky, not failed. The run passes, prints `FLAKY: <item>` with the first failure's output and the items that ran beside
+it (interference between modules passes alone every time: a lead, not noise), and the summary counts it (`flaky=n`). Two
+failures fail the run. More than FLAKY_RETRY_MAX failed items are not retried (that many is not load). Leaks and calls to
+the real coding agent are checked once for the whole run and never retried: a leak is the test's defect, not a flake.
+
     TEST_JOBS=<n>          workers (default: the number of cores, 2 to 16)
     TEST_DURATIONS=<file>  seconds per item from the last run (read to order and split the work, written after it);
                            without it, larger files go first and nothing is split
     TEST_SPLIT_S=<s>       split modules slower than this (default 4)
+    TEST_FLAKY=<file>      where a flaky item is recorded (one JSON line: module, item, tree, caller, neighbours, the first
+                           failure's tail), only for the runs that count: the runner's caller (TEST_CALLER, through
+                           names) merge-branch or nightly, not a session's own run of work in progress. The tier's run line gives
+                           it, as it gives TEST_DURATIONS; the tree id comes from the runner (TIER_TREE)
 """
 from __future__ import annotations
 
@@ -41,10 +51,19 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import names  # noqa: E402
 import testguard  # noqa: E402
+import tiers  # noqa: E402  (standard library only: the flaky log's lines)
 
 RAN = re.compile(r"^Ran (\d+) tests? in ([\d.]+)s$", re.M)
 RESULT = re.compile(r"^(OK|FAILED)(?: \((.*)\))?$", re.M)
 GOLDEN_EN = "test_i18n_golden_en"
+FLAKY_RETRY_MAX = 3
+FLAKY_CALLERS = ("merge-branch", "nightly")   # the runs whose flakes are recorded
+
+
+def module_of(k: str) -> str:
+    """The module an item key belongs to (`test_x`, `test_x.Class.test`, `test_x@en`): flakes are counted per module,
+    since a module's item names change when it is split."""
+    return k.split("@", 1)[0].split(".", 1)[0]
 
 
 def items(tests: pathlib.Path) -> list[tuple[str, str | None]]:
@@ -100,6 +119,7 @@ def test_ids(item: tuple[str, str | None], tests: pathlib.Path) -> list[str]:
 RUNNING: dict[subprocess.Popen, tuple[str, float]] = {}   # the modules running now (key, start): an interrupted run stops them
 CUT: list[tuple[str, float]] = []   # (key, seconds) the signal itself ended: a stop goes to the whole group, these die with it
 RESULTS: dict[str, tuple[int, str, float]] = {}   # what has finished: (exit code, output, seconds)
+SPANS: dict[str, tuple[float, float]] = {}   # when each finished item ran (start, end): who ran beside a failure
 CUT_CODES = (-signal.SIGTERM, -signal.SIGINT)
 RUNNING_LOCK = threading.Lock()
 STOPPING = threading.Event()
@@ -179,6 +199,48 @@ def print_stopped() -> None:
     print("\n".join(f"{secs:8.1f} s  {k}" for secs, k in was), flush=True)
 
 
+def retry_alone(by_key: dict[str, tuple[str, str | None]], results: dict[str, tuple[int, str, float]],
+                tests: pathlib.Path) -> list[tuple[str, str, list[str]]]:
+    """The failed items run once more, one at a time, with nothing else of this run beside them. A pass replaces the
+    failure (its tests counted from the second run, its duration kept from the first) and is returned as (key, the first
+    failure's output, the items that ran beside it then). Not when the run is being stopped, an item was cut by the
+    stop, or more than FLAKY_RETRY_MAX failed."""
+    if STOPPING.is_set():
+        return []
+    failed = sorted(k for k, (code, _out, _secs) in results.items() if code != 0 and code not in CUT_CODES)
+    if not failed or len(failed) > FLAKY_RETRY_MAX:
+        return []
+    flaky = []
+    for k in failed:
+        if STOPPING.is_set() or k not in by_key:
+            break
+        first = results[k]
+        again = run_one(by_key[k], tests)
+        if again[0] != 0:
+            continue   # failed twice: the first failure's output stays the one reported
+        start, end = SPANS.get(k, (0.0, 0.0))
+        beside = sorted(o for o, (s, e) in SPANS.items() if o != k and s < end and e > start)
+        results[k] = (0, again[1], first[2])
+        flaky.append((k, first[1], beside))
+    return flaky
+
+
+def record_flaky(flaky: list[tuple[str, str, list[str]]]) -> None:
+    """One line per flaky item in TEST_FLAKY, for the runs that count (merge-branch's, the nightly run's): a session's
+    own runs of work in progress are not the suite's flakiness. A log that can't be written never fails the run."""
+    path, caller = os.environ.get("TEST_FLAKY"), names.env("TEST_CALLER", "")
+    if not flaky or not path or caller not in FLAKY_CALLERS:
+        return
+    tree = names.env("TIER_TREE", "") or ""
+    for k, first, beside in flaky:
+        try:
+            tiers.append_jsonl(pathlib.Path(path), {
+                "at": tiers.now_iso(), "module": module_of(k), "item": k, "tree": tree[:12], "caller": caller,
+                "beside": sorted({module_of(b) for b in beside})[:40], "first": first[-2000:]})
+        except OSError as e:
+            print(f"run-tests: the flaky log could not be written ({e})", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -219,9 +281,11 @@ def main(argv: list[str]) -> int:
                 it = todo.get_nowait()
             except queue.Empty:
                 return
+            started = time.monotonic()
             res = run_one(it, tests)
             with RUNNING_LOCK:   # print_stopped reads them, on an interrupt, while workers still end
                 results[key(it)] = res
+                SPANS[key(it)] = (started, time.monotonic())
 
     t0 = time.monotonic()
     threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(jobs, len(work)))]
@@ -229,6 +293,8 @@ def main(argv: list[str]) -> int:
         t.start()
     for t in threads:
         t.join()
+    durations = {k: v[2] for k, v in results.items()}   # the pool's own times order the next run, not a retry's
+    flaky = retry_alone({key(it): it for it in work}, results, tests)
     wall = time.monotonic() - t0
 
     total = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "expected failures": 0, "unexpected successes": 0}
@@ -243,8 +309,12 @@ def main(argv: list[str]) -> int:
             if not (c["failures"] or c["errors"]):
                 total["errors"] += 1   # crashed before unittest's own summary (import error, killed…)
             print_failed(k, code, out)
+    for k, first, beside in flaky:
+        print(f"======== FLAKY: {k} failed, then passed alone; ran beside it: {', '.join(beside) or '(nothing)'}\n"
+              f"{first}\n", flush=True)
+    record_flaky(flaky)
     if cache:
-        secs = {k: v[2] for k, v in results.items()}
+        secs = dict(durations)
         for k, m in parent.items():   # a split module's own total: decides next time whether to split it again
             secs[m] = secs.get(m, 0.0) + secs.get(k, 0.0)
         try:
@@ -268,7 +338,7 @@ def main(argv: list[str]) -> int:
     print(f"Ran {total['tests']} test{'' if total['tests'] == 1 else 's'} in {wall:.3f}s")   # as unittest writes it
     print()
     extra = [f"{n}={total[n]}" for n in ("failures", "errors", "skipped", "expected failures", "unexpected successes")
-             if total[n]]
+             if total[n]] + ([f"flaky={len(flaky)}"] if flaky else [])
     if failed:
         print(f"FAILED ({', '.join(extra)})")
         print("failed modules: " + ", ".join(failed))

@@ -311,7 +311,8 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 - B8 and A2, settled on the numbers by `merge-throughput.md` (12-01, design r5 after four blind reviews, not built):
   A2's selection saves little here (the whole suite for 58–73% of commits) and isn't built; B8 becomes a gate that
   works beside the session (rebase and test off to the side, fast-forward the tested commit, run in the background),
-  after step 1 (flaky retries, whole-repo rules at commit). Building it waits for the owner's go.
+  after step 1 (flaky retries, whole-repo rules at commit). Step 1 built 12-01 (the owner chose step 1 first); step 2
+  waits for the owner's go. Step 1 is judged by the waiting report's next week (flaky merges, rule failures at merge).
 
 ### 5. Smaller items
 

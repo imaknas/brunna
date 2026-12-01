@@ -44,6 +44,8 @@ import names  # noqa: E402
 
 TREE = pathlib.Path(__file__).resolve().parents[1]
 MARK = "TEST_GUARD"   # set for a guarded run's child (bin/run-tests sets TEST_RUNNER): its own imports start nothing again
+TIER_VARS = ("TEST_DURATIONS", "TEST_FLAKY")   # bin/run-tests' files, given by the tier's run line
+TIER_PLATFORM_VARS = ("TIER_CACHE", "TIER_TREE", "TEST_CALLER")   # the runner's, through names (both spellings)
 
 
 class Guard:
@@ -83,6 +85,13 @@ class Guard:
         env = {**(os.environ if base is None else base), "HOME": str(self.home),
                "PATH": f"{self.dir / 'bin'}{os.pathsep}{(os.environ if base is None else base).get('PATH', '')}",
                "TMPDIR": str(self.tmp)}
+        # the tier's own files and facts are the runner's, never a test's: a test that starts bin/run-tests with its
+        # whole environment would otherwise write the live durations and flaky log (12-01: the live durations.json held
+        # only a test's three fixture modules for minutes)
+        for var in TIER_VARS:
+            env.pop(var, None)
+        for var in TIER_PLATFORM_VARS:
+            names.env_unset(env, var)
         names.env_set(env, "SECRETS", str(self.secrets))   # this run's own: what is left there is this run's tests'
         if not names.env("PYTHON", environ=env):
             names.env_set(env, "PYTHON", sys.executable)   # bin/py looks for it under HOME

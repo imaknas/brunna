@@ -408,17 +408,21 @@ def waiting_html() -> str:
         runner_txt = (_("could not be read") if "unavailable" in r else
                       _("{hits} of {runs} tier runs were hits", hits=hits, runs=runs) if runs else "—")
         median = merge.get("median_s")
+        flaky = r.get("flaky") if isinstance(r.get("flaky"), dict) else {}
+        flaky_txt = ", ".join(f"{m} {v.get('n', 0)}×" for m, v in list(flaky.items())[:3]
+                              if isinstance(v, dict)) or "—"
         rows.append(f"<tr><td>{proj_html(name)}</td><td>{esc(_('{min} min', min=agent))}</td>"
                     f"<td>{esc(_('{min} min', min=tests) + share)}</td>"
                     f"<td>{esc(_('{min} min', min=s.get('owner_waited_min') or 0))}</td>"
                     f"<td>{esc(_('{secs} s', secs=median) if median is not None else '—')}</td>"
-                    f"<td>{esc(runner_txt)}</td></tr>")
+                    f"<td>{esc(runner_txt)}</td><td>{esc(flaky_txt)}</td></tr>")
     if not rows:
         return ""
     return (f"<h2>"
             f"{esc(_('Waiting on tests ({days} days to {end})', days=rep.get('days'), end=str(rep.get('to', ''))[:10]))}</h2>"
             f"<div class=tbl><table><tr><th>{_('Project')}</th><th>{_('Agent time')}</th><th>{_('Waiting on tests')}</th>"
-            f"<th>{_('The owner waited')}</th><th>{_('Merge to result (median)')}</th><th>{_('Recorded passes')}</th></tr>"
+            f"<th>{_('The owner waited')}</th><th>{_('Merge to result (median)')}</th><th>{_('Recorded passes')}</th>"
+            f"<th>{_('Flaky (failed, then passed alone)')}</th></tr>"
             f"{''.join(rows)}</table></div><div class='sub gap'>"
             f"{_('Details: bin/test-waiting-report.py (docs/design/test-waiting.md B7)')}</div>")
 

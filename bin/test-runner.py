@@ -18,7 +18,8 @@ job as the project (isolation.wrap). It never touches the branch: no rebase, no 
      environment (the platform's PATH and the system's admin tools, a fresh HOME in the run folder, a TMPDIR no other
      project can write (tier_tmp), the cache variables, AGENTHUB_TIER_CACHE (a folder of the tier's own that
      outlives runs, for scheduling data such as test durations: not part of the key, it must not change results),
-     declared env: and config:
+     TIER_TREE and TEST_CALLER (the tested tree's id and who called, for what the tier records beside its result:
+     bin/run-tests' flaky log; not part of the key either), declared env: and config:
      inputs; nothing else from the caller), worker slots from the machine's budget, the command in its own process
      group (stopped with TERM, a grace period, then KILL), its complete output in the worktree's git dir
      (brunna/test-output/), the result recorded.
@@ -513,7 +514,8 @@ def stop(p: subprocess.Popen, grace: float = GRACE) -> None:
             return
 
 
-def run_tier(tier: dict, tree: pathlib.Path, env: dict, slots: Slots, log, cache: pathlib.Path | None = None) -> bool:
+def run_tier(tier: dict, tree: pathlib.Path, env: dict, slots: Slots, log, cache: pathlib.Path | None = None,
+             facts: dict[str, str] | None = None) -> bool:
     decl = tier.get("jobs") or {}
     parallel = "{jobs}" in tier["run"] or decl.get("env")
     cpus = os.cpu_count() or 4
@@ -523,6 +525,10 @@ def run_tier(tier: dict, tree: pathlib.Path, env: dict, slots: Slots, log, cache
         if cache:   # the tier's own folder that outlives the run: scheduling data only (e.g. how long each module took)
             cache.mkdir(parents=True, exist_ok=True)
             names.env_set(env, "TIER_CACHE", str(cache))
+        # what the run is, for what the tier records beside its result (bin/run-tests' flaky log: the tree and who
+        # called); never part of the key, they don't change what the tests do
+        for var, value in (facts or {}).items():
+            names.env_set(env, var, value)
         if decl.get("env"):
             env[decl["env"]] = str(n)
         cmd = tier["run"].replace("{jobs}", str(n))
@@ -641,7 +647,8 @@ def main(argv: list[str]) -> int:
                     if built is None:
                         built = environment(tree, run, {**env, **extra}, log)
                     ok = run_tier(tier, tree, built, slots, log,
-                                  names.repo_dir(common) / "tier-cache" / f"{project}-{tier['tier']}")
+                                  names.repo_dir(common) / "tier-cache" / f"{project}-{tier['tier']}",
+                                  {"TIER_TREE": tree_id, "TEST_CALLER": measured["caller"]})
                 except SetupError as e:
                     log.write(f"{e}\n".encode())
                     ok = False
