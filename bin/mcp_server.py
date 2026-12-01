@@ -1044,8 +1044,12 @@ def serve(run_file: str | None = None) -> int:
             send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": not ok}})
         elif method == "notifications/cancelled":   # a service's call under way, by the client's id
             client.cancel((msg.get("params") or {}).get("requestId"), str((msg.get("params") or {}).get("reason") or ""))
-        elif mid is not None:   # ping and the like: empty result; notifications (no id) get no reply
+        elif method == "ping" and mid is not None:
             send({"jsonrpc": "2.0", "id": mid, "result": {}})
+        elif mid is not None and method is not None:   # a method it doesn't serve (server/discover among them: a client probing the protocol's era
+            # takes this as "not a modern server" and falls back to initialize); notifications (no id) and a client's
+            # response to something (an id, no method) get no reply
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}})
     if services is not None:
         client.finish()
     return 0

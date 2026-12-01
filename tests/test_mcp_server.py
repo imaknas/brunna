@@ -368,11 +368,16 @@ class Server(unittest.TestCase):
         p.wait(timeout=30)
         self.assertEqual(json.loads(self.hubbus("status", "--json"))["held"], [])
 
-    def test_unknown_methods_get_an_empty_result_and_notifications_none(self):
-        msgs = [{"jsonrpc": "2.0", "id": 5, "method": "ping"}, {"jsonrpc": "2.0", "method": "notifications/initialized"}]
+    def test_ping_is_answered_unknown_methods_refused_and_notifications_get_nothing(self):
+        msgs = [{"jsonrpc": "2.0", "id": 5, "method": "ping"}, {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 6, "method": "server/discover"}, {"jsonrpc": "2.0", "id": 7, "method": "tasks/get"},
+                {"jsonrpc": "2.0", "id": 8, "result": {}}]   # a client's response: answered by nothing
         r = subprocess.run([sys.executable, str(BIN / "mcp_server.py")], input="".join(json.dumps(m) + "\n" for m in msgs),
                            env=self.env, cwd=self.ws, capture_output=True, text=True, timeout=60)
-        self.assertEqual([json.loads(x) for x in r.stdout.splitlines()], [{"jsonrpc": "2.0", "id": 5, "result": {}}])
+        out = [json.loads(x) for x in r.stdout.splitlines()]
+        self.assertEqual(out[0], {"jsonrpc": "2.0", "id": 5, "result": {}})
+        # a client probing the protocol's era with server/discover must read "not a modern server", never an empty result
+        self.assertEqual([(m["id"], m["error"]["code"]) for m in out[1:]], [(6, -32601), (7, -32601)])
 
 
 if __name__ == "__main__":
