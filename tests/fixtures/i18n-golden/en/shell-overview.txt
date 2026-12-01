@@ -29,7 +29,7 @@ Path: <TMP>/ws/gamma
 origin: (native)
 
 -- bound services --
-(no services registered)
+(no long-running services registered)
 
 -- STATE.md --
 (read from the hub machine's memory-only clone: <TMP>/copies/gamma/STATE.md)

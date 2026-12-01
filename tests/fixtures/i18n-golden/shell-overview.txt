@@ -29,7 +29,7 @@ origin:(native)
 origin:(native)
 
 -- 綁定的服務 --
-(沒有登記任何服務)
+(沒有登記長駐的服務)
 
 -- STATE.md --
 (讀自 hub 主機的 memory-only clone:<TMP>/copies/gamma/STATE.md)

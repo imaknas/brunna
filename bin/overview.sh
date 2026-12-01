@@ -18,7 +18,9 @@ SERVICES="$HUB_CONFIG/services.tsv"
 FILTER="${1:-}"
 # the same for every project: asked once, not once per project
 SERVICES_HEADING="$(hub_msg "-- bound services --")"
-NO_SERVICES="$(hub_msg "(no services registered)")"
+NO_SERVICES="$(hub_msg "(no long-running services registered)")"
+PROVIDED_HEADING="$(hub_msg "-- MCP service it provides (brunna service) --")"
+EVERY_PROJECT="$(hub_msg "every registered project")"
 
 "$AGENT_HUB/bin/py" "$AGENT_HUB/bin/hubconf.py" roster | while IFS=$'\t' read -r name local_path origin memory_bare_repo; do
   [ -z "$name" ] && continue
@@ -64,6 +66,25 @@ PY
     done
   fi
   echo
+
+  # the MCP service it provides, which isn't a long-running one: a session's relay starts it for its callers
+  provided=$(
+    "$AGENT_HUB/bin/py" - "$AGENT_HUB/bin" "$name" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import service_index
+s = service_index.services().get(sys.argv[2])
+if s is not None and s.kind == "project":
+    print("\t".join([str(s.interface), ", ".join(s.callers) if s.callers is not None else "", " ".join(s.what.split())[:160]]))
+PY
+  )
+  if [ -n "$provided" ]; then
+    IFS=$'\t' read -r interface callers what <<<"$provided"
+    echo "$PROVIDED_HEADING"
+    hub_say "  - {name} (interface {interface}; callers: {callers}) — {what}" name="$name" interface="$interface" \
+      callers="${callers:-$EVERY_PROJECT}" what="$what"
+    echo
+  fi
 
   echo "-- STATE.md --"
   # local_path is ~/workspace/<name> on the hub machine (since 2026-10-15); it does not exist when run on the

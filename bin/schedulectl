@@ -277,6 +277,14 @@ def job_log(name):
     return HUB / ".logs" / f"{name.replace('/', '__')}-{datetime.date.today().isoformat()}.log"
 
 
+def after_run(job) -> str:
+    """What a manual run leaves of the schedule: it marks the job run today (_mark_ran_today), which holds a daily job back
+    until tomorrow; one that runs every so many minutes goes by its last run's time instead and runs on as usual."""
+    if "every_minutes" in job:
+        return _("its schedule goes on: every {minutes} min", minutes=job["every_minutes"])
+    return _("today's schedule won't run it again")
+
+
 def run_here(name, job, env) -> int:
     """No service manager (a container, macOS with --no-launchd): run the job in this terminal, the way the scheduler
     would (its login shell, its environment), showing the output and appending it to the job's log too. Returns the
@@ -294,10 +302,10 @@ def run_here(name, job, env) -> int:
     sched = scheduler_module()
     sched.record_run(name, code)   # clears or sets its failing mark, as a scheduled run's would
     if code and sched.completed(job, code):   # a check's FOUND: it ran, and what it found was sent
-        print(_("{name} finished: problems found and sent (exit {code}); today's schedule won't run it again",
-                name=name, code=code))
+        print(_("{name} finished: problems found and sent (exit {code}); {after}",
+                name=name, code=code, after=after_run(job)))
     else:
-        print(_("{name} finished (exit {code}); today's schedule won't run it again", name=name, code=code))
+        print(_("{name} finished (exit {code}); {after}", name=name, code=code, after=after_run(job)))
     return code
 
 
@@ -320,7 +328,7 @@ def start(name, job, env):
                         f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
                         *[f"--setenv={k}={v}" for k, v in env.items()], "/bin/sh", "-lc",
                         recorded(name, job)], check=True)
-        print(_("Started {name}; its output goes to {log} (today's schedule won't run it again)", name=name, log=log))
+        print(_("Started {name}; its output goes to {log} ({after})", name=name, log=log, after=after_run(job)))
         return
     plist = hubconf.private_tmp() / f"{label}.plist"   # launchd runs what it says, as the user
     import plistlib
@@ -335,7 +343,7 @@ def start(name, job, env):
     # first clear a same-named job left by the previous manual run (finished jobs stay in launchd)
     subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
     subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], check=True)
-    print(_("Started {name}; its output goes to {log} (today's schedule won't run it again)", name=name, log=log))
+    print(_("Started {name}; its output goes to {log} ({after})", name=name, log=log, after=after_run(job)))
 
 
 def scheduler_module():

@@ -60,5 +60,15 @@ class ManualRuns(unittest.TestCase):
                 self.assertEqual((self.tmp / "recorded").read_text().splitlines()[-1], f"--record-run p/monthly {code}")
 
 
+class AfterRun(unittest.TestCase):
+    def test_only_a_daily_job_is_said_to_wait_for_tomorrow(self):
+        """A manual run marks the job run today, which holds back a daily job only: one every so many minutes goes by its
+        last run's time and runs on."""
+        ctl = load("schedulectl_mr", "schedulectl")
+        self.assertEqual(ctl.after_run({"name": "x", "time": "03:00"}), ctl._("today's schedule won't run it again"))
+        self.assertEqual(ctl.after_run({"name": "x", "every_minutes": 15}),
+                         ctl._("its schedule goes on: every {minutes} min", minutes=15))
+
+
 if __name__ == "__main__":
     unittest.main()
