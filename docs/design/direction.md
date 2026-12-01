@@ -53,6 +53,8 @@ that day; they are listed at the end.
    and sharing one person's entitlement; a violation suspends Antigravity only. So the platform may start `agy` with
    the owner's own login as long as it never reads or carries that login, as `runtime_command` already does; on
    11-25 the same pages excluded it.
+   The owner decided (12-01): a dedicated Antigravity adapter is next once the Codex adapter (item 3) is complete,
+   designed the same way, then cold-reviewed.
 5. Every other agent: MCP (the mailbox) and ACP, with no adapter of its own.
 
 **Working rules decided in conversation:**
