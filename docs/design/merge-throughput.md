@@ -105,6 +105,14 @@ module's items in one run are one), the letter counting its own ISO week only (t
 next Monday), an unreadable flaky log shown as such on the status page, and a stop during a retry keeping the first
 failure's output.
 
+**After it (12-01).** The commit gate ran 426 times in the week before (median 9.4 s), so the static tier's 18 s added
+about an hour a week back at commit. It now runs its modules side by side through `bin/run-tests`, which takes module
+names after the tests folder (`TEST_DURATIONS` in the tier's own cache folder splits a slow one): 8-9 s through the
+gate, the floor being one test of about 8 s. And the untested-commit bug of 4.1 is fixed on its own, without step 2:
+the merge's tests run on the rebased commit by its id (`--rev`, as a dry run's did) and `main` is fast-forwarded to
+that id, never the branch name; a commit made while the tests ran stays on the branch, and the summary says to run the
+gate again for it.
+
 ## 4. Step 2. The gate works beside the session
 
 Every project's `merge-branch` whose git the session runs itself; the change is in how the gate handles the session's
@@ -118,7 +126,7 @@ rebased onto `main`, detached" (a later step of `git-broker.md`, built on `git r
 Today `merge-branch` rebases the branch **in place** in the session's worktree, tests the worktree's content, and
 fast-forwards `main` to the **branch name**. A session that goes on working meanwhile would have its files rebased
 under it, and a commit it makes while the tests run is fast-forwarded into `main` **untested** (found by the review; an
-existing bug, though sessions rarely commit while they wait today).
+existing bug, though sessions rarely commit while they wait today; fixed on its own on 12-01, end of section 3).
 
 After step 2:
 1. `head0` = the branch's commit when the gate starts; the worktree must be clean at that moment, as today. Nothing

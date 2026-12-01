@@ -1,7 +1,10 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """Run the test suite in parallel: one process per test module, a pool of workers, the slowest modules first.
 
-    run-tests [<tests dir>]       default: the tests/ next to this bin/
+    run-tests [<tests dir> [<module>...]]   default: the tests/ next to this bin/, every module in it
+
+A module named runs instead of all of them (a tier that runs a few modules, side by side: the static tier at commit);
+a name that is no module there fails the run.
 
 What `unittest discover -s tests` does, but each tests/test*.py module runs as its own `python -m unittest <module>` with
 the tests directory on PYTHONPATH and the current directory unchanged, so a module also passes alone (no test may lean
@@ -66,9 +69,11 @@ def module_of(k: str) -> str:
     return k.split("@", 1)[0].split(".", 1)[0]
 
 
-def items(tests: pathlib.Path) -> list[tuple[str, str | None]]:
-    """(module, language) pairs: every test module, plus the golden modules again on en."""
+def items(tests: pathlib.Path, only: list[str] | None = None) -> list[tuple[str, str | None]]:
+    """(module, language) pairs: every test module (or the ones named), plus the golden modules again on en."""
     mods = sorted(p.stem for p in tests.glob("test*.py"))
+    if only:
+        mods = [m for m in mods if m in set(only)]
     out: list[tuple[str, str | None]] = [(m, None) for m in mods]
     if GOLDEN_EN in mods:
         out += [(m, "en") for m in mods if m.startswith("test_i18n_golden") and m != GOLDEN_EN]
@@ -279,7 +284,11 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError):
         last = {}
     split_s = float(os.environ.get("TEST_SPLIT_S") or 4)
-    modules = items(tests)
+    only = [m.removeprefix("tests.") for m in argv[1:]]
+    if missing := sorted(set(only) - {p.stem for p in tests.glob("test*.py")}):
+        print(f"run-tests: no such test module in {tests}: {', '.join(missing)}", file=sys.stderr)
+        return 2
+    modules = items(tests, only)
     slow = [it for it in modules if last.get(key(it), 0.0) > split_s]
     ids = dict(zip(map(key, slow), threading_map(lambda it: test_ids(it, tests), slow, jobs)))
     work, parent = [], {}   # parent: an item split out of a module → that module's key

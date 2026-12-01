@@ -27,11 +27,11 @@ class Suite(unittest.TestCase):
     def module(self, name, body):
         (self.tmp / f"{name}.py").write_text("import os\nimport unittest\n\n" + textwrap.dedent(body))
 
-    def run_(self, **env):
+    def run_(self, *only, **env):
         # the tier's own files are never this test's to write unless it names its own (testguard drops them too)
         base = {k: v for k, v in os.environ.items() if k not in ("TEST_DURATIONS", "TEST_FLAKY")}
-        return subprocess.run([sys.executable, str(RUNNER), str(self.tmp)], capture_output=True, text=True, timeout=120,
-                              env={**base, "TEST_JOBS": "3", **env})
+        return subprocess.run([sys.executable, str(RUNNER), str(self.tmp), *only], capture_output=True, text=True,
+                              timeout=120, env={**base, "TEST_JOBS": "3", **env})
 
 
 class RunTests(Suite):
@@ -43,6 +43,20 @@ class RunTests(Suite):
         self.assertRegex(r.stdout, r"(?m)^Ran 3 tests in [\d.]+s$")
         self.assertIn("(2 modules, 2 items, 2 workers)", r.stdout)
         self.assertRegex(r.stdout, r"(?m)^OK \(skipped=1\)$")
+
+    def test_only_the_modules_named(self):
+        """the static tier names its modules: those run side by side, the rest not; a name that is no module fails"""
+        self.module("test_a", "class A(unittest.TestCase):\n    def test_1(self): pass\n")
+        self.module("test_b", "class B(unittest.TestCase):\n    def test_1(self): pass\n")
+        self.module("test_bad", "class C(unittest.TestCase):\n    def test_1(self): self.fail('not named')\n")
+        r = self.run_("tests.test_a", "test_b")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("(2 modules, 2 items, 2 workers)", r.stdout)
+        self.assertRegex(r.stdout, r"(?m)^Ran 2 tests in [\d.]+s$")
+        r = self.run_("test_a", "test_nope")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("test_nope", r.stderr)
+        self.assertNotIn("Ran ", r.stdout, "nothing runs when a name is wrong")
 
     def test_failures_and_crashes_fail_the_run(self):
         self.module("test_ok", "class A(unittest.TestCase):\n    def test_1(self): pass\n")

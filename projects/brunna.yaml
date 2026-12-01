@@ -28,10 +28,12 @@ tests:
 # the checks that read every tracked file (personal names, CJK, hard-coded hub paths, runtime syntax), and the whole-repo
 # rules a branch breaks in seconds (literal ratchets, the catalogs, services' code, the Python floor, tool neutrality,
 # fresh-install names, the system temp folder; docs/design/merge-throughput.md step 1): any change, a README or docs one
-# included, runs them, so a broken rule shows at its commit, not at the merge; 10-17 s. They run in `full` too
+# included, runs them, so a broken rule shows at its commit, not at the merge. Side by side through bin/run-tests (one
+# process per module, a slow module split by its last durations, kept in this tier's own cache folder): 5-9 s, where
+# one after another took 18. They run in `full` too
 - tier: static
   run: >-
-    bin/py -m unittest tests.test_personal_boundary tests.test_i18n_static tests.test_hub_location tests.test_runtime_boundary
+    TEST_DURATIONS="$AGENTHUB_TIER_CACHE/durations.json" bin/run-tests tests tests.test_personal_boundary tests.test_i18n_static tests.test_hub_location tests.test_runtime_boundary
     tests.test_name_pairs tests.test_i18n_catalog tests.test_service_code tests.test_python_floor tests.test_tool_agnostic
     tests.test_fresh_install_names tests.test_system_temp
   when: [commit, merge, nightly]
