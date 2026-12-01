@@ -643,6 +643,10 @@ Choices the design left open, taken conservatively:
 `merge-branch` returns after the quick checks; a worker runs the tests, fast-forwards on green, reports on the bus. Its
 bound is the lower "after the gate" numbers (2.1). Decided after B7 has run for a week; it reuses the runner and cache.
 
+**12-01: designed on the numbers in `merge-throughput.md`.** The lock's queue measured small; the sessions' own full
+runs are the cost. Not a worker: the gate rebases and tests beside the session's worktree and fast-forwards the tested
+commit, and sessions run it in the background. A2 is not built (selection picks the whole suite for 58–73% of commits).
+
 ## 5. C. Each project's own suite (requests sent 10-31)
 
 - **muninn (done 10-31, `1c7f474`, measured by the project):** `-n 4` on the full-suite commands only (deploy, CI,

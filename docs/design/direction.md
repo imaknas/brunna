@@ -308,7 +308,10 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   test once more;
 - the Spotlight check;
 - step 5's `@en` tier and the rest of B6;
-- **owner:** B8 (merge queue) and A2. The waiting report they were to be judged on has run since 11-02.
+- B8 and A2, settled on the numbers by `merge-throughput.md` (12-01, design r5 after four blind reviews, not built):
+  A2's selection saves little here (the whole suite for 58–73% of commits) and isn't built; B8 becomes a gate that
+  works beside the session (rebase and test off to the side, fast-forward the tested commit, run in the background),
+  after step 1 (flaky retries, whole-repo rules at commit). Building it waits for the owner's go.
 
 ### 5. Smaller items
 
