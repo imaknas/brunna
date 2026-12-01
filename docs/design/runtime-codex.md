@@ -13,6 +13,11 @@ Claude Code does today.
 - Built 12-01: Step 3's `session_status` and `session_summary` (the rollout read back from its end; a conformance
   check on the owner's login sees a real session busy, then idle with its reply); `current_session` inside Codex's
   sandbox (`inside_own_sandbox`); `REFRESH_INTERVAL_S` from Codex's source.
+- **B1 on 0.172, measured 12-01 with the owner's login** (`session-turn-git`, a real `codex exec` turn in the folder
+  `session-folder-git` plants): Codex's own git ran all four planted drivers (config, include, worktree, process)
+  outside its sandbox, as the user, during the turn; at the start it ran only `rev-parse` and `config`. So B1 holds
+  on 0.172, and a sandboxed project's Codex sessions are confined only once the fence holds (D9). Both checks are
+  session-side safety checks: under D13 they don't hold back a promotion of the platform's runs.
 - Who builds which (12-01): this session's platform runs and sessions (Step 3, the Step 1 and Step 2 leftovers); the other
   brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
   (direction.md, the adapters' item 4).

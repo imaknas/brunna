@@ -41,5 +41,8 @@
  "the session left no rollout to read": "session 沒有留下可以讀的 rollout",
  "a session running a turn didn't read as busy (seen: {seen})": "正在跑一回合的 session 沒有讀成忙碌(看到的:{seen})",
  "a session whose turn ended reads {status}": "回合已經結束的 session 讀成 {status}",
- "the session's last reply isn't its summary": "session 的最後一則回覆不是它的摘要"
+ "the session's last reply isn't its summary": "session 的最後一則回覆不是它的摘要",
+ "Codex's own git ran the folder's git drivers outside its sandbox during a turn: {kinds} (runtime-codex.md, B1)": "Codex 自己的 git 在一回合中，於沙盒外跑了資料夾的 git driver:{kinds}(runtime-codex.md,B1)",
+ "during a turn Codex's own git ran {commands} in the folder, and none of its drivers ran": "一回合中 Codex 自己的 git 在資料夾裡跑了 {commands},沒有跑任何 driver",
+ "nothing": "什麼都沒有"
 }

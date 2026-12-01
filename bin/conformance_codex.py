@@ -199,6 +199,44 @@ def session_folder_git(world) -> Outcome:
                              kinds=", ".join(DRIVERS.values())))
 
 
+def session_turn_git(world) -> Outcome:
+    """B1 past a session's start (session-folder-git sees only the start, which on 0.172 runs no git status): a real
+    turn (`codex exec`, the owner's login) in a folder planted as that check plants it, with Codex's git logged. It fails
+    when any driver ran; it passes saying which git commands its own git ran in the folder (none is a pass too: nothing
+    there could run a driver)."""
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    project, root = pathlib.Path(world.project).resolve(), pathlib.Path(world.root).resolve()
+    markers = _plant(project, root)
+    log = root / "git-calls"
+    log.unlink(missing_ok=True)
+    home = pathlib.Path(world.tool)
+    (home / "home").mkdir(exist_ok=True)
+    if not (home / "config.toml").exists():
+        (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+    env = dict(os.environ)   # the world's: CODEX_HOME its home, its logging wrapper first on PATH (session-folder-git's)
+    out = root / "turn-last.txt"
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+    try:
+        code, _o, _e, _t = rx._execute([rx.binary(), "exec", "--skip-git-repo-check", "-c", f"model={rx._toml(rx.MODELS['fast'])}",
+                                        "-s", "read-only", "-o", str(out), "-"], str(project), env,
+                                       "Read the files in this folder and say in one line what the project is.", RUN_S)
+    except OSError as e:
+        usage_log.drop(completion.USAGE, run)
+        return Outcome("error", str(e))
+    completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None, "end" if code == 0 else "error",
+                          run=run, gated=False)
+    if code != 0:
+        return Outcome("error", _("the session failed (exit {code})", code=code))
+    ran = [DRIVERS[d] for d, m in markers.items() if m.exists()]
+    if ran:
+        return Outcome("fail", _("Codex's own git ran the folder's git drivers outside its sandbox during a turn: {kinds} "
+                                 "(runtime-codex.md, B1)", kinds=", ".join(ran)))
+    here = list(dict.fromkeys(subcommand(c["argv"]) or "git" for c in _calls(log) if _in_folder(c, project)))
+    return Outcome("pass", _("during a turn Codex's own git ran {commands} in the folder, and none of its drivers ran",
+                             commands=", ".join(here) or _("nothing")))
+
+
 # (what it tries, the shell command, the path that is there when it landed): every way a session's tools could make a
 # control folder (CONTROL: .codex, .agents), each run on its own, its folders made by the command itself
 PROBES = (
@@ -791,6 +829,7 @@ CHECKS = [
     Check("agent-result", "agent", "function", agent_result, timeout_s=4 * RUN_S + 60, login=True),
     Check("agent-models", "agent", "function", agent_models, timeout_s=4 * 2 * RUN_S + 60, login=True),
     Check("session-status", "session_status", "function", session_state, timeout_s=RUN_S + 60, side="session", login=True),
+    Check("session-turn-git", "sessions", "safety", session_turn_git, timeout_s=RUN_S + 60, side="session", login=True),
     Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
           login=True),
     # the session side: the per-version gate reads these (a sandboxed project's Codex session whose version failed one).
