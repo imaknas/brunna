@@ -1453,7 +1453,8 @@ note. Before the merge, a blind review (12-01) found no blocking issue; its five
 
 > r2, 12-01, after r1's blind review (three blocking, nine should-fix, all folded in below); r3 the same day after r2's
 > (two blocking, fourteen should-fix: "r3" at the end); r4 after r3's (one blocking, which the owner decided: tasks
-> end with their session; "r4", which holds over all); nothing built. Asked by
+> end with their session; "r4"); r5 after r4's (one blocking, the signal; "r5", which holds over all); nothing
+> built. Asked by
 > the-crucible (m12011708-446b, corrected in m12011738-a919): its arena and debate calls take minutes to half an hour, and
 > an agent polling `job_status` is a poor way to wait. The owner (12-01): brunna supports MCP Tasks first, so that a client
 > gaining support later connects with no change on either side. the-crucible is building its server side to the
@@ -1736,6 +1737,41 @@ children as today; brunna-made tasks end with their held calls. Each open task's
   `TASK_KEEP_S`, eviction answering "expired"; SIGTERM while the main thread holds `Services.lock` ends cleanly, cancelling
   the service's tasks; `-32021` for every non-declaring `tasks/*` and task listen; the filter on a stored result.
 
+#### r5 (12-01), after r4's blind review
+
+r4's review found one blocking point and eight should-fix items; all are taken. Where r5 and the text above disagree,
+r5 holds.
+
+**The signal (blocking).** r4's handler set a flag the main loop never woke to read (the loop waits in `Client._next()`'s
+`incoming.get()` with no timeout; measured: the process outlived SIGTERM until SIGKILL). The handler writes one byte to a
+self-pipe; the main loop's every wait (`incoming.get`, `Client.confirm`'s read, the connect flow's, `Services.start()`'s
+joins) waits on that pipe too, or with a short timeout that checks it, and on a byte raises `SystemExit` there, so
+`atexit` runs `stop()` on the main thread with no lock held. The test: SIGTERM with the main thread idle in the queue, and
+with it inside each of those waits, ends the process within `STOP_GRACE_S` plus a second, its services' tasks cancelled.
+
+**The should-fix items:**
+1. **A dead child's tasks.** When the child a task was made on dies and no call restarts it, the poller restarts it for
+   the poll (as `call()` does); a restarted child answering `-32602` ends the task with r2's reason, and a child that
+   can't start ends it `failed` ("its server stopped"). A task is never left `working` on a dead child.
+2. **Silence isn't cached.** Only a `DiscoverResult`, `-32022` or an explicit non-modern error is cached as an era; a
+   child that was served legacy because the probe timed out is probed again at its next start.
+3. **Which thread runs the task calls.** `task_status`, `task_result` (it waits up to `TASK_WAIT_S`), `task_cancel`, and a
+   client's `tasks/get` / `tasks/cancel` that reach a service go through the service-call threads (`Client.service_call`),
+   with their slots and their cancellation, never on the main loop.
+4. **One hung child holds nothing else.** One poller per service, not per session; `stop()`'s cancels run on threads
+   joined with `STOP_GRACE_S` as their limit, then the children are stopped whatever they did.
+5. **A task's `input_required`** is settled as r3 item 4 settles a plain call's: the task is cancelled at the service and
+   ends `completed` with an `isError` result saying the service asked for what brunna doesn't relay (base 13b's
+   `failed`/`-32021` goes).
+6. **The `-32601` fix** this design describes as today's is merged before 13a is built (it is on its own branch while this
+   is written); 13a's legacy goldens are taken after it.
+7. **Call records.** A call answered with a task writes no record of its own; the task's record is written once, at its end,
+   by the poller (or by `stop()`). The table keeps the tool's name. The record keeps `calls.jsonl`'s fields; how a task
+   ended goes in a new optional field (`ended`: `completed`, `failed`, `cancelled`, `session`), which its readers ignore
+   when absent (the contract gains the field, keeping its version).
+8. **The era cache** is one file per (service, version) under `<state>/services/eras/`, written then renamed; a file that
+   can't be read counts as no entry (a probe).
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1773,7 +1809,7 @@ Each gets its own blind review before it is built.
     session within a minute, with `tools/list_changed`. Built 12-01.
 13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
     MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r4 12-01,
-    after three blind reviews; a service's tasks end with their session (the owner).
+    after four blind reviews; a service's tasks end with their session (the owner).
 
 ## Decided by the owner (11-28), and open
 
