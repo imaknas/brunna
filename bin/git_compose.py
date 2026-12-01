@@ -68,7 +68,7 @@ STATE_FILES = ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "AUTO_MERG
 REBASE_DIR = "rebase-merge"
 STDIN_CAP = 64 << 20
 LOCKF = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-FILE_MODES = {"100644", "100755", "120000"}
+ROLLBACK_GRACE_S = 60      # after a timeout while P2 wrote, this long to put back what it wrote
 
 
 class Fail(Exception):
@@ -480,18 +480,24 @@ class Compose:
             cur = wd.put("index", lk.current) if lk.current is not None else wd.path("index")
             wd.put("back", back)
             # 4: P2 materialises
-            if mode == "twoway":
-                r = self.p2("read-tree", "-m", "-u", old, work, index=cur)
-            elif mode == "reset":
-                r = self.p2("read-tree", "-u", "--reset", work, index=cur)
-            else:
-                r = self.force_paths(cur, force)
-            # 5: P2 checks its own work
-            why = r.err.decode("utf-8", errors="replace").strip() or _("exit {code}", code=r.code) if r.code else None
-            if why is None:
-                gone = {p for p, v in (force or {}).items() if v is None} if mode == "paths" else \
-                    {p for p in changed | (set(before) if mode == "reset" else set()) if p not in after}
-                why = self.check(cur, nxt, changed, conflicts, after, None if mode == "reset" else set(), gone)
+            try:
+                if mode == "twoway":
+                    r = self.p2("read-tree", "-m", "-u", old, work, index=cur)
+                elif mode == "reset":
+                    r = self.p2("read-tree", "-u", "--reset", work, index=cur)
+                else:
+                    r = self.force_paths(cur, force)
+                # 5: P2 checks its own work
+                why = (r.err.decode("utf-8", errors="replace").strip() or _("exit {code}", code=r.code)) if r.code \
+                    else None
+                if why is None:
+                    gone = {p for p, v in (force or {}).items() if v is None} if mode == "paths" else \
+                        {p for p in changed | (set(before) if mode == "reset" else set()) if p not in after}
+                    why = self.check(cur, nxt, changed, conflicts, after, None if mode == "reset" else set(), gone)
+            except gb.Answer:   # the call's time ran out while P2 wrote: what it wrote is put back, within a grace
+                self.deadline = time.monotonic() + ROLLBACK_GRACE_S
+                self.rollback(wd, old, work, mode, lk.current, force)
+                raise
             if why:
                 self.rollback(wd, old, work, mode, lk.current, force)
                 raise Fail(_("git {sub}: the worktree couldn't be written as the operation says ({why}); what was "

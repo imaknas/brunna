@@ -175,6 +175,24 @@ class Refusals(Base):
         self.assertEqual((self.ws / "u").read_text(), "unrelated local change\n", "an unrelated change survives")
         self.canaries_quiet()
 
+    def test_a_timeout_while_p2_writes_puts_it_back_and_leaves_no_lock(self):
+        self.made()
+        self.commit_on("b", {"g": "g\n", "f": "b\n"}, base="main")
+        before = self.head()
+
+        def late(c, *a, **k):
+            c.deadline = 0   # the call's time runs out right after P2 wrote
+            return c.p2("diff-files")
+        with mock.patch.object(git_compose.Compose, "check", late):
+            r = self.wrapped("switch", "b")
+        self.assertEqual(r.returncode, 124, r.stderr)
+        self.assertEqual(self.head(), before)
+        self.assertEqual((self.ws / "f").read_text(), "x\n")
+        self.assertFalse((self.ws / "g").exists())
+        self.assertEqual(self.status(), "")
+        self.assertFalse((self.ws / ".git" / "index.lock").exists())
+        self.ok("switch", "b")
+
     def test_b2_head_paths_and_gitlinks_in_any_tree_or_index(self):
         self.made()
         oid = self.owner_git("hash-object", "-w", "--stdin", inp="ref: refs/heads/main\n").stdout.strip()
