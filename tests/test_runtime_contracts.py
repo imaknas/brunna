@@ -362,7 +362,29 @@ class CodexFixture:
 
     _patches: list = []
 
+    def start_live(self, sid: str) -> None:
+        """A session the user's daemon has loaded (Step 3 r4): a stand-in daemon on a socket the Codex home links to
+        (tests.test_codex_wake), and its record naming an unsandboxed project and a version that is woken."""
+        import shutil
+        import tempfile
+        from test_codex_wake import FakeDaemon
+        d = tempfile.mkdtemp(prefix="cw", dir="/tmp")
+        self._cleanup = [lambda: shutil.rmtree(d, ignore_errors=True)]
+        self._daemon = FakeDaemon(os.path.join(d, "s"))
+        self._cleanup.append(self._daemon.close)
+        self._daemon.threads[sid] = "idle"
+        link = self.m.codex_home() / "app-server-control" / "app-server-control.sock"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(os.path.join(d, "s"))
+        rec = {"runtime": "codex", "version": self.m.WAKE_MIN_VERSION, "project": "proj"}
+        for patch in (mock.patch.object(runtime_ports, "session_version", lambda s, r=None: rec),
+                      mock.patch.object(runtime_ports, "_sessions_sandboxed", lambda p: False)):
+            patch.start()
+            self._patches.append(patch)
+
     def teardown(self):
+        for f in getattr(self, "_cleanup", []):
+            f()
         self._home.stop()
         self.m.check_binary(None)
         while self._patches:

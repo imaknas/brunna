@@ -134,7 +134,7 @@ class Through(unittest.TestCase):
                           "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
                          ["home-flags", "agent-profile", "auth-link-write", "completion-no-tools", "session-turn-git",
-                          "session-folder-git", "control-globs", "session-profile"])
+                          "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
                          ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",

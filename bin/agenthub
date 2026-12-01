@@ -2568,10 +2568,9 @@ def doctor_runtimes(add, default: str, installed: list[str]) -> None:
         caps = runtime_ports.capabilities(n)
         if "lifecycle" in caps and not runtime_ports.sessions_confined(n):
             add("info", _("{runtime}: its hooks are not installed in sandboxed projects, and a session of it there gets "
-                          "no letters or notes from the platform (it has no {missing})", runtime=n,
-                          missing=runtime_ports.or_list(runtime_ports.missing_label(n, p)
-                                                        for p in ("control", "confine") if p not in caps)),
-                _("use a runtime with both in sandboxed projects"))
+                          "no letters or notes from the platform ({why})", runtime=n,
+                          why=runtime_ports.unconfined_reason(n) or "-"),
+                _("use a runtime whose sessions are confined in sandboxed projects"))
 
 
 def report(results) -> int:

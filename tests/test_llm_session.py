@@ -109,17 +109,21 @@ class PinRule(unittest.TestCase):
     def setUp(self):
         self.llm = load_llm()
 
-    def model(self, pin, runtime=None):
+    def model(self, pin, runtime=None, session=True):
         with mock.patch.object(self.llm.hubconf, "get",
                                lambda k, d=None: {"llm": {"points": {"mailbox-conversation": pin}},
                                                   "runtime.default": "claude"}.get(k, d)):
-            return self.llm.model_for("mailbox-conversation", {"model_group": "standard"}, runtime=runtime)
+            return self.llm.model_for("mailbox-conversation", {"model_group": "standard"}, runtime=runtime, session=session)
 
     def test_a_pin_with_no_provider_is_for_the_points_own_runtime_only(self):
         self.assertEqual(self.model({"model": "pinned"}), "pinned")
         self.assertEqual(self.model({"model": "pinned"}, runtime="claude"), "pinned")
         self.assertEqual(self.model({"model": "pinned"}, runtime="codex"), runtime_ports.models("codex")["standard"])
         self.assertEqual(self.model({"model": "p2", "provider": "codex"}, runtime="codex"), "p2")
+
+    def test_outside_a_session_run_a_pin_with_no_provider_holds_as_before(self):
+        """A call's own pin on a point pinned to another runtime (the review's finding 1): unchanged by --session's rule."""
+        self.assertEqual(self.model({"model": "pinned"}, runtime="codex", session=False), "pinned")
 
 
 if __name__ == "__main__":

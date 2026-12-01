@@ -60,7 +60,7 @@ class Fork(Temp):
                     servers=servers)
 
     def server(self, tools=("send", "note", "done")):
-        return ToolServer(id="brunna-run", command="/usr/bin/python3", args=("/hub/bin/mcp_server.py", "--run", "/r/s.json"),
+        return ToolServer(id="brunna-run", command=sys.executable, args=("/hub/bin/mcp_server.py", "--run", "/r/s.json"),
                           env={"HOME": "/h"}, tools=tools)
 
     def user_files(self):
@@ -85,6 +85,7 @@ class Fork(Temp):
         self.assertIn(f'"{self.ws / "conf/key.txt"}" = "deny"', table)
         self.assertIn('mcp_servers.brunna-run.enabled_tools=["send", "note", "done"]', argv)
         self.assertIn('mcp_servers.brunna-run.tools.send.approval_mode="approve"', argv)
+        self.assertIn(f"mcp_servers.brunna-run.command={json.dumps(sys.executable)}", argv)
         self.assertEqual(self.user_files(), before, "the user's Codex home only read")
         self.assertEqual(list((self.tmp / "runtimes" / "codex" / "runs").iterdir()), [], "the run home with its copy gone")
 

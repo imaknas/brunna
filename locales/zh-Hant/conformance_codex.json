@@ -65,5 +65,7 @@
  "read a file of the folder": "讀了資料夾裡的檔案",
  "kept the session's own id": "沿用了原 session 的 id",
  "the fork {what}": "這個 fork {what}",
- "; ": ";"
+ "; ": ";",
+ "prompt-input gave no list": "prompt-input 沒有給出清單",
+ "the server isn't announced": "伺服器沒有被列出來"
 }

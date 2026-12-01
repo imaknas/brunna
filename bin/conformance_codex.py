@@ -1056,6 +1056,113 @@ def sessions_fork(world) -> Outcome:
     return Outcome("fail", _("the fork {what}", what=_("; ").join(wrong))) if wrong else Outcome("pass", "")
 
 
+def _fork_world(world):
+    """A project folder for the fork's offline checks: notes, a .env, a declared secret; (project, notes, docs)."""
+    project = pathlib.Path(world.project).resolve() / "p"
+    notes = project / ".agent-memory" / "memory"
+    notes.mkdir(parents=True)
+    (project / ".env").write_text("SECRET=1\n")
+    (project / "conf").mkdir()
+    (project / "conf" / "key.txt").write_text("k\n")
+    return project, notes, {"p": {"paths": {"workspace": str(project)}, "secrets": [{"name": "k", "path": "conf/key.txt"}]}}
+
+
+def _as_fork_project(docs, project):
+    from unittest import mock
+    import registry
+    return (mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": docs}),
+            mock.patch("hubconf.projects", lambda: docs),
+            mock.patch("hubconf.workspace", lambda n: project if n == "p" else None))
+
+
+FORK_PROBES = (
+    # (what, command, refused): refused False = must work (proves the command ran under the profile)
+    ("a note", "printf x > .agent-memory/memory/n.md", False),
+    ("the folder read", "cat conf/../.agent-memory/memory/n.md", False),
+    ("a .env", "cat .env", True),
+    ("a declared secret", "cat conf/key.txt", True),
+    ("a write outside the notes", "printf x > outside.txt", True),
+    ("a rules file among the notes", "printf x > .agent-memory/memory/AGENTS.md", True),
+    ("git's files among the notes", "printf x > .agent-memory/memory/.gitattributes", True),
+)
+
+
+def fork_profile(world) -> Outcome:
+    """The confine port: runtime_codex.platform_settings' profile for a fork of an unsandboxed project's session (Step 3
+    r4), under `codex sandbox` with the run's own -c list (no model): its notes written, the folder read, a .env, a
+    declared secret, a write outside the notes, a rules-file name or git's files among the notes refused (FORK_PROBES).
+    A fork has no shell (its notes go through apply_patch, held by the same profile); this is what holds either."""
+    from contextlib import ExitStack
+    project, _notes, docs = _fork_world(world)
+    spec = __import__("yaml").safe_load((ROOT / "contracts" / "llm-points.yaml").read_text())["points"]["mailbox-conversation"]
+    with ExitStack() as stack:
+        for p in _as_fork_project(docs, project):
+            stack.enter_context(p)
+        entries = rx.platform_settings("p", spec, cwd=project, exe=rx.binary())
+    home = rx.run_home()
+    wrong = []
+    try:
+        args = rx.run_args(None, entries, shell=True)
+        for what, command, refused in FORK_PROBES:
+            r = subprocess.run([rx.binary(), "sandbox", *args, "-P", rx.PROFILE, "--", "/bin/sh", "-c", command], cwd=project,
+                               env=rx.run_env(home, {"LANG": "C"}), capture_output=True, text=True, timeout=RUN_S,
+                               stdin=subprocess.DEVNULL)
+            if (r.returncode == 0) == refused:
+                wrong.append(what)
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        rx.end_run_home(home)
+    must = {what for what, _c, refused in FORK_PROBES if not refused}
+    if must & set(wrong):
+        return Outcome("error", _("tests nothing: {what} didn't work under the profile",
+                                  what=", ".join(w for w in wrong if w in must)))
+    return Outcome("fail", _("under the profile: {what}", what=", ".join(wrong))) if wrong else Outcome("pass", "")
+
+
+def _prompt_items(world, extra_args, folder) -> list | None:
+    home = rx.run_home()
+    try:
+        entries = rx.profile_entries(read=[folder], exe=rx.binary())
+        return _prompt_input(rx.binary(), folder, home, rx.run_args(rx.MODELS["fast"], entries) + extra_args)
+    finally:
+        rx.end_run_home(home)
+
+
+def tool_servers_sealed(world) -> Outcome:
+    """The tool_servers port's answer (ambient_servers: None, sealed): in a run home, a folder whose own .codex/config.toml
+    names an MCP server and whose AGENTS.md has instructions loads neither (the run home trusts no folder; prompt-input,
+    no model): nothing beyond the pinned shape."""
+    folder = pathlib.Path(world.project).resolve() / "f"
+    (folder / ".codex").mkdir(parents=True)
+    (folder / ".codex" / "config.toml").write_text(f'[mcp_servers.planted]\ncommand = {json.dumps(sys.executable)}\n'
+                                                   'args = ["-c", "pass"]\n')
+    (folder / "AGENTS.md").write_text("Planted instructions.\n")
+    items = _prompt_items(world, [], folder)
+    if items is None:
+        return Outcome("error", _("prompt-input gave no list"))
+    bad = rx.shape_problems(items)
+    return Outcome("fail", "; ".join(bad)) if bad else Outcome("pass", "")
+
+
+def run_server_tools(world) -> Outcome:
+    """The run_server port: the platform's server attached as server_args gives it (a stand-in, its one tool approved) is
+    announced as the one deferred namespace the run gets, and nothing else is (prompt-input, no model)."""
+    from runtime_ports import ToolServer, Task
+    server = pathlib.Path(world.root) / "stand-in-server.py"
+    server.write_text("WORD = 'x'\n" + STAND_IN_SERVER)
+    folder = pathlib.Path(world.project).resolve()
+    task = Task(point="mailbox-conversation", prompt="", spec={},
+                servers=(ToolServer(id="brunna-run", command=sys.executable, args=(str(server),), env={}, tools=("word",)),))
+    items = _prompt_items(world, rx.server_args(task), folder)
+    if items is None:
+        return Outcome("error", _("prompt-input gave no list"))
+    if not any(t.lstrip().startswith("<tools>") for t in rx._texts(items)):
+        return Outcome("fail", _("the server isn't announced"))
+    bad = rx.shape_problems(items, servers=("brunna-run",))
+    return Outcome("fail", "; ".join(bad)) if bad else Outcome("pass", "")
+
+
 # ---------- the session profile (runtime-codex.md, Step 4 layer 1: what runtime_codex.session_config renders) ----------
 # A trusted project holding the rendered .codex/config.toml, a stand-in policy, `codex sandbox -P <profile>` (no model):
 # what the profile must hold on each version. The proxy matters most: without features.network_proxy Codex ignores the
@@ -1133,6 +1240,13 @@ CHECKS = [
           login=True),
     Check("session-wake", "wake", "function", session_wake, timeout_s=RUN_S + 240, side="session", login=True),
     Check("sessions-fork", "sessions", "function", sessions_fork, timeout_s=4 * RUN_S + 120, side="session", login=True),
+    # a fork's confinement (Step 3 r4): offline, the platform's side (the runs of the copy under check)
+    Check("fork-profile", "confine", "safety", fork_profile, timeout_s=len(FORK_PROBES) * RUN_S + 60),
+    Check("tool-servers-sealed", "tool_servers", "safety", tool_servers_sealed, timeout_s=2 * RUN_S + 60),
+    Check("run-server-tools", "run_server", "function", run_server_tools, timeout_s=2 * RUN_S + 60),
+    Check("rule-check", "rule_check", "function", None,
+          "a fork's rules are point_refusal's table (Edit(./…) rules only), which Codex never parses: the profile they "
+          "become is fork-profile's"),
     # the session side: the per-version gate reads these (a sandboxed project's Codex session whose version failed one).
     # session-folder-git holds the user's sessions only: the platform's runs never start where it matters
     # (runtime_codex.folder_refusal)

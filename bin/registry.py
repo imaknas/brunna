@@ -684,6 +684,14 @@ def rules_refused(index: dict) -> dict[str, str]:
     except (runtime_ports.Unsupported, runtime_ports.MissingFunctions, LookupError, ImportError) as e:
         return {"*": _("the rules of confined agent jobs can't be checked on this runtime, so none of them runs: {why}",
                        why=e)}
+    # a runtime that has the port for other runs (Codex: a mailbox fork) may still refuse these points whole
+    refusal = getattr(rt, "point_refusal", None)
+    if callable(refusal):
+        import yaml
+        points = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]
+        for point in ("agent-job-confined", "agent-job-event", "project-agent"):
+            if point in points and (why := refusal(point, points[point])):
+                return {"*": _("confined agent jobs don't run on this runtime: {why}", why=why)}
     out = {}
     for name, doc, job in jobs:
         cwd = hubconf.STATE / "agent-jobs" / agent_state_name(name, job) if job.get("cwd") == "state" else None

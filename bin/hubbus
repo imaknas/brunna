@@ -2324,8 +2324,8 @@ def recent_session(c, proj, live, rt=None, keep=None) -> str | None:
     mine = own_names(proj)
     for r in c.execute(f"SELECT session FROM presence WHERE project IN ({','.join('?' * len(mine))}) AND seen >= ?"
                        " AND session NOT LIKE 'mcp:%' ORDER BY seen DESC", (*mine, cutoff)):
-        if r["session"] in live and forkable(c, proj, r["session"], rt) and (rt is None or can_resume(rt, r["session"])) \
-                and (keep is None or keep(r["session"])):
+        if r["session"] in live and (keep is None or keep(r["session"])) and (rt is None or can_resume(rt, r["session"])) \
+                and forkable(c, proj, r["session"], rt):
             return r["session"]
     return None
 

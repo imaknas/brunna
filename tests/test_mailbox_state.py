@@ -477,6 +477,7 @@ class Forks(Harness):
 
     def test_a_conversation_fork_that_dies_never_starts_again(self):
         self.rt.tokens["A"] = 1_000
+        self.seen("A", minutes_ago=600)   # forked only as a session on record in the project (runtime-codex.md, Step 3 r4)
         self.send("m1", "proj", "question", to_session="A", minutes_ago=60)
         self.assertEqual(len(self.started(4)), 1)
         self.assertEqual(self.handled, [("proj", ["m1"])], "then the handler, once, as today")

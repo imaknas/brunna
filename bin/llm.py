@@ -95,7 +95,8 @@ def point_runtime(point: str, spec: dict) -> str | None:
     return pin.get("runtime") or spec.get("runtime")
 
 
-def model_for(point: str, spec: dict | None = None, cli: str | None = None, runtime: str | None = None) -> str | None:
+def model_for(point: str, spec: dict | None = None, cli: str | None = None, runtime: str | None = None,
+              session: bool = False) -> str | None:
     """Which model this judgment point uses when handed to a runtime: computed only here for the whole platform
     (librarian, consolidate, the weekly report, schedulectl all ask here rather than each keeping a default table):
     --model > hub.json `llm.points.<point>.model` (when no provider is given, or the provider is this runtime) >
@@ -109,9 +110,9 @@ def model_for(point: str, spec: dict | None = None, cli: str | None = None, runt
     own = point_runtime(point, spec) or runtime_ports.default_name()
     name = runtime or own
     pin = ((hubconf.get("llm") or {}).get("points") or {}).get(point) or {}
-    # a pin naming no provider is for the runtime the point runs on; a run on another one (a session's own runtime, a
-    # mailbox fork) takes it only when the pin names that runtime
-    if pin.get("model") and (pin.get("provider") == name or (pin.get("provider") is None and name == own)):
+    # session: a run on a session's own runtime (a mailbox fork, --session), where a pin naming no provider is for the
+    # runtime the point runs on and is taken only when that is the session's
+    if pin.get("model") and (pin.get("provider") == name or (pin.get("provider") is None and (not session or name == own))):
         return pin["model"]
     return runtime_ports.models(name).get(spec.get("model_group") or "standard")
 
@@ -414,8 +415,9 @@ def run(a) -> int:
     name = getattr(a, "runtime", None) or point_runtime(a.point, spec)
     # a call's own pin (llm.points.<project>/<name>), else the point's
     pins = ((hubconf.get("llm") or {}) if isinstance(hubconf.get("llm"), dict) else {}).get("points") or {}
-    model = model_for(key, spec, a.model, runtime=name) if key != a.point and key in pins \
-        else model_for(a.point, spec, a.model, runtime=name)
+    sess = bool(getattr(a, "session", None))
+    model = model_for(key, spec, a.model, runtime=name, session=sess) if key != a.point and key in pins \
+        else model_for(a.point, spec, a.model, runtime=name, session=sess)
     if a.cmd == "run" and spec.get("shape") == "completion" and not getattr(a, "dry_run", False):
         return run_completion(a, spec, prompt, model)
     # declared permissions (unattended allow:, settings: platform) must be honoured, never dropped by a runtime that
