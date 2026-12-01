@@ -24,7 +24,7 @@ The protocol, for every operation that writes the worktree (Compose.transition; 
      entries are P1's;
   6. only then does the broker check the next index (B2, no gitlink) and rename the lock over index; P1 moves the refs
      (update-ref --stdin, symbolic-ref) and refreshes the stat information; the working folder is removed.
-  On any failure P2 puts back what it wrote (read-tree -m -u --reset <new> <old> on the rollback copy, or the single
+  On any failure P2 puts back what it wrote (read-tree --reset -u <new> <old> on the rollback copy, or the single
   paths from the current index), the lock is dropped and no ref moves. One worktree-writing operation at a time per
   worktree (Broker.worktree_lock).
 Before step 1, nothing moves and the caller is told why (exit 2) when the operation would write or remove a tracked
@@ -540,12 +540,12 @@ class Compose:
         return None
 
     def rollback(self, wd, old: str, work: str, mode: str, current: bytes | None, force: dict | None) -> None:
-        """P2 puts back what it wrote: read-tree -m -u --reset <work> <old> on the next index before its stages (the
+        """P2 puts back what it wrote: read-tree --reset -u <work> <old> on the next index before its stages (the
         paths this operation changed go back to old, whatever P2 managed to write), or the single paths from the
         current index."""
         try:
             if mode in ("twoway", "reset"):
-                self.p2("read-tree", "-m", "-u", "--reset", work, old, index=wd.path("back"))
+                self.p2("read-tree", "--reset", "-u", work, old, index=wd.path("back"))
             elif force:
                 wd.put("orig", current or b"", replace=True)
                 cur = self.ls_index(wd.path("orig")) if current else {}
