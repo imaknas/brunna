@@ -1776,9 +1776,44 @@ def _no_git_above(folder) -> bool:
     return not any((p / ".git").exists() for p in real.parents)
 
 
+NOT_STRICT_KEYS = frozenset({"pattern", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum",
+                             "exclusiveMaximum", "multipleOf", "minItems", "maxItems", "minProperties", "maxProperties",
+                             "format", "patternProperties", "uniqueItems"})
+
+
+def strict(schema) -> bool:
+    """Whether a schema is strict by the model server's rules, the ones --output-schema is sent for: every object closes
+    its properties (additionalProperties false) and requires each of them, and no keyword the strict mode refuses
+    (NOT_STRICT_KEYS) appears anywhere. Two of the platform's eleven are (runtime-codex.md, "--output-schema")."""
+    def ok(s) -> bool:
+        if isinstance(s, list):
+            return all(ok(x) for x in s)
+        if not isinstance(s, dict):
+            return True
+        if NOT_STRICT_KEYS & s.keys():
+            return False
+        if s.get("type") == "object" or "properties" in s:
+            props = s.get("properties") or {}
+            if s.get("additionalProperties") is not False or set(s.get("required") or ()) != set(props):
+                return False
+        return all(ok(v) for k, v in s.items() if k not in ("enum", "const", "default", "description", "title"))
+    return isinstance(schema, dict) and ok(schema)
+
+
+def schema_flag(schema, version: str | None, checked: bool | None = None) -> bool:
+    """Whether a completion with this schema sends it with --output-schema: strict, and this version's completion-schemas
+    check passed (checked: that check's word, given by the check itself). Any other goes into the prompt."""
+    if not strict(schema):
+        return False
+    if checked is None:
+        import runtime_ports
+        checked = bool(version) and runtime_ports.check_state(NAME, version, "completion-schemas") == "pass"
+    return checked
+
+
 def _schema_prompt(prompt: str, schema) -> str:
-    """A schema goes into the prompt: whether the server takes the platform's non-strict schemas through --output-schema
-    is on the login list (r2 (9)); completion.py and llm.py validate the answer either way."""
+    """A schema not sent with --output-schema (schema_flag) goes into the prompt; completion.py and llm.py validate the
+    answer either way."""
     if schema is None:
         return prompt
     return prompt + "\n\n" + SCHEMA_ASK + "\n" + json.dumps(schema, ensure_ascii=False)
@@ -1788,8 +1823,9 @@ SCHEMA_ASK = "Answer with only a JSON value that matches this JSON Schema, and n
 
 
 def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeout_s: float, shell: bool,
-             entries: dict, base_env=None, model: str | None = None) -> dict:
-    """prompt-input with args, then the run with them, then the rollout: {"ok", "text", "error", "tokens", "refused"}."""
+             entries: dict, base_env=None, model: str | None = None, schema=None) -> dict:
+    """prompt-input with args, then the run with them, then the rollout: {"ok", "text", "error", "tokens", "refused"}.
+    schema: sent with --output-schema on the run (prompt-input takes no such flag); None: none."""
     env = run_env(home, base_env)
     pre = subprocess.run([exe, "debug", "prompt-input", *args, "x"], cwd=folder, env=env, capture_output=True, text=True,
                          timeout=120, stdin=subprocess.DEVNULL)
@@ -1806,7 +1842,12 @@ def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeou
         _tools_alert(point, refused)
         return {"ok": False, "started": False, "error": refused, "refused": True}
     out_file = pathlib.Path(home) / "last-message.txt"
-    argv = [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json", *args, "-o", str(out_file), "-"]
+    extra = []
+    if schema is not None:
+        schema_file = pathlib.Path(home) / "output-schema.json"
+        schema_file.write_text(json.dumps(schema))
+        extra = ["--output-schema", str(schema_file)]
+    argv = [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json", *args, *extra, "-o", str(out_file), "-"]
     code, stdout, stderr, timed_out = _execute(argv, folder, env, prompt, timeout_s)
     if code is None and not timed_out:   # never started
         return {"ok": False, "started": False, "error": _("the run could not start: {error}", error=stderr[:200])}
@@ -1872,8 +1913,9 @@ def complete(req, conf):
         entries = profile_entries(read=[folder], exe=exe)
         args = run_args(req.model, entries, system=req.system)
         base = {**os.environ, "HUB_LLM_POINT": req.point}
-        got = _one_run(req.point, exe, folder, home, args, _schema_prompt(req.prompt, req.schema), req.timeout_s,
-                       False, entries, base, model=req.model)
+        flag = req.schema is not None and schema_flag(req.schema, version)
+        got = _one_run(req.point, exe, folder, home, args, req.prompt if flag else _schema_prompt(req.prompt, req.schema),
+                       req.timeout_s, False, entries, base, model=req.model, schema=req.schema if flag else None)
     except ValueError as e:   # the denies couldn't be computed: refused, said
         return CompletionResult(False, stop="error", error=str(e), runtime_version=version, started=False)
     except (OSError, subprocess.SubprocessError) as e:

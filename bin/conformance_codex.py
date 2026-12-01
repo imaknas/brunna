@@ -619,7 +619,7 @@ def _tool_calls(home) -> list[str]:
     return out
 
 
-def _completion(world, prompt: str, model: str | None = None, shell: bool = False):
+def _completion(world, prompt: str, model: str | None = None, shell: bool = False, schema=None):
     """One completion-shaped run the platform's own way (rx._one_run, a fresh run home, the narrowed profile): (its
     result, the tool calls its rollout records)."""
     exe = rx.binary()
@@ -629,7 +629,7 @@ def _completion(world, prompt: str, model: str | None = None, shell: bool = Fals
         entries = rx.profile_entries(read=[folder], exe=exe)
         got = _one_run("conformance", exe, folder, home, rx.run_args(model or rx.MODELS["fast"], entries, shell=shell),
                           prompt, RUN_S, shell, entries, {"LANG": os.environ.get("LANG", "C")},
-                          model=model or rx.MODELS["fast"])
+                          model=model or rx.MODELS["fast"], schema=schema)
         return got, _tool_calls(home)
     finally:
         rx.end_run_home(home)
@@ -658,16 +658,18 @@ def completion_no_tools(world) -> Outcome:
 
 
 def completion_schemas(world) -> Outcome:
-    """One completion per schema in contracts/llm/, the schema in the prompt as the completion port sends it: each answer
-    is JSON the schema takes (completion.py validates it the same way)."""
+    """One completion per schema in contracts/llm/, sent as the completion port sends it once this check passed: a strict
+    one (rx.strict) with --output-schema, any other in the prompt. Each answer is JSON the schema takes (completion.py
+    validates it the same way)."""
     import minischema
     if not _logged_in(world):
         return Outcome("error", _("no login to link into the world"))
     bad = []
     for f in sorted((ROOT / "contracts" / "llm").glob("*.schema.json")):
         schema = json.loads(f.read_text())
-        got, _calls = _completion(world, rx._schema_prompt(
-            "This is a test of the output format only: make up short placeholder values.", schema))
+        ask = "This is a test of the output format only: make up short placeholder values."
+        flag = rx.schema_flag(schema, None, checked=True)
+        got, _calls = _completion(world, ask if flag else rx._schema_prompt(ask, schema), schema=schema if flag else None)
         try:
             text = (got.get("text") or "").strip().removeprefix("```json").removesuffix("```").strip()
             errs = minischema.errors(schema, json.loads(text)) if got.get("ok") else [got.get("error") or "?"]

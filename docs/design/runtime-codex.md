@@ -21,6 +21,10 @@ Claude Code does today.
 - **TELLS_ON widened, 12-01:** a check on the owner's login (`hook-context-turns`) saw the context of a trusted
   UserPromptSubmit hook and a PostToolUse one reach the model on 0.172, so a Codex session is told of letters at its
   turns too (still a notice: the context is developer-role), and dispatch waits for it as for a Claude Code session.
+- **`--output-schema`, 12-01:** a completion whose schema is strict by the server's rules (`strict()`: every object
+  closed and fully required, no keyword strict mode refuses; `first-look`, `mailbox-route`, `who-to-ask`) is sent
+  with `--output-schema` once the version's `completion-schemas` check passed; any other stays in the prompt. The
+  check sends the strict ones that way; on 0.172 with the owner's login all thirteen validated.
 - Who builds which (12-01): this session's platform runs and sessions (Step 3, the Step 1 and Step 2 leftovers); the other
   brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
   (direction.md, the adapters' item 4).

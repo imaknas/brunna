@@ -934,6 +934,41 @@ class Control(Home):
         self.assertIn("acp", err.getvalue())
 
 
+class OutputSchema(unittest.TestCase):
+    """A strict schema goes with --output-schema once the version's completion-schemas check passed; any other into the
+    prompt."""
+    STRICT = {"type": "object", "additionalProperties": False, "required": ["a", "b"],
+              "properties": {"a": {"type": "string"}, "b": {"type": "array", "items": {
+                  "type": "object", "additionalProperties": False, "required": ["c"], "properties": {"c": {"type": "integer"}}}}}}
+
+    def test_what_strict_means(self):
+        self.assertTrue(runtime_codex.strict(self.STRICT))
+        open_ = json.loads(json.dumps(self.STRICT))
+        del open_["additionalProperties"]
+        self.assertFalse(runtime_codex.strict(open_), "an object left open")
+        part = json.loads(json.dumps(self.STRICT))
+        part["required"] = ["a"]
+        self.assertFalse(runtime_codex.strict(part), "a property not required")
+        nested = json.loads(json.dumps(self.STRICT))
+        nested["properties"]["a"]["maxLength"] = 9
+        self.assertFalse(runtime_codex.strict(nested), "a keyword strict mode refuses, anywhere")
+        self.assertFalse(runtime_codex.strict(None))
+
+    def test_the_platforms_strict_schemas(self):
+        got = {f.name for f in sorted((ROOT / "contracts" / "llm").glob("*.schema.json"))
+               if runtime_codex.strict(json.loads(f.read_text()))}
+        self.assertTrue({"first-look.schema.json", "mailbox-route.schema.json"} <= got, got)
+
+    def test_sent_with_the_flag_only_once_the_check_passed(self):
+        with mock.patch.object(runtime_ports, "check_state", return_value="pass"):
+            self.assertTrue(runtime_codex.schema_flag(self.STRICT, "0.172.0"))
+            self.assertFalse(runtime_codex.schema_flag({"type": "object"}, "0.172.0"))
+        for state in ("fail", "unchecked", None):
+            with mock.patch.object(runtime_ports, "check_state", return_value=state):
+                self.assertFalse(runtime_codex.schema_flag(self.STRICT, "0.172.0"))
+        self.assertFalse(runtime_codex.schema_flag(self.STRICT, None))
+
+
 class SessionState(Home):
     """session_status / session_summary from a session's rollout (M4's format): a turn runs from task_started to
     task_complete or turn_aborted."""
