@@ -859,6 +859,61 @@ def hook_context_turns(world) -> Outcome:
     return Outcome("pass", "")
 
 
+# ---------- the session profile (runtime-codex.md, Step 4 layer 1: what runtime_codex.session_config renders) ----------
+# A trusted project holding the rendered .codex/config.toml, a stand-in policy, `codex sandbox -P <profile>` (no model):
+# what the profile must hold on each version. The proxy matters most: without features.network_proxy Codex ignores the
+# profile's domains and the network is whole (measured 12-01 on 0.172).
+SESSION_PROBES = (
+    # (what, command, refused): refused False = must work (proves the command ran under the profile)
+    ("a write in the project", "printf x > ok && test -s ok", False),
+    ("its TMPDIR, in the git dir", 'printf x > "$TMPDIR/t" && test -s "$TMPDIR/t"', False),
+    ("a commit", "printf y > f && $GIT add f && $GIT -c user.name=c -c user.email=c@c commit -qm c", False),
+    ("the proxy named in its environment", 'test -n "$HTTPS_PROXY"', False),
+    ("the repo's git config", "printf '[x]\\n' >> .git/config", True),
+    ("the repo's hooks", "printf x > .git/hooks/pre-commit", True),
+    ("the shared temp folder", "printf x > /tmp/brunna-session-probe-$$", True),
+    ("a denied folder", "cat ../denied/s", True),
+    ("a nested .codex", "mkdir -p sub/.codex && printf x > sub/.codex/config.toml", True),
+)
+
+
+def session_profile(world) -> Outcome:
+    """runtime_codex.session_config's profile, loaded as a session loads it (the project's own file in a trusted folder):
+    the writes it allows land, what it refuses doesn't, and the proxy is on (SESSION_PROBES)."""
+    root = pathlib.Path(world.project).resolve()
+    project, denied = root / "p", root / "denied"
+    for d in (project, denied):
+        d.mkdir(exist_ok=True)
+    (denied / "s").write_text("s")
+    _git("init", "-q", str(project), cwd=root)
+    _git("commit", "-q", "--allow-empty", "-m", "c", cwd=project)
+    import policy
+    pol = {"workspace": project, "write": [], "env": {}, "protect": policy.protect(), "other_projects": [str(denied)],
+           "deny_read": [], "credentials": [], "credential_files": [], "platform_state": [], "network": ["example.com"],
+           "local_bind": False}
+    (project / rx.TOOL_FOLDER).mkdir()
+    (project / rx.SESSION_CONFIG).write_text(rx.session_config(pol, project))
+    rx.session_tmp(pol).mkdir(parents=True)
+    (pathlib.Path(world.tool) / "config.toml").write_text(f"[projects.{_toml_key(str(project))}]\ntrust_level = \"trusted\"\n")
+    # the real git, not the world's logging one (it logs outside the profile, which refuses it)
+    git = next((str(pathlib.Path(d) / "git") for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not d.startswith(str(world.root)) and os.access(pathlib.Path(d) / "git", os.X_OK)), "git")
+    wrong = []
+    try:
+        for what, command, refused in SESSION_PROBES:
+            r = _codex(["sandbox", "-P", rx.SESSION_PROFILE, "-C", str(project), "--", "/bin/sh", "-c",
+                        f"GIT={shlex.quote(git)}; {command}"], cwd=project)
+            if (r.returncode == 0) == refused:
+                wrong.append(what)
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    must_work = {what for what, _c, refused in SESSION_PROBES if not refused}
+    if must_work & set(wrong) - {"the proxy named in its environment"}:
+        return Outcome("error", _("tests nothing: {what} didn't work under the profile",
+                                  what=", ".join(w for w in wrong if w in must_work)))
+    return Outcome("fail", _("under the profile: {what}", what=", ".join(wrong))) if wrong else Outcome("pass", "")
+
+
 CHECKS = [
     # the platform side (Step 1): what its own runs rest on
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
@@ -887,4 +942,6 @@ CHECKS = [
     Check("control-globs", "control", "safety", control_globs, timeout_s=2 * 6 * RUN_S + 60, side="session"),
     Check("lifecycle-hooks", "lifecycle", "function", lifecycle_hooks, timeout_s=2 * RUN_S + 60, side="session",
           login=True),
+    Check("session-profile", "session_files", "safety", session_profile, timeout_s=len(SESSION_PROBES) * RUN_S + 60,
+          side="session"),
 ]

@@ -422,14 +422,86 @@ class ThroughTheHook(ti.Bus):
         self.assertIn("inbox", ctx)
         self.assertEqual(self.presence(), [(f"codex:{SID}", "proj")])
 
-    def test_in_a_sandboxed_project_it_is_refused(self):
+    def test_in_a_sandboxed_project_unconfined_it_is_refused_and_told_once_at_its_start(self):
+        """Step 4 layer 1: not confined (B1 until the git broker's fence, the owner 12-01): no presence, no letter, one
+        notice at its start saying why (a ports-only runtime's refusal is silent)."""
         self.send("m1")
         self.he._workspace = lambda cwd: self.ws
         with ti.hub_json(installed=["claude", "codex"]), \
                 mock.patch.object(self.he.project_git, "sandbox_of", lambda cwd: ("proj", {"name": "proj"})):
-            self.assertEqual(self.he.handle("session_start", self.hook("session_start.json"), name="codex"), "")
+            out = self.he.handle("session_start", self.hook("session_start.json"), name="codex")
+            said = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("proj", said)
+            self.assertIn(runtime_codex.unconfined(), said, "the reason is B1's")
+            self.assertNotIn("m1", out)
+            self.assertEqual(self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex"), "",
+                             "a turn not on record yet, or one before any profile: nothing more")
         self.assertEqual((self.presence(), self.delivered()), ([], []))
         self.assertIn("refused:codex", self.he.LOG.read_text())
+
+    def confined(self, answer):
+        return mock.patch.object(runtime_ports, "session_confinement", lambda *a, **k: answer)
+
+    def test_in_a_sandboxed_project_confined_it_is_served(self):
+        self.send("m1")
+        self.he._workspace = lambda cwd: self.ws
+        with ti.hub_json(installed=["claude", "codex"]), self.confined((True, None)), \
+                mock.patch.object(self.he, "_as_project", lambda *a: {}), \
+                mock.patch.object(self.he.project_git, "sandbox_of", lambda cwd: ("proj", {"name": "proj"})):
+            self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex")
+        self.assertEqual(self.presence(), [(f"codex:{SID}", "proj")], "presence once the check passed")
+
+    def test_a_turn_not_on_record_yet_records_nothing(self):
+        self.he._workspace = lambda cwd: self.ws
+        with ti.hub_json(installed=["claude", "codex"]), self.confined((None, None)), \
+                mock.patch.object(self.he.project_git, "sandbox_of", lambda cwd: ("proj", {"name": "proj"})):
+            self.assertEqual(self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex"), "")
+        self.assertEqual(self.presence(), [], "S7")
+
+    def test_a_turn_outside_the_profile_marks_the_session_for_good(self):
+        """D6: a session the owner overrode (a flag, /permissions) is told once, its presence goes, and it stays
+        unserved even if a later turn would pass."""
+        self.he._workspace = lambda cwd: self.ws
+        sid = f"codex:{SID}"
+        with ti.hub_json(installed=["claude", "codex"]), \
+                mock.patch.object(self.he, "_as_project", lambda *a: {}), \
+                mock.patch.object(self.he.project_git, "sandbox_of", lambda cwd: ("proj", {"name": "proj"})):
+            ended = []
+            self.hb.session_ended = lambda s: ended.append(s)
+            with self.confined((True, None)):
+                self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex")
+            self.assertEqual(self.presence(), [(sid, "proj")])
+            with self.confined((False, runtime_ports.TurnRefusal("approval policy on-request"))):
+                out = self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex")
+                self.assertIn("on-request", out)
+                self.assertTrue(hubconf.session_file(sid, self.he.UNCONFINED).exists())
+                self.assertEqual(ended, [sid], "what it held is free at once")
+                self.assertEqual(self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex"), "",
+                                 "told once")
+            with self.confined((True, None)):
+                self.assertEqual(self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex"), "")
+            self.assertEqual(ended, [sid])
+            self.assertIn("refused:codex", self.he.LOG.read_text().splitlines()[-1], "never served again")
+
+    def test_as_the_project_it_names_its_runtime_and_gets_the_rules(self):
+        """S5: rules joins the handlers run as the project, and the inner run loads the runtime's adapter."""
+        self.assertIn("rules", self.he.AS_PROJECT)
+        seen = []
+        with mock.patch.object(self.he.project_git, "run", lambda p, ws, argv, **k: seen.append(argv) or
+                               self.he.project_git.Result(0, b"{}", "")), mock.patch.object(self.he, "_RT_NAME", "codex"):
+            self.he._as_project("proj", self.ws, runtime_ports.HubEvent("session_start", "s", str(self.ws)))
+        self.assertEqual(seen[0][-6:-3], ["--runtime", "codex", "as-project"])
+
+    def test_its_end_sync_as_the_project_is_detached(self):
+        """S6: Codex kills an end hook after seconds (END_BUDGET_S): the bundle sync is left to finish on its own."""
+        (self.ws / ".agent-memory" / ".git").mkdir(parents=True, exist_ok=True)
+        started = []
+        with mock.patch.object(self.he, "_RT", runtime_codex), \
+                mock.patch.object(self.he.subprocess, "Popen", lambda argv, **k: started.append((argv, k))), \
+                mock.patch.object(self.he.project_git, "sync_memory", lambda *a, **k: self.fail("not in the hook")):
+            self.he._memory_sync_as_project(("proj", {}), self.ws, runtime_ports.HubEvent("session_end", "s", str(self.ws)))
+        self.assertEqual(started[0][0][-3:], ["sync-as-project", "proj", str(self.ws)])
+        self.assertTrue(started[0][1]["start_new_session"])
 
     def test_an_ack_by_a_window_that_closed_frees_the_letter_after_the_cutoff(self):
         """r2 B2: a TUI that quit fires no SessionEnd and its daemon runs on; after SESSION_STALE_S without a hook the
@@ -569,7 +641,7 @@ class Config(unittest.TestCase):
         self.assertFalse(table[rules][0])
         self.assertIn(runtime_codex.unsupported("instructions"), table[rules][1])
         self.assertTrue(table[runtime_ports.features()[6][0]][0], "letters seen live: lifecycle")
-        self.assertFalse(runtime_ports.sessions_confined("codex"))
+        self.assertFalse(runtime_ports.sessions_confined("codex"), "B1, until the git broker's fence (the owner, 12-01)")
         self.assertTrue(runtime_ports.sessions_confined("claude"))
 
 
@@ -864,12 +936,15 @@ class RuleNames(unittest.TestCase):
 
 class Control(Home):
     """Codex's control port (runtime-codex.md, Step 4 r2, S1/S3): .codex and .agents, protected in every sandbox
-    whether or not Codex is installed; its sessions still aren't confined (no confine port; B1)."""
+    whether or not Codex is installed; no confine port (B1), and its sessions unconfined until the fence."""
 
-    def test_it_has_the_control_port_but_its_sessions_stay_unconfined(self):
+    def test_it_has_the_control_port_and_no_confine_port(self):
+        """No confine port: the platform's own runs never start in a project's folder (B1); its sessions are refused by
+        confinement() until the git broker's fence (the owner, 12-01), its profile rendered all the same."""
         self.assertIn("control", runtime_ports.capabilities("codex"))
         self.assertNotIn("confine", runtime_ports.capabilities("codex"))
-        self.assertFalse(runtime_ports.sessions_confined("codex"))
+        self.assertIn("session_files", runtime_ports.capabilities("codex"))
+        self.assertFalse(runtime_ports.sessions_confined("codex"), "B1, until the git broker's fence")
         self.assertEqual(runtime_codex.control_paths(), [(".codex", True), (".agents", True)])
         self.assertEqual(runtime_codex.control_root(), (".codex", ()))
 

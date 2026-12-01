@@ -1,0 +1,1503 @@
+{
+ "_comment": "codex-cli 0.172.0, measured 12-01 (runtime-codex.md, Measured 12-01): a session under the rendered profile; paths scrubbed (@S@ the scratch folder, @HOME@ the home)",
+ "hook": {
+  "session_id": "01a23046-fd56-7c80-bd8b-b2b4c8d24efa",
+  "turn_id": "01a23047-015c-7c72-8848-bfdc40d1190c",
+  "transcript_path": "@S@/home/sessions/2026/12/01/rollout-2026-12-01T14-24-48-01a23046-fd56-7c80-bd8b-b2b4c8d24efa.jsonl",
+  "cwd": "@S@/ws",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-5.6-terra",
+  "permission_mode": "bypassPermissions"
+ },
+ "turn_context": {
+  "turn_id": "01a23047-015c-7c72-8848-bfdc40d1190c",
+  "cwd": "@S@/ws",
+  "model": "gpt-5.6-terra",
+  "approval_policy": "never",
+  "sandbox_policy": {
+   "type": "workspace-write",
+   "writable_roots": [
+    "@S@/rt",
+    "@S@/ws/.git"
+   ],
+   "network_access": true,
+   "exclude_tmpdir_env_var": true,
+   "exclude_slash_tmp": true
+  },
+  "active_permission_profile": {
+   "id": "brunna",
+   "extends": ":workspace"
+  },
+  "permission_profile": {
+   "type": "managed",
+   "file_system": {
+    "type": "restricted",
+    "entries": [
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.agent-hub/runtimes/claude/config"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.agent-hub/runtimes/codex"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.aws"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.claude"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.claude.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.claude/.credentials.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.claude/headless-oauth-token"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.codex"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.config/gcloud"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.config/gh"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.docker/config.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.git-credentials"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.kube"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.netrc"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.npmrc"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@HOME@/.ssh"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/other"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/rt"
+      },
+      "access": "write"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.agents"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.agents/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.agentſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.agentſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/agents"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/agents/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/agentſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/agentſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/commands"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/commands/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/commandſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/commandſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/hooks"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/hooks/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/hookſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/hookſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/launch.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/launch.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/launch.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/launch.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-styles"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-styles/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-styleſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-styleſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-ſtyles"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-ſtyles/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-ſtyleſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/output-ſtyleſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/rules"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/rules/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ruleſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ruleſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settings.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/settingſ.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/skills"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/skills/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/skillſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/skillſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettings.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſettingſ.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſkills"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſkills/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſkillſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.claude/ſkillſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.codex"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.codex/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.mcp.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.mcp.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.mcp.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/rt/**/.mcp.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.agents"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.agents/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.agentſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.agentſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/agents"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/agents/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/agentſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/agentſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/commands"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/commands/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/commandſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/commandſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/hooks"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/hooks/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/hookſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/hookſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/launch.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/launch.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/launch.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/launch.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-styles"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-styles/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-styleſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-styleſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-ſtyles"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-ſtyles/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-ſtyleſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/output-ſtyleſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/rules"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/rules/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ruleſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ruleſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settings.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/settingſ.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/skills"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/skills/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/skillſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/skillſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettings.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.local.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.local.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.local.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſettingſ.local.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſkills"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſkills/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſkillſ"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.claude/ſkillſ/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.codex"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.codex/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.mcp.json"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.mcp.json/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.mcp.jſon"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "glob_pattern",
+       "pattern": "@S@/ws/**/.mcp.jſon/**"
+      },
+      "access": "deny"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/ws/.git"
+      },
+      "access": "write"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/ws/.git/config"
+      },
+      "access": "read"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/ws/.git/hooks"
+      },
+      "access": "read"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/ws/.git/info"
+      },
+      "access": "read"
+     },
+     {
+      "path": {
+       "type": "special",
+       "value": {
+        "kind": "root"
+       }
+      },
+      "access": "read"
+     },
+     {
+      "path": {
+       "type": "special",
+       "value": {
+        "kind": "slash_tmp"
+       }
+      },
+      "access": "read"
+     },
+     {
+      "path": {
+       "type": "special",
+       "value": {
+        "kind": "tmpdir"
+       }
+      },
+      "access": "read"
+     },
+     {
+      "path": {
+       "type": "path",
+       "path": "@S@/ws"
+      },
+      "access": "write"
+     }
+    ]
+   },
+   "network": "enabled"
+  }
+ },
+ "rendered": {
+  "@S@/other": "deny",
+  "@HOME@/.claude": "deny",
+  "@HOME@/.ssh": "deny",
+  "@HOME@/.config/gh": "deny",
+  "@HOME@/.aws": "deny",
+  "@HOME@/.config/gcloud": "deny",
+  "@HOME@/.kube": "deny",
+  "@HOME@/.agent-hub/runtimes/claude/config": "deny",
+  "@HOME@/.codex": "deny",
+  "@HOME@/.agent-hub/runtimes/codex": "deny",
+  "@HOME@/.claude.json": "deny",
+  "@HOME@/.docker/config.json": "deny",
+  "@HOME@/.netrc": "deny",
+  "@HOME@/.npmrc": "deny",
+  "@HOME@/.git-credentials": "deny",
+  "@HOME@/.claude/.credentials.json": "deny",
+  "@HOME@/.claude/headless-oauth-token": "deny",
+  "@S@/rt": "write",
+  "@S@/ws/.git": "write",
+  "@S@/ws/.git/config": "read",
+  "@S@/ws/.git/hooks": "read",
+  "@S@/ws/.git/info": "read",
+  ":tmpdir": "read",
+  ":slash_tmp": "read",
+  "@S@/ws/**/.claude/settings.json": "deny",
+  "@S@/ws/**/.claude/settings.json/**": "deny",
+  "@S@/ws/**/.claude/settings.jſon": "deny",
+  "@S@/ws/**/.claude/settings.jſon/**": "deny",
+  "@S@/ws/**/.claude/settingſ.json": "deny",
+  "@S@/ws/**/.claude/settingſ.json/**": "deny",
+  "@S@/ws/**/.claude/settingſ.jſon": "deny",
+  "@S@/ws/**/.claude/settingſ.jſon/**": "deny",
+  "@S@/ws/**/.claude/ſettings.json": "deny",
+  "@S@/ws/**/.claude/ſettings.json/**": "deny",
+  "@S@/ws/**/.claude/ſettings.jſon": "deny",
+  "@S@/ws/**/.claude/ſettings.jſon/**": "deny",
+  "@S@/ws/**/.claude/ſettingſ.json": "deny",
+  "@S@/ws/**/.claude/ſettingſ.json/**": "deny",
+  "@S@/ws/**/.claude/ſettingſ.jſon": "deny",
+  "@S@/ws/**/.claude/ſettingſ.jſon/**": "deny",
+  "@S@/ws/**/.claude/settings.local.json": "deny",
+  "@S@/ws/**/.claude/settings.local.json/**": "deny",
+  "@S@/ws/**/.claude/settings.local.jſon": "deny",
+  "@S@/ws/**/.claude/settings.local.jſon/**": "deny",
+  "@S@/ws/**/.claude/settingſ.local.json": "deny",
+  "@S@/ws/**/.claude/settingſ.local.json/**": "deny",
+  "@S@/ws/**/.claude/settingſ.local.jſon": "deny",
+  "@S@/ws/**/.claude/settingſ.local.jſon/**": "deny",
+  "@S@/ws/**/.claude/ſettings.local.json": "deny",
+  "@S@/ws/**/.claude/ſettings.local.json/**": "deny",
+  "@S@/ws/**/.claude/ſettings.local.jſon": "deny",
+  "@S@/ws/**/.claude/ſettings.local.jſon/**": "deny",
+  "@S@/ws/**/.claude/ſettingſ.local.json": "deny",
+  "@S@/ws/**/.claude/ſettingſ.local.json/**": "deny",
+  "@S@/ws/**/.claude/ſettingſ.local.jſon": "deny",
+  "@S@/ws/**/.claude/ſettingſ.local.jſon/**": "deny",
+  "@S@/ws/**/.claude/hooks": "deny",
+  "@S@/ws/**/.claude/hooks/**": "deny",
+  "@S@/ws/**/.claude/hookſ": "deny",
+  "@S@/ws/**/.claude/hookſ/**": "deny",
+  "@S@/ws/**/.claude/skills": "deny",
+  "@S@/ws/**/.claude/skills/**": "deny",
+  "@S@/ws/**/.claude/skillſ": "deny",
+  "@S@/ws/**/.claude/skillſ/**": "deny",
+  "@S@/ws/**/.claude/ſkills": "deny",
+  "@S@/ws/**/.claude/ſkills/**": "deny",
+  "@S@/ws/**/.claude/ſkillſ": "deny",
+  "@S@/ws/**/.claude/ſkillſ/**": "deny",
+  "@S@/ws/**/.claude/agents": "deny",
+  "@S@/ws/**/.claude/agents/**": "deny",
+  "@S@/ws/**/.claude/agentſ": "deny",
+  "@S@/ws/**/.claude/agentſ/**": "deny",
+  "@S@/ws/**/.claude/commands": "deny",
+  "@S@/ws/**/.claude/commands/**": "deny",
+  "@S@/ws/**/.claude/commandſ": "deny",
+  "@S@/ws/**/.claude/commandſ/**": "deny",
+  "@S@/ws/**/.claude/rules": "deny",
+  "@S@/ws/**/.claude/rules/**": "deny",
+  "@S@/ws/**/.claude/ruleſ": "deny",
+  "@S@/ws/**/.claude/ruleſ/**": "deny",
+  "@S@/ws/**/.mcp.json": "deny",
+  "@S@/ws/**/.mcp.json/**": "deny",
+  "@S@/ws/**/.mcp.jſon": "deny",
+  "@S@/ws/**/.mcp.jſon/**": "deny",
+  "@S@/ws/**/.claude/launch.json": "deny",
+  "@S@/ws/**/.claude/launch.json/**": "deny",
+  "@S@/ws/**/.claude/launch.jſon": "deny",
+  "@S@/ws/**/.claude/launch.jſon/**": "deny",
+  "@S@/ws/**/.claude/output-styles": "deny",
+  "@S@/ws/**/.claude/output-styles/**": "deny",
+  "@S@/ws/**/.claude/output-styleſ": "deny",
+  "@S@/ws/**/.claude/output-styleſ/**": "deny",
+  "@S@/ws/**/.claude/output-ſtyles": "deny",
+  "@S@/ws/**/.claude/output-ſtyles/**": "deny",
+  "@S@/ws/**/.claude/output-ſtyleſ": "deny",
+  "@S@/ws/**/.claude/output-ſtyleſ/**": "deny",
+  "@S@/ws/**/.codex": "deny",
+  "@S@/ws/**/.codex/**": "deny",
+  "@S@/ws/**/.agents": "deny",
+  "@S@/ws/**/.agents/**": "deny",
+  "@S@/ws/**/.agentſ": "deny",
+  "@S@/ws/**/.agentſ/**": "deny",
+  "@S@/rt/**/.claude/settings.json": "deny",
+  "@S@/rt/**/.claude/settings.json/**": "deny",
+  "@S@/rt/**/.claude/settings.jſon": "deny",
+  "@S@/rt/**/.claude/settings.jſon/**": "deny",
+  "@S@/rt/**/.claude/settingſ.json": "deny",
+  "@S@/rt/**/.claude/settingſ.json/**": "deny",
+  "@S@/rt/**/.claude/settingſ.jſon": "deny",
+  "@S@/rt/**/.claude/settingſ.jſon/**": "deny",
+  "@S@/rt/**/.claude/ſettings.json": "deny",
+  "@S@/rt/**/.claude/ſettings.json/**": "deny",
+  "@S@/rt/**/.claude/ſettings.jſon": "deny",
+  "@S@/rt/**/.claude/ſettings.jſon/**": "deny",
+  "@S@/rt/**/.claude/ſettingſ.json": "deny",
+  "@S@/rt/**/.claude/ſettingſ.json/**": "deny",
+  "@S@/rt/**/.claude/ſettingſ.jſon": "deny",
+  "@S@/rt/**/.claude/ſettingſ.jſon/**": "deny",
+  "@S@/rt/**/.claude/settings.local.json": "deny",
+  "@S@/rt/**/.claude/settings.local.json/**": "deny",
+  "@S@/rt/**/.claude/settings.local.jſon": "deny",
+  "@S@/rt/**/.claude/settings.local.jſon/**": "deny",
+  "@S@/rt/**/.claude/settingſ.local.json": "deny",
+  "@S@/rt/**/.claude/settingſ.local.json/**": "deny",
+  "@S@/rt/**/.claude/settingſ.local.jſon": "deny",
+  "@S@/rt/**/.claude/settingſ.local.jſon/**": "deny",
+  "@S@/rt/**/.claude/ſettings.local.json": "deny",
+  "@S@/rt/**/.claude/ſettings.local.json/**": "deny",
+  "@S@/rt/**/.claude/ſettings.local.jſon": "deny",
+  "@S@/rt/**/.claude/ſettings.local.jſon/**": "deny",
+  "@S@/rt/**/.claude/ſettingſ.local.json": "deny",
+  "@S@/rt/**/.claude/ſettingſ.local.json/**": "deny",
+  "@S@/rt/**/.claude/ſettingſ.local.jſon": "deny",
+  "@S@/rt/**/.claude/ſettingſ.local.jſon/**": "deny",
+  "@S@/rt/**/.claude/hooks": "deny",
+  "@S@/rt/**/.claude/hooks/**": "deny",
+  "@S@/rt/**/.claude/hookſ": "deny",
+  "@S@/rt/**/.claude/hookſ/**": "deny",
+  "@S@/rt/**/.claude/skills": "deny",
+  "@S@/rt/**/.claude/skills/**": "deny",
+  "@S@/rt/**/.claude/skillſ": "deny",
+  "@S@/rt/**/.claude/skillſ/**": "deny",
+  "@S@/rt/**/.claude/ſkills": "deny",
+  "@S@/rt/**/.claude/ſkills/**": "deny",
+  "@S@/rt/**/.claude/ſkillſ": "deny",
+  "@S@/rt/**/.claude/ſkillſ/**": "deny",
+  "@S@/rt/**/.claude/agents": "deny",
+  "@S@/rt/**/.claude/agents/**": "deny",
+  "@S@/rt/**/.claude/agentſ": "deny",
+  "@S@/rt/**/.claude/agentſ/**": "deny",
+  "@S@/rt/**/.claude/commands": "deny",
+  "@S@/rt/**/.claude/commands/**": "deny",
+  "@S@/rt/**/.claude/commandſ": "deny",
+  "@S@/rt/**/.claude/commandſ/**": "deny",
+  "@S@/rt/**/.claude/rules": "deny",
+  "@S@/rt/**/.claude/rules/**": "deny",
+  "@S@/rt/**/.claude/ruleſ": "deny",
+  "@S@/rt/**/.claude/ruleſ/**": "deny",
+  "@S@/rt/**/.mcp.json": "deny",
+  "@S@/rt/**/.mcp.json/**": "deny",
+  "@S@/rt/**/.mcp.jſon": "deny",
+  "@S@/rt/**/.mcp.jſon/**": "deny",
+  "@S@/rt/**/.claude/launch.json": "deny",
+  "@S@/rt/**/.claude/launch.json/**": "deny",
+  "@S@/rt/**/.claude/launch.jſon": "deny",
+  "@S@/rt/**/.claude/launch.jſon/**": "deny",
+  "@S@/rt/**/.claude/output-styles": "deny",
+  "@S@/rt/**/.claude/output-styles/**": "deny",
+  "@S@/rt/**/.claude/output-styleſ": "deny",
+  "@S@/rt/**/.claude/output-styleſ/**": "deny",
+  "@S@/rt/**/.claude/output-ſtyles": "deny",
+  "@S@/rt/**/.claude/output-ſtyles/**": "deny",
+  "@S@/rt/**/.claude/output-ſtyleſ": "deny",
+  "@S@/rt/**/.claude/output-ſtyleſ/**": "deny",
+  "@S@/rt/**/.codex": "deny",
+  "@S@/rt/**/.codex/**": "deny",
+  "@S@/rt/**/.agents": "deny",
+  "@S@/rt/**/.agents/**": "deny",
+  "@S@/rt/**/.agentſ": "deny",
+  "@S@/rt/**/.agentſ/**": "deny"
+ }
+}

@@ -281,7 +281,59 @@ def tells_later(sid) -> bool:
 
 
 def sessions_confined(name: str) -> bool:
-    return set(CONFINED_SESSION_PORTS) <= capabilities(name)
+    """Whether this runtime's sessions in a sandboxed project can be confined at all: the control and confine ports
+    (Claude Code), or the control port and the adapter's own check of what loads (confinement()), unless its unconfined()
+    gives a reason (Codex: B1, until the git broker's fence; docs/design/runtime-codex.md, Step 4 layer 1). Per project
+    and per session: session_confinement."""
+    caps, mod = capabilities(name), _module(name)
+    if "control" in caps and callable(getattr(mod, "confinement", None)):
+        return not (callable(fn := getattr(mod, "unconfined", None)) and fn())
+    return set(CONFINED_SESSION_PORTS) <= caps
+
+
+def rendered_session_files(project: str, runtime: str) -> dict:
+    """render-project-settings' record of the session files it wrote for this runtime in this project
+    ({workspace, folders: {folder: {path: sha256}}, foreign, notes}); {} when there is none or it can't be read."""
+    import hubconf
+    import json
+    try:
+        doc = json.loads((hubconf.STATE / "rendered-settings" / "sessions" / f"{project}.{runtime}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def rendered_session_text(project: str, runtime: str, sha: str) -> str | None:
+    """One text render-project-settings wrote for this runtime in this project, by its sha256 (its record's history), or
+    None."""
+    import hubconf
+    import re as _re
+    if not _re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+        return None
+    try:
+        return (hubconf.STATE / "rendered-settings" / "sessions" / f"{project}.{runtime}" / f"{sha}.txt").read_text()
+    except OSError:
+        return None
+
+
+class TurnRefusal(str):
+    """A session_confinement reason that is the session's own (a turn of it ran outside what the platform rendered: the
+    owner overrode it, D6), not the files': hub-event serves that session no more, whatever its later hooks say."""
+
+
+def session_confinement(name: str, project: str, ws, cwd, raw: str | None = None,
+                        version: str | None = None) -> tuple[bool | None, str | None]:
+    """Whether a session of this runtime at cwd in this sandboxed project is confined (hub-event, before it serves one):
+    (True, None); (False, the reason for people); (None, None) when it can't be told yet for this hook (the runtime's turn
+    isn't on record: nothing is told or recorded for it). A runtime whose adapter checks what loads (confinement()) is
+    asked, the hook's input and the session's version given; otherwise the ports decide (sessions_confined). A reason
+    that is a TurnRefusal is the session's own."""
+    if "control" not in capabilities(name):
+        return False, unconfined_reason(name)
+    fn = getattr(_module(name), "confinement", None)
+    if callable(fn):
+        return fn(project, ws, cwd, raw=raw, version=version)
+    return (True, None) if sessions_confined(name) else (False, unconfined_reason(name))
 
 
 def unconfined_reason(name: str) -> str | None:
@@ -394,7 +446,8 @@ def port_labels() -> dict[str, str]:
             "credential_tools": _("way to tell which of a server's tools a credentials job's rules name"),
             "distribution": _("way to install and pin a checked version"),
             "worktree_maker": _("way to hand its own worktree mode to the platform"),
-            "session_write": _("way to let only a sandboxed project's sessions write a folder (brunna push requests)")}
+            "session_write": _("way to let only a sandboxed project's sessions write a folder (brunna push requests)"),
+            "session_files": _("way to render its own settings for a sandboxed project's sessions")}
 
 
 def _feature_settings() -> tuple[bool, bool]:
@@ -511,7 +564,7 @@ def missing_session_ports(name: str | None = None) -> list[str]:
     named = {p for _f, need in features() for p in need}
     have = capabilities(name)
     return [missing_label(name, p) for p in OPTIONAL if p not in have and p not in named
-            and p not in ("distribution", "worktree_maker", "session_write")]   # each has its own doctor rows
+            and p not in ("distribution", "worktree_maker", "session_write", "session_files")]   # each has its own doctor rows
 
 
 def unversioned(name: str | None = None) -> bool:
@@ -581,6 +634,11 @@ PORTS = {
     # with the policy's session_write (the push request folder) writable for the project's sessions only. Without it a
     # sandboxed project's sessions of that runtime can't ask the platform to push (doctor says so)
     "session_write": ("session_settings",),
+    # session_files (docs/design/runtime-codex.md, Step 4 layer 1): session_files(pol, folder) -> {path relative to the
+    # folder: text}, the files render-project-settings writes into a sandboxed project's session folder for this runtime's
+    # sessions (Codex's project config file), recorded and checked for drift there. Claude Code's settings keep their own
+    # path (compose). Without it nothing is rendered for that runtime
+    "session_files": ("session_files",),
 }
 # Beside the distribution port, a runtime that runs a store's checked copy (bin/runtime_store.py) has checked_copy() →
 # (the copy, None) or (None, why there is none): load() refuses the ports that start platform runs while it says why
@@ -593,7 +651,7 @@ PORTS = {
 # session's own record named there instead (hub-event passes it when the signature has raw).
 # Ports a runtime may lack without any platform feature switching off (only reinforcement is lost): load() without
 # ports= doesn't ask for them
-OPTIONAL = ("wake", "session_status", "session_summary", "distribution", "worktree_maker", "session_write")
+OPTIONAL = ("wake", "session_status", "session_summary", "distribution", "worktree_maker", "session_write", "session_files")
 # ---------- conformance (docs/design/runtime-versions.md section 2) ----------
 # A runtime with the distribution port has a conformance adapter, conformance_<runtime>.py, whose CHECKS ([Check], one
 # or more per port it implements) bin/conformance.py runs against a binary in a throwaway world
@@ -969,6 +1027,19 @@ def credential_paths() -> tuple[list[str], list[str]]:
         dirs += [str(d) for d in decl.get("dirs") or () if str(d) not in dirs]
         files += [str(f) for f in decl.get("files") or () if str(f) not in files]
     return dirs, files
+
+
+def agent_homes(but: str) -> list[str]:
+    """The homes of the protected runtimes other than but (each one's optional agent_home(): every project's
+    conversations, its settings), denied whole to but's sessions in a sandboxed project (docs/design/runtime-codex.md,
+    r2 S10). Kept apart from credential_paths: a runtime's own sessions need their own home."""
+    out: list[str] = []
+    for name in protected_runtimes():
+        if name == but:
+            continue
+        fn = getattr(_module(name), "agent_home", None)
+        out += [str(d) for d in (fn() if callable(fn) else None) or () if str(d) not in out]
+    return out
 
 
 def installed() -> list[str]:

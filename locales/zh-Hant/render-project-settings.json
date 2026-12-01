@@ -65,5 +65,19 @@
  "{project}: the sandbox settings in {folder} could not be taken out ({why})": "{project}:{folder} 裡的 sandbox 設定拿不掉({why})",
  "a session opened in one of these folders has no settings of the platform's, no sandbox among them (their .git is a file or no real repo): {folders}": "在這些資料夾開的 session 沒有平台的設定,也就沒有 sandbox(它們的 .git 是檔案,或不是真的 repo):{folders}",
  "a folder it can't name: {folder}": "有它叫不出名字的資料夾:{folder}",
- "{n} {n:repo|repos} in its folder {n:has|have} no sandbox settings, as more than {most} aren't covered: a session opened there has none": "它資料夾裡有 {n} 個 repo 沒有 sandbox 設定(超過 {most} 個的不管):在那裡開的 session 沒有 sandbox"
+ "{n} {n:repo|repos} in its folder {n:has|have} no sandbox settings, as more than {most} aren't covered: a session opened there has none": "它資料夾裡有 {n} 個 repo 沒有 sandbox 設定(超過 {most} 個的不管):在那裡開的 session 沒有 sandbox",
+ "{project}: would write {runtime}'s session files into {n} {n:folder|folders}": "{project}:會把 {runtime} 的 session 檔寫進 {n} 個資料夾",
+ "{runtime}: whether its session files are tracked can't be told ({why}); nothing written": "{runtime}:看不出它的 session 檔有沒有被版控追蹤({why});什麼都沒寫",
+ "{runtime}: no session files for {folder} ({why})": "{runtime}:{folder} 沒有 session 檔({why})",
+ "{runtime}: {file} is tracked by the repo, so the platform writes none there (its sessions load the committed one)": "{runtime}:{file} 被 repo 追蹤,所以平台不在那裡寫(它的 session 會載入 commit 進去的那份)",
+ "{runtime}: {file} wasn't written by the platform; it is never overwritten, and its sessions aren't confined until it is removed": "{runtime}:{file} 不是平台寫的;平台從不覆寫它,在它被移除之前,它的 session 都不算受限",
+ "{runtime}: {file} was changed": "{runtime}:{file} 被改了",
+ "{runtime}: {folder} could not be made ({why})": "{runtime}:{folder} 建不起來({why})",
+ "can't be checked ({why})": "無法檢查({why})",
+ "{project}: {runtime}'s {file} stays while {why}": "{project}:{runtime} 的 {file} 先留著,因為 {why}",
+ "{runtime}: {file} isn't a plain file the platform can replace ({why}); left as it is": "{runtime}:{file} 不是平台能替換的一般檔案({why});維持原狀",
+ "{runtime}: {file} was missing": "{runtime}:{file} 不見了",
+ "{runtime}: {file} could not be written ({why})": "{runtime}:{file} 寫不進去({why})",
+ "{project}: {runtime}'s {file} changed since the platform wrote it; left for you to remove": "{project}:{runtime} 的 {file} 在平台寫完之後被改過;留給你移除",
+ "{project}: {file} could not be removed ({why})": "{project}:{file} 移除不了({why})"
 }

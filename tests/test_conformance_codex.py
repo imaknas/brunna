@@ -131,10 +131,10 @@ class Through(unittest.TestCase):
     def test_the_checks_both_sides_and_codex_is_versioned(self):
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.side == "session"],
                          ["session-status", "session-turn-git", "hook-context-turns", "session-summary", "session-folder-git",
-                          "control-globs", "lifecycle-hooks"])
+                          "control-globs", "lifecycle-hooks", "session-profile"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
                          ["home-flags", "agent-profile", "auth-link-write", "completion-no-tools", "session-turn-git",
-                          "session-folder-git", "control-globs"])
+                          "session-folder-git", "control-globs", "session-profile"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
                          ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "lifecycle-hooks"],
@@ -333,24 +333,29 @@ class SessionVersion(unittest.TestCase):
 
 
 class Reason(unittest.TestCase):
-    """doctor's reason comes from the newest recorded probe once there is one (review N4)"""
+    """B1 keeps every Codex session in a sandboxed project unconfined until the git broker's fence (the owner, 12-01);
+    doctor's reason names the newest recorded probe of it once there is one (review N4)"""
 
-    def test_from_the_newest_probe(self):
+    @unittest.skipUnless(sys.platform == "darwin", "elsewhere M10 comes first")
+    def test_always_a_reason_naming_the_newest_probe(self):
         import hubconf
         with tempfile.TemporaryDirectory() as d, mock.patch.object(hubconf, "STATE", pathlib.Path(d)):
             unprobed = runtime_codex.unconfined()
-            self.assertIn("0.167", unprobed, "what was measured by hand")
+            self.assertIn("fence", unprobed)
             folder = pathlib.Path(d) / "runtime-conformance" / "codex"
             folder.mkdir(parents=True)
             (folder / "0.169.0.session.json").write_text(json.dumps(
                 {"version": "0.169.0", "at": "2026-11-14T10:00", "checks": {"session-folder-git": {"state": "fail"}}}))
-            failed = runtime_codex.unconfined()
-            self.assertIn("0.169.0", failed)
-            (folder / "0.170.0.session.json").write_text(json.dumps(
-                {"version": "0.170.0", "at": "2026-11-15T10:00", "checks": {"session-folder-git": {"state": "pass"}}}))
-            passed = runtime_codex.unconfined()
-            self.assertIn("0.170.0", passed, "the newest one")
-            self.assertEqual(len({unprobed, failed.replace("0.169.0", "V"), passed.replace("0.170.0", "V")}), 3)
+            self.assertIn("0.169.0", runtime_codex.unconfined())
+            (folder / "0.172.0.session.json").write_text(json.dumps(
+                {"version": "0.172.0", "at": "2026-12-01T10:00", "checks": {"session-turn-git": {"state": "fail"},
+                                                                           "session-folder-git": {"state": "pass"}}}))
+            newest = runtime_codex.unconfined()
+            self.assertIn("session-turn-git", newest, "the turn's check first")
+            self.assertIn("0.172.0", newest)
+            (folder / "0.173.0.session.json").write_text(json.dumps(
+                {"version": "0.173.0", "at": "2026-12-02T10:00", "checks": {"session-turn-git": {"state": "pass"}}}))
+            self.assertIn("fence", runtime_codex.unconfined(), "a passing probe doesn't make it confined: the fence does")
 
 
 if __name__ == "__main__":

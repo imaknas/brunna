@@ -558,7 +558,10 @@ def foreign_controls(ws, project: str | None = None, reach: dict | None = None, 
             rt = runtime_ports.load(name, ports=("control",))
         except runtime_ports.Unsupported:
             continue
-        more = {"reach": reach, "folders": folders, "bare": bare, "rendered": rendered} if "reach" in inspect.signature(rt.foreign_controls).parameters else {}
+        params = inspect.signature(rt.foreign_controls).parameters
+        more = {"reach": reach, "folders": folders, "bare": bare, "rendered": rendered} if "reach" in params else {}
+        if "written" in params and project:   # its session files, still as the platform wrote them, are its own
+            more["written"] = (_session_record(project, name, ws).get("folders") or {}).get(str(ws), {})
         out += [w for w in rt.foreign_controls(ws, owned, **more) if w not in out]
     return out
 
@@ -1064,6 +1067,7 @@ def unapply(name: str, doc: dict) -> None:
         unapply_nested(name, doc, prev or written_now(name, doc), theirs)
     if was_on or lost or saved_dir(name).is_dir():
         tell(name, lost, off=not lost)
+    remove_session_files(name, doc)   # every other agent's too
 
 
 def off_main(name: str, doc: dict, cur: dict, prev: dict) -> None:
@@ -1271,6 +1275,194 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
 EXTERNAL = False
 
 
+# ---------- other agents' session files (runtime_ports' session_files port; docs/design/runtime-codex.md, Step 4 layer 1) ----------
+# For each installed runtime with the port (Codex: its project config file, a permission profile), the files it renders from
+# the policy go into each session folder it names, as plain files written without following a link; what was written is
+# recorded (.state/rendered-settings/<project>.<runtime>.json: path → sha256, per folder, and the runtime's own foreign
+# findings for its confined check). A file there with no record is the project's or someone's: never overwritten, it is
+# drift until it goes (r2 S11). One that changed is written back (drift); one the repo tracks gets nothing written (said).
+# Taken out when the sandbox goes or the runtime does, only while it still holds what was written, and never while the
+# runtime says the folder still loads it (Codex: trusted; r2 S3).
+
+SESSION_HISTORY = 5   # the texts last written per folder kept beside the record: a session started under one of them is
+                      # still under the platform's profile after a routine re-render (a project onboarded, a domain added)
+
+
+def session_record_path(name: str, runtime: str) -> pathlib.Path:
+    """In a folder of its own: never a name Claude Code's record of another project (RENDERED/<project>.json) can have."""
+    return RENDERED / "sessions" / f"{name}.{runtime}.json"
+
+
+def keep_text(name: str, runtime: str, data: bytes) -> None:
+    """What was written, kept by its sha256 (runtime_ports.rendered_session_text reads it back)."""
+    d = session_record_path(name, runtime).with_suffix("")
+    d.mkdir(parents=True, exist_ok=True)
+    hubconf.write_atomic(d / f"{_sha(data)}.txt", data.decode())
+
+
+def session_runtimes() -> list[str]:
+    """The installed runtimes that render session files."""
+    import runtime_ports
+    return [n for n in runtime_ports.installed() if "session_files" in runtime_ports.capabilities(n)]
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _session_record(name: str, runtime: str, ws) -> dict:
+    """The last record, only when it is of this workspace (a renamed or moved project starts over)."""
+    try:
+        rec = json.loads(session_record_path(name, runtime).read_text())
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) and rec.get("workspace") == str(ws) else {}
+
+
+def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list[str]:
+    """Each session-file runtime's files written into the project's session folders; returns the drift."""
+    import project_git
+    import runtime_ports
+    ws = registry.dirs(doc)["workspace"]
+    if not ws or not ws.is_dir():
+        return []
+    pol, drift = policy.policy(name, doc, index), []
+    for rname in session_runtimes():
+        rt = runtime_ports.load(rname, ports=("session_files", "control"))
+        prev = _session_record(name, rname, ws)
+        rec = {"workspace": str(ws), "folders": {}, "history": {}, "foreign": [], "notes": []}
+        try:
+            tracked = set(project_git.strs(project_git.data(name, ws, "tracked", ws, *{r for f in rt.session_folders(ws)
+                                                                                       for r in rt.session_files(pol, f)})))
+        except (project_git.Unavailable, ValueError, OSError) as e:
+            drift.append(_("{runtime}: whether its session files are tracked can't be told ({why}); nothing written",
+                           runtime=rname, why=line(e, 200)))
+            continue
+        for folder in rt.session_folders(ws):
+            key, done = str(folder), {}
+            try:
+                files = rt.session_files(pol, folder)
+            except (ValueError, OSError) as e:
+                drift.append(_("{runtime}: no session files for {folder} ({why})", runtime=rname, folder=line(folder, 200), why=line(e, 200)))
+                continue
+            for rel, text in files.items():
+                data, was = text.encode(), (prev.get("folders") or {}).get(key, {}).get(rel)
+                relpath = str(pathlib.Path(folder).relative_to(ws) / rel) if pathlib.Path(folder) != ws else rel
+                if relpath in tracked:
+                    drift.append(_("{runtime}: {file} is tracked by the repo, so the platform writes none there (its sessions "
+                                   "load the committed one)", runtime=rname, file=relpath))
+                    continue
+                try:
+                    cur = nofollow.read(folder, rel, cap=RENDER_CAP, single=True)
+                except OSError as e:
+                    drift.append(_("{runtime}: {file} isn't a plain file the platform can replace ({why}); left as it is",
+                                   runtime=rname, file=relpath, why=line(e, 200)))
+                    continue
+                if cur is not None and was is None and _sha(cur) != _sha(data):
+                    drift.append(_("{runtime}: {file} wasn't written by the platform; it is never overwritten, and its sessions "
+                                   "aren't confined until it is removed", runtime=rname, file=relpath))
+                    continue
+                if cur is not None and was and _sha(cur) not in (was, _sha(data)):
+                    drift.append(_("{runtime}: {file} was changed", runtime=rname, file=relpath))
+                elif cur is None and was:
+                    drift.append(_("{runtime}: {file} was missing", runtime=rname, file=relpath))
+                done[rel] = _sha(data)
+                if report or cur == data:
+                    continue
+                try:
+                    nofollow.make_dirs(folder, pathlib.PurePosixPath(rel).parent)
+                    nofollow.replace(folder, rel, data, mode=0o644)
+                    project_git.job(name, ws, "exclude", ws, f"/{relpath}")
+                except (OSError, ValueError) as e:
+                    drift.append(_("{runtime}: {file} could not be written ({why})", runtime=rname, file=relpath, why=line(e, 200)))
+                    done.pop(rel, None)
+            if done:
+                rec["folders"][key] = done
+                was_list = (prev.get("history") or {}).get(key) or []
+                rec["history"][key] = list(dict.fromkeys([*done.values(), *was_list]))[:SESSION_HISTORY]
+                if not report:
+                    for rel, text in files.items():
+                        if rel in done:
+                            keep_text(name, rname, text.encode())
+        for d in (getattr(rt, "session_dirs", None) or (lambda _p: []))(pol):   # folders its sessions' settings name
+            try:
+                if not report:
+                    nofollow.make_dirs(ws, pathlib.Path(d).relative_to(ws))
+            except (OSError, ValueError) as e:
+                drift.append(_("{runtime}: {folder} could not be made ({why})", runtime=rname, folder=line(d, 200), why=line(e, 200)))
+        try:
+            import skills_sync
+            owned = skills_sync.owned(name, ws)
+            rec["foreign"] = [line(w, 400) for w in rt.foreign_controls(ws, owned, written=rec["folders"].get(str(ws), {}))][:TOLD_SHOWN]
+        except Exception as e:   # noqa: BLE001 (can't be told: its sessions aren't confined)
+            rec["foreign"] = [line(_("can't be checked ({why})", why=f"{type(e).__name__}: {e}"), 400)]
+        rec["notes"] = [line(n, 400) for n in (getattr(rt, "session_notes", None) or (lambda _p: []))(pol)]
+        if report:
+            print(_("{project}: would write {runtime}'s session files into {n} {n:folder|folders}", project=name,
+                    runtime=rname, n=len(rec["folders"])))
+        else:
+            hubconf.write_atomic(session_record_path(name, rname), json.dumps(rec, ensure_ascii=False, indent=1))
+        for n in rec["notes"]:
+            print(f"{name}: {n}")
+    if not report:
+        remove_session_files(name, doc, keep=session_runtimes())   # said, not drift: nothing of the project's is wrong
+    return drift
+
+
+def remove_session_files(name: str, doc: dict, keep=()) -> list[str]:
+    """The session files of each runtime not in keep taken out (the sandbox is off, or the runtime isn't installed any
+    more): only those still exactly as written, and none while the runtime says the folder still loads them (its
+    keeps_session_files: Codex's trust entry, r2 S3); the record goes once nothing of it is left. Returns what is said."""
+    import runtime_ports
+    out = []
+    for f in sorted((RENDERED / "sessions").glob(f"{glob_escape(name)}.*.json")):
+        rname = f.name[len(name) + 1:-len(".json")]
+        if rname in keep or rname not in runtime_ports.RUNTIMES:
+            continue
+        try:
+            rec = json.loads(f.read_text())
+            rt = runtime_ports._module(rname)
+        except Exception:   # noqa: BLE001
+            continue
+        left = {}
+        for folder, files in (rec.get("folders") or {}).items():
+            why = (getattr(rt, "keeps_session_files", None) or (lambda _f: None))(folder)
+            for rel, sha in files.items():
+                try:
+                    cur = nofollow.read(folder, rel, cap=RENDER_CAP, single=True)
+                except OSError:
+                    cur = b""
+                if cur is None:
+                    continue
+                if why:
+                    out.append(_("{project}: {runtime}'s {file} stays while {why}", project=name, runtime=rname,
+                                 file=line(pathlib.Path(folder) / rel, 300), why=why))
+                elif _sha(cur) != sha:
+                    out.append(_("{project}: {runtime}'s {file} changed since the platform wrote it; left for you to remove",
+                                 project=name, runtime=rname, file=line(pathlib.Path(folder) / rel, 300)))
+                else:
+                    try:
+                        nofollow.remove(folder, rel)
+                        continue
+                    except OSError as e:
+                        out.append(_("{project}: {file} could not be removed ({why})", project=name,
+                                     file=line(pathlib.Path(folder) / rel, 300), why=line(e, 200)))
+                left.setdefault(folder, {})[rel] = sha
+        if left:
+            rec["folders"] = left
+            hubconf.write_atomic(f, json.dumps(rec, ensure_ascii=False, indent=1))
+        else:
+            f.unlink(missing_ok=True)
+            shutil.rmtree(f.with_suffix(""), ignore_errors=True)
+    for o in out:
+        print(o)
+    return out
+
+
+def glob_escape(s: str) -> str:
+    return re.sub(r"([*?\[])", r"[\1]", s)
+
+
 # ---------- the agent's session hooks (the runtime's lifecycle: `hub-event <event>`) ----------
 # A hook names the hub where it was when it was written (hubconf.hub_bin). A project's are written again at each of its
 # session starts (sync-local-setup → hub-event install), but only while they still reach the hub: once the hub has
@@ -1312,13 +1504,11 @@ def lifecycle(index: dict, apply: bool, only: str | None = None) -> list:
     return out + other_lifecycles(index, apply, only)
 
 
-CAGED_NEEDS = {"control", "confine"}
-
 
 def other_lifecycles(index: dict, apply: bool, only: str | None = None) -> list:
     """The session hooks of the installed runtimes other than runtime.default (hub.json runtime.installed;
-    docs/design/mailbox-runtimes.md A1), same rules as lifecycle(). In a sandboxed project only a runtime with control
-    and confine gets them, written by the platform (its hook files are then in the project's protected paths, and its
+    docs/design/mailbox-runtimes.md A1), same rules as lifecycle(). In a sandboxed project only a runtime whose sessions
+    can be confined (runtime_ports.sessions_confined) gets them, written by the platform (its hook files are then in the project's protected paths, and its
     runs can be confined); one without them is refused there, fail closed: never installed, and hub-event does nothing
     for one found anyway (doctor says which). Claude Code's hooks in a sandboxed project are part of its settings
     (compose)."""
@@ -1332,7 +1522,7 @@ def other_lifecycles(index: dict, apply: bool, only: str | None = None) -> list:
             rt = runtime_ports.load(rname, ports=("lifecycle",))
         except runtime_ports.Unsupported:
             continue
-        caged_ok = CAGED_NEEDS <= runtime_ports.capabilities(rname)
+        caged_ok = runtime_ports.sessions_confined(rname)
         for name, doc in sorted(index["projects"].items()):
             if only and name != only:
                 continue
@@ -1415,6 +1605,7 @@ def apply(index: dict | None = None) -> list:
         with alone(name, []):
             if (doc.get("enforce") or {}).get("sandbox"):
                 write_project(name, doc, index, report=False)
+                write_session_files(name, doc, index, report=False)
             else:
                 unapply(name, doc)
     return todo
@@ -1504,6 +1695,7 @@ def main() -> int:
         with alone(name, failed):
             if on:
                 drift = write_project(name, doc, index, report=report)
+                drift += [shown(d) for d in write_session_files(name, doc, index, report=report)]
             elif report:
                 write_project(name, doc, index, report=True)
             else:

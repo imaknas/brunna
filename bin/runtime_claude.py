@@ -183,6 +183,13 @@ def _home() -> pathlib.Path:
     return pathlib.Path(_config_dir_var(os.environ) or pathlib.Path.home() / ".claude").expanduser()
 
 
+def agent_home() -> list[str]:
+    """Its home for the user (every project's conversations, its settings, ~/.claude.json beside it), denied whole to
+    another agent's sessions in a sandboxed project (runtime_ports.agent_homes; docs/design/runtime-codex.md r2 S10).
+    Never in its own credential_paths: its own sessions need it."""
+    return list(dict.fromkeys([str(pathlib.Path.home() / ".claude"), str(_home()), str(_user_config_file())]))
+
+
 def _user_config_file() -> pathlib.Path:
     """~/.claude.json, or the one in $CLAUDE_CONFIG_DIR (as configured_servers reads it; never the platform's own)."""
     return (_home() if _config_dir_var(os.environ) else pathlib.Path.home()) / ".claude.json"

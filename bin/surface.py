@@ -196,8 +196,10 @@ def surface(runtime: str, native: str, cwd: str) -> dict:
         return not_served("not_recorded")
     named = rec.get("project")
     project = hb.now_named(named) if isinstance(named, str) and named else found
-    if hb.outboxed(project) and not set(runtime_ports.CONFINED_SESSION_PORTS) <= runtime_ports.capabilities(runtime):
-        return not_served("not_served")   # as hub-event's CAGED_NEEDS: its hooks do nothing there either
+    if hb.outboxed(project) and not runtime_ports.sessions_confined(runtime):
+        # as hub-event: its hooks do nothing there either (a runtime that checks each session records one only once it
+        # passed, runtime_ports.session_confinement, so an unconfined one is not_recorded above)
+        return not_served("not_served")
     now = datetime.datetime.now().astimezone()
     own = glance.owner()
     try:

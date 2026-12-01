@@ -13,8 +13,11 @@ Ports (runtime_ports infers them from the functions below):
                that quits fires no SessionEnd, and the daemon lives for days; r2 B2). session_version: the rollout's
                cli_version (the daemon's)
   control      control_paths / control_root / session_folders / foreign_controls: .codex and .agents, protected in every
-               sandbox whether or not Codex is installed (ALWAYS_PROTECTED; Step 4 r2, S1/S3). Its sessions still aren't
-               confined: no confine port, and unconfined() says why (B1)
+               sandbox whether or not Codex is installed (ALWAYS_PROTECTED; Step 4 r2, S1/S3)
+  session_files session_files / session_dirs / session_notes / keeps_session_files: a sandboxed project's
+               .codex/config.toml, the permission profile rendered from the policy (Step 4 layer 1); confinement() checks
+               per project and per turn that it is what loads; none is confined until the git broker's fence closes B1
+               (unconfined(), the owner's decision 12-01)
   distribution latest / published / install / version_of / pin_env / MIN_VERSION, executables: the store's copies, npm's
                package installed into a prefix of its own, the native binary returned (Step 1)
   completion   complete / health: the platform's own runs on the store's checked copy, in a run home of their own
@@ -25,8 +28,8 @@ Ports (runtime_ports infers them from the functions below):
   auth         auth_env / clean_env / credentials / is_login_error / billing, login_window, login_check: the user's
                login file, linked into each run's home (M9); never `codex login` or `logout` with a run's home
 Absent (Unsupported; doctor's feature table names each, with unsupported(port)'s reason): instructions (the rules arrive by
-the SessionStart injection, so nothing writes the tracked AGENTS.md), confine (it would make hub-event serve a sandboxed
-project's Codex sessions while B1 holds: Step 4), stream, wake (D4: a Codex thread is never woken until M11),
+the SessionStart injection, so nothing writes the tracked AGENTS.md), confine (it would let the platform's own runs start in a
+project's folder while B1 holds; its sessions are checked by confinement() instead), stream, wake (D4: a Codex thread is never woken until M11),
 tool_servers, rule_check, run_server.
   session_status / session_summary: from the session's rollout (M4): a turn runs from event_msg/task_started to
                task_complete (its last_agent_message the summary) or turn_aborted So dispatch neither routes to nor forks a Codex
@@ -164,14 +167,14 @@ def unsupported(port: str) -> str | None:
                           "instead"),
         "wake": _("a Codex thread runs on in its daemon after its window closes, so it is never woken until the platform "
                   "can tell a window is attached"),
-        "confine": _("Codex runs git as you in a session's folder (B1), so its sessions in sandboxed projects aren't "
-                     "served until that is fenced (runtime-codex.md, Step 4)"),
+        "confine": _("Codex runs git as you in a run's folder (B1), so the platform's own Codex runs start only in folders "
+                     "whose git config it owns; its sessions are checked another way (runtime-codex.md, Step 4)"),
         "stream": _("leases stay on Claude Code"),
         "tool_servers": _("the platform's Codex runs load no tool server at all"),
         "rule_check": _("the platform's Codex runs hold no project's own rules"),
         "run_server": _("the platform's Codex runs get no mail tools"),
-        "session_write": _("its sessions in sandboxed projects aren't served yet (runtime-codex.md, Step 4), so they "
-                           "can't ask the platform to push: push requests are not supported for Codex sessions"),
+        "session_write": _("its sessions' profile doesn't give them the push request folder yet, so they can't ask the "
+                           "platform to push: push requests are not supported for Codex sessions"),
     }
     return why.get(port)
 
@@ -233,14 +236,17 @@ FOREIGN_SKIP = (".git", "node_modules", ".venv", "venv", "__pycache__")   # not 
 FOREIGN_WALK_MAX = 50000   # folders looked through at most
 
 
-def foreign_controls(workspace, owned=None) -> list[str]:
+def foreign_controls(workspace, owned=None, written=None) -> list[str]:
     """What in the folder its sessions would load that the platform didn't put there: every .codex and .agents folder at
     any depth (a nested one loads for a session started below it), in every spelling the volume opens as it, the top
     .codex's entries named one by one. The top .agents is looked into: a skill `brunna skills sync` installed and still
     exactly as installed (owned) is the platform's, anything else in it is named. Walked without following links (a
     link of the name is said as one), past FOREIGN_SKIP; planted before the protection came, or by hand
-    (render-project-settings reports them as drift; Step 4 r2, review S5)."""
+    (render-project-settings reports them as drift; Step 4 r2, review S5). written: {path relative to the folder: sha256}
+    of the session files the platform rendered there (render-project-settings' record): such a file, still exactly as
+    written, is the platform's (S11: one with no record, or changed, is foreign)."""
     ws = pathlib.Path(workspace)
+    written = dict(written or {})
     names = {f for n, _t in CONTROL for f in _folds(n)}
     out, seen = [], 0
     for top, dirs, files in os.walk(ws):
@@ -256,7 +262,7 @@ def foreign_controls(workspace, owned=None) -> list[str]:
             elif rel == TOOL_FOLDER:
                 try:
                     out += [_("{file} would be loaded by its Codex sessions", file=f"{rel}/{e}")
-                            for e in sorted(os.listdir(here / n))]
+                            for e in sorted(os.listdir(here / n)) if not _as_written(ws, f"{rel}/{e}", written)]
                 except OSError as e:
                     out.append(_("{file} can't be listed ({why})", file=rel, why=e))
             elif rel == SKILLS_FOLDER and owned:
@@ -265,6 +271,18 @@ def foreign_controls(workspace, owned=None) -> list[str]:
                 out.append(_("{file} would be loaded by its Codex sessions", file=rel))
         dirs[:] = [d for d in dirs if d not in names and d not in FOREIGN_SKIP]
     return out
+
+
+def _as_written(ws: pathlib.Path, rel: str, written: dict) -> bool:
+    """rel is a plain file holding exactly what the platform recorded writing there."""
+    if rel not in written:
+        return False
+    import nofollow
+    try:
+        got = nofollow.read(ws, rel, single=True)
+    except (OSError, ValueError):
+        return False
+    return got is not None and hashlib.sha256(got).hexdigest() == written[rel]
 
 
 def _skills_folder(ws: pathlib.Path, owned) -> list[str]:
@@ -307,6 +325,531 @@ def profile_control_entries(workspace) -> dict[str, str]:
     what the renderer of Step 4 r2 steps 3-5 writes."""
     ws = os.path.realpath(workspace)
     return {f"{ws}/**/{n}{tail}": "deny" for n, _tree in CONTROL for tail in ("", "/**")}
+
+
+# ---------- session files (runtime_ports' session_files port; runtime-codex.md, Step 4 layer 1, r2 steps 3-5) ----------
+# What render-project-settings writes into a sandboxed project's session folder for its Codex sessions: the trusted
+# folder's .codex/config.toml, a permission profile rendered from the neutral policy. Codex loads it only where the folder
+# is trusted in the user's config (D5: the owner's act); the platform never writes that. Measured on 0.172.0
+# (runtime-codex.md, "Measured 12-01"): the project file's default_permissions, approval policy, web search, features and
+# shell environment load for a session; features.network_proxy turns the profile's domains into an allowlist (without
+# it the domains table is ignored and the network is whole); a tool shell can't reach the shared daemon's socket with the
+# network on either way. Hardening only: Codex runs git as you in the folder (B1), so its sessions aren't confined until
+# the git broker's fence is in effect (the owner, 12-01; unconfined()).
+SESSION_PROFILE = "brunna"
+SESSION_CONFIG = f"{TOOL_FOLDER}/config.toml"
+SESSION_HEAD = ("# Written by the platform (brunna) for this sandboxed project's Codex sessions; a change is written back,\n"
+                "# and a file here the platform didn't write keeps it from writing any (render-project-settings).\n")
+# Codex's domain grammar (0.172: "unsupported domain pattern syntax" otherwise): an exact name, or *. before one
+DOMAIN = re.compile(r"^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+SPECIAL_READ = (":tmpdir", ":slash_tmp")   # `:workspace` leaves both writable: a channel between projects (measured 11-14)
+
+
+def _abs(p) -> str:
+    return os.path.realpath(os.path.expanduser(str(p)))
+
+
+def agent_home() -> list[str]:
+    """Codex's own home for the user, denied whole to every other agent's sessions (runtime_ports.agent_homes; S10)."""
+    return list(dict.fromkeys([str(pathlib.Path.home() / ".codex"), str(codex_home())]))
+
+
+def session_domains(pol: dict) -> tuple[list[str], list[str]]:
+    """(the policy's domains Codex's proxy can name, those it can't): left out, and said by the renderer."""
+    ok, bad = [], []
+    for d in pol.get("network") or []:
+        name = str(d).strip().lower()
+        (ok if DOMAIN.match(name) else bad).append(name if DOMAIN.match(name) else str(d))
+    return list(dict.fromkeys(ok)), bad
+
+
+def _gitfile(folder: str, ws: str) -> tuple[str, str] | None:
+    """(its git dir, the common dir) of a linked worktree of the workspace's own repo, from the folder's .git file, read
+    without following a link; None when it isn't one. Only a git dir under <ws>/.git/worktrees/ whose commondir is
+    <ws>/.git counts: a gitfile the project wrote can point anywhere, and what it names is made writable."""
+    import nofollow
+    try:
+        raw = (nofollow.read(folder, ".git", cap=4096) or b"").decode()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    m = re.match(r"^gitdir: (.+?)\s*$", raw)
+    if not m:
+        return None
+    common = os.path.join(ws, ".git")
+    gd = os.path.realpath(os.path.join(folder, m.group(1)))
+    if os.path.dirname(gd) != os.path.join(os.path.realpath(common), "worktrees"):
+        return None
+    try:
+        rel = (nofollow.read(gd, "commondir", cap=4096) or b"").decode().strip()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if os.path.realpath(os.path.join(gd, rel)) != os.path.realpath(common):
+        return None
+    return gd, os.path.realpath(common)
+
+
+# What git reads in a git dir as code, config or a pointer to another one: read-only inside the writable git dir, made
+# or not (a review found .git/commondir pointing git at a writable config; the same names seatbelt.GIT_WRITER_DENIED
+# pins for the git broker, where Codex can name them: exact paths, no globs for read)
+GIT_READ_ONLY = ("config", "commondir", "gitdir", "shallow", "hooks", "modules", "remotes", "branches", "info",
+                 "objects/info/alternates", "objects/info/http-alternates")
+
+
+def _git_entries(folder: str, ws: str) -> dict[str, str]:
+    """The folder's git dir writable (its outbox, the commits; naming only config and hooks `read` made the whole .git
+    read-only, measured 11-14), with what git reads as code read-only inside it: config, hooks, info. A linked worktree
+    (S4): its own git dir and the common dir, the common config, hooks and info and its config.worktree read-only, its .git
+    file too. ValueError for a folder with neither (nothing rendered there)."""
+    import nofollow
+    st = nofollow.lstat(folder, ".git")
+    import stat as _stat
+    if st is not None and _stat.S_ISDIR(st.st_mode):
+        gd = os.path.join(folder, ".git")
+        return {gd: "write", **{os.path.join(gd, n): "read" for n in GIT_READ_ONLY}}
+    wt = _gitfile(folder, ws) if st is not None and _stat.S_ISREG(st.st_mode) else None
+    if not wt:
+        raise ValueError(_("{folder} is neither the project's repo nor a worktree of it", folder=folder))
+    gd, common = wt
+    return {gd: "write", common: "write", os.path.join(folder, ".git"): "read",
+            os.path.join(gd, "config.worktree"): "read",
+            **{os.path.join(common, n): "read" for n in GIT_READ_ONLY}}
+
+
+def session_entries(pol: dict, folder) -> dict[str, str]:
+    """The permission profile's filesystem entries for a session in folder (absolute and resolved: a relative one stops
+    Codex at load, M8), from the neutral policy:
+    - deny: other projects, the notes and secrets (deny_read), credentials (~/.codex among them), the platform's state, and
+      every other agent's home (S10): what Claude's denyRead holds, plus those homes;
+    - write: its runtime folder, allow_write, the git dir (_git_entries);
+    - read: the shared temp folders (SPECIAL_READ), and git's own files in the git dir;
+    - deny globs on every protected control name at any depth, under the folder and each place it may write (a tree
+      staged there and moved in would carry one; Claude's renderer does the same, review A-B2)."""
+    ws, f = _abs(pol["workspace"]), _abs(folder)
+    import runtime_ports
+    out: dict[str, str] = {}
+    denied = [x for k in ("other_projects", "deny_read", "credentials", "credential_files", "platform_state")
+              for x in pol.get(k) or []]
+    for p in [*denied, *runtime_ports.agent_homes(NAME)]:
+        out[_abs(p)] = "deny"
+    # not session_write (the push request folder): Codex has no session_write port, so its sessions don't ask to push
+    writes = list(dict.fromkeys(_abs(p) for p in pol.get("write") or []))
+    for p in writes:
+        out[p] = "write"
+    # what no sandbox writes even inside a place it may (the hub, the bare repos, the instance, the user's controls…):
+    # read-only, the more specific entry winning over a write around it (Claude's renderer denies them the same way)
+    for p in [x for k in ("deny_write", "deny_write_files") for x in pol.get(k) or []]:
+        if out.get(_abs(p)) != "deny":
+            out[_abs(p)] = "read"
+    out.update(_git_entries(f, ws))
+    for s in SPECIAL_READ:
+        out[s] = "read"
+    names = [c["name"] for c in pol.get("protect") or [] if c.get("tree")]
+    for root in dict.fromkeys([f, *writes]):
+        for n in names:
+            for spelled in _folds(n):
+                out[f"{root}/**/{spelled}"] = "deny"
+                out[f"{root}/**/{spelled}/**"] = "deny"
+    return out
+
+
+def session_env(pol: dict, folder) -> dict[str, str]:
+    """What its tool shells get set: the policy's tool caches (in the repo's git dir, as Claude's sessions), and TMPDIR in
+    the platform's folder there, since the shared temp folders are read-only (made by render-project-settings). folder:
+    the session folder (unused: a worktree's caches are its common dir's, as the policy's)."""
+    env = {k: str(v) for k, v in (pol.get("env") or {}).items()}
+    env["TMPDIR"] = str(session_tmp(pol))
+    return env
+
+
+def session_tmp(pol: dict) -> pathlib.Path:
+    """Its sessions' TMPDIR: tmp/ in the platform's folder of the workspace's git dir (worktrees share the common dir)."""
+    import names
+    return names.repo_dir(pathlib.Path(_abs(pol["workspace"])) / ".git") / "tmp"
+
+
+def session_config(pol: dict, folder) -> str:
+    """.codex/config.toml for a session in folder (every key Codex's; render-project-settings and policy.py stay neutral).
+    Never [hooks], features.hooks, mcp_servers, [projects] or hooks.state: a project's `features.hooks = false` turned off
+    the platform's user-level hooks too (measured 11-14)."""
+    t = _toml
+    entries = session_entries(pol, folder)
+    domains, _bad = session_domains(pol)
+    lines = [SESSION_HEAD.rstrip("\n"),
+             f"default_permissions = {t(SESSION_PROFILE)}",
+             'approval_policy = "never"',   # D7: no escalation, even with the owner's yes (Claude's allowUnsandboxedCommands)
+             'approvals_reviewer = "user"',
+             'web_search = "disabled"',     # S8
+             "",
+             "[features]",
+             "apps = false",                # S8
+             "network_proxy = { enabled = true }",   # D8: the domains below are an allowlist only through Codex's proxy
+             "",
+             "[shell_environment_policy.set]",
+             *(f"{t(k)} = {t(v)}" for k, v in sorted(session_env(pol, folder).items())),
+             "",
+             f"[permissions.{SESSION_PROFILE}]",
+             'extends = ":workspace"',
+             "",
+             f"[permissions.{SESSION_PROFILE}.filesystem]",
+             *(f"{t(k)} = {t(v)}" for k, v in entries.items()),
+             "",
+             f"[permissions.{SESSION_PROFILE}.network]",
+             "enabled = true",
+             f"allow_local_binding = {'true' if pol.get('local_bind') else 'false'}",
+             "",
+             f"[permissions.{SESSION_PROFILE}.network.domains]",
+             *(f"{t(d)} = \"allow\"" for d in domains)]
+    return "\n".join(lines) + "\n"
+
+
+def session_files(pol: dict, folder) -> dict[str, str]:
+    """runtime_ports' session_files port: {path relative to the folder: text} render-project-settings writes there."""
+    return {SESSION_CONFIG: session_config(pol, folder)}
+
+
+def session_notes(pol: dict) -> list[str]:
+    """What the renderer says of a project's Codex sessions beside writing: domains its proxy can't name."""
+    _ok, bad = session_domains(pol)
+    return [_("network domains Codex's proxy can't name are left out of its sessions' allowlist: {domains}",
+              domains=", ".join(bad))] if bad else []
+
+
+def session_dirs(pol: dict) -> list[pathlib.Path]:
+    """Folders its rendered settings name that render-project-settings makes (as the user, no link followed)."""
+    return [session_tmp(pol)]
+
+
+# ---------- trust (read only: the platform never writes a [projects] entry but through the owner's --trust, D5/S2) ----------
+
+def _user_config() -> dict:
+    """The user's $CODEX_HOME/config.toml, read with tomllib (never written here). ValueError when it can't be read."""
+    import tomllib
+    f = codex_home() / "config.toml"
+    try:
+        return tomllib.loads(f.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise ValueError(_("{file} can't be read ({why})", file=f, why=e)) from None
+
+
+def folder_trust(folder, doc: dict | None = None) -> str | None:
+    """The trust_level the user's Codex config gives folder (its key compared resolved, as the TUI writes either form), or
+    None when it names none. ValueError when the config can't be read."""
+    doc = _user_config() if doc is None else doc
+    want = os.path.realpath(folder)
+    for key, entry in (doc.get("projects") or {}).items():
+        if isinstance(entry, dict) and os.path.realpath(os.path.expanduser(str(key))) == want:
+            return str(entry.get("trust_level") or "") or None
+    return None
+
+
+def trusted_inside(ws) -> list[str]:
+    """Every folder at or inside ws that the user's Codex config trusts (doctor's S2 row). ValueError as folder_trust."""
+    top = os.path.realpath(ws)
+    return [k for k, e in (_user_config().get("projects") or {}).items() if isinstance(e, dict)
+            and e.get("trust_level") == "trusted" and (os.path.realpath(os.path.expanduser(str(k))) + "/").startswith(top + "/")]
+
+
+TRUST_RECORD = "codex-trust.json"   # in the hub's state: the trust entries `--trust` wrote ({folder: project}), for cleanup
+_PROJECT_HEADER = re.compile(r"^\s*\[\s*projects\s*\.\s*[\"']")
+_TRUST_LINE = re.compile(r"^\s*trust_level\s*=")
+
+
+def _project_key(line: str) -> str | None:
+    import tomllib
+    if not _PROJECT_HEADER.match(line):
+        return None
+    try:
+        got = tomllib.loads(line + "\n").get("projects", {})
+    except (tomllib.TOMLDecodeError, AttributeError):
+        return None
+    return next(iter(got)) if isinstance(got, dict) and len(got) == 1 else None
+
+
+def set_project_trust(text: str, folder: str, level: str | None) -> str:
+    """config.toml's text with [projects."<folder>"] trust_level = level (None: that table taken out, only when it holds
+    nothing else). Everything else is kept byte for byte, and the result is checked to differ only there. Refused for a
+    form this writer doesn't edit. The one place in the platform that writes a [projects] entry: only the owner's
+    `brunna user-settings --trust` and uninstall's cleanup of what that wrote call it (a test holds that)."""
+    import copy
+    import tomllib
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(_("config.toml doesn't parse ({error})", error=e)) from e
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, ln in enumerate(lines) if _project_key(ln.rstrip("\r\n")) == folder), None)
+    if start is None and folder in (before.get("projects") or {}):
+        raise Refused(_("config.toml sets {folder} in a form this writer doesn't edit", folder=folder))
+    if start is None and level is not None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += nl
+        lines += [*([nl] if lines and lines[-1].strip() else []), f"[projects.{_toml_string(folder)}]{nl}",
+                  f"trust_level = {_toml_string(level)}{nl}"]
+    elif start is not None:
+        end = next((j for j in range(start + 1, len(lines)) if _TABLE.match(lines[j])), len(lines))
+        if level is None:
+            body = [ln for ln in lines[start + 1:end] if ln.strip() and not ln.lstrip().startswith("#")]
+            if len(body) != 1 or not _TRUST_LINE.match(body[0]):
+                raise Refused(_("[projects.\"{folder}\"] holds more than its trust: edit it by hand", folder=folder))
+            del lines[start:end]
+        else:
+            at = next((j for j in range(start + 1, end) if _TRUST_LINE.match(lines[j])), None)
+            line = f"trust_level = {_toml_string(level)}{nl}"
+            if at is None:
+                lines.insert(start + 1, line)
+            else:
+                lines[at] = line
+    out = "".join(lines)
+    try:
+        after = tomllib.loads(out)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(_("config.toml would not parse after the edit ({error})", error=e)) from e
+    expect = copy.deepcopy(before)
+    if level is None:
+        (expect.get("projects") or {}).pop(folder, None)
+        if expect.get("projects") == {} and "projects" not in after:
+            expect.pop("projects")
+    else:
+        expect.setdefault("projects", {}).setdefault(folder, {})["trust_level"] = level
+    if not _same(after, expect):
+        raise Refused(_("config.toml would change more than that trust entry; nothing was written"))
+    return out
+
+
+def _trust_record() -> dict:
+    import hubconf
+    try:
+        got = json.loads((hubconf.STATE / TRUST_RECORD).read_text())
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def user_trust(project: str, apply: bool) -> list[str]:
+    """`brunna user-settings --trust <project> --runtime codex`, run only by the owner (D5, AGENTS.md: a user-level change
+    on the owner's own yes): the sandboxed project's folder trusted in $CODEX_HOME/config.toml, so Codex loads the
+    profile the platform rendered there. Refused (S2) unless the project is sandboxed here and its .codex holds exactly
+    the recorded file and nothing else, with nothing of the project's that Codex would load. What was (or would be)
+    written; the entry is recorded so uninstall takes out only what this wrote."""
+    import hubconf
+    doc = hubconf.projects().get(project)
+    if not isinstance(doc, dict) or not (doc.get("enforce") or {}).get("sandbox"):
+        raise Refused(_("{project} isn't a sandboxed project here: trust its folder in Codex yourself if you want to",
+                        project=project))
+    import registry
+    ws = registry.dirs(doc)["workspace"]
+    if not ws:
+        raise Refused(_("{project} has no folder on this machine", project=project))
+    if (why := static_confinement(project, ws, ws, files_only=True)):
+        raise Refused(_("not trusted: {why}", why=why))
+    folder = os.path.realpath(ws)
+    _h, cfg = _files()
+    if cfg.is_symlink():
+        raise Refused(_("{file} is a link", file=cfg))
+    before = _read(cfg)
+    after = set_project_trust(before, folder, "trusted")
+    if after == before:
+        return []
+    if apply:
+        if _read(cfg) != before:
+            raise Refused(_("{config} changed while this ran; nothing was written: run it again", config=cfg))
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        _write(cfg, after)
+        rec = _trust_record()
+        rec[folder] = project
+        hubconf.write_atomic(hubconf.STATE / TRUST_RECORD, json.dumps(rec, ensure_ascii=False, indent=1))
+    return [_("{folder} trusted in {config}", folder=folder, config=cfg)]
+
+
+def trust_problems(project: str, ws) -> list[str]:
+    """For doctor (S2): each folder at or inside the sandboxed project's that Codex trusts while what is there isn't
+    exactly what the platform rendered: a session opened there loads the project's own settings. Codex's own prompt can
+    write such an entry ("Trust and continue"), which the platform can't prevent, so it is checked."""
+    try:
+        folders = trusted_inside(ws)
+    except ValueError as e:
+        return [str(e)]
+    out = []
+    for f in folders:
+        why = static_confinement(project, ws, f, files_only=True)
+        if why:
+            out.append(_("{folder} is trusted in Codex, but {why}", folder=f, why=why))
+    return out
+
+
+def keeps_session_files(folder) -> str | None:
+    """Why the rendered file in folder isn't taken out yet (r2 S3): the folder is still trusted, so a Codex session there
+    would load whatever is put in its place. None when it may go."""
+    try:
+        t = folder_trust(folder)
+    except ValueError as e:
+        return str(e)
+    return _("the folder is trusted in Codex's config ({file}): untrust it first", file=codex_home() / "config.toml") \
+        if t == "trusted" else None
+
+
+# ---------- whether a session is confined (runtime_ports.session_confinement; Step 4 layer 1, sections 5 and S7) ----------
+# What would make a Codex session confined once B1 is closed (the owner, 12-01: not before the git broker's fence; until
+# then unconfined() says why and confinement() refuses every session first). Built and tested now, as hardening.
+# conformance_codex's session-side checks a version needs a recorded pass of before its sessions count as confined (S9):
+# the deny globs, and the rendered profile as a session loads it (the proxy among them)
+CONFINED_CHECKS = ("control-globs", "session-profile")
+TURN_LINE_MAX = 64 << 20   # a rollout line longer than this isn't read
+
+
+def _rendered(project: str) -> dict:
+    import runtime_ports
+    return runtime_ports.rendered_session_files(project, NAME)
+
+
+def static_confinement(project: str, ws, cwd, files_only: bool = False) -> str | None:
+    """Why a Codex session at cwd in this sandboxed project isn't confined by what is on disk, or None:
+    - macOS only (no Codex layer measured on Linux, M10);
+    - the rendered config is in a session folder holding cwd, exactly as recorded, alone in its .codex (S2: at every hook);
+    - the last render found nothing of the project's that Codex would load (.codex, .agents at any depth);
+    - the folder is trusted in the user's Codex config (else Codex ignores the file and reads everything);
+    - the platform's user-level hooks are installed and trusted.
+    files_only: the files alone (what --trust asks before it trusts the folder)."""
+    import sys as _sys
+    if _sys.platform != "darwin":
+        return _("Codex's own sandbox isn't measured on this system")
+    rec = _rendered(project)
+    if not rec or rec.get("workspace") != str(ws):
+        return _("no profile rendered for its Codex sessions yet (render-project-settings)")
+    where = os.path.realpath(cwd)
+    folder = next((f for f in rec.get("folders") or {} if (where + "/").startswith(os.path.realpath(f) + "/")), None)
+    if folder is None:
+        return _("this folder has no profile rendered for Codex (only the project's own checkout has one)")
+    import nofollow
+    try:
+        there = sorted(nofollow.entries(folder, TOOL_FOLDER) or [])
+    except OSError as e:
+        return _("{file} can't be listed ({why})", file=TOOL_FOLDER, why=e)
+    files = rec["folders"][folder]
+    if there != sorted(pathlib.PurePosixPath(r).name for r in files if r.startswith(TOOL_FOLDER + "/")):
+        return _("{folder} holds more than the platform's file, or less", folder=TOOL_FOLDER)
+    if not all(_as_written(pathlib.Path(folder), rel, files) for rel in files):
+        return _("the rendered profile was changed or is missing (written back at the next render)")
+    if rec.get("foreign"):
+        return _("the project holds files Codex would load: {what}", what="; ".join(map(str, rec["foreign"][:3])))
+    if files_only:
+        return None
+    try:
+        trust = folder_trust(folder)
+    except ValueError as e:
+        return str(e)
+    if trust != "trusted":
+        return _("the folder isn't trusted in Codex, so it doesn't load the platform's profile (brunna user-settings "
+                 "--trust <project> --runtime codex)")
+    return user_missing()
+
+
+def version_confinement(version: str | None) -> str | None:
+    """Why this Codex version's sessions aren't confined: no recorded pass of each of CONFINED_CHECKS for it (S9; the
+    nightly session-versions job runs them for the versions sessions run). The session's version is its running
+    process's (session_version); None when it can't be read gives a reason too."""
+    import runtime_ports
+    if not version or not runtime_ports.checkable_version(version):
+        return _("this session's Codex version can't be read")
+    for check in CONFINED_CHECKS:
+        if runtime_ports.check_state(NAME, version, check) != "pass":
+            return _("Codex {version} has no passing {check} check on record (brunna conformance run --runtime codex)",
+                     version=version, check=check)
+    return None
+
+
+def _turn_context(raw: str | None) -> tuple[dict | None, str | None]:
+    """(the hook's own turn's turn_context, None) from the rollout its transcript_path names (in the user's Codex home,
+    the hook's session: _session_meta's rules); (None, None) when the hook names no turn (SessionStart, SessionEnd) or the
+    turn's context isn't in the rollout yet (S7); (None, why) when it can't be read."""
+    try:
+        hook = json.loads(raw or "{}") or {}
+    except ValueError:
+        return None, _("the hook's input isn't JSON")
+    turn = hook.get("turn_id") if isinstance(hook, dict) else None
+    if not isinstance(turn, str) or not turn:
+        return None, None
+    if _session_meta(raw) is None:
+        return None, _("the session's rollout can't be read where Codex keeps it")
+    found = None
+    try:
+        with open(os.path.realpath(hook["transcript_path"]), errors="replace") as fh:
+            for line in iter(lambda: fh.readline(TURN_LINE_MAX), ""):
+                if '"turn_context"' not in line or turn not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                p = e.get("payload") if isinstance(e, dict) and e.get("type") == "turn_context" else None
+                if isinstance(p, dict) and p.get("turn_id") == turn:
+                    found = p
+    except OSError as e:
+        return None, _("the session's rollout can't be read ({why})", why=e.strerror or e)
+    return found, None
+
+
+def turn_problems(tc: dict, rendered: dict[str, str]) -> list[str]:
+    """What in one turn's settings isn't the rendered profile: its id, the approval policy, the sandbox type, and its
+    filesystem entries, which must hold every rendered one and beside them only what `:workspace` adds (the root read,
+    the turn's folder written). Measured 11-14 and 12-01: --sandbox and the bypass flag leave no active profile."""
+    out = []
+    if (tc.get("active_permission_profile") or {}).get("id") != SESSION_PROFILE:
+        out.append(_("the turn ran under profile {got}", got=(tc.get("active_permission_profile") or {}).get("id")))
+    if tc.get("approval_policy") != "never":
+        out.append(_("approval policy {got}", got=tc.get("approval_policy")))
+    kind = (tc.get("sandbox_policy") or {}).get("type") if isinstance(tc.get("sandbox_policy"), dict) else tc.get("sandbox_policy")
+    if kind != "workspace-write":
+        out.append(_("sandbox {got}", got=kind))
+    want = {(k if not k.startswith(":") else "special:" + k[1:], v) for k, v in rendered.items()}
+    got = _entries_of(tc.get("permission_profile"))
+    extra = got - want - {("special:root", "read"), (os.path.realpath(str(tc.get("cwd") or "/nonexistent")), "write")}
+    if want - got or extra:
+        out.append(_("its filesystem entries aren't the rendered ones ({diff})",
+                     diff=", ".join(f"{a} {p}" for p, a in sorted((want - got) | extra))[:300]))
+    return out
+
+
+def confinement(project: str, ws, cwd, raw: str | None = None, version: str | None = None) -> tuple[bool | None, str | None]:
+    """runtime_ports.session_confinement for Codex: (True, None) confined; (False, why) not; (None, None) not known yet
+    (the hook's turn isn't in the rollout: nothing is told or recorded for it, S7). The static check (on disk), then
+    the session's version (S9), then the hook's own turn (S7, D6: a session the owner overrode by flag isn't served)."""
+    import tomllib
+    why = unconfined() or static_confinement(project, ws, cwd) or version_confinement(version)
+    if why:
+        return False, why
+    tc, why = _turn_context(raw)
+    if why:
+        return False, why
+    if tc is None:
+        try:
+            hook = json.loads(raw or "{}") or {}
+        except ValueError:
+            hook = {}
+        return (None, None) if isinstance(hook, dict) and hook.get("turn_id") else (True, None)
+    import runtime_ports
+    rec = _rendered(project)
+    folder = next(f for f in rec["folders"] if (os.path.realpath(cwd) + "/").startswith(os.path.realpath(f) + "/"))
+    # the file as it is, and the texts written before it (a session keeps the profile it started with across a routine
+    # re-render: a project onboarded changes every other one's denies)
+    shas = list(dict.fromkeys([rec["folders"][folder].get(SESSION_CONFIG), *((rec.get("history") or {}).get(folder) or [])]))
+    bad = None
+    for sha in shas:
+        text = runtime_ports.rendered_session_text(project, NAME, sha or "")
+        try:
+            rendered = tomllib.loads(text or "")["permissions"][SESSION_PROFILE]["filesystem"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        got = turn_problems(tc, rendered)
+        if not got:
+            return True, None
+        bad = bad or got
+    if bad is None:
+        return False, _("the rendered profile can't be read")
+    return False, runtime_ports.TurnRefusal("; ".join(bad))
 
 
 # ---------- the binary: the one under check, else the store's checked copy (Step 1; distribution below) ----------
@@ -384,11 +927,18 @@ def version_of(exe, env: dict | None = None) -> str | None:
 FOLDER_GIT_CHECK = "session-folder-git"   # conformance_codex's check of B1
 
 
+GIT_CHECKS = ("session-turn-git", FOLDER_GIT_CHECK)   # conformance_codex's checks of B1, newest first
+
+
 def unconfined() -> str:
-    """Why a Codex session in a sandboxed project isn't confined, whatever is rendered (docs/design/runtime-codex.md,
-    r2 B1): Codex runs git itself in the session's folder, outside its tool sandbox, and the repo's filters run from it.
-    From the newest recorded probe (conformance_codex's session-folder-git, per version) once there is one (review N4);
-    until then, what was measured by hand."""
+    """Why no Codex session in a sandboxed project is confined, whatever the platform renders (the owner, 12-01: until the
+    git broker's fence is in effect): Codex runs git as you in the session's folder, outside its tool sandbox, and the
+    project's git config can run programs through it (B1). Claude Code's own git in the folder is switched off
+    (NO_FOLDER_GIT); Codex has no such switch. The newest recorded probe of it is named once there is one (review N4).
+    On a system whose Codex sandbox isn't measured, that comes first (M10)."""
+    import sys as _sys
+    if _sys.platform != "darwin":
+        return _("Codex's own sandbox isn't measured on this system (runtime-codex.md, M10)")
     import hubconf
     newest = None
     folder = hubconf.STATE / "runtime-conformance" / NAME
@@ -399,17 +949,14 @@ def unconfined() -> str:
             continue
         if isinstance(doc, dict) and str(doc.get("at", "")) > str((newest or {}).get("at", "")):
             newest = doc
-    state = (((newest or {}).get("checks") or {}).get(FOLDER_GIT_CHECK) or {}).get("state")
-    if state == "fail":
-        return _("Codex {version} runs git in the session's folder outside its own sandbox ({check}: {reason})",
-                 version=newest.get("version"), check=FOLDER_GIT_CHECK,
-                 reason=(((newest or {}).get("checks") or {}).get(FOLDER_GIT_CHECK) or {}).get("reason") or "B1")
-    if state == "pass":
-        return _("Codex {version}'s own git ran none of the folder's filters (the {check} check), but its sessions get "
-                 "no profile from the platform yet (runtime-codex.md, Step 4 steps 3-5)", version=newest.get("version"),
-                 check=FOLDER_GIT_CHECK)
-    return _("Codex runs git in the session's folder outside its own sandbox, and a filter in the repo's config runs "
-             "from it as you (runtime-codex.md, B1; measured on 0.167, no probe recorded here yet)")
+    why = _("Codex runs git as you in the session's folder, and the project's git config can run programs through it; "
+            "its sessions count as confined only once the git broker's fence is in effect (runtime-codex.md, B1)")
+    checks = (newest or {}).get("checks") or {}
+    seen = next(((c, checks[c]) for c in GIT_CHECKS if isinstance(checks.get(c), dict) and checks[c].get("state")), None)
+    if seen:
+        return _("{why} ({check} on {version}: {state})", why=why, check=seen[0], version=newest.get("version"),
+                 state=seen[1].get("state"))
+    return why
 
 
 # ---------- lifecycle ----------
@@ -1139,6 +1686,46 @@ def user_refresh(apply: bool) -> list[str]:
 
 
 def user_cleanup(apply: bool) -> list[str]:
+    """agenthub uninstall, user level (only on the owner's own yes): the platform's hooks (_hooks_cleanup), and the trust
+    entries `user-settings --trust` wrote (its record), each only while it still says trusted as written; one of the
+    user's own is never touched."""
+    return _hooks_cleanup(apply) + _trust_cleanup(apply)
+
+
+def _trust_cleanup(apply: bool) -> list[str]:
+    import hubconf
+    rec = _trust_record()
+    if not rec:
+        return []
+    _h, cfg = _files()
+    try:
+        text = _read(cfg)
+        doc = _user_config()
+    except (OSError, ValueError):
+        return []
+    out, left = [], dict(rec)
+    for folder in rec:
+        if folder_trust(folder, doc) != "trusted" or folder not in (doc.get("projects") or {}):
+            left.pop(folder)   # gone or changed by the owner since: theirs now
+            continue
+        try:
+            text = set_project_trust(text, folder, None)
+        except Refused as e:
+            out.append(_("the trust entry of {folder} in {file}: remove it by hand ({why})", folder=folder, file=cfg, why=e))
+            continue
+        left.pop(folder)
+        out.append(_("the trust entry of {folder} in {file}", folder=folder, file=cfg))
+    if apply:
+        if text != _read(cfg):
+            _write(cfg, text)
+        if left:
+            hubconf.write_atomic(hubconf.STATE / TRUST_RECORD, json.dumps(left, ensure_ascii=False, indent=1))
+        else:
+            (hubconf.STATE / TRUST_RECORD).unlink(missing_ok=True)
+    return out
+
+
+def _hooks_cleanup(apply: bool) -> list[str]:
     """agenthub uninstall, user level (only on the owner's own yes): the platform's handlers out of hooks.json, a group
     left empty with them, and their trust entries left in config.toml, which then name nothing (a group of the user's after
     one of ours would move, and lose its trust: such a file is left for the owner to edit, and said)."""

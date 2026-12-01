@@ -25,6 +25,9 @@ Getting started:
   brunna user-settings --install --runtime <name>
                         put the platform's hooks into that agent's settings for your user (Codex: $CODEX_HOME/hooks.json
                         and their trust in config.toml); only you run it, nothing in the platform does
+  brunna user-settings --trust <project> --runtime codex
+                        trust a sandboxed project's folder in Codex, so its sessions load the profile the platform
+                        rendered there; refused unless its tool folder holds exactly that; only you run it
   brunna init --questions [--answers <file>] | --answers <file>
                         for an AI agent setting brunna up in its chat (README, "Set up through your agent"): the
                         questions as JSON; then the answers applied, ending with one JSON line. Consents and keys are
@@ -1798,23 +1801,59 @@ def doctor_credential_homes(add, names) -> None:
 
 def doctor_confined(add, installed) -> None:
     """Which agents' sessions are confined in sandboxed projects and which get nothing there from the platform's hooks
-    (runtime_ports.sessions_confined; hub-event refuses the others there; docs/design/runtime-codex.md r2). Nothing when
-    every one is: the control rows say the rest. One row: it is the same in each of them. A reminder only when no agent
-    is confined, so no session of those projects is served."""
+    (runtime_ports.sessions_confined; hub-event refuses the others there; docs/design/runtime-codex.md r2). An agent whose
+    adapter checks what its sessions load (Codex: the rendered profile) is said per project once it can be confined at
+    all (for Codex not before the git broker's fence, B1), and any trust entry for a folder whose tool folder isn't the
+    platform's (S2) is said in any case. Nothing when every agent is confined by its ports alone: the control rows say
+    the rest."""
     import runtime_ports
+    import registry
     names = [n for n in installed if n != "none"]
-    if all(runtime_ports.sessions_confined(n) for n in names):
+    sandboxed = sorted((n, registry.dirs(doc)["workspace"]) for n, doc in hubconf.projects().items()
+                       if (doc.get("enforce") or {}).get("sandbox") is True)
+    checked = [n for n in names if callable(getattr(runtime_ports._module(n), "confinement", None))]
+    if all(runtime_ports.sessions_confined(n) for n in names) and not checked:
         return
     yes = [n for n in names if runtime_ports.sessions_confined(n)]
     no = [n for n in names if n not in yes]
-    # each one not confined with its reason (runtime_ports.unconfined_reason: Codex's B1, runtime-codex.md r2)
+    # each one not confined with its reason (runtime_ports.unconfined_reason)
     said = [f"{n} ({why})" if (why := runtime_ports.unconfined_reason(n)) else n for n in no]
-    projects = sorted(n for n, doc in hubconf.projects().items() if (doc.get("enforce") or {}).get("sandbox") is True)
-    if projects:
+    projects = [p for p, _ws in sandboxed]
+    if projects and no:
         add("info" if yes else "warn",
             _("sandboxed projects ({projects}): sessions confined: {yes}; not confined, so the platform's hooks give them "
               "nothing there: {no}", projects=", ".join(projects), yes=", ".join(yes) or "-", no=", ".join(said)),
             _("open their sessions with {yes}", yes=runtime_ports.or_list(yes)) if yes else "")
+    for n in checked:
+        if not sandboxed:
+            continue
+        mod = runtime_ports._module(n)
+        for project, ws in sandboxed:
+            if not ws:
+                continue
+            if n in yes:
+                try:
+                    ok, why = runtime_ports.session_confinement(n, project, ws, ws)
+                except Exception as e:   # noqa: BLE001 (never a traceback in doctor)
+                    ok, why = False, f"{type(e).__name__}: {e}"
+                if ok:
+                    add("ok", _("{project}: {runtime} sessions confined", project=project, runtime=n), "")
+                else:
+                    add("info", _("{project}: {runtime} sessions not confined, so the platform's hooks give them nothing: "
+                                  "{why}", project=project, runtime=n, why=why),
+                        _("brunna user-settings --trust {project} --runtime {runtime} once its profile is rendered",
+                          project=project, runtime=n) if "--trust" in str(why) else "")
+            for f in (getattr(mod, "trust_problems", None) or (lambda _p, _w: []))(project, ws):
+                add("warn", f, _("untrust that folder in {runtime}, or remove what isn't the platform's", runtime=n))
+        import time as _time
+        try:
+            marks = [f for f in hubconf.session_addresses_dir().glob(f"{n}:*.unconfined")
+                     if _time.time() - f.stat().st_mtime < 86400]
+        except OSError:
+            marks = []
+        if marks:   # hub-event's mark: a turn ran outside the rendered profile (the owner's flag, D6)
+            add("info", _("{n} {runtime} {n:session|sessions} of the last day ran outside the platform's profile in a "
+                          "sandboxed project, and {n:was|were} given nothing after that", n=len(marks), runtime=n), "")
 
 
 def doctor_tracked_controls(add, sandboxed, names) -> None:
@@ -2527,7 +2566,7 @@ def doctor_runtimes(add, default: str, installed: list[str]) -> None:
             add("info", _("{runtime}: no rules file; its sessions get the platform's rules from the MCP server's "
                           "instructions (brunna mcp) or their session-start hook", runtime=n))
         caps = runtime_ports.capabilities(n)
-        if "lifecycle" in caps and not {"control", "confine"} <= caps:
+        if "lifecycle" in caps and not runtime_ports.sessions_confined(n):
             add("info", _("{runtime}: its hooks are not installed in sandboxed projects, and a session of it there gets "
                           "no letters or notes from the platform (it has no {missing})", runtime=n,
                           missing=runtime_ports.or_list(runtime_ports.missing_label(n, p)
@@ -2972,6 +3011,31 @@ def user_install(name: str) -> int:
     return 0
 
 
+def user_trust(project: str, name: str) -> int:
+    """`user-settings --trust <project> --runtime <name>`: a sandboxed project's folder trusted in that agent's settings
+    for the user, so its sessions load the profile the platform rendered there (its user_trust; docs/design/runtime-codex.md,
+    D5 and S2): refused unless the folder holds exactly what the platform wrote. The owner's own command, as --install."""
+    import runtime_ports
+    try:
+        fn = getattr(runtime_ports._module(name), "user_trust", None)
+    except KeyError as e:
+        print(e.args[0] if e.args else e, file=sys.stderr)
+        return 2
+    if not callable(fn):
+        print(_("{runtime}: nothing to trust (its sessions load the platform's settings without it)", runtime=name))
+        return 0
+    try:
+        lines = fn(project, True)
+    except Exception as e:   # refused (S2), or a file it won't edit: nothing written
+        print(_("✗ {runtime}: {error}", runtime=name, error=e), file=sys.stderr)
+        return 1
+    for line in lines:
+        print(_("✓ {what}", what=line))
+    if not lines:
+        print(_("✓ {runtime}: {project} is already trusted", runtime=name, project=project))
+    return 0
+
+
 def cmd_user_settings(argv: list[str]) -> int:
     """The platform's own entries in the user's tool settings, through each installed runtime's user_refresh: which are
     from an earlier version, and with --update those entries rewritten (AGENTS.md, user-level tool settings: run by the
@@ -2980,9 +3044,11 @@ def cmd_user_settings(argv: list[str]) -> int:
     if len(argv) == 3 and "--install" in argv and "--runtime" in argv[:2] \
             and argv[argv.index("--runtime") + 1] != "--install":
         return user_install(argv[argv.index("--runtime") + 1])
+    if len(argv) == 4 and argv[0] == "--trust" and argv[2] == "--runtime":
+        return user_trust(argv[1], argv[3])
     if argv not in ([], ["--update"]):
-        print(_("usage: {cli} user-settings [--update] | --install --runtime <name>", cli=names.current("cli")),
-              file=sys.stderr)
+        print(_("usage: {cli} user-settings [--update] | --install --runtime <name> | --trust <project> --runtime <name>",
+                cli=names.current("cli")), file=sys.stderr)
         return 2
     import runtime_ports
     apply, rc = argv == ["--update"], 0

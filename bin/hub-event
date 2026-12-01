@@ -457,7 +457,8 @@ DENY_HANDLERS = {"guard"}
 # docs/design/projects-and-repos.md section 4.
 # mail is not one of them: it reads and writes only the bus (presence, delivery), which no sandbox can reach, and
 # reads nothing from the project's folder (a sandboxed project's folder is its by path: hubbus.project_of).
-AS_PROJECT = {"memory_pull", "local_setup", "nudge"}
+# rules too (S5): it reads the project's RULES list, which the project writes; a sandboxed session gets them only so
+AS_PROJECT = {"memory_pull", "local_setup", "nudge", "rules"}
 # What runs no git and no script of the folder's. Any other handler, a new one included, runs only where the folder lets it: as
 # the project, or as the user where project_git.user_git_ok says so. The default is no.
 NOT_IN_FOLDER = {"memory_notice", "session_record", "mail", "mail_end", "end_mark", "wake_address", "wake_address_drop", "guard",
@@ -506,7 +507,8 @@ def _no_event(rt, name: str, event: str, raw: str) -> None:
         _log(event, None, [], [], f"unusable={reason} runtime={name} version={version}")
 
 
-CAGED_NEEDS = set(runtime_ports.CONFINED_SESSION_PORTS)
+CAGED_NEEDS = set(runtime_ports.CONFINED_SESSION_PORTS)   # what runtime_ports.session_confinement asks of a ports-only runtime
+UNCONFINED = "unconfined"   # beside a session's record: a turn of it ran outside the rendered profile (D6): never served again
 # The per-version gate (gate; docs/design/runtime-versions.md section 6): the handlers that start work in a session, off for
 # a sandboxed project's session whose version failed a safety check. mail goes with presence (a gated session isn't
 # counted as using the project). Everything else runs as for any session: its record and its end, memory sync, the
@@ -530,11 +532,15 @@ def handle(event: str, raw: str, rt=None, name: str | None = None) -> str:
     ev = ev._replace(session=runtime_ports.qualify(name, ev.session))
     ws = _workspace(ev.cwd)
     cage = None if os.environ.get("HUB_AS_PROJECT") else project_git.sandbox_of(ev.cwd)
-    if cage and not CAGED_NEEDS <= runtime_ports.capabilities(name):
-        # a sandboxed project's sessions run only under a runtime whose control files the platform protects and whose
-        # runs it can confine: its hooks are never installed there, and one found anyway does nothing (fail closed)
-        _log(event, ws.name if ws else None, [], [f"refused:{name}"])
-        return ""
+    if cage:
+        # a sandboxed project's sessions are served only while they are confined (runtime_ports.session_confinement):
+        # a runtime confined by its ports, or one whose own check of what loads passes for this hook (Codex: its
+        # rendered profile, trusted, and the turn ran under it; docs/design/runtime-codex.md, Step 4 layer 1). Anything
+        # else does nothing there (fail closed), its presence included
+        refused = _confinement(ev, cage, name)
+        if refused is not None:
+            _log(event, ws.name if ws else None, [], [f"refused:{name}"])
+            return rt.inject(event, refused) if refused else ""
     # as the project only in a folder its workspace really holds: one swapped for a link elsewhere gets no work at all
     inside = bool(cage) and bool(ws) and project_git.holds(cage[1], ws)
     as_project = bool(os.environ.get("HUB_AS_PROJECT"))
@@ -560,7 +566,7 @@ def handle(event: str, raw: str, rt=None, name: str | None = None) -> str:
                     raise RuntimeError(f"as the project: {(inner.get('') or {}).get('error', 'failed')}")
                 out = inner[name].get("text") if isinstance(inner[name].get("text"), str) else None
             elif inside and name == "memory_sync":
-                out = _memory_sync_as_project(cage, ws)
+                out = _memory_sync_as_project(cage, ws, ev)
             elif not cage and name == "local_setup":
                 name = "moved_notice"   # the log says what ran
                 out = moved_notice(ws)
@@ -625,8 +631,9 @@ def worktree(what: str, raw: str, name: str | None = None) -> int:
             wake_address_drop(ev, ws)
         return 0
     cage = project_git.sandbox_of(ev.cwd)
-    refused = cage and not CAGED_NEEDS <= runtime_ports.capabilities(_RT_NAME)
-    steps = [("session_record", lambda: session_record(ev, ws))]
+    notice = _confinement(ev, cage, _RT_NAME) if cage else None
+    refused = notice is not None
+    steps = [] if refused else [("session_record", lambda: session_record(ev, ws))]   # presence only once confined
     texts, ran, failed = [], [], []
     try:
         gated = gate(ev)
@@ -642,6 +649,8 @@ def worktree(what: str, raw: str, name: str | None = None) -> int:
         steps += [("mail", lambda: mail(ev, ws))]
     if what == "start" and not refused:
         steps += [("release_out", lambda: release_out(ev, ws))]
+    if notice:
+        texts.append(notice)
     for name, fn in steps:
         try:
             out = fn()
@@ -676,10 +685,54 @@ def _needs_project(ev) -> bool:
     return bool(names)
 
 
+def _confinement(ev, cage, name: str) -> str | None:
+    """None when this sandboxed project's session is served for this hook; otherwise what it is told ("" for nothing):
+    runtime_ports.session_confinement with the hook's input and the session's version. A runtime whose adapter checks
+    each session (confinement()) is told once, at its start or at the first turn that fails, why the platform gives it
+    nothing (a departure from the silent refusal of a ports-only one: it is the only way the owner sees why mail and rules
+    are missing); a turn that ran outside the rendered profile marks the session (UNCONFINED), which then stays unserved
+    (D6) and its presence goes. A turn not on record yet gets nothing and records nothing (S7)."""
+    checks = callable(getattr(runtime_ports._module(name), "confinement", None))
+    mark = hubconf.session_file(ev.session, UNCONFINED) if checks and ev.session else None
+    if mark and mark.exists():
+        return ""
+    try:
+        got = session_version_now(ev) if checks else None
+    except Exception:   # unreadable: the adapter says it isn't confined
+        got = None
+    ws = hubconf.path(((cage[1] or {}).get("paths") or {}).get("workspace"))
+    try:
+        ok, why = runtime_ports.session_confinement(name, cage[0], ws, ev.cwd, _RAW, (got or (None,))[0] if checks else None)
+    except Exception as e:   # can't tell: not served
+        ok, why = False, type(e).__name__
+    if ok:
+        return None
+    if ok is None or not checks:
+        return ""
+    if isinstance(why, runtime_ports.TurnRefusal) and mark:   # a turn that ran outside it (D6): marked, presence dropped
+        try:
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(json.dumps({"project": cage[0], "why": str(why)[:500],
+                                        "at": datetime.datetime.now().isoformat(timespec="seconds")}))
+        except OSError:
+            pass
+        try:
+            mail_end(ev, None)   # what it held is free at once, as at its end
+        except Exception:   # noqa: BLE001 (the mark alone keeps it unserved)
+            pass
+        for f in hubconf.session_files(ev.session):
+            if f != mark:
+                f.unlink(missing_ok=True)
+    elif ev.event != "session_start":
+        return ""
+    return _("This {runtime} session in {project} isn't confined ({why}), so the platform gives it no letters, rules or "
+             "reminders here (brunna doctor says more).", runtime=name, project=cage[0], why=why)
+
+
 def _as_project(project: str, ws: pathlib.Path, ev) -> dict:
     """This event's AS_PROJECT handlers, run by `hub-event as-project` as the project: {name: {ok, text}}, or
-    {"": {error}} when it didn't run (e.g. the sandbox refused)."""
-    argv = [*hubconf.launch(BIN / "hub-event"), "as-project", ev.event, str(ws), ev.command or ""]
+    {"": {error}} when it didn't run (e.g. the sandbox refused). The runtime goes along (S5: rules reads its own lines)."""
+    argv = [*hubconf.launch(BIN / "hub-event"), "--runtime", _RT_NAME, "as-project", ev.event, str(ws), ev.command or ""]
     # its AGENT.md commit is pushed by the memory sync's bundle, not from inside (the sandbox can't write the bare repo)
     r = project_git.run(project, ws, argv, timeout=110, env=names.env_set({"HUB_AS_PROJECT": "1"}, "OFFLINE", "1"))
     try:
@@ -689,7 +742,15 @@ def _as_project(project: str, ws: pathlib.Path, ev) -> dict:
     return out if isinstance(out, dict) else {"": {"error": f"exit {r.returncode}: {r.stderr.strip()[-200:]}"}}
 
 
-def _memory_sync_as_project(proj, ws):
+def _memory_sync_as_project(proj, ws, ev=None):
+    """The notes synced through the platform's bundle path. At a session's end under a runtime that kills its end hook
+    within seconds (END_BUDGET_S), started on its own and left to finish, as memory_sync does (S6)."""
+    if ev is not None and ev.event == "session_end" and getattr(_RT, "END_BUDGET_S", None):
+        if (ws / ".agent-memory" / ".git").exists():
+            subprocess.Popen([*hubconf.launch(BIN / "hub-event"), "sync-as-project", proj[0], str(ws)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        return
     if (ws / ".agent-memory" / ".git").exists():
         why = project_git.sync_memory(proj[0], proj[1], ws / ".agent-memory", lock=True)
         if why:
@@ -770,11 +831,24 @@ def install(ws: pathlib.Path) -> int:
 
 
 def main(argv) -> int:
+    global _RT, _RT_NAME
     if argv[:1] == ["as-project"] and len(argv) == 4:
         return as_project(*argv[1:])
+    if argv[:1] == ["sync-as-project"] and len(argv) == 3:   # detached by _memory_sync_as_project (S6)
+        cage = project_git.sandbox_of(argv[2])
+        if cage and cage[0] == argv[1]:
+            try:
+                _memory_sync_as_project(cage, pathlib.Path(argv[2]))
+            except Exception as e:   # said in the log; the next session's start says why (memory_notice)
+                _log("sync-as-project", argv[1], [], [f"memory_sync:{type(e).__name__}"])
+        return 0
     name = None   # --runtime: whose hook this is, for every event below (install goes over every installed runtime)
     if argv[:1] == ["--runtime"] and len(argv) >= 3:
         name, argv = argv[1], argv[2:]
+    if argv[:1] == ["as-project"] and len(argv) == 4:   # the runtime's own lines in what it hands back (rules, S5)
+        _RT_NAME = name or runtime_ports.UNNAMED_HOOKS
+        _RT = runtime_ports.load(_RT_NAME, ports=("lifecycle",))
+        return as_project(*argv[1:])
     if argv == ["wait"]:
         try:
             return wait(name, _read_stdin())
