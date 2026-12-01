@@ -1798,6 +1798,101 @@ with it inside each of those waits, ends the process within `STOP_GRACE_S` plus 
    deterministic for its version), so it starts once, not twice.
 7. **The self-pipe** of r5 is `set_wakeup_fd`'s descriptor (item 1).
 
+#### Measured 12-01 (M0–M3, before 13a and 13b)
+
+Versions: Claude Code 2.1.332 (the CLI; the Desktop app's own copy, 2.1.331, not measured apart), Codex CLI 0.172.0,
+the-crucible main 14913f2 (mcp 2.3.0, FastMCP 4.1.3), hetero-compute's main of 12-01. The services were driven with raw
+JSON-RPC over stdio, each started as `service_index.launch` starts it for the relay; the clients ran against a throwaway
+stand-in server (standard library only, logging every frame and every signal with its time), given to them only on the
+command line (`--strict-mcp-config --mcp-config`, Codex's `-c` with `--ignore-user-config`) in a scratch folder; no
+user-level settings were touched. Each result below says how it was got: **measured**, **read** (from the client's own
+code, not run), or **not measured**.
+
+**Not measured, and why.** The owner's Claude Code login on the hub machine has expired ("reached its time limit and
+cannot be renewed"; renewing it is the owner's `claude auth login`), and running claude for a measurement on the
+platform's headless token was refused by the measuring session's permission check. So Claude Code was measured up to its
+first model turn and not past it: whether it backgrounds a long call and polls `tasks/get`, whether it re-lists tools on a
+`list_changed`, whether it polls a task again after an MCP reconnect, the connect flow's question, and an interactive
+session's exit. They wait for the login (an owner to-do) and are the first thing to run then; 13a's own tests don't need
+them, 13b's native path does (below).
+
+**M0, the services (measured).**
+- the-crucible: first answer 0.95 s after its start (five runs, 0.95–0.96 s, the machine at rest); **3.5–7.5 s** in six runs
+  an hour later with the machine loaded (load average 57–62 on 14 cores: other sessions' test runs). `server/discover`
+  before `initialize`: a `DiscoverResult` (2026-07-28; `tasks` and `ui` extensions; `ttlMs: 0`, `cacheScope: "private"`).
+  **After that, the same connection refuses `initialize`** (`-32022`, `data.supported`/`requested`): its era is fixed by the
+  first request. A modern `tools/list` answers 0.3–0.5 s after the discover (44 tools, `resultType`, `ttlMs: 0`); one
+  without the modern `_meta` is `-32602`.
+- hetero-compute: first answer 0.04 s (0.09 s loaded); `server/discover` gets `-32601`, and `initialize` then works on the
+  same connection.
+- The review service isn't installed on this hub; not measured.
+
+**M1, Claude Code 2.1.332 as a client (measured up to the first model turn, `claude -p`).**
+- Against a modern server: it probes at once (`server/discover`, id `server-discover-probe-1`), then
+  `subscriptions/listen` for `toolsListChanged` (only because the server declared `tools.listChanged`; it took the
+  acknowledgment), then `server/discover` again and `tools/list`, all within 6 ms (110 ms loaded). **Every request
+  declares the tasks extension** in `_meta[…clientCapabilities].extensions`, with `roots` and elicitation (`form`, `url`),
+  the probe and the listen included: `claude -p` declares too, which the base text's "`claude -p` not" (about backgrounding)
+  doesn't cover. A `list_changed` sent 50 ms after its `tools/list` drew no new `tools/list` in the second before the run
+  ended (inconclusive: the run ended on the login).
+- Against a server refusing the probe (`-32601`): it falls back at once to `initialize` at **2025-11-25** (roots,
+  elicitation, no extensions), `notifications/initialized`, `tools/list`: legacy, unchanged. Answered `2025-06-18` to that
+  `initialize`, it goes on as before. So r3 item 7's question has its data: Claude Code asks 2025-11-25 and accepts 2025-06-18;
+  Codex asks 2025-06-18 (M2).
+- Read: Claude Code keeps a per-server cache of modern verdicts (`state/mcp-discover-verdicts.json` in its config folder; the
+  hub's holds 19 stdio servers, every one modern, none legacy) and re-opens a dropped listen stream; on stdio it probed again
+  on every start measured.
+- **The session's end (measured, `claude -p`):** SIGINT first, with stdin still open; SIGTERM 0.10 s later; killed 0.49–0.50
+  s after the SIGINT (three runs; a stubborn stand-in's heartbeat stops there). These runs ended on the login error; a run
+  that ends normally, and an interactive session's `/exit`, are not measured.
+
+**M2, each client's call timeout.**
+- Codex 0.172.0 (measured): `tool_timeout_sec`'s default is **300 s**, not the 60 s the base text has: a 120 s call came back
+  inline, a 2000 s one failed at 300 s ("timed out awaiting tools/call after 300s") with `notifications/cancelled` sent to the
+  server; with `tool_timeout_sec = 20` it failed at 20 s the same way. The owner's Codex config sets no timeout for `brunna`.
+  Codex is legacy only: no probe, `initialize` at 2025-06-18 (elicitation, an experimental `codex/auth-change`). At its end:
+  SIGTERM with stdin closed at the same moment, killed 0.9 s later.
+- Claude Code 2.1.332 (read, not run: no model turn): a call's hard limit is the server's `timeout` (≥ 1000 ms), else
+  `MCP_TOOL_TIMEOUT`, else 100 000 000 ms; and a stdio call that gets **no response and no progress for 30 min**
+  (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, 1 800 000 ms; 300 000 ms for other transports) is aborted, checked every 30 s. The
+  owner registers `brunna` with no `timeout`. A further cap in the same code wasn't resolved; until a real slow call confirms
+  it, Claude Code's limit counts as "at least 30 min of silence".
+
+**M3, the-crucible's task server (measured, straight against its server; the relay doesn't speak 2026-07-28 yet).**
+- A declaring `tools/call` (`invoke_arena`, one small model) gets a `CreateTaskResult` at once (`ttlMs` 7 days,
+  `pollIntervalMs` 5000); `tasks/get` without the declaration is `-32021` with `data.requiredCapabilities`; `working`, then
+  `completed` about 2.4 s later with the tool's result inlined; `tasks/cancel` of a completed task is acknowledged.
+- **After its server is killed mid-task, a new server answers `tasks/get` for the same id `working`** (its last update
+  unchanged) until the job's heartbeat is 90 s old, then `failed` with `-32603` and a `statusMessage` saying the process ended.
+  It never answers `-32602` for it; an unknown id is `-32602`. So r2's `lost_on_restart` (a `-32602` after a restart) never
+  fires for the-crucible: a task on a child that died is reported `working` for up to 90 s and then ended by the service's
+  own `failed`, which passes as it came (For the build, item 4). r5 item 1 and For the build item 2 hold as written.
+- Side effect: the two measured calls each made a thread in the-crucible's data (one finished, one killed mid-turn); the
+  project was told.
+
+**What it means for the design's numbers. Each point that contradicts the design is reported to the owner, not decided here.**
+- **`TASK_AFTER_S`:** the owner's rule (the shortest measured client timeout, less 10 s) gives **290 s**, Codex's 300 s
+  being the shortest (Claude Code's is at least 30 min). That contradicts the "about 50 s" the rule was given with (Codex's
+  default was taken as 60 s). The rule stands; whether 290 s is the value wanted, or a lower one so that a client sees a
+  task sooner, is the owner's.
+- **`TASK_WAIT_S`:** under every measured timeout: anything up to 290 s holds for both; the design has no number yet.
+- **`PROBE_S` (3 s) contradicts M0 under load:** the-crucible's first answer was 3.5–7.5 s on a loaded hub. A probe given up
+  at 3 s would serve it legacy, and since the-crucible had already read the `server/discover`, its late `DiscoverResult`
+  would be followed by an `initialize` it refuses (`-32022`). Either `PROBE_S` is raised toward `START_S`, or a child whose
+  probe timed out is never sent `initialize` on the same connection (restarted and served legacy, as r4 has for one that
+  exits). Not changed here.
+- **The era cache:** today's two services answer the probe explicitly, and the probe is their first request, so a modern
+  child loses nothing to it and a legacy one one round trip of milliseconds; the cache saves time only for a child that is
+  silent or slow, which the load case above makes real for the-crucible.
+- **`STOP_GRACE_S` (5 s) contradicts the clients' exits:** Claude Code kills a stdio server 0.5 s after its first signal,
+  Codex 0.9 s after its SIGTERM. A `stop()` that cancels service tasks and writes their records within 5 s is cut off at
+  0.5–0.9 s; r5's test bound ("within `STOP_GRACE_S` plus a second") can't hold under them. And Claude Code's first signal is
+  **SIGINT**, which r4/r5 don't name (they name SIGTERM and SIGHUP). The children run in their own session
+  (`start_new_session`), so a killed `brunna mcp` leaves them to end on their stdin's end.
+- **The native path for `claude -p`:** it declares the extension on every request, so 13b would answer it a
+  `CreateTaskResult`; whether `-p` (without stream-json and `CLAUDE_AUTO_BACKGROUND_TASKS`) then polls to the end or drops
+  the call is not measured, and must be before 13b ships.
+
 ## Steps
 
 Each gets its own blind review before it is built.
