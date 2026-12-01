@@ -1426,12 +1426,16 @@ project that consumed nothing when the session started had no relay at all.
 - A running (or draining) one is stopped only on what the index says outright: the project's consumes entry for it is
   gone, or the service's callers is a list without the project. A service that can't be read just now (its manifest
   mid-edit, its folder missing) keeps running, as a withdrawal or a version read that fails changes nothing. The
-  client is told the same way. A caller taken out of a service's callers is so cut off within a minute in every open
+  client is told the same way, and the stop waits for a restart under way in a call (the service's lock), so that
+  restart can't bring it back. A caller taken out of a service's callers is so cut off within a minute in every open
   session, not at its next start.
+- The session's runtime (a walk up the process tree) is asked only of a sandboxed project that consumes a service,
+  where it decides something; a project that consumes nothing costs one read of the index a minute.
 - What `consumed()` refuses (and why) is replaced at each read, not appended: the `services` tool shows the latest.
 - A project that consumed nothing at the session's start gets a relay too, dormant: the session's checks (a platform
   run, a variable-named project, a gated session, a confined process) and the `services` tool wait until it consumes
-  something, so a session of such a project is as before (nothing probed) until then.
+  something (served or refused), and the client is told when it lists the `services` tool; a session of such a project
+  is as before (nothing probed, no `services` tool) until then.
 
 **What it doesn't do**: a client that ignores `list_changed` still needs `brunna mcp` reconnected for a service added
 since; the relay can't make it re-read. Claude Code's interactive sessions re-read the list (its MCP docs, "Dynamic
@@ -1441,7 +1445,9 @@ reconnect line.
 **Tests** (`tests/test_service_drain.py` `Reconsume`): one consumed since is started once and the client told; one no
 longer consumed is stopped; a callers list without the project stops it; an index that can't be read, and a service
 that can't be read just now, change nothing; a failed start waits until it leaves and comes back; a project that
-consumed nothing runs its checks only once it does.
+consumes nothing asks nothing (no process-tree walk, no `services` tool); a dormant session starts what it now
+consumes, or says why it can't; a start that ends after the session is stopped; a service back again loses its stopped
+note. Before the merge, a blind review (12-01) found no blocking issue; its five should-fix points are in the above.
 
 ## Steps
 

@@ -336,15 +336,69 @@ class Reconsume(Base):
         self.s._reconsume()
         self.assertIn("two", self.s.children)
 
-    def test_a_project_that_consumed_nothing_runs_its_checks_once_it_does(self):
-        s = service_tools.Services("proj", None, why_later=lambda: "confined here")
-        s.started, s.on_tools_changed = True, lambda: None
-        with mock.patch.object(s, "_index", lambda: self.index()):
+    def dormant(self, why=None):
+        s = service_tools.Services("proj", None, why_later=lambda: why)
+        told = []
+        s.on_tools_changed = lambda: told.append(1)
+        s._child = lambda _s: self.next.pop(0)
+        p = mock.patch.object(s, "_index", lambda: self.index())
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(s.stop)
+        return s, told
+
+    def test_a_project_that_consumes_nothing_asks_nothing(self):
+        self.consumes, self.allowed = [], []
+        s, told = self.dormant("confined here")
+        with mock.patch("hubconf.projects", lambda: self.index()), \
+                mock.patch("runtime_ports.session_runtime", side_effect=AssertionError("the process tree walked")), \
+                mock.patch.object(service_tools.Services, "_timer", lambda self: None):
             self.assertFalse(s.listed())
-            self.consumes, self.allowed = ["two"], ["two"]
             s._reconsume()
+        self.assertFalse(s.listed(), "no services tool, no checks")
+        self.assertEqual(told, [])
+
+    def test_a_dormant_session_that_may_serve_starts_what_it_now_consumes(self):
+        s, told = self.dormant(None)
+        s.started = True
+        self.consumes, self.allowed = ["two"], ["two"]
+        self.next.append(Fake("t1", tools=("b",)))
+        s._reconsume()
+        self.assertIn(("two", "b"), s.routes.values())
+        self.assertTrue(s.listed())
+        self.assertEqual(told, [1, 1], "once for the services tool, once for the service's tools")
+
+    def test_a_dormant_session_that_may_not_serve_says_why(self):
+        s, told = self.dormant("confined here")
+        s.started = True
+        self.consumes = ["two"]
+        with mock.patch("service_index.consumed", lambda *a, **k: ([], ["two: proj is not among its callers"])):
+            s._reconsume()   # refused, too: the checks run all the same
         self.assertEqual((s.why_not, s.children), ("confined here", {}), "nothing started")
         self.assertTrue(s.listed(), "the services tool says why")
+        self.assertEqual(told, [1])
+
+    def test_a_start_finished_after_the_session_ended_is_stopped(self):
+        late = Fake("t1")
+        self.next.append(late)
+        real = late.handshake
+
+        def ended_meanwhile(t):
+            self.s.stop()
+            real(t)
+        late.handshake = ended_meanwhile
+        self.s._start_one(self.svc("two"), time.monotonic() + 5)
+        self.assertNotIn("two", self.s.children)
+        self.assertTrue(late.stopped)
+
+    def test_a_service_back_again_loses_its_stopped_note(self):
+        self.consumes, self.allowed = [], []
+        self.s._reconsume()
+        self.assertIn("svc", self.s.status())
+        self.consumes, self.allowed = ["svc"], ["svc"]
+        self.next.append(Fake("c1"))
+        self.s._reconsume()
+        self.assertEqual(self.s.gone, {})
 
 
 class Manifests(unittest.TestCase):
