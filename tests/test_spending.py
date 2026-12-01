@@ -1,5 +1,5 @@
 """What a run on the owner's API key may spend (bin/spending.py), which login a run takes (runtime_ports.default_login), and how
-the key is handed over (runtime_claude.key_passed)."""
+the key is handed over (runtime_claude.login_passed)."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -133,7 +134,7 @@ class Handover(Base):
     def test_it_goes_on_a_pipe_read_once(self):
         self.key()
         env, _why = rc.auth_env("key", {"PATH": os.environ["PATH"]})
-        with rc.key_passed(env) as (env, fds):
+        with rc.login_passed(env) as (env, fds):
             self.assertEqual(str(fds[0]), env[rc.KEY_FD_VAR])
             r = subprocess.run([sys.executable, "-c", "import os,sys; fd=int(os.environ[sys.argv[1]]); print(os.read(fd, 999).decode()); print(os.read(fd, 9))",
                                 rc.KEY_FD_VAR], env=env, pass_fds=fds, capture_output=True, text=True)
@@ -141,9 +142,41 @@ class Handover(Base):
         with self.assertRaises(OSError):
             os.fstat(fds[0])
 
+    def test_a_token_goes_on_a_pipe_too_and_leaves_the_environment(self):
+        token = "sk-ant-oat01-" + "1" * 40
+        with rc.login_passed({"PATH": os.environ["PATH"], rc.TOKEN_VAR: token}) as (env, fds):
+            self.assertNotIn(rc.TOKEN_VAR, env)
+            self.assertNotIn(token, json.dumps(env))
+            self.assertEqual(str(fds[0]), env[rc.TOKEN_FD_VAR])
+            r = subprocess.run([sys.executable, "-c", "import os,sys; fd=int(os.environ[sys.argv[1]]); print(os.read(fd, 999).decode())",
+                                rc.TOKEN_FD_VAR], env=env, pass_fds=fds, capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), [token])
+        with self.assertRaises(OSError):
+            os.fstat(fds[0])
+
+    def test_a_lease_session_gets_the_token_on_a_pipe(self):
+        from unittest import mock
+        token = "sk-ant-oat01-" + "2" * 40
+        task = types.SimpleNamespace(cwd=None, env=None)
+        seen = {}
+        with mock.patch.object(rc, "_run_copy", return_value=("/bin/true", None)), \
+                mock.patch.object(rc, "_env", return_value={"PATH": "/bin", rc.TOKEN_VAR: token}), \
+                mock.patch.object(rc, "_flags", return_value=["/bin/true", "--restricted-stand-in"]), \
+                mock.patch.object(rc, "unrestricted_refusal", return_value=None), \
+                mock.patch.object(rc, "carried_env", side_effect=lambda cwd, env: env), \
+                mock.patch("runtime_store.inheritable"), \
+                mock.patch.object(rc.os, "execvpe", side_effect=lambda exe, cmd, env: seen.update(env=env)):
+            rc.exec_stream(task)
+        env = seen["env"]
+        self.assertNotIn(rc.TOKEN_VAR, env)
+        fd = int(env[rc.TOKEN_FD_VAR])
+        self.addCleanup(os.close, fd)
+        self.assertTrue(os.get_inheritable(fd))
+        self.assertEqual(os.read(fd, 999).decode(), token)
+
     def test_no_other_run_gets_one(self):
         self.key()
-        with rc.key_passed({"PATH": "/bin"}) as (env, fds):
+        with rc.login_passed({"PATH": "/bin"}) as (env, fds):
             self.assertEqual((env, fds), ({"PATH": "/bin"}, ()))
 
     def test_a_key_gone_since(self):
@@ -151,7 +184,7 @@ class Handover(Base):
         env, _why = rc.auth_env("key", {})
         (self.secrets / rc.KEY_FILE).unlink()
         with self.assertRaises(ValueError):
-            with rc.key_passed(env):
+            with rc.login_passed(env):
                 pass
 
     def test_how_it_is_paid_for(self):

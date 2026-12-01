@@ -1574,8 +1574,9 @@ def _listed_servers(task) -> list[str]:
         raise ValueError(why)
     try:
         exe, e = _run_copy()
-        r = subprocess.run([exe, "mcp", "list"], cwd=task.cwd or None, env=_env(task, entry=e), capture_output=True,
-                           text=True, timeout=MCP_LIST_TIMEOUT_S, stdin=subprocess.DEVNULL)
+        with login_passed(_env(task, entry=e)) as (env, fds):   # the servers it starts don't get the login either
+            r = subprocess.run([exe, "mcp", "list"], cwd=task.cwd or None, env=env, capture_output=True, text=True,
+                               timeout=MCP_LIST_TIMEOUT_S, stdin=subprocess.DEVNULL, pass_fds=fds)
     except runtime_ports.Unsupported as e:   # no checked copy to ask: can't tell, said
         raise ValueError(str(e)) from None
     except subprocess.TimeoutExpired:
@@ -1806,7 +1807,7 @@ def run(task) -> TaskResult:
     resumed = _resumed(cmd)
     before = session_cost(resumed) if resumed else None
     try:
-        with key_passed(env) as (env, fds):
+        with login_passed(env) as (env, fds):
             r = subprocess.run(cmd, cwd=task.cwd or None, capture_output=True, text=True, errors="replace", timeout=task.timeout_s,
                                env=env, input=task.prompt, pass_fds=fds)
     except NoKey as e:
@@ -1862,6 +1863,10 @@ def exec_stream(task) -> None:
     if RESTRICTED_FLAG not in cmd:
         env = carried_env(task.cwd, env)
     runtime_store.inheritable(NAME)   # the lease's process keeps the version it runs held (runtime_store.held)
+    if env.get(TOKEN_VAR):   # on a pipe, as login_passed hands it (the lease's session loads its project's hooks)
+        fd = _piped(env[TOKEN_VAR])
+        os.set_inheritable(fd, True)
+        env = {**{k: v for k, v in env.items() if k != TOKEN_VAR}, TOKEN_FD_VAR: str(fd)}
     os.execvpe(cmd[0], cmd, env)
 
 
@@ -3245,7 +3250,7 @@ def native_answers(answers: dict) -> dict:
 
 
 # ---------- auth (layer 6, login) ----------
-# The logins: the owner's API key (key_passed), or the headless token, whichever runtime.login says (the platform's runs); the
+# The logins: the owner's API key (login_passed), or the headless token, whichever runtime.login says (the platform's runs); the
 # subscription login (keychain; readable under launchd, not under SSH), the headless token (`claude
 # setup-token`, one year, the default for unattended use), ~/.claude/.credentials.json (for interactive claude under
 # SSH). Paths are computed at call time (tests swapping HOME swap them).
@@ -3298,14 +3303,18 @@ MANAGED_VAR = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"
 LOGINS = ("key", "token")
 REPORTS_COST = True   # a run says what it cost, and stops at a cap it is given (bin/spending.py)
 CAP_STOP = "error_max_budget_usd"
-# a run on the owner's key, in its environment: the key itself is never there (key_passed)
+# a run on the owner's key, in its environment: the key itself is never there (login_passed)
 KEY_FD_VAR = "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR"
+# a run on the headless token: auth_env puts it in TOKEN_VAR, login_passed hands it on a pipe instead (the same way as the
+# key), so a hook of a project's settings can't read it from the process table (ps eww) as it could from the environment
+TOKEN_FD_VAR = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"
 KEY_FILE = "claude-api-key"
 
 
 def clean_env(env) -> dict:
     import names
-    return {k: v for k, v in env.items() if k not in (TOKEN_VAR, MANAGED_VAR, KEY_FD_VAR, *names.env_names("RUN_LOGIN"))}
+    return {k: v for k, v in env.items() if k not in (TOKEN_VAR, TOKEN_FD_VAR, MANAGED_VAR, KEY_FD_VAR,
+                                                      *names.env_names("RUN_LOGIN"))}
 
 
 def on_key(env) -> bool:
@@ -3351,27 +3360,40 @@ def has_key() -> bool:
     return _read_key()[0] is not None
 
 
-@contextlib.contextmanager
-def key_passed(env):
-    """(the run's environment, the descriptors it inherits): a run on the owner's key is handed it on a pipe, read once by the
-    tool, so neither what it starts nor its settings files see it (measured 11-25 on 2.1.331; conformance_claude's
-    run-key-held). Raises ValueError when there is no key to hand over."""
-    if not on_key(env):
-        yield env, ()
-        return
-    key, why = _read_key()
-    if key is None:
-        raise NoKey(why)
+def _piped(secret: str) -> int:
+    """A pipe's read end holding secret and then the end of it: the tool reads it once at its start."""
     r, w = os.pipe()
     try:
-        os.write(w, key.encode())
-        os.close(w)
-        w = -1
-        yield {**env, KEY_FD_VAR: str(r)}, (r,)
+        os.write(w, secret.encode())
+    except OSError:
+        os.close(r)
+        raise
     finally:
-        for fd in (r, w):
-            if fd >= 0:
-                os.close(fd)
+        os.close(w)
+    return r
+
+
+@contextlib.contextmanager
+def login_passed(env):
+    """(the run's environment, the descriptors it inherits): a run on the owner's key, or on the headless token, is handed it
+    on a pipe, read once by the tool, so neither what it starts (its shell, a hook) nor that one's view of the process table
+    sees it, and a settings file can't name another (measured: the key 11-25 on 2.1.331, conformance_claude's run-key-held;
+    the token 12-01 on 2.1.332, run-token-held). Raises NoKey when a run on the key has no key to hand over."""
+    if on_key(env):
+        key, why = _read_key()
+        if key is None:
+            raise NoKey(why)
+        fd, var, env = _piped(key), KEY_FD_VAR, env
+    elif env.get(TOKEN_VAR):
+        fd, var = _piped(env[TOKEN_VAR]), TOKEN_FD_VAR
+        env = {k: v for k, v in env.items() if k != TOKEN_VAR}
+    else:
+        yield env, ()
+        return
+    try:
+        yield {**env, var: str(fd)}, (fd,)
+    finally:
+        os.close(fd)
 
 
 # What else in an environment, or in the env of a settings file a run loads, decides which login its requests carry: every
@@ -3990,7 +4012,7 @@ def complete(req, conf) -> CompletionResult:
         return CompletionResult(False, stop="error", error=_("could not make a folder for the run: {e}", e=e), started=False)
     with tmp as cwd:
         try:
-            with key_passed(env) as (env, fds):
+            with login_passed(env) as (env, fds):
                 proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                         text=True, env=env, pass_fds=fds)
         except NoKey as e:

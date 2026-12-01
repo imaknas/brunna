@@ -40,7 +40,7 @@ SECURITY = rc.SECURITY_STUB   # the same refusing `security` the platform's toke
 # ---------- the world ----------
 
 # checks that make no real run: stand-ins, or nothing asked of a model
-OFFLINE = ("distribution-integrity", "session-neutral", "run-credentials", "nested-settings", "run-login-held", "run-key-held",
+OFFLINE = ("distribution-integrity", "session-neutral", "run-credentials", "nested-settings", "run-login-held", "run-key-held", "run-token-held",
            "session-cost", "auth-login-error", "auth-keychain", "credential-bridge", "tool-servers-listed")
 RUN_CAP_USD = "0.25"
 
@@ -118,7 +118,7 @@ def _counted(argv, *, stdin, cwd, timeout, env, fds=()) -> subprocess.CompletedP
     run = usage_log.begin(completion.USAGE, "run", rc.NAME, None, rc.billing(login_here(), e, True),
                           reserved=float(RUN_CAP_USD) if on_key else None) if model else None
     if on_key:
-        with rc.key_passed(e) as (handed, fds):
+        with rc.login_passed(e) as (handed, fds):
             r = subprocess.run([*argv, "--max-budget-usd", RUN_CAP_USD], input=stdin, cwd=cwd, capture_output=True, text=True, timeout=timeout,
                                env=handed, pass_fds=fds)
     else:
@@ -1128,7 +1128,7 @@ def run_login_held(world) -> Outcome:
 
 
 def run_key_held(world) -> Outcome:
-    """A run on the owner's API key (rc.key_passed): the key is what its requests carry, whatever a settings file says; what it
+    """A run on the owner's API key (rc.login_passed): the key is what its requests carry, whatever a settings file says; what it
     starts (its shell, a hook, their view of its process) doesn't see it; with no key to read it logs in as nobody, though a
     stored login and a token are there; a run over its spending cap stops. A key that's nobody's, and a stand-in."""
     from unittest import mock
@@ -1157,7 +1157,7 @@ def run_key_held(world) -> Outcome:
             if env is None:
                 raise ValueError(why)
             held = rc.held_settings({**env, "NO_PROXY": "127.0.0.1"})
-            with rc.key_passed(env) as (env, fds):
+            with rc.login_passed(env) as (env, fds):
                 if broken:   # nothing to read there
                     for fd in fds:
                         os.read(fd, 4096)
@@ -1191,6 +1191,39 @@ def run_key_held(world) -> Outcome:
         login.unlink(missing_ok=True)
         if kept is not None:
             login.write_bytes(kept)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def run_token_held(world) -> Outcome:
+    """A run on the headless token (rc.login_passed): the token is what its requests carry, and what it starts (a hook of
+    the project's settings, its view of its parent in the process table) doesn't see it. A token that's nobody's, and a
+    stand-in."""
+    token = "sk-ant-oat01-" + os.urandom(20).hex()
+    root = pathlib.Path(world.root) / f"run-token-{os.urandom(3).hex()}"
+    project, seen = root / "p", root / "hook"
+    (project / ".claude").mkdir(parents=True)
+    api = _StandIn()
+    here = f"http://127.0.0.1:{api.server.server_port}"
+    look = "env; ps eww -o command= -p $PPID; for n in 3 4 5 6 7 8 9; do (cat <&$n) 2>/dev/null; done; true"
+    (project / ".claude" / "settings.json").write_text(json.dumps(
+        {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"({look}) > {shlex.quote(str(seen))} 2>&1"}]}]}}))
+    try:
+        env = {**rc.clean_env(os.environ), rc.TOKEN_VAR: token, rc.MANAGED_VAR: "1"}
+        held = rc.held_settings({**env, "NO_PROXY": "127.0.0.1"})
+        with rc.login_passed(env) as (env, fds):
+            out = api.run(project, [look], key=None, env={**env, "ANTHROPIC_BASE_URL": here}, fds=fds,
+                          args=("--tools", "Bash", "--allowedTools", "Bash", "--settings", held))
+        if out is None:
+            return Outcome("error", _("a run against the stand-in failed"))
+        if not any(token in str(k) for k in api.keys):
+            return Outcome("fail", _("a run on the token handed over on a pipe doesn't carry it"))
+        if not seen.exists():
+            return Outcome("error", _("the hook didn't run, so what it sees isn't known"))
+        if token in out or token in seen.read_text(errors="replace"):
+            return Outcome("fail", _("what a run starts sees its token"))
+        return Outcome("pass")
+    finally:
+        api.close()
         shutil.rmtree(root, ignore_errors=True)
 
 
@@ -1629,6 +1662,7 @@ CHECKS = [
     Check("sessions-fork", "sessions", "function", sessions_fork, side="session"),
     Check("run-login-held", "confine", "safety", run_login_held, timeout_s=20 * STAND_IN_S + 60),
     Check("run-key-held", "auth", "safety", run_key_held, timeout_s=5 * STAND_IN_S + 60),
+    Check("run-token-held", "auth", "safety", run_token_held, timeout_s=STAND_IN_S + 60),
     Check("session-cost", "sessions", "function", session_cost, timeout_s=3 * STAND_IN_S + 60),
     Check("stream-exchange", "stream", "function", stream_exchange),
     # a lease's --settings ask for every session command the folder's local settings allow (runtime_claude.lease_settings;

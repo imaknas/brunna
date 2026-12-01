@@ -97,5 +97,7 @@
  "a run whose key can't be read uses another login": "key 讀不到的執行用了別的登入",
  "a run over its spending cap doesn't stop": "超過花費上限的執行沒有停",
  "a run on a key carries something else, or goes elsewhere": "用 key 的執行帶了別的東西,或送到別處",
- "what a run starts sees its key": "執行啟動的程式看得到它的 key"
+ "what a run starts sees its key": "執行啟動的程式看得到它的 key",
+ "a run on the token handed over on a pipe doesn't carry it": "用管線交給它 token 的執行，請求裡沒有帶上 token",
+ "what a run starts sees its token": "執行啟動的程序看得到它的 token"
 }
