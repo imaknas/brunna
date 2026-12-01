@@ -28,7 +28,10 @@ msg="$1"; shift
 if [ "$HUB_CONFIG" != "$HUB" ]; then
   keep=()
   for f in "$@"; do
-    if [ -e "$HUB_CONFIG/$f" ] || git -C "$HUB_CONFIG" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+    # a path still in the last commit counts too: a file a script removed (a renamed registry entry) whose removal an
+    # earlier, refused commit already staged is in neither the folder nor the index, and its deletion must go with it
+    if [ -e "$HUB_CONFIG/$f" ] || git -C "$HUB_CONFIG" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 \
+       || git -C "$HUB_CONFIG" cat-file -e "HEAD:$f" 2>/dev/null; then
       keep+=("$f")
     else
       hub_say "commit-hub-files: {file} is not config (data does not go into git), skipped" file="$f"
@@ -45,7 +48,7 @@ fi
 # or git add fails the whole commit on a pathspec that matches nothing.
 paths=()
 for f in "$@"; do
-  if [ -e "$f" ] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+  if [ -e "$f" ] || git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || git cat-file -e "HEAD:$f" 2>/dev/null; then
     paths+=("$f")
   fi
 done
@@ -57,7 +60,10 @@ if [ -z "$(git status --porcelain -- "$@")" ]; then
   exit 0
 fi
 
-git add -- "$@" \
+# a path that is gone is taken out of the index (git add refuses one that is in neither the folder nor the index)
+present=(); gone=(); for f in "$@"; do if [ -e "$f" ]; then present+=("$f"); else gone+=("$f"); fi; done
+{ [ ${#present[@]} -eq 0 ] || git add -- "${present[@]}"; } \
+  && { [ ${#gone[@]} -eq 0 ] || git rm -q --cached --ignore-unmatch -- "${gone[@]}" >/dev/null; } \
   && git commit -q -m "$msg" -- "$@" \
   && if [ -z "$(git remote)" ]; then
        hub_say "commit-hub-files: committed: {paths}" paths="$*"   # a config repo with no remote: nowhere to push
