@@ -47,7 +47,12 @@ that day; they are listed at the end.
    then the platform applies). Proven live with Antigravity CLI and Codex (10-29), and with two ACP agents (11-01).
 3. **Codex, a dedicated adapter**: designed and cold-reviewed 11-08. Step 2 (sessions the owner opens) built 11-14; the
    rest after `runtime-versions.md` steps 1–4.
-4. Antigravity CLI: a later candidate (11-08). Check what it supports before designing.
+4. Antigravity CLI: a later candidate (11-08). Check what it supports before designing. Its terms on personal plans
+   (12-01, Google's own pages, undated): clause 6 now permits calling the unmodified `agy` headlessly (`agy -p`) as a
+   tool or subagent from another harness, and still forbids using its credentials (OAuth tokens) in other software
+   and sharing one person's entitlement; a violation suspends Antigravity only. So the platform may start `agy` with
+   the owner's own login as long as it never reads or carries that login, as `runtime_command` already does; on
+   11-25 the same pages excluded it.
 5. Every other agent: MCP (the mailbox) and ACP, with no adapter of its own.
 
 **Working rules decided in conversation:**
