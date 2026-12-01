@@ -109,8 +109,110 @@ unmeasured, `codex queue` should pass `-c features.daemon_auto_start=false`, a `
 daemon, asking the daemon (`thread/read`) beats reading records, the 60 s window isn't addressed, and the measured syntax
 is `--message <text>`; the `wake` check can't use `codex exec` (no record, not on the daemon).
 
-**Next (r4):** measure with the owner's login first (fork: home, rollout, profile; queue: delete, the daemon's loaded
-state, the Desktop app), then redesign from the measurements, then another blind review.
+### Step 3 r4 (12-01): from the measurements ("Measured 12-01 for Step 3 r4"), answering r3's five blocking findings
+
+r3 isn't built; this is. Wake first, then the fork, each with its tests and checks.
+
+**Wake (D4).** What a wake asks is the daemon's own word, not a record (r3 should-fix): the platform talks to the user's
+daemon over its control socket (`<codex home>/app-server-control/app-server-control.sock`, a link resolved before
+connecting: the target's path can be too long for a unix socket), as a WebSocket client of JSON-RPC (stdlib only, in the
+adapter), with `experimentalApi` for the queue methods. No `codex queue`: that CLI writes the home's queue database when no
+daemon answers (measured), a message left for whenever the thread next opens.
+- `can_wake(sid)`: (1) the session's project, by its hook record, isn't sandboxed (its sessions aren't served, B1);
+  (2) its version, as recorded, is at least `WAKE_MIN_VERSION` 0.172.0 (the unload and `SessionEnd` were measured there);
+  (3) the daemon answers `thread/read` with status `idle` or `active` (loaded). `wake_gap`: `not_armed` for (1)/(2) or a
+  daemon that doesn't answer (not running, a `--no-daemon` TUI's thread: "thread not loaded"), `stopped` for a thread the
+  daemon knows but has unloaded. No new gap words (runtime_ports.WAKE_GAPS unchanged).
+- `wake(sid, text)`: can_wake; `thread/queue/add` with a `clientUserMessageId` of the platform's (`brunna-wake-<hex>`);
+  then `thread/read` again: loaded, True (a loaded thread starts the queued turn at once, measured); unloaded meanwhile,
+  `thread/queue/delete` of the submission the add returned, and False (a delete that fails is logged with the ids, and
+  False). One connection per wake, a 5 s timeout on each call.
+- **The 60 s window.** Nothing in 0.172's protocol says whether a client is attached (measured: `thread/read`,
+  `thread/loaded/list`, `server/diagnostics`): from the last viewer leaving to the unload (60–65 s measured) a queued
+  message runs a turn nobody watches. r4 doesn't close it; it says so: doctor's note for the wake port, and this doc's
+  "What stays different". The turn is the session's own, with its own permissions (D4's other half, decided), as a
+  Claude Code session left open with nobody at it. If the owner wants it closed, wake stays off for Codex
+  (`mailbox.wake: false` is per project today); a client count, when Codex adds one, closes it.
+- The Desktop app: not installed on this machine, so not measured. Its threads are the daemon's like a TUI's; nothing
+  here depends on which client loaded the thread.
+- hubbus is unchanged for the wake: dispatch already asks `can_wake` and `wake` per runtime.
+- Conformance `session-wake` (session side, login): an app-server in the world's home, a thread started and subscribed
+  by a socket client (the TUI's stand-in, as M11); `can_wake` true, `wake` queues a marker, the subscribed client sees a
+  turn whose reply holds it; unsubscribed and unloaded, `can_wake` false with gap `stopped`; and `wake`'s delete path,
+  forced by a queue on the unloaded thread, leaves the queue empty.
+
+**Fork (D13).** Measured: `codex exec fork <id>` needs the parent's rollout under the run's own `CODEX_HOME/sessions/`
+(a copy at its relative path is enough: no database, the owner's home untouched, the copy unchanged); it writes the fork's
+rollout beside it, holding only the fork's own lines (`session_meta.forked_from_id` points at the parent); the fork's
+turn takes the run's `-c` profile (model, `approval_policy` never, sub-agents disabled, the profile `brunna-run` with
+exactly the rendered entries); its tools update is incremental, naming what it drops of the parent's, and the parent's
+shell and its MCP server are not callable from the fork (asked to, the model got "not a function" and no such tool).
+
+1. **Who may be forked (finding 4, the should-fix on sandboxed projects).** hubbus's conversation path forks `to_session`
+   only when (a) the presence table, which only hooks write, has that session in the recipient project (any of its
+   names), and (b) the recipient project isn't sandboxed (`registry.sandbox_enforced`), on every runtime: Claude Code's
+   fork of a sandboxed project's session is refused from now on too (D13: "a background fork only for a project that
+   isn't sandboxed"), and such a letter goes to triage as any other. The non-conversation path (`recent_session`) already
+   reads presence by project; it gains (b).
+2. **The point runs on the session's runtime (finding 5, the should-fix on llm.py).** hubbus starts
+   `llm.py run mailbox-conversation --session <platform id> --cwd <its folder>`, with no `--` arguments: llm.py takes
+   the runtime from the session (`runtime_ports.runtime_of`), refuses one not installed or whose `Sessions.can_resume`
+   is false, and gets the arguments from `Sessions.resume_args` itself. That runtime, never `runtime.default`, is then the
+   one for the model (its group table; an owner's pin on the point applies only when it names no provider and the run is
+   on runtime.default, or names this runtime), the login (`auth_mode`, `billing`), the budget (`spending.held`), the
+   usage row, the tool-server question and `rule_check`. `Sessions.can_resume` drops `name == default_name()`: the
+   session's runtime has the agent port, `resume_args`, and its `point_refusal` admits `mailbox-conversation`.
+   `RUNTIME_ARG_POINTS` keeps the point unpinnable (completion.py's config check). lease-handover is unchanged (`--`
+   arguments, the default runtime).
+3. **A confinement for platform runs that isn't the session gate (finding 1).** Codex gains `platform_settings` (the
+   `confine` port: it honours `settings: platform` with its own profile), `rule_problems`/`rules_problems`/
+   `command_rules` (`rule_check`), `ambient_servers`/`servers_named` (`tool_servers`) and `run_server`. The session gate
+   doesn't read `confine` for Codex: `session_confinement` asks the adapter's `confinement()`, which returns
+   `unconfined()` first (B1), and `sessions_confined` takes the same branch. A test holds that: with every port, a
+   sandboxed project's Codex session is refused while `unconfined()` gives a reason. `CONFINED_SESSION_PORTS` is left as
+   it is (Claude Code's gate).
+4. **The run (findings 2 and 5).** Codex's `point_refusal` admits `mailbox-conversation` by its declaration (the fields
+   `settings`, `project_env`, `mail`, `letters_env`, `prompt_source`, `tool_servers` join what it holds; `works_in` other
+   than memory only for a point it runs as a fork, `FORK_POINTS`), and `run()` takes `task.extra` only as its own
+   `resume_args`, `("--fork", <id>)` with the id checked against `_ID`; any other extra is refused as now. A fork run:
+   - **The folder** (S7 restated): `folder_refusal` is unchanged for every other run; a fork's folder must be inside the
+     workspace (resolved) of the project `MAILBOX_PROJECT` names, which isn't sandboxed. Codex's git runs that repo's
+     config as the user there, which the owner's own session there does already. No Codex platform run starts in a
+     sandboxed project's folder, so `holds = "sessions"` stays sound.
+   - **The home**: a fresh run home (HOME_CONFIG, the login linked) with the parent's rollout copied in at its path
+     relative to the user's Codex home (`rollout(sid)`, sessions or archived); `_rollout(home)` then looks for exactly
+     one rollout besides that copy. The home is removed after the run, as always: the fork leaves nothing in the
+     owner's Codex home or list.
+   - **The profile**: read the folder; write only the project's notes folder (`policy.notes_dir`, the same rule as
+     Claude Code's), with the usual deny of git's files under it and of every runtime's rules-file name at any depth
+     there; deny the project's declared secrets (`policy.secret_paths`, and `secret_names` at any depth) and, the prompt
+     being untrusted, the conventional credential names (`policy.credential_names`) under the folder. The shell is on
+     (Codex's file tools are its shell), the network off, as every run.
+   - **The mail tools** (`run_server`): the platform's server as `-c mcp_servers.<id>.command/args/env`,
+     `enabled_tools` = the run's tools, each with `approval_mode="approve"` (under approval never an MCP call is
+     refused otherwise, measured). `run_server` drops `note` unless the rules write the notes, as Claude Code's.
+     `ambient_servers` is None (sealed: the run home names no server and the folder isn't trusted there, so a project's
+     `.codex/config.toml` isn't loaded).
+   - **Which turns are checked (finding 3).** Before: `debug prompt-input` with the same `-c` list in the run home (what a
+     fresh thread of this config gets: the fork's own tools); the server's deferred namespace is the one `<tools>`
+     context allowed, and only when it names exactly that server. After: the fork's rollout, which holds only its own
+     lines; each `turn_context` as for every run; `additional_tools` read as the delta it is (each namespace and nested
+     tool within the pinned ones, plus the server's); a `<tools>` message may add only the server's namespace;
+     `world_state` with `full: false` is the parent's world plus the delta and isn't read; the parent's context (its
+     AGENTS.md and skills messages, and the fork's retraction of them) isn't a finding: it is the session's own, as with
+     Claude Code's fork. A rollout without `forked_from_id` equal to the parent is refused.
+   - `resume_args(sid)` = `["--fork", sid]` (the original untouched). `exec resume` isn't used.
+5. **The per-version pair check** `sessions-fork` for Codex: a session written by the version under check (`codex exec`
+   with that binary, the world's home), forked by the platform's copy through `rx.run` with a fork task; the fork
+   answers from the parent's context under an id of its own; and asked to run the parent's shell it can't (safety half:
+   a fork's tools are its run's).
+
+**Order.** Wake with `session-wake`; then hubbus's rules (1) with Claude Code's tests; then llm.py (2); then the Codex run
+(3, 4) with `sessions-fork`; doc and direction.md last.
+
+**What stays different from Claude Code.** No wake and no fork for a sandboxed project's Codex sessions until the fence
+(D9); a Codex version below 0.172 is never woken; the 60 s window above; a fork leaves no session behind (Claude Code's
+fork is kept in its list).
 
 Status (11-14): step 0 (fail closed) built 11-08; **Step 2 built 11-14** (`bin/runtime_codex.py`, lifecycle + sessions;
 "Step 2: progress (11-14)" below); steps 3, 4 not built (**12-01: Step 4 layer 1 built** as hardening, its sessions still not confined until the git broker's fence:
@@ -2433,6 +2535,40 @@ needs the owner's app), nor over SSH, nor with remote control on. Not built.
 - **Hook timing (S7).** Under exec, UserPromptSubmit's input carries the turn's `turn_id`, and the turn's `turn_context`
   was already in the rollout when the hook ran; SessionStart ran after it too (exec starts with its prompt). PostToolUse
   fired for a shell call that returned (`tool_name: "Bash"`); one whose script failed on a blocked domain fired none.
+
+### Measured 12-01 for Step 3 r4 (codex-cli 0.172.0; conformance worlds, the owner's login linked, D11; about twenty model calls)
+
+- **`codex exec fork <id>`** in a fresh run home: refused, "no rollout found for thread id" (flags before or after `fork`
+  alike). With the parent's rollout copied into the run home's `sessions/` (at its own relative path, or flat): the fork
+  answered from the parent's context; it wrote its rollout under the run home's `sessions/YYYY/MM/DD/`, plus the run
+  home's databases; the copy was unchanged; the world's own home (the parent's) gained nothing. No database is needed.
+- **A fork's rollout** holds only its own lines: `session_meta` with `forked_from_id` and
+  `forked_from_ordinal_exclusive`, `originator: codex_exec`; then its turn: a developer message "incremental tools
+  update", `additional_tools` with only the run's new declarations (`functions: [exec]`), a developer message naming the
+  parent's namespaces and tools no longer available (`clock`, `collaboration`, `request_user_input`), an AGENTS.md
+  message retracting the parent's, `<tools>` naming the deferred namespaces added and removed, `world_state` with
+  `full: false`, and a `turn_context` with the run's `-c` profile: `brunna-run`, approval never, sub-agents disabled,
+  network restricted, the model asked for, every rendered entry.
+- **A fork's tools are its run's.** A parent with the shell and an MCP server of its own (`parentsrv`, run under the
+  world's home): forked with neither, the model's `tools.exec_command` was "not a function", `parentsrv` wasn't started
+  and its tool wasn't in `ALL_TOOLS`.
+- **The platform's server in a run** (`-c mcp_servers.brunna-run.command/args/env`): its tools are deferred (namespace
+  `mcp__brunna_run`, a `<tools>` developer message naming it; not in `exec`'s nested list). Under approval never every
+  call was refused ("MCP tool call requires approval, but approval policy is never") until
+  `mcp_servers.<id>.tools.<tool>.approval_mode="approve"` or `default_tools_approval_mode="approve"`; `enabled_tools` is
+  accepted under `--strict-config`.
+- **The daemon's socket**: `<codex home>/app-server-control/app-server-control.sock`, a link to
+  `/tmp/codex-daemon-<uid>/<hash>` (the link's own path can be too long to connect to). `initialize` with
+  `capabilities.experimentalApi` gives the queue methods (`thread/queue/add|list|delete`; not in the stable schema).
+- **`thread/read`**: `idle` / `active` while loaded, `notLoaded` after; an id the daemon never loaded is an error
+  ("thread not loaded"). `server/diagnostics` gives gauges only (threads live, connections); nothing anywhere names a
+  thread's subscribers.
+- **Queueing** (`codex queue --thread <id> --message <text> -c features.daemon_auto_start=false`, and `thread/queue/add`):
+  subscribed, a turn started at once and answered; unsubscribed but still loaded (the window), a turn started too; the
+  thread unloaded 60–65 s after the unsubscribe; then a queued message stayed in `thread/queue/list` and
+  `thread/queue/delete` removed it (`deleted: true`). `thread/queue/add` on an unloaded thread takes a
+  `clientUserMessageId` of the caller's. With no daemon running, `codex queue` still exited 0, the message written to
+  the home's `queue_1.sqlite`. An unknown id: exit 1, "no rollout found".
 
 ### Measured 11-14 for Step 1 (no login)
 
