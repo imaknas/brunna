@@ -29,12 +29,12 @@ Ports (runtime_ports infers them from the functions below):
                login file, linked into each run's home (M9); never `codex login` or `logout` with a run's home
 Absent (Unsupported; doctor's feature table names each, with unsupported(port)'s reason): instructions (the rules arrive by
 the SessionStart injection, so nothing writes the tracked AGENTS.md), confine (it would let the platform's own runs start in a
-project's folder while B1 holds; its sessions are checked by confinement() instead), stream, wake (D4: a Codex thread is never woken until M11),
-tool_servers, rule_check, run_server.
+project's folder while B1 holds; its sessions are checked by confinement() instead), stream, tool_servers, rule_check, run_server.
+  wake         can_wake / wake_gap / wake: asked of the user's daemon over its control socket (thread/read, thread/queue/add,
+               thread/queue/delete; Step 3 r4): a session of a project that isn't sandboxed, from 0.172, whose thread the
+               daemon has loaded; a message queued on a thread that unloaded meanwhile is taken back
   session_status / session_summary: from the session's rollout (M4): a turn runs from event_msg/task_started to
-               task_complete (its last_agent_message the summary) or turn_aborted So dispatch neither routes to nor forks a Codex
-session (its candidates need a wake, a fork the default runtime's resume): a letter reaches a Codex session only through
-its hooks, then triage on the default runtime.
+               task_complete (its last_agent_message the summary) or turn_aborted.
 
 What hub-event and hubbus read from here besides the ports (each declared, never a runtime's name in their code):
   EVENTS_MAPPED            the platform events its hooks deliver (no open_session_attempt: no such tool)
@@ -165,8 +165,6 @@ def unsupported(port: str) -> str | None:
     why = {
         "instructions": _("Codex reads no untracked rules file, so the platform's rules arrive by its session-start hook "
                           "instead"),
-        "wake": _("a Codex thread runs on in its daemon after its window closes, so it is never woken until the platform "
-                  "can tell a window is attached"),
         "confine": _("Codex runs git as you in a run's folder (B1), so the platform's own Codex runs start only in folders "
                      "whose git config it owns; its sessions are checked another way (runtime-codex.md, Step 4)"),
         "stream": _("leases stay on Claude Code"),
@@ -184,6 +182,10 @@ def note(port: str) -> str | None:
     if port == "lifecycle":
         return _("Codex sessions get letters at their start only, as a notice to read them with brunna inbox; their hooks "
                  "are installed for your user with brunna user-settings --install --runtime codex")
+    if port == "wake":
+        return _("a session is woken while Codex's daemon has its thread loaded, which it keeps for about a minute after "
+                 "its last window closes: a letter in that minute runs a turn nobody watches (Codex doesn't say whether a "
+                 "window is attached); from Codex 0.172, never in a sandboxed project")
     return None
 
 
@@ -1339,6 +1341,241 @@ def unrecorded(since_s: int = 3600, now: float | None = None) -> list[str]:
                                                                                   runtime_ports.SESSION_ENDED)):
             out.append(sid)
     return out
+
+
+# ---------- wake (runtime_ports' wake port; docs/design/runtime-codex.md, Step 3 r4) ----------
+# Asked of the user's daemon over its control socket, never of a record: the daemon loads a thread while a client is
+# subscribed and unloads it 60 s after the last one left (M11; 60-65 s measured 12-01), and a message queued on a loaded
+# thread starts a turn at once. Nothing in the protocol says whether a client is attached (the 60 s window: doctor says so).
+
+WAKE_MIN_VERSION = "0.172.0"   # the unload and SessionEnd were measured there (M11)
+DAEMON_SOCKET = ("app-server-control", "app-server-control.sock")
+DAEMON_TIMEOUT_S = 5
+WAKE_ID = "brunna-wake-"       # the clientUserMessageId prefix of a wake's queued message
+LOADED = ("idle", "active")    # thread/read statuses of a loaded thread
+
+
+class DaemonError(Exception):
+    """The daemon answered with an error, or not as its protocol says (the message is the daemon's, never a letter's)."""
+
+
+class _Daemon:
+    """One JSON-RPC connection to Codex's app-server daemon: WebSocket text frames over its unix socket (M11), standard
+    library only. Every read is bounded by the socket's timeout."""
+
+    def __init__(self, path: str, timeout: float = DAEMON_TIMEOUT_S):
+        import base64
+        import socket
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.settimeout(timeout)
+        try:
+            self.s.connect(path)
+            key = base64.b64encode(os.urandom(16)).decode()
+            self.s.sendall((f"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = self.s.recv(4096)
+                if not chunk or len(buf) > 65536:
+                    raise DaemonError("the daemon closed the connection during the handshake")
+                buf += chunk
+            head, _sep, self.buf = buf.partition(b"\r\n\r\n")
+            if b" 101 " not in head.split(b"\r\n", 1)[0] + b" ":
+                raise DaemonError("the daemon refused the WebSocket handshake")
+        except BaseException:
+            self.s.close()
+            raise
+        self.next_id = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self) -> None:
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+    def _send(self, op: int, data: bytes) -> None:
+        import struct
+        n = len(data)
+        head = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n)
+                                     if n < 65536 else bytes([0x80 | 127]) + struct.pack(">Q", n))
+        mask = os.urandom(4)
+        self.s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _need(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise DaemonError("the daemon closed the connection")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    MAX_MESSAGE = 16 << 20
+
+    def _message(self) -> dict:
+        import struct
+        parts, size = [], 0
+        while True:
+            b0, b1 = self._need(2)
+            op, n = b0 & 0x0F, b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._need(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._need(8))[0]
+            size += n
+            if size > self.MAX_MESSAGE:
+                raise DaemonError("a message from the daemon is too large")
+            mask = self._need(4) if b1 & 0x80 else None
+            data = self._need(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 0x8:
+                raise DaemonError("the daemon closed the connection")
+            if op == 0x9:
+                self._send(0xA, data)
+                continue
+            if op == 0xA:
+                continue
+            parts.append(data)
+            if b0 & 0x80:
+                try:
+                    msg = json.loads(b"".join(parts).decode())
+                except ValueError:
+                    raise DaemonError("the daemon sent what isn't JSON") from None
+                if not isinstance(msg, dict):
+                    raise DaemonError("the daemon sent what isn't a JSON-RPC message")
+                return msg
+
+    def call(self, method: str, params: dict) -> dict:
+        """The result of one request; DaemonError for an error answer. Notifications meanwhile are skipped, and a request
+        from the daemon is refused."""
+        import time
+        self.next_id += 1
+        mine = self.next_id
+        self._send(0x1, json.dumps({"jsonrpc": "2.0", "id": mine, "method": method, "params": params}).encode())
+        end = time.monotonic() + self.s.gettimeout()
+        while time.monotonic() < end:
+            m = self._message()
+            if m.get("id") == mine and "method" not in m:
+                if "error" in m:
+                    err = m["error"] if isinstance(m["error"], dict) else {}
+                    raise DaemonError(f"{method}: {str(err.get('message') or 'error')[:200]}")
+                res = m.get("result")
+                return res if isinstance(res, dict) else {}
+            if "method" in m and "id" in m:
+                self._send(0x1, json.dumps({"jsonrpc": "2.0", "id": m["id"],
+                                            "error": {"code": -32601, "message": "not handled"}}).encode())
+        raise DaemonError(f"{method}: no answer in time")
+
+
+def daemon_socket() -> str | None:
+    """The user's daemon's control socket, resolved (the link's own path can be too long to connect to), or None."""
+    p = codex_home().joinpath(*DAEMON_SOCKET)
+    if not (p.exists() or p.is_symlink()):
+        return None
+    real = os.path.realpath(p)
+    import stat
+    try:
+        return real if stat.S_ISSOCK(os.stat(real).st_mode) else None
+    except OSError:
+        return None
+
+
+def _connect() -> _Daemon:
+    """A connection to the user's daemon, initialized with the experimental methods (the queue's). OSError or DaemonError
+    when there is none to reach."""
+    path = daemon_socket()
+    if not path:
+        raise DaemonError("no daemon socket")
+    d = _Daemon(path)
+    try:
+        d.call("initialize", {"clientInfo": {"name": "brunna", "version": "1"}, "capabilities": {"experimentalApi": True}})
+        d._send(0x1, json.dumps({"jsonrpc": "2.0", "method": "initialized"}).encode())
+    except BaseException:
+        d.close()
+        raise
+    return d
+
+
+def thread_loaded(sid: str, d: _Daemon | None = None) -> bool | None:
+    """Whether the daemon has this thread loaded: True (idle or active), False (not loaded, or a thread it doesn't hold,
+    "thread not loaded"), None when the daemon can't be asked."""
+    if not isinstance(sid, str) or not _ID.match(sid):
+        return False
+    try:
+        if d is None:
+            with _connect() as own:
+                return thread_loaded(sid, own)
+        got = d.call("thread/read", {"threadId": sid})
+    except DaemonError as e:
+        return False if "thread not loaded" in str(e) else None
+    except OSError:
+        return None
+    status = ((got.get("thread") or {}).get("status") or {}) if isinstance(got.get("thread"), dict) else {}
+    kind = status.get("type") if isinstance(status, dict) else None
+    return True if kind in LOADED else False if kind == "notLoaded" else None
+
+
+def _vnum(v: str) -> tuple:
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)", v or "")
+    return tuple(int(x) for x in m.groups()) if m else ()
+
+
+def _wake_why(sid: str) -> str | None:
+    """runtime_ports.WAKE_GAPS' word for why this session can't be woken now, or None when it can: not_armed when its
+    record doesn't name a project whose sessions aren't sandboxed, or a version from WAKE_MIN_VERSION on, or the daemon
+    can't be asked; stopped when the daemon doesn't have the thread loaded."""
+    import runtime_ports
+    if not isinstance(sid, str) or not _ID.match(sid):
+        return "not_armed"
+    v = runtime_ports.session_version(runtime_ports.qualify(NAME, sid)) or {}
+    if v.get("runtime") != NAME or not runtime_ports.checkable_version(v.get("version")) \
+            or _vnum(v["version"]) < _vnum(WAKE_MIN_VERSION):
+        return "not_armed"
+    project = v.get("project")
+    try:
+        if not project or runtime_ports._sessions_sandboxed(project):
+            return "not_armed"
+    except Exception:   # the registry can't be read: nothing says the project isn't sandboxed
+        return "not_armed"
+    loaded = thread_loaded(sid)
+    return None if loaded else "not_armed" if loaded is None else "stopped"
+
+
+def can_wake(sid: str) -> bool:
+    """Whether a wake would reach this session now (_wake_why)."""
+    return _wake_why(sid) is None
+
+
+def wake_gap(sid: str) -> str | None:
+    return _wake_why(sid)
+
+
+def wake(sid: str, text: str) -> bool:
+    """Queue text as the session's next message: True when the daemon still had the thread loaded after it was queued
+    (a loaded thread starts it at once). A thread that unloaded meanwhile would run it whenever it is next opened, so
+    the queued message is deleted and False returned. DaemonError / OSError when the daemon refused the queueing."""
+    import secrets
+    if _wake_why(sid) is not None:
+        return False
+    with _connect() as d:
+        got = d.call("thread/queue/add", {"threadId": sid, "clientUserMessageId": WAKE_ID + secrets.token_hex(8),
+                                          "input": [{"type": "text", "text": str(text)}]})
+        sub = (got.get("queuedSubmission") or {}).get("id") if isinstance(got.get("queuedSubmission"), dict) else None
+        if thread_loaded(sid, d):
+            return True
+        if not isinstance(sub, str) or not sub:
+            raise DaemonError("thread/queue/add named no submission to take back")
+        gone = d.call("thread/queue/delete", {"threadId": sid, "queuedSubmissionId": sub})
+        if gone.get("deleted") is not True:
+            raise DaemonError(f"thread/queue/delete left submission {sub} of thread {sid} queued")
+        return False
 
 
 def _served_folder(cwd: str) -> bool:

@@ -47,5 +47,13 @@
  "nothing": "什麼都沒有",
  "a hook's context at {events} didn't reach the model": "hook 在 {events} 加入的內容沒有傳到模型",
  "tests nothing: {what} didn't work under the profile": "什麼都沒測到:{what} 在這個 profile 底下沒成功",
- "under the profile: {what}": "在這個 profile 底下:{what}"
+ "under the profile: {what}": "在這個 profile 底下:{what}",
+ "a loaded thread can't be woken ({gap})": "載著的 thread 卻不能喚醒({gap})",
+ "the wake of a loaded thread wasn't taken": "喚醒載著的 thread 沒被接受",
+ "the woken thread didn't answer the queued message": "被喚醒的 thread 沒有回應排進去的訊息",
+ "an unloaded thread reads {gap}": "已卸載的 thread 讀成 {gap}",
+ "a wake of an unloaded thread said it was taken": "喚醒已卸載的 thread 卻說已接受",
+ "a message queued on an unloaded thread was left there": "排在已卸載 thread 上的訊息沒被收回",
+ "the daemon didn't answer": "daemon 沒有回應",
+ "the daemon started no thread": "daemon 沒有開出 thread"
 }

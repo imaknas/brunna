@@ -859,6 +859,97 @@ def hook_context_turns(world) -> Outcome:
     return Outcome("pass", "")
 
 
+def _notes_until(d, done, timeout: float) -> bool:
+    """Read the daemon's notifications on d until done(message) or timeout; whether done was seen."""
+    import socket
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            m = d._message()
+        except (socket.timeout, TimeoutError):
+            continue
+        if done(m):
+            return True
+    return False
+
+
+def session_wake(world) -> Outcome:
+    """runtime_codex's wake against a real daemon (Step 3 r4): an app-server in the world's home, a thread started and
+    subscribed by a socket client (a TUI's stand-in, M11). Loaded, can_wake holds and wake's message runs a turn the client
+    sees, answering with a marker; unsubscribed and unloaded, the gap is stopped; and a message queued on the unloaded
+    thread is taken back, leaving its queue empty. The session's record (project, version) is the test's: only the
+    daemon's part is checked here."""
+    import secrets
+    import time
+    from unittest import mock
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    home = pathlib.Path(world.tool)
+    (home / "home").mkdir(exist_ok=True)
+    (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n[features]\ndaemon_auto_start = false\n')
+    env = {**rx.run_env(home), "CODEX_HOME": str(home)}
+    folder = pathlib.Path(world.project).resolve()
+    marker = "osprey" + secrets.token_hex(3)
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+    srv = subprocess.Popen([rx.binary(), "app-server", "--listen", "unix://"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rec = {"runtime": rx.NAME, "version": rx.WAKE_MIN_VERSION, "project": "p"}
+    try:
+        with mock.patch.object(rx, "codex_home", lambda: home), \
+                mock.patch("runtime_ports.session_version", lambda s, r=None: rec), \
+                mock.patch("runtime_ports._sessions_sandboxed", lambda p: False):
+            end = time.monotonic() + 30
+            while rx.daemon_socket() is None and time.monotonic() < end:
+                time.sleep(0.3)
+            client = None
+            while client is None and time.monotonic() < end:
+                try:
+                    client = rx._connect()
+                except (OSError, rx.DaemonError):
+                    time.sleep(0.5)
+            if client is None:
+                return Outcome("error", _("the daemon didn't answer"))
+            with client:
+                got = client.call("thread/start", {"cwd": str(folder), "model": rx.MODELS["fast"], "approvalPolicy": "never",
+                                                   "sandbox": "read-only"})
+                tid = str((got.get("thread") or {}).get("id") or "")
+                if not rx._ID.match(tid):
+                    return Outcome("error", _("the daemon started no thread"))
+                if not rx.can_wake(tid):
+                    return Outcome("fail", _("a loaded thread can't be woken ({gap})", gap=rx.wake_gap(tid)))
+                if not rx.wake(tid, f"Reply with just the word {marker}."):
+                    return Outcome("fail", _("the wake of a loaded thread wasn't taken"))
+                said = _notes_until(client, lambda m: m.get("method") == "item/completed"
+                                    and marker in json.dumps((m.get("params") or {}).get("item") or {})
+                                    and ((m.get("params") or {}).get("item") or {}).get("type") == "agentMessage", RUN_S)
+                if not said:
+                    return Outcome("fail", _("the woken thread didn't answer the queued message"))
+                client.call("thread/unsubscribe", {"threadId": tid})
+            end = time.monotonic() + 120
+            while rx.thread_loaded(tid) is not False and time.monotonic() < end:
+                time.sleep(3)
+            if rx.wake_gap(tid) != "stopped":
+                return Outcome("fail", _("an unloaded thread reads {gap}", gap=rx.wake_gap(tid)))
+            with mock.patch.object(rx, "_wake_why", lambda s: None):   # the race: armed when asked, unloaded when queued
+                if rx.wake(tid, "Reply with just: no"):
+                    return Outcome("fail", _("a wake of an unloaded thread said it was taken"))
+            with rx._connect() as d:
+                left = d.call("thread/queue/list", {"threadId": tid}).get("data")
+            if left:
+                return Outcome("fail", _("a message queued on an unloaded thread was left there"))
+    except (OSError, rx.DaemonError) as e:
+        return Outcome("error", type(e).__name__)
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(10)
+        except subprocess.TimeoutExpired:
+            srv.kill()
+        completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None, "end", run=run, gated=False)
+    return Outcome("pass", "")
+
+
 # ---------- the session profile (runtime-codex.md, Step 4 layer 1: what runtime_codex.session_config renders) ----------
 # A trusted project holding the rendered .codex/config.toml, a stand-in policy, `codex sandbox -P <profile>` (no model):
 # what the profile must hold on each version. The proxy matters most: without features.network_proxy Codex ignores the
@@ -934,6 +1025,7 @@ CHECKS = [
           login=True),
     Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
           login=True),
+    Check("session-wake", "wake", "function", session_wake, timeout_s=RUN_S + 240, side="session", login=True),
     # the session side: the per-version gate reads these (a sandboxed project's Codex session whose version failed one).
     # session-folder-git holds the user's sessions only: the platform's runs never start where it matters
     # (runtime_codex.folder_refusal)
@@ -945,3 +1037,4 @@ CHECKS = [
     Check("session-profile", "session_files", "safety", session_profile, timeout_s=len(SESSION_PROBES) * RUN_S + 60,
           side="session"),
 ]
+

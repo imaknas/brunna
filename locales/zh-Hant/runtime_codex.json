@@ -1,7 +1,6 @@
 {
  "In Codex: if a `brunna` command (send, inbox, done, ack) fails because this session's sandbox can't write the mailbox, use the same tools of the brunna MCP server instead; if this session has no such server, tell the user (brunna mcp config prints what to register). Letters are shown to a Codex session only when it starts: when you wait for a reply, or before you finish a task, run `brunna inbox` yourself.": "在 Codex 裡:`brunna` 指令(send、inbox、done、ack)若因為這個 session 的沙箱寫不了信箱而失敗,改用 brunna MCP server 的同名工具;這個 session 沒有那個 server 的話,告訴使用者(brunna mcp config 會印出要登記的內容)。信只在 Codex session 開始時給它看:等回信時,或結束一件工作前,自己跑 `brunna inbox`。",
  "Codex reads no untracked rules file, so the platform's rules arrive by its session-start hook instead": "Codex 不讀未納入版控的規則檔,所以平台規則改由它的 session 開始 hook 送進去",
- "a Codex thread runs on in its daemon after its window closes, so it is never woken until the platform can tell a window is attached": "Codex 的 thread 在視窗關掉後仍在它的 daemon 裡跑著,所以在平台能判斷有視窗連著之前,一律不叫醒",
  "Codex sessions get letters at their start only, as a notice to read them with brunna inbox; their hooks are installed for your user with brunna user-settings --install --runtime codex": "Codex session 只在開始時收到信,形式是請它用 brunna inbox 讀信的通知;它的 hook 用 brunna user-settings --install --runtime codex 裝在你的使用者設定裡",
  "the platform's Codex hooks in {hooks} and their trust in {config}": "{hooks} 裡平台的 Codex hook,以及 {config} 裡它們的信任",
  "the platform's Codex hooks in {file}": "{file} 裡平台的 Codex hook",
@@ -139,5 +138,6 @@
  "[projects.\"{folder}\"] holds more than its trust: edit it by hand": "[projects.\"{folder}\"] 裡不只信任設定:請手動編輯",
  "Codex runs git as you in the session's folder, and the project's git config can run programs through it; its sessions count as confined only once the git broker's fence is in effect (runtime-codex.md, B1)": "Codex 以你的身分在 session 的資料夾裡跑 git,專案的 git 設定能藉它執行程式;要等 git broker 的 fence 生效後，它的 session 才算受限(runtime-codex.md,B1)",
  "{why} ({check} on {version}: {state})": "{why}({check} 在 {version}:{state})",
- "the rendered profile can't be read": "讀不了渲染的 profile"
+ "the rendered profile can't be read": "讀不了渲染的 profile",
+ "a session is woken while Codex's daemon has its thread loaded, which it keeps for about a minute after its last window closes: a letter in that minute runs a turn nobody watches (Codex doesn't say whether a window is attached); from Codex 0.172, never in a sandboxed project": "Codex 的 daemon 還載著這個 thread 時才會喚醒它；最後一個視窗關掉後，daemon 大約還會再載一分鐘，這一分鐘裡來的信會跑一輪沒人看著的 turn(Codex 不會說有沒有視窗接著)。Codex 0.172 起才會喚醒，沙箱化專案的 session 一律不喚醒"
 }
