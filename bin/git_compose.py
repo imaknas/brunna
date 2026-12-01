@@ -107,6 +107,17 @@ def run(broker, conn, ctx: dict, call, stdin: bytes | None = None) -> int:
     except Fail as f:
         c.say(str(f))
         return f.code
+    except (gb.Answer, OSError):
+        raise
+    except Exception as e:   # a bug here: said, never a dropped connection (the locks were let go on the way out)
+        c.say(_("git {sub}: the platform's broker failed ({why}); see the broker's log", sub=call.sub,
+                why=type(e).__name__))
+        tb = e.__traceback__
+        while tb.tb_next:
+            tb = tb.tb_next
+        broker.log({"project": ctx.get("project"), "sub": call.sub, "path": "composed", "error": type(e).__name__,
+                    "line": tb.tb_lineno})   # never the exception's text: it may hold an argument's value
+        return 1
 
 
 def folds_head(name: str) -> bool:
@@ -319,7 +330,7 @@ class Compose:
         gone = sorted(head_folders(before) - head_folders(after))
         if gone:
             raise gb.Answer(head_folder_text(gone[0]))
-        self.check_entries(after)
+        self.check_entries(after if isinstance(after, dict) else {p: ("100644", "") for p in after})
 
     def check_entries(self, entries: dict) -> None:
         for p, (mode, _oid) in entries.items():
@@ -429,8 +440,9 @@ class Compose:
         """The worktree and the index from the tree `old` to the tree `work` (the module's protocol, steps 1–6).
         mode twoway: read-tree -m (-u) old work, local changes carried as git checkout carries them; reset: read-tree
         --reset (-u) work, local changes dropped; paths: only the paths in force ({path: (mode, oid) or None}), set to
-        that entry or removed. stages: (path, stage, mode, oid) for the conflict paths, in the next index only (the
-        worktree gets work's entry, the markers)."""
+        that entry or removed. stages: (path, stage, mode, oid) for the paths whose next index entries aren't the
+        worktree's: a conflict's stages (the worktree gets work's entry, the markers), or a stash's unstaged change
+        (stage 0 with HEAD's entry; mode None: not in the next index at all)."""
         after = after if after is not None else self.check_tree(work)
         if mode == "paths":
             changed = set(force)
@@ -457,7 +469,6 @@ class Compose:
             # 3: P2's working copy, written by the broker
             cur = wd.put("index", lk.current) if lk.current is not None else wd.path("index")
             wd.put("back", back)
-            dirty = set(self.p2("diff-files", "--name-only", "-z", index=cur).lines()) if lk.current else set()
             # 4: P2 materialises
             if mode == "twoway":
                 r = self.p2("read-tree", "-m", "-u", old, work, index=cur)
@@ -468,9 +479,9 @@ class Compose:
             # 5: P2 checks its own work
             why = r.err.decode("utf-8", errors="replace").strip() or _("exit {code}", code=r.code) if r.code else None
             if why is None:
-                why = self.check(cur, nxt, changed, conflicts, after, dirty if mode == "reset" else set(),
-                                 {p for p, v in (force or {}).items() if v is None} if mode == "paths"
-                                 else {p for p in changed if p not in after})
+                gone = {p for p, v in (force or {}).items() if v is None} if mode == "paths" else \
+                    {p for p in changed | (set(before) if mode == "reset" else set()) if p not in after}
+                why = self.check(cur, nxt, changed, conflicts, after, None if mode == "reset" else set(), gone)
             if why:
                 self.rollback(wd, old, work, mode, lk.current, force)
                 raise Fail(_("git {sub}: the worktree couldn't be written as the operation says ({why}); what was "
@@ -503,7 +514,7 @@ class Compose:
         removed path is gone, and P2's index holds P1's entries (the conflict paths: the worktree's entry)."""
         self.p2("update-index", "-q", "--refresh", index=cur)
         modified = set(self.p2("diff-files", "--name-only", "-z", index=cur).lines())
-        bad = sorted(modified & (changed | conflicts | dirty))
+        bad = sorted(modified if dirty is None else modified & (changed | conflicts | dirty))   # None: all (reset)
         if bad:
             return _("{path} isn't as the operation wrote it", path=bad[0])
         if gone:
@@ -725,7 +736,8 @@ def stage_info(stages) -> bytes:
         if path not in seen:
             out.append(f"0 {zero}\t{path}")
             seen.add(path)
-        out.append(f"{mode} {oid} {st}\t{path}")
+        if mode is not None:
+            out.append(f"{mode} {oid} {st}\t{path}")
     return b"".join(os.fsencode(x) + b"\0" for x in out)
 
 
@@ -1507,4 +1519,252 @@ class Ops(Compose):
             self.ok(self.p1("update-ref", "-m", "cherry-pick: abort", "HEAD", target), "update-ref")
         self.write_state({head_file: None, "MERGE_MSG": None})
         self.drop_folder("sequencer")
+        return 0
+
+    # ----- stash -----
+
+    def op_stash_push(self) -> int:
+        if self.call.pos:
+            raise gb.Answer(_("stash push with paths isn't composed: stash everything, or commit what stays; nothing "
+                              "was run"))
+        ref, cur = self.head()
+        if cur is None:
+            raise gb.Answer(_("You do not have the initial commit yet; nothing was run"), 1)
+        if any(s for (_p, s) in self.ls_index(None)):
+            raise gb.Answer(_("error: stash isn't possible with unmerged files; nothing was run"), 1)
+        msg = self.opt("-m", "--message")
+        oid = self.ok(self.p1("stash", "create", *([msg] if msg else [])), "stash create").text.strip()
+        if not oid:
+            self.say(_("No local changes to save"))
+            return 0
+        subj = self.p1("show", "-s", "--format=%s", oid).text.strip()
+        self.ok(self.p1("stash", "store", "-q", "-m", subj, oid), "stash store")
+        tree = self.tree(cur)
+        idx = {p: v for (p, _s), v in self.ls_index(None).items()}
+        self.transition(tree, tree, mode="reset", before={**self.ls_tree(tree), **idx})
+        self.say(_("Saved working directory and index state {what}", what=subj))
+        return 0
+
+    def stash_ref(self) -> str:
+        if len(self.call.pos) > 1:
+            raise gb.Answer(_("Too many revisions specified; nothing was run"), 1)
+        name = self.call.pos[0] if self.call.pos else "stash@{0}"
+        if re.fullmatch(r"\d+", name):
+            name = f"stash@{{{name}}}"
+        if not name.startswith(("stash@{", "refs/stash")):
+            raise gb.Answer(_("'{name}' is not a stash reference; nothing was run", name=name), 1)
+        return name
+
+    def op_stash_apply(self, drop: bool = False) -> int:
+        name = self.stash_ref()
+        st = self.must(name)
+        parents = self.parents_of(st)
+        if len(parents) < 2:
+            raise gb.Answer(_("'{name}' is not a stash-like commit; nothing was run", name=name), 1)
+        if len(parents) > 2:
+            raise gb.Answer(_("a stash with untracked files isn't composed; nothing was run"), 1)
+        _ref, cur = self.head()
+        self.require_clean_index("applying a stash")
+        head_tree = self.tree(cur)
+        head = self.ls_tree(head_tree)
+        tree, clean, stages = self.merge_tree(cur, st, base=parents[0])
+        merged = self.ls_tree(tree)
+        conflicts = {s[0] for s in stages}
+        # the next index: HEAD's, the new files added, the conflicts' stages; the worktree: the merged tree
+        extra = list(stages)
+        for p in set(merged) | set(head):
+            if p in conflicts or merged.get(p) == head.get(p):
+                continue
+            if p in head:
+                extra.append((p, 0, *head[p]))
+            elif p not in merged:
+                continue
+        self.transition(head_tree, tree, stages=extra, after=self.check_entries(merged) or merged)
+        if not clean:
+            self.say(self.conflict_text(stages) + _("The stash entry is kept in case you need it again."))
+            return 1
+        if drop:
+            self.ok(self.p1("stash", "drop", "-q", name), "stash drop")
+            self.say(_("Dropped {name} ({oid})", name=name, oid=st))
+        return 0
+
+    def op_stash_pop(self) -> int:
+        return self.op_stash_apply(drop=True)
+
+    def op_stash_drop(self) -> int:
+        self.stash_ref()
+        return self.whole_p1()
+
+    def op_stash_create(self) -> int:
+        return self.whole_p1()
+
+    def op_stash_store(self) -> int:
+        if len(self.call.pos) != 1:
+            raise gb.Answer(_("stash store takes one commit; nothing was run"), 1)
+        return self.whole_p1()
+
+    def op_stash_clear(self) -> int:
+        return self.whole_p1()
+
+    # ----- apply (the worktree only), am (2-way) -----
+
+    def patch_paths(self, r: Result) -> list[str]:
+        """The paths of an apply --numstat -z listing (a rename's both)."""
+        out, parts, i = [], r.out.split(b"\0"), 0
+        while i < len(parts):
+            rec = parts[i]
+            i += 1
+            if not rec:
+                continue
+            fields = rec.split(b"\t")
+            if len(fields) == 3 and fields[2]:
+                out.append(os.fsdecode(fields[2]))
+            elif len(fields) == 3:
+                out += [os.fsdecode(parts[i]), os.fsdecode(parts[i + 1])]
+                i += 2
+        return out
+
+    def op_apply(self) -> int:
+        args = list(self.call.args)
+        stdin = self.stdin if (not self.call.pos or "-" in self.call.pos) else None
+        listing = [a for a in args if a not in ("--check", "--stat", "--summary", "--numstat", "--apply")]
+        r = self.git("p2", ["apply", "--numstat", "-z", *listing], stdin=stdin, user=True, cwd=self.ctx["cwd"])
+        if r.code:
+            gb.send(self.conn, b"E", r.err)
+            return r.code
+        paths = [str((self.ctx["cwd"] / p).relative_to(self.top)) if (self.ctx["cwd"] / p).is_relative_to(self.top)
+                 else p for p in self.patch_paths(r)]
+        idx = {p for (p, _s) in self.ls_index(None)}
+        self.precheck(idx, idx | set(paths), paths)
+        self.check_entries({p: ("100644", "") for p in paths})
+        with self.b.worktree_lock(self.git_dir):
+            r = self.git("p2", ["apply", *args], stdin=stdin, user=True, cwd=self.ctx["cwd"])
+        self.echo(r.out)
+        if r.err:
+            gb.send(self.conn, b"E", r.err)
+        self.p1("update-index", "-q", "--refresh")
+        return r.code
+
+    def op_am(self) -> int:
+        ref, cur = self.head()
+        if cur is None:
+            raise gb.Answer(_("am onto an unborn branch isn't composed; nothing was run"))
+        self.require_clean_index("am")
+        keep = ["-k"] if self.has("-k", "--keep") else []
+        apply_opts = [x for o, v in self.call.opts if o in ("-p", "-C", "--directory", "--exclude", "--include",
+                                                            "--whitespace") for x in (f"{o}={v}" if o.startswith("--")
+                                                                                     else f"{o}{v}",)]
+        with self.workdir() as wd:
+            os.mkdir("mail", 0o700, dir_fd=wd.fd)
+            files = [str(self.ctx["cwd"] / f) for f in self.call.pos]
+            r = self.git("p2", ["mailsplit", "-o" + str(wd.path("mail")), *(files or ["-"])],
+                         stdin=self.stdin if not files else None, cwd=self.ctx["cwd"])
+            self.ok(r, "mailsplit")
+            n = int(r.text.strip() or 0)
+            if not n:
+                raise gb.Answer(_("Patch is empty; nothing was run"), 128)
+            mfd = os.open("mail", gb.DIRF, dir_fd=wd.fd)
+            try:
+                mails = [gb.read_at(mfd, f"{k:04}", gb.INDEX_CAP) for k in range(1, n + 1)]
+            finally:
+                os.close(mfd)
+            commits, head = [], cur
+            idx = self.git_dir / f"index.broker-am-{secrets.token_hex(4)}"
+            try:
+                self.ok(self.p1("read-tree", cur, index=idx), "read-tree")
+                for k, mail in enumerate(mails, 1):
+                    info = self.ok(self.git("p2", ["mailinfo", *keep, str(wd.path(f"msg{k}")), str(wd.path(f"patch{k}"))],
+                                            stdin=mail or b""), "mailinfo").text
+                    meta = dict(line.split(": ", 1) for line in info.splitlines() if ": " in line)
+                    body = wd.get(f"msg{k}") or b""
+                    msg = (meta.get("Subject", "").strip() + "\n\n").encode() + body
+                    if self.has("-s", "--signoff"):
+                        ident = self.p1("var", "GIT_COMMITTER_IDENT").text.rsplit(">", 1)[0] + ">"
+                        msg = msg.rstrip(b"\n") + f"\n\nSigned-off-by: {ident}\n".encode()
+                    r = self.p1("apply", "--cached", *apply_opts, str(wd.path(f"patch{k}")), index=idx,
+                                readable=(str(wd.dir),))
+                    if r.code:
+                        raise Fail(_("Patch failed at {k} {subject}; nothing moved ({why})", k=f"{k:04}",
+                                     subject=meta.get("Subject", "").strip(),
+                                     why=r.err.decode("utf-8", errors="replace").strip()), 128)
+                    tree = self.ok(self.p1("write-tree", index=idx), "write-tree").text.strip()
+                    author = {"GIT_AUTHOR_NAME": meta.get("Author", "").strip(),
+                              "GIT_AUTHOR_EMAIL": meta.get("Email", "").strip()}
+                    if meta.get("Date") and not self.has("--ignore-date"):
+                        author["GIT_AUTHOR_DATE"] = meta["Date"].strip()
+                    head = self.commit_tree(tree, [head], msg, author)
+                    commits.append(head)
+            finally:
+                with self.gitdir_fd() as fd:
+                    gb.unlink_at(fd, idx.name)
+                    gb.unlink_at(fd, idx.name + ".lock")
+        self.transition(self.tree(cur), self.tree(head))
+        self.move_head(cur, head, f"am: {len(commits)} patches")
+        self.say(_("Applied {n} patches.", n=len(commits)))
+        return 0
+
+    # ----- rm and mv in the worktree -----
+
+    def op_rm(self) -> int:
+        return self.mirror("rm")
+
+    def op_mv(self) -> int:
+        if self.has("-n", "--dry-run"):
+            return self.whole_p1()
+        srcs = self.call.pos[:-1]
+        for s in srcs:
+            if any(folds_head(x) for x in pathlib.PurePosixPath(s).parts):
+                raise gb.Answer(head_folder_text(s))
+        return self.mirror("mv")
+
+    def mirror(self, sub: str) -> int:
+        """rm and mv (r3 open point 3): P2 runs git's own rm / mv on its copy of the index (a dirty file moves with its
+        changes, and only git runs); P1 makes the same change to the next index with update-index --index-info; the
+        check compares the two; the paths are checked first (control files, a folder named HEAD)."""
+        dry = self.p1("-c", "core.quotepath=false", sub, "-n", *(["--cached"] if sub == "rm" else []),
+                      *[a for a in self.call.args if a not in ("-q", "--quiet", "-f", "--force")], user=True,
+                      cwd=self.ctx["cwd"])
+        if dry.code:
+            gb.send(self.conn, b"E", dry.err)
+            return dry.code
+        before = {p for (p, _s) in self.ls_index(None)}
+        named = set()
+        for line in dry.text.splitlines():
+            m = re.match(r"(?:rm '(.*)'|Renaming (.*) to (.*))$", line.strip())
+            if m:
+                named |= {x for x in m.groups() if x}
+        top_named = {str((self.ctx["cwd"] / p).relative_to(self.top)) if not (self.top / p).exists() and
+                     (self.ctx["cwd"] / p).is_relative_to(self.top) else p for p in named}
+        gone = {p for p in before if any(p == n or p.startswith(n + "/") for n in top_named)}
+        if sub == "rm":
+            self.precheck(before, before - gone, gone)
+        else:
+            self.precheck(set(), set(), gone | top_named)
+        with self.b.worktree_lock(self.git_dir), self.locked() as lk, self.workdir() as wd:
+            nxt = self.git_dir / "index.lock"
+            cur = wd.put("index", lk.current or b"")
+            i = self.ls_index(cur)
+            r = self.git("p2", [sub, *self.call.args], index=cur, user=True, cwd=self.ctx["cwd"])
+            self.echo(r.out)
+            if r.err:
+                gb.send(self.conn, b"E", r.err)
+            if r.code:
+                return r.code
+            w = self.ls_index(cur)
+            edits = {p for (p, _s) in set(i) ^ set(w)} | {p for k, v in w.items() if i.get(k) not in (None, v)
+                                                         for p in (k[0],)}
+            heads = [p for p in edits if (p, 0) in w and folds_head(p.rsplit("/", 1)[-1])]
+            change = {p: w.get((p, 0)) for p in edits}
+            self.ok(self.p1("update-index", "-z", "--index-info", index=nxt, stdin=index_info(change)), "update-index")
+            j = self.ls_index(nxt)
+            left = self.p2("ls-files", "-z", "-o", "--", *sorted(p for p in edits if (p, 0) not in w),
+                           index=cur).lines() if any((p, 0) not in w for p in edits) else []
+            if heads or j != w or left:
+                self.force_paths(wd.put("orig", lk.current or b"", replace=True),
+                                 {p: i.get((p, 0)) for p in edits})
+                raise Fail(_("git {sub}: the worktree and the platform's index disagree after it ({path}); the files "
+                             "were put back and the index didn't move", sub=sub,
+                             path=(heads or left or sorted(edits) or ["?"])[0]))
+            self.install(lk)
+        self.p1("update-index", "-q", "--refresh")
         return 0

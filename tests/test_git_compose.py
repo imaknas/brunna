@@ -304,6 +304,80 @@ class Picks(Base):
         self.assertEqual(self.owner_git("log", "-1", "--format=%s").stdout.strip(), "fb")
 
 
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Worktree(Base):
+    def test_stash_push_and_pop(self):
+        self.made()
+        (self.ws / "f").write_text("changed\n")
+        (self.ws / "new").write_text("n\n")
+        self.ok("add", "new")
+        self.ok("stash")
+        self.assertEqual(self.status(), "")
+        self.assertEqual((self.ws / "f").read_text(), "x\n")
+        self.assertFalse((self.ws / "new").exists())
+        self.ok("stash", "pop")
+        self.assertEqual((self.ws / "f").read_text(), "changed\n")
+        self.assertEqual(sorted(self.status().splitlines()), [" M f", "A  new"])
+        self.assertEqual(self.owner_git("stash", "list").stdout, "")
+
+    def test_stash_pop_with_conflicts_keeps_the_entry(self):
+        self.made()
+        (self.ws / "f").write_text("stashed\n")
+        self.ok("stash", "push", "-m", "mine")
+        self.commit_on("main", {"f": "committed\n"})
+        r = self.wrapped("stash", "pop")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("<<<<<<<", (self.ws / "f").read_text())
+        self.assertIn("UU f", self.status())
+        self.assertIn("mine", self.owner_git("stash", "list").stdout)
+
+    def test_reset_hard_restore_and_checkout_paths(self):
+        self.made()
+        first = self.head()
+        second = self.commit_on("main", {"f": "two\n", "g": "g\n"})
+        (self.ws / "f").write_text("dirty\n")
+        self.ok("reset", "--hard", first)
+        self.assertEqual(self.head(), first)
+        self.assertEqual(self.status(), "")
+        self.assertFalse((self.ws / "g").exists())
+        self.assertEqual(self.owner_git("rev-parse", "ORIG_HEAD").stdout.strip(), second)
+        (self.ws / "f").write_text("dirty\n")
+        self.ok("restore", "f")
+        self.assertEqual(self.status(), "")
+        self.ok("restore", "--source", second, "f")
+        self.assertEqual((self.ws / "f").read_text(), "two\n")
+        self.assertEqual(self.status(), " M f\n")
+        self.ok("restore", "f")
+        self.ok("checkout", second, "--", "g")
+        self.assertEqual(self.status(), "A  g\n")
+        self.ok("reset", "-q", "g")
+        self.assertEqual(self.status(), "?? g\n")
+        self.ok("reset", "--soft", second)
+        self.assertEqual(self.head(), second)
+
+    def test_apply_am_rm_mv(self):
+        self.made()
+        patch = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+patched\n"
+        self.ok("apply", stdin=patch.encode())
+        self.assertEqual((self.ws / "f").read_text(), "patched\n")
+        self.assertEqual(self.status(), " M f\n")
+        self.ok("restore", "f")
+        src = self.commit_on("side", {"g": "from am\n"}, "add g via am", base="main")
+        mbox = self.owner_git("format-patch", "--stdout", "-1", src).stdout
+        (self.ws / "p.mbox").write_text(mbox)
+        self.ok("am", "p.mbox")
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s").stdout.strip(), "add g via am")
+        self.assertEqual((self.ws / "g").read_text(), "from am\n")
+        (self.ws / "p.mbox").unlink()
+        self.ok("mv", "g", "h")
+        self.assertEqual(self.status(), "R  g -> h\n")
+        self.ok("rm", "-q", "f")
+        self.assertFalse((self.ws / "f").exists())
+        self.assertEqual(sorted(self.status().splitlines()), ["D  f", "R  g -> h"])
+        self.ok("commit", "-q", "-m", "moved")
+        self.assertEqual(self.status(), "")
+
+
 RACE_ROUNDS = int(os.environ.get("GIT_BROKER_RACE_ROUNDS") or 3)
 RACE_SECONDS = float(os.environ.get("GIT_BROKER_RACE_SECONDS") or 0)
 MARK = "racefile"
