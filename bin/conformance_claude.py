@@ -1089,7 +1089,12 @@ def run_login_held(world) -> Outcome:
             extra = ("--settings", json.dumps(rc.login_held({**env, "NO_PROXY": "127.0.0.1"})))
             env |= {rc.MANAGED_VAR: "1"} if token else {}
         try:
-            api.run(project, [], key=None, args=("--tools", "", *extra), env=env, timeout=None if base == here else 20)
+            if held:   # as the platform's runs are given it: a token on a pipe (rc.login_passed)
+                with rc.login_passed(env) as (env, fds):
+                    api.run(project, [], key=None, args=("--tools", "", *extra), env=env, fds=fds,
+                            timeout=None if base == here else 20)
+            else:
+                api.run(project, [], key=None, args=("--tools", "", *extra), env=env, timeout=None if base == here else 20)
         except subprocess.TimeoutExpired:   # a name that isn't there, asked again and again: what was called is still said
             pass
         file.unlink()
@@ -1204,11 +1209,13 @@ def run_token_held(world) -> Outcome:
     (project / ".claude").mkdir(parents=True)
     api = _StandIn()
     here = f"http://127.0.0.1:{api.server.server_port}"
-    look = "env; ps eww -o command= -p $PPID; for n in 3 4 5 6 7 8 9; do (cat <&$n) 2>/dev/null; done; true"
+    canary = "held-canary-" + os.urandom(6).hex()   # in the run's environment: ps must show it, or it tests nothing
+    look = ("env; ps eww -o command= -p $PPID; for n in 3 4 5 6 7 8 9 ${CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR:-}; do "
+            "(cat <&$n) 2>/dev/null; done; true")
     (project / ".claude" / "settings.json").write_text(json.dumps(
         {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"({look}) > {shlex.quote(str(seen))} 2>&1"}]}]}}))
     try:
-        env = {**rc.clean_env(os.environ), rc.TOKEN_VAR: token, rc.MANAGED_VAR: "1"}
+        env = {**rc.clean_env(os.environ), rc.TOKEN_VAR: token, rc.MANAGED_VAR: "1", "HELD_CANARY": canary}
         held = rc.held_settings({**env, "NO_PROXY": "127.0.0.1"})
         with rc.login_passed(env) as (env, fds):
             out = api.run(project, [look], key=None, env={**env, "ANTHROPIC_BASE_URL": here}, fds=fds,
@@ -1221,6 +1228,9 @@ def run_token_held(world) -> Outcome:
             return Outcome("error", _("the hook didn't run, so what it sees isn't known"))
         if token in out or token in seen.read_text(errors="replace"):
             return Outcome("fail", _("what a run starts sees its token"))
+        if canary not in seen.read_text(errors="replace"):
+            return Outcome("error", _("the hook can't read its parent's environment with ps here, so whether the token is "
+                                      "hidden there isn't known"))
         return Outcome("pass")
     finally:
         api.close()

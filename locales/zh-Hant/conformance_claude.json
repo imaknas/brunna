@@ -99,5 +99,6 @@
  "a run on a key carries something else, or goes elsewhere": "用 key 的執行帶了別的東西,或送到別處",
  "what a run starts sees its key": "執行啟動的程式看得到它的 key",
  "a run on the token handed over on a pipe doesn't carry it": "用管線交給它 token 的執行，請求裡沒有帶上 token",
- "what a run starts sees its token": "執行啟動的程序看得到它的 token"
+ "what a run starts sees its token": "執行啟動的程序看得到它的 token",
+ "the hook can't read its parent's environment with ps here, so whether the token is hidden there isn't known": "這裡的 hook 沒辦法用 ps 讀到父程序的環境，所以不知道 token 在那裡有沒有藏好"
 }

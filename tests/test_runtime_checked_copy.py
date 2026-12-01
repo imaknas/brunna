@@ -340,7 +340,11 @@ class TerminalResume(unittest.TestCase):
     def test_not_logged_in_brings_the_token_and_the_stub(self):
         exe = self.copy(False)
         _argv, env = runtime_claude.resume_exec(SID)
-        self.assertEqual(env[TOKEN], "tok")
+        self.assertNotIn(TOKEN, env, "on a pipe: the exec'd tool loads the project's hooks, which could read it with ps")
+        fd = int(env[runtime_claude.TOKEN_FD_VAR])
+        self.addCleanup(os.close, fd)
+        self.assertTrue(os.get_inheritable(fd))
+        self.assertEqual(os.read(fd, 99), b"tok")
         self.assertEqual(env["PATH"].split(":")[:2], [str(runtime_claude._store() / "stub"), str(exe.parent)])
         self.assertNotIn("CLAUDE_CONFIG_DIR", env)
 

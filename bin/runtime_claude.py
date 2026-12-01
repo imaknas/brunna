@@ -1863,11 +1863,7 @@ def exec_stream(task) -> None:
     if RESTRICTED_FLAG not in cmd:
         env = carried_env(task.cwd, env)
     runtime_store.inheritable(NAME)   # the lease's process keeps the version it runs held (runtime_store.held)
-    if env.get(TOKEN_VAR):   # on a pipe, as login_passed hands it (the lease's session loads its project's hooks)
-        fd = _piped(env[TOKEN_VAR])
-        os.set_inheritable(fd, True)
-        env = {**{k: v for k, v in env.items() if k != TOKEN_VAR}, TOKEN_FD_VAR: str(fd)}
-    os.execvpe(cmd[0], cmd, env)
+    os.execvpe(cmd[0], cmd, token_piped_for_exec(env))
 
 
 # ---------- events (runtime_ports' lifecycle interface) ----------
@@ -3373,6 +3369,16 @@ def _piped(secret: str) -> int:
     return r
 
 
+def token_piped_for_exec(env) -> dict:
+    """A process about to exec into the tool with env (a lease's session, a resumed one in a terminal): the token, if env
+    has one, on an inheritable pipe instead, as login_passed hands it (the tool then loads its project's hooks)."""
+    if not env.get(TOKEN_VAR):
+        return env
+    fd = _piped(env[TOKEN_VAR])
+    os.set_inheritable(fd, True)
+    return {**{k: v for k, v in env.items() if k != TOKEN_VAR}, TOKEN_FD_VAR: str(fd)}
+
+
 @contextlib.contextmanager
 def login_passed(env):
     """(the run's environment, the descriptors it inherits): a run on the owner's key, or on the headless token, is handed it
@@ -3765,7 +3771,7 @@ def resume_exec(sid: str, env=None, written_by: str | None = None) -> tuple[list
             run_env = carried_env(None, _env(SimpleNamespace(env=with_token), own=False, entry=e))
             held = ["--settings", held_settings(with_token)]
     runtime_store.inheritable(NAME)
-    return [exe, "--resume", sid, *held], run_env
+    return [exe, "--resume", sid, *held], token_piped_for_exec(run_env)   # its caller execs into it in the project's folder
 
 
 def install_blocker() -> str | None:
