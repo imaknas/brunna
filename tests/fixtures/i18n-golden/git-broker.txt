@@ -78,6 +78,36 @@ $ git hash-object -w --literally f
 git:這裡做不了(hash-object --literally 會寫入 git 不會檢查的物件);什麼都沒執行
 $ git credential-store
 git:這裡做不了(不替專案執行它);什麼都沒執行
+$ git rebase -i x
+git:這裡做不了(-i:互動式 rebase 和 am 需要編輯器回呼(git broker 之後的步驟));什麼都沒執行
+$ git rebase --exec make
+git:這裡做不了(--exec 會執行命令,平台的 git 從不這麼做);什麼都沒執行
+$ git am -3 p
+git:這裡做不了(-3:三方 am 或 apply 沒有組合實作(把 patch 套到它自己的基底再 merge));什麼都沒執行
+$ git apply --index p
+git:這裡做不了(--index:用 git apply --cached 套到 index,再用 git apply 套到 worktree);什麼都沒執行
+$ git checkout -p
+git:這裡做不了(git checkout -p 是互動式的:請寫成 patch 再用 git apply --cached);什麼都沒執行
+$ git stash save
+git:這裡做不了(git stash save 是舊寫法:請用 git stash push -m);什麼都沒執行
+$ git worktree move a
+git:這裡做不了(git worktree move 不在允許清單裡);什麼都沒執行
+$ git tag -a v1
+git:這裡做不了(tag -a 沒有 -m 會開編輯器,平台的 git 還不能跑編輯器);什麼都沒執行
+$ git update-index --cacheinfo x
+git:這裡做不了(--cacheinfo 要以一個參數給 <mode>,<object>,<path>);什麼都沒執行
+$ git read-tree -u HEAD
+git:這裡做不了(-u 會寫 worktree:請用 git checkout 或 git reset --hard);什麼都沒執行
+$ git cherry-pick -n x
+git:這裡做不了(-n 沒有組合實作:讓它 commit,再 reset --soft HEAD~1);什麼都沒執行
+$ git switch --orphan x
+git:這裡做不了(--orphan 沒有組合實作:從某個 commit 建立分支);什麼都沒執行
+$ git restore -S f
+composed
+$ git pull ../o
+composed
+$ git clone https://e.invalid/x
+network
 --- git_allow.py
 它會把 repo 對外提供出去
 -c <key> 不在會傳過去的設定之列
@@ -109,6 +139,26 @@ gc 不接受參數
 設定操作只接受單純的值
 remote <action>:要 <n> 個參數
 <name> 不是單純的 remote 名稱
+<option>:互動式 rebase 和 am 需要編輯器回呼(git broker 之後的步驟)
+<option> 會執行命令,平台的 git 從不這麼做
+<option> 沒有組合實作:一次 rebase 一條歷史
+<option> 沒有組合實作:請指定 upstream
+<option> 沒有組合實作:先 stash,再跑它,然後 pop
+<option> 沒有組合實作:各分支請自己移
+<option>:只有 merge 後端有組合實作
+<option>:三方 am 或 apply 沒有組合實作(把 patch 套到它自己的基底再 merge)
+<option> 會開編輯器,平台的 git 還不能執行編輯器
+<option> 沒有組合實作:讓它 commit,再 reset --soft HEAD~1
+<option> 沒有組合實作:merge commit 不能 pick 或 revert
+<option>:用 git apply --cached 套到 index,再用 git apply 套到 worktree
+<option> 會在 worktree 的檔案旁邊寫 .rej:整個套用或完全不套
+<option> 沒有組合實作:先 commit 或 stash 本地改動
+<option> 沒有組合實作:從某個 commit 建立分支
+<option> 沒有組合實作:改用 git restore --source 加上那個 commit
+<option> 會在 index 旁邊寫 git 的檔案,平台的 git 不這麼做
+<option> 會寫 worktree:請用 git checkout 或 git reset --hard
+git worktree 需要一個動作
+tag -a 沒有 -m 會開編輯器,平台的 git 還不能跑編輯器
 只能用 git 內建的合併策略(<names>):其他名稱會讓 git 去找程式來執行
 archive --remote 會連到別的 repo
 fsck --lost-found 會寫進 git dir
@@ -118,13 +168,15 @@ hash-object --literally 會寫入 git 不會檢查的物件
 notes 沒有 -m 會開編輯器,平台的 git 還不能執行編輯器
 notes <action> 只接受一個物件
 git <sub> <option> 是互動式的:請寫成 patch 再用 git apply --cached
-<option> 會開編輯器,平台的 git 還不能執行編輯器
 這個 commit 沒有訊息,而平台的 git 還不能執行你的編輯器:請用 -m 或 -F 給訊息
 config --unset 只接受一個鍵
 config 只接受一個鍵和一個值
+git stash save 是舊寫法:請用 git stash push -m
+git <sub> <action> 不在允許清單裡
 <option> 需要一個值
 --ref 只能指 notes 的 ref
 --fixup=<value> 會開編輯器,平台的 git 還不能執行編輯器
+--cacheinfo 要以一個參數給 <mode>,<object>,<path>
 <option> 不接受值
 <var> 不會傳進平台的 git
 <var> 指定了 git 會寫入的檔案
@@ -143,10 +195,10 @@ config 只接受一個鍵和一個值
 在 <project> 的資料夾裡找不到證明;什麼都沒執行
 沒有收到請求;什麼都沒執行
 請求格式不對;什麼都沒執行
-不服務 <project>:<other> 的資料夾包含或共用它的資料夾,<other> 可以冒充它;什麼都沒執行
-不服務 <project>:它的 repo <path> 在 <other> 的資料夾裡,<other> 能寫;什麼都沒執行
 工作資料夾不是絕對路徑;什麼都沒執行
 <path> 不在 <project> 自己的資料夾裡,它的 git 只在那裡服務:請用專案裡的 worktree;什麼都沒執行
+不服務 <project>:<other> 的資料夾包含或共用它的資料夾,<other> 可以冒充它;什麼都沒執行
+不服務 <project>:它的 repo <path> 在 <other> 的資料夾裡,<other> 能寫;什麼都沒執行
 fatal:不是 git repository:<path>
 這個 worktree 的指標和它的 repo 對不上;什麼都沒執行
 這個 repo(<path>)不是平台替 <project> 建的;什麼都沒執行
@@ -171,10 +223,152 @@ error:remote <name> 已經存在。
 error:無法鎖定設定檔:config.lock 已存在(另一個 git 正在改它);什麼都沒執行
 <path> 裡已經有 .git;什麼都沒執行
 stdin 上的訊息超過 <n> 位元組;什麼都沒執行
+stdin 的輸入超過 <n> bytes;什麼都沒執行
 <project> 已經有 <n> 個呼叫在排隊;什麼都沒執行
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 設定寫不進去:<why>
 <key> 決定 repo 的儲存方式
+--- git_compose.py
+這裡的沙盒不能刪除或改名叫 HEAD 的資料夾(<path>);這一步請在沙盒外、專案沒有任何行程在跑的時候做;什麼都沒執行
+git:跑了 <s> 秒後停下(平台對單次呼叫的上限)
+<path> 跟操作寫下的不一樣
+worktree 的 index 在 <path> 跟平台的不同
+Merge made by the 'ort' strategy.
+已完成 rebase 並更新 <name>。
+已存下工作目錄與 index 的狀態:<what>
+已套用 <n> 個 patch。
+準備 worktree(<what>)
+fatal:上游 <up> 不是分支;什麼都沒執行
+git <sub>:平台的 broker 出錯了(<why>);請看 broker 的紀錄
+fatal:<name> 在這裡不是 <kind>;什麼都沒執行
+git <sub> 會寫到 <path>,而 <project> 的任何沙盒都不能寫它(執行環境的控制檔);這一步請在沙盒外做;什麼都沒執行
+下一份 index 不見了;什麼都沒動
+下一份 index 含有 <path>,這是平台不寫的;什麼都沒動
+<path> 沒有被刪掉
+經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
+fatal:'<name>' 不是合法的分支名稱;什麼都沒執行
+fatal:沒有上一個分支;什麼都沒執行
+fatal:git switch 只接受一個分支或起點;什麼都沒執行
+HEAD 現在在 <what>
+fatal:一次只能用一種 reset 模式;什麼都沒執行
+fatal:要指定要還原的路徑;什麼都沒執行
+fatal:帶路徑的 checkout 不接受分支選項;什麼都沒執行
+fatal:要指定要 checkout 的路徑;什麼都沒執行
+error:pathspec '<spec>' 沒有對到 git 知道的任何檔案;什麼都沒執行
+error:路徑 '<path>' 還沒解決衝突;什麼都沒執行
+<name> 策略沒有組合實作:平台的 merge 用的是 git 的 ort;什麼都沒執行
+error:有未解決衝突的檔案,不能 <what>;什麼都沒執行
+error:index 裡有已暫存的改動:<what> 之前先 commit 或 stash;什麼都沒執行
+error:不能 <what>:有還沒暫存的改動,先 commit 或 stash;什麼都沒執行
+fatal:merge 還沒結束(MERGE_HEAD 還在):先 commit,或 merge --abort;什麼都沒執行
+merge 只接受一個 commit(octopus merge 沒有組合實作);什麼都沒執行
+merge -F <檔案>:訊息請用 -m 給,或用 -F - 從 stdin 給;什麼都沒執行
+merge 到還沒有 commit 的分支沒有組合實作:請用 git reset --hard <name>;什麼都沒執行
+已經是最新的。
+fatal:無法 fast-forward,中止;什麼都沒執行
+更新 <a>..<b>
+Fast-forward
+Squash commit -- 沒有更新 HEAD
+自動 merge 順利;依要求在 commit 前停下
+fatal:沒有可以中止的 merge(沒有 MERGE_HEAD);什麼都沒執行
+fatal:沒有進行中的 merge(沒有 MERGE_HEAD);什麼都沒執行
+error:有未解決衝突的檔案,不能 commit;什麼都沒執行
+fatal:沒有進行中的 rebase;什麼都沒執行
+fatal:已經有 rebase 在進行:請 --continue、--skip 或 --abort;什麼都沒執行
+rebase <upstream> <branch> 沒有組合實作:請先切到那個分支;什麼都沒執行
+fatal:還沒有可以 rebase 的 commit;什麼都沒執行
+目前的分支 <name> 已經是最新的。
+error:已經有 <what> 在進行:請 --continue、--skip 或 --abort;什麼都沒執行
+fatal:沒有指定 commit;什麼都沒執行
+fatal:還沒有可以讓 <what> 疊上去的 commit;什麼都沒執行
+error:沒有進行中的 <what>;什麼都沒執行
+error:沒有進行中的 cherry-pick 或 revert;什麼都沒執行
+帶路徑的 stash push 沒有組合實作:整個 stash,或把要留的先 commit;什麼都沒執行
+還沒有第一個 commit;什麼都沒執行
+error:有未解決衝突的檔案時不能 stash;什麼都沒執行
+沒有本地改動可以存
+指定了太多 revision;什麼都沒執行
+'<name>' 不是 stash 的參照;什麼都沒執行
+'<name>' 不是 stash 形式的 commit;什麼都沒執行
+含有未追蹤檔案的 stash 沒有組合實作;什麼都沒執行
+已丟掉 <name>(<oid>)
+stash store 只接受一個 commit;什麼都沒執行
+am 到還沒有 commit 的分支沒有組合實作;什麼都沒執行
+每個沙盒專案都能寫的 temp 區裡的 repo 不服務(別的專案可以在平台檢查和 git 執行之間把它掉包):請建在 run 資料夾的 TMPDIR 下,或你自己的資料夾裡;什麼都沒執行
+<path> 在 git 目錄裡面;什麼都沒執行
+<path> 不在 <project> 自己的資料夾裡;什麼都沒執行
+從路徑 pull 只接受一個分支;什麼都沒執行
+fatal:要指定怎麼處理分岔的分支(--rebase、--no-rebase 或 --ff-only);什麼都沒執行
+新的 repo 沒有登記到;後面什麼都沒做
+init 只接受一個資料夾;什麼都沒執行
+clone 只接受一個來源和一個資料夾;什麼都沒執行
+fatal:目的路徑 '<name>' 已存在而且不是空資料夾;什麼都沒執行
+正在 clone 到 '<name>'...
+warning:看起來你 clone 了一個空的 repo。
+worktree add 接受一個路徑,最多再一個 commit;什麼都沒執行
+fatal:'<path>' 已經存在;什麼都沒執行
+fatal:'<path>' 不是這個 repo 的連結 worktree;什麼都沒執行
+fatal:'<path>' 的管理資料夾沒有指回它;什麼都沒執行
+worktree remove 只接受一個路徑;什麼都沒執行
+fatal:這個 worktree 被鎖住了;什麼都沒執行
+update-ref 需要一個 ref;什麼都沒執行
+branch 接受一個名稱,最多再一個起點;什麼都沒執行
+fatal:已經有叫 '<name>' 的分支;什麼都沒執行
+fatal:不能強制更新這個 worktree 正在用的分支 '<name>';什麼都沒執行
+已刪除分支 <name>(原本在 <oid>)。
+error:找不到分支 '<name>';什麼都沒執行
+git <what> 失敗(exit <code>)
+名叫 HEAD 的追蹤路徑不能經由平台寫入(<path>):這個名字的檔案是 git 目錄的形狀;什麼都沒執行
+submodule 條目不能經由平台寫入(<path>):不支援 submodule(擁有者的決定);什麼都沒執行
+<project> 的工作區 repo 沒有放 broker 工作副本的平台資料夾(repo 還沒重建);什麼都沒執行
+broker 的工作資料夾建不起來(<why>);什麼都沒動
+exit <code>
+git <sub>:worktree 沒辦法照操作寫好(<why>);寫了的已經放回去,index 和 refs 都沒動
+已切到新分支 '<name>'
+git <sub>:worktree 沒辦法照操作寫好(<why>);index 沒動
+CONFLICT:<path> 有 merge 衝突
+自動 merge 失敗;解決衝突後再 commit 結果。
+error:有未解決衝突的檔案:先解決並 git add;什麼都沒執行
+error:對 merge commit(<commit>)做 <what> 沒有組合實作;什麼都沒執行
+sequencer 的 todo 有一行 '<word>',平台從不執行;什麼都沒執行
+stash 條目留著,以免你還要用。
+patch 是空的;什麼都沒執行
+git <sub>:做完後 worktree 和平台的 index 不一致(<path>);檔案已放回,index 沒動
+<path> 也在 <other> 的資料夾裡,<other> 寫得到它;什麼都沒執行
+從 <project> 的沙盒讀不出 <src>,它不是 repo 也不是 bundle(<why>);什麼都沒執行
+fatal:找不到遠端 ref <ref>;什麼都沒執行
+不服務 fetch 到 <ref>:只能寫 refs/heads/(不含目前 checkout 的分支)、refs/tags/ 和 refs/remotes/;什麼都沒執行
+fatal:找不到遠端分支 <name>;repo 已建在 <path>,但沒有 checkout
+fatal:'<name>' 已經被另一個 worktree 用了;什麼都沒執行
+這個 repo 的 git 目錄在平台登記之後被換掉了;什麼都沒執行
+fatal:'<path>' 不是 worktree;什麼都沒執行
+fatal:'<path>' 裡有改過或未追蹤的檔案,要刪請用 --force;什麼都沒執行
+移除 worktrees/<name>:gitdir 檔指向不存在的位置
+名叫 HEAD 的追蹤路徑或 submodule 條目不能經由平台進入 index(<path>);index 沒變
+error:不能刪除這個 worktree 正在用的分支 '<name>';什麼都沒執行
+error:分支 '<name>' 還沒完全合併(要刪請用 -D);什麼都沒執行
+branch -m 接受舊名和新名;什麼都沒執行
+fatal:無法建立 '<path>':檔案已存在(好像有另一個 git 正在這個 repo 裡跑);什麼都沒執行
+設定改不了
+已經在 '<name>'
+已切到分支 '<name>'
+error:條目 '<path>' 不是最新的。不能 merge;什麼都沒執行
+停下的 rebase 的 todo 有一行 '<word>',平台從不執行:rebase 已中止,分支回到開始之前的樣子
+解決衝突、git add,再 git rebase --continue(或 --skip、--abort)。
+解決衝突、git add,再 git <what> --continue(或 --skip、--abort)。
+上一個 <what> 現在是空的(<commit>);在它之前的 commit 已經套用
+<commit> 的 <what> 是空的;什麼都沒執行
+worktree 的檔案沒有全部刪掉(還剩 <path>);它的 git 檔案保留著
+fatal:缺少分支或 commit 參數;什麼都沒執行
+fatal:這裡要的是分支,卻是 '<name>':要看某個 commit 請用 --detach;什麼都沒執行
+在 <k> <subject> 套用 patch 失敗;什麼都沒動(<why>)
+<ref>:按名稱只寫 refs/heads/、refs/tags/ 和 refs/notes/(root ref、pseudo-ref 和 refs/replace/ 會改變擁有者的 git 看到的內容)
+HEAD 只能指向分支(refs/heads/…)
+symbolic-ref 只寫 HEAD
+fatal:無效的參照:<name>;什麼都沒執行
+無法套用 <what>
+error:無法 <what> <commit>
+update-ref --stdin:只接受 update、create、delete 和 verify 這幾種行
 --- git_wrapper.py
 git:連不上平台的 git broker(<why>):git <sub> 要經由它寫入,所以現在做不了;什麼都沒執行
 git:平台的 git broker 關掉了連線;這次呼叫的結果不明

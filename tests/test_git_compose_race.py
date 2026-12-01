@@ -4,8 +4,9 @@ operation runs through the platform's `git`: no file of the tree lands in .git, 
 index.lock is left, and HEAD never moves on a refused round. The control: the same checkout by one test-only process
 that may write both (P1's rules plus the worktree) lands files of the tree in .git.
 
-Rounds (the owner's point 21): GIT_BROKER_RACE_ROUNDS per operation (default 2, the `full` tier); the recorded run is
-GIT_BROKER_RACE_ROUNDS=40 (opt-in), each operation's counts printed. Skipped where the sandbox doesn't fence git dirs.
+Rounds (the owner's point 21): GIT_BROKER_RACE_ROUNDS per operation (default 2, the `full` tier), and more until
+GIT_BROKER_RACE_SECONDS have passed; the recorded run is GIT_BROKER_RACE_ROUNDS=40 GIT_BROKER_RACE_SECONDS=90 (opt-in,
+r2's attack: at least 40 rounds and 90 s of swapping per operation), each operation's counts printed. Skipped where the sandbox doesn't fence git dirs.
 
     bin/run-tests   (or brunna test)
 """
@@ -23,6 +24,7 @@ from test_git_broker import FENCED  # noqa: E402
 from test_git_compose import Base  # noqa: E402
 
 RACE_ROUNDS = int(os.environ.get("GIT_BROKER_RACE_ROUNDS") or 2)
+RACE_SECONDS = float(os.environ.get("GIT_BROKER_RACE_SECONDS") or 0)   # and go on until this long has passed
 MARK = "racefile"
 FILES = 300
 # the project's process: swaps the tracked folder d (in the folder given) with a link to .git, until told to stop
@@ -111,7 +113,9 @@ class Race(Base):
         commit it reaches."""
         done = refused = swaps = 0
         t0 = time.monotonic()
-        for n in range(1, RACE_ROUNDS + 1):
+        n = 0
+        while n < RACE_ROUNDS or time.monotonic() - t0 < RACE_SECONDS:
+            n += 1
             prepare()
             before = self.head()
             proc, stop = self.attacker(where() if callable(where) else (where or self.ws))
@@ -137,8 +141,8 @@ class Race(Base):
                 refused += 1
                 self.assertEqual(after, before, f"{name}, round {n}: HEAD moved on a refused round")
         RESULTS[name] = (done, refused, swaps, round(time.monotonic() - t0, 1))
-        print(f"\n  race {name}: {RESULTS[name][0]} completed, {RESULTS[name][1]} refused, {RESULTS[name][2]} swaps, "
-              f"{RESULTS[name][3]} s, {RACE_ROUNDS} rounds", file=sys.stderr)
+        print(f"\n  race {name}: {n} rounds, {done} completed, {refused} refused, {swaps} swaps, "
+              f"{RESULTS[name][3]} s", file=sys.stderr)
         self.assertGreater(swaps, 0, name)
 
     def code(self, *args, cwd=None, stdin=None) -> int:

@@ -78,6 +78,36 @@ $ git hash-object -w --literally f
 git: can't be done here (hash-object --literally writes objects git wouldn't check); nothing was run
 $ git credential-store
 git: can't be done here (it isn't run for a project); nothing was run
+$ git rebase -i x
+git: can't be done here (-i: interactive rebase and am need the editor callback (a later step of the git broker)); nothing was run
+$ git rebase --exec make
+git: can't be done here (--exec runs commands, which the platform's git never does); nothing was run
+$ git am -3 p
+git: can't be done here (-3: a 3-way am or apply isn't composed (apply the patch to its own base and merge)); nothing was run
+$ git apply --index p
+git: can't be done here (--index: apply to the index with git apply --cached, then to the worktree with git apply); nothing was run
+$ git checkout -p
+git: can't be done here (git checkout -p is interactive: write the patch and use git apply --cached); nothing was run
+$ git stash save
+git: can't be done here (git stash save is the old spelling: use git stash push -m); nothing was run
+$ git worktree move a
+git: can't be done here (git worktree move isn't in the allowlist); nothing was run
+$ git tag -a v1
+git: can't be done here (tag -a without -m opens an editor, which the platform's git can't run yet); nothing was run
+$ git update-index --cacheinfo x
+git: can't be done here (--cacheinfo takes <mode>,<object>,<path> as one argument); nothing was run
+$ git read-tree -u HEAD
+git: can't be done here (-u writes the worktree: use git checkout or git reset --hard); nothing was run
+$ git cherry-pick -n x
+git: can't be done here (-n isn't composed: let it commit, then reset --soft HEAD~1); nothing was run
+$ git switch --orphan x
+git: can't be done here (--orphan isn't composed: create the branch from a commit); nothing was run
+$ git restore -S f
+composed
+$ git pull ../o
+composed
+$ git clone https://e.invalid/x
+network
 --- git_allow.py
 it serves the repo
 -c <key> isn't one of the settings passed on
@@ -109,6 +139,26 @@ gc takes no arguments
 the config op takes plain values
 remote <action>: <n> arguments expected
 <name> isn't a plain remote name
+<option>: interactive rebase and am need the editor callback (a later step of the git broker)
+<option> runs commands, which the platform's git never does
+<option> isn't composed: rebase one line of history
+<option> isn't composed: name an upstream
+<option> isn't composed: stash, then run it, then pop
+<option> isn't composed: move each branch yourself
+<option>: only the merge backend is composed
+<option>: a 3-way am or apply isn't composed (apply the patch to its own base and merge)
+<option> opens an editor, which the platform's git can't run yet
+<option> isn't composed: let it commit, then reset --soft HEAD~1
+<option> isn't composed: a merge commit isn't picked or reverted
+<option>: apply to the index with git apply --cached, then to the worktree with git apply
+<option> writes .rej files beside the worktree's files: apply it whole or not at all
+<option> isn't composed: commit or stash the local changes first
+<option> isn't composed: create the branch from a commit
+<option> isn't composed: use git restore --source with the commit
+<option> writes a file of git's beside the index, which the platform's git doesn't
+<option> writes the worktree: use git checkout or git reset --hard
+git worktree needs an action
+tag -a without -m opens an editor, which the platform's git can't run yet
 only git's own merge strategies (<names>): another name makes git look for a program
 archive --remote reaches another repo
 fsck --lost-found writes into the git dir
@@ -118,13 +168,15 @@ unknown option <option>
 notes without -m opens an editor, which the platform's git can't run yet
 notes <action> takes one object
 git <sub> <option> is interactive: write the patch and use git apply --cached
-<option> opens an editor, which the platform's git can't run yet
 this commit has no message, and your editor can't be run through the platform's git yet: give it with -m or -F
 config --unset takes one key
 config takes one key and one value
+git stash save is the old spelling: use git stash push -m
+git <sub> <action> isn't in the allowlist
 <option> needs a value
 --ref names only notes refs
 --fixup=<value> opens an editor, which the platform's git can't run yet
+--cacheinfo takes <mode>,<object>,<path> as one argument
 <option> takes no value
 <var> isn't passed through the platform's git
 <var> names a file git would write
@@ -143,10 +195,10 @@ no proof of the project came first; nothing was run
 the proof wasn't found in <project>'s folder; nothing was run
 no request came; nothing was run
 the request isn't well formed; nothing was run
-<project> isn't served: <other>'s folders hold or share its own, so <other> could act as it; nothing was run
-<project> isn't served: its repo <path> is inside <other>'s folders, which <other> writes; nothing was run
 the working folder isn't an absolute path; nothing was run
 <path> isn't inside <project>'s own folders, where its git is served: use a worktree inside the project; nothing was run
+<project> isn't served: <other>'s folders hold or share its own, so <other> could act as it; nothing was run
+<project> isn't served: its repo <path> is inside <other>'s folders, which <other> writes; nothing was run
 fatal: not a git repository: <path>
 this worktree's pointers don't agree with its repo; nothing was run
 this repo (<path>) isn't one the platform made for <project>; nothing was run
@@ -171,10 +223,152 @@ error: remote <name> already exists.
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
 the message on stdin is over <n> bytes; nothing was run
+the input on stdin is over <n> bytes; nothing was run
 <n> calls of <project>'s already wait for their turn; nothing was run
 fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository)
 the config couldn't be written: <why>
 <key> says how the repo is stored
+--- git_compose.py
+a sandbox here can't remove or rename a folder named HEAD (<path>); do this one outside the sandbox, with no process of the project running; nothing was run
+git: stopped after <s> seconds (the platform's limit for one call)
+<path> isn't as the operation wrote it
+the worktree's index differs from the platform's at <path>
+Merge made by the 'ort' strategy.
+Successfully rebased and updated <name>.
+Saved working directory and index state <what>
+Applied <n> patches.
+Preparing worktree (<what>)
+fatal: the upstream <up> isn't a branch; nothing was run
+git <sub>: the platform's broker failed (<why>); see the broker's log
+fatal: <name> isn't a <kind> here; nothing was run
+git <sub> would write <path>, which no sandbox of <project> may write (the runtimes' control files); do this one outside the sandbox; nothing was run
+the next index went missing; nothing moved
+the next index holds <path>, which the platform doesn't write; nothing moved
+<path> wasn't removed
+git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
+fatal: '<name>' is not a valid branch name; nothing was run
+fatal: there is no previous branch; nothing was run
+fatal: git switch takes one branch or start point; nothing was run
+HEAD is now at <what>
+fatal: only one reset mode at a time; nothing was run
+fatal: you must specify path(s) to restore; nothing was run
+fatal: checkout with paths takes no branch options; nothing was run
+fatal: you must specify path(s) to check out; nothing was run
+error: pathspec '<spec>' did not match any file(s) known to git; nothing was run
+error: path '<path>' is unmerged; nothing was run
+the <name> strategy isn't composed: the platform's merges are git's ort; nothing was run
+error: <what> isn't possible because you have unmerged files; nothing was run
+error: your index has staged changes: commit or stash them before <what>; nothing was run
+error: cannot <what>: you have unstaged changes; commit or stash them; nothing was run
+fatal: you have not concluded your merge (MERGE_HEAD exists): commit, or merge --abort; nothing was run
+merge takes one commit (an octopus merge isn't composed); nothing was run
+merge -F <file>: give the message with -m, or on stdin with -F -; nothing was run
+merge into an unborn branch isn't composed: use git reset --hard <name>; nothing was run
+Already up to date.
+fatal: Not possible to fast-forward, aborting; nothing was run
+Updating <a>..<b>
+Fast-forward
+Squash commit -- not updating HEAD
+Automatic merge went well; stopped before committing as requested
+fatal: there is no merge to abort (MERGE_HEAD missing); nothing was run
+fatal: there is no merge in progress (MERGE_HEAD missing); nothing was run
+error: Committing is not possible because you have unmerged files; nothing was run
+fatal: no rebase in progress; nothing was run
+fatal: a rebase is already in progress: --continue, --skip or --abort it; nothing was run
+rebase <upstream> <branch> isn't composed: switch to the branch first; nothing was run
+fatal: no commit to rebase yet; nothing was run
+Current branch <name> is up to date.
+error: a <what> is already in progress: --continue, --skip or --abort it; nothing was run
+fatal: no commit given; nothing was run
+fatal: no commit to <what> onto yet; nothing was run
+error: no <what> in progress; nothing was run
+error: no cherry-pick or revert in progress; nothing was run
+stash push with paths isn't composed: stash everything, or commit what stays; nothing was run
+You do not have the initial commit yet; nothing was run
+error: stash isn't possible with unmerged files; nothing was run
+No local changes to save
+Too many revisions specified; nothing was run
+'<name>' is not a stash reference; nothing was run
+'<name>' is not a stash-like commit; nothing was run
+a stash with untracked files isn't composed; nothing was run
+Dropped <name> (<oid>)
+stash store takes one commit; nothing was run
+am onto an unborn branch isn't composed; nothing was run
+a repo in the temp area every sandboxed project writes isn't served (another project could swap it between the platform's check and its git): make it under TMPDIR in your run folder, or in your own folders; nothing was run
+<path> is inside a git dir; nothing was run
+<path> isn't inside <project>'s own folders; nothing was run
+pull from a path takes one branch; nothing was run
+fatal: Need to specify how to reconcile divergent branches (--rebase, --no-rebase or --ff-only); nothing was run
+the new repo wasn't recorded; nothing more was done
+init takes one folder; nothing was run
+clone takes a source and a folder; nothing was run
+fatal: destination path '<name>' already exists and is not an empty directory; nothing was run
+Cloning into '<name>'...
+warning: You appear to have cloned an empty repository.
+worktree add takes a path and at most one commit; nothing was run
+fatal: '<path>' already exists; nothing was run
+fatal: '<path>' is not a linked working tree of this repo; nothing was run
+fatal: '<path>''s admin dir doesn't name it back; nothing was run
+worktree remove takes one path; nothing was run
+fatal: the worktree is locked; nothing was run
+update-ref needs a ref; nothing was run
+branch takes a name and at most a start point; nothing was run
+fatal: a branch named '<name>' already exists; nothing was run
+fatal: cannot force update the branch '<name>' used by this worktree; nothing was run
+Deleted branch <name> (was <oid>).
+error: branch '<name>' not found; nothing was run
+git <what> failed (exit <code>)
+a tracked path named HEAD can't be written through the platform (<path>): a file of that name is a git-dir shape; nothing was run
+a submodule entry can't be written through the platform (<path>): submodules aren't served (the owner's decision); nothing was run
+<project>'s workspace repo has no platform folder for the broker's working copy (the repo isn't rebuilt); nothing was run
+the broker's working folder couldn't be made (<why>); nothing moved
+exit <code>
+git <sub>: the worktree couldn't be written as the operation says (<why>); what was written was put back, and the index and the refs didn't move
+Switched to a new branch '<name>'
+git <sub>: the worktree couldn't be written as the operation says (<why>); the index didn't move
+CONFLICT: merge conflict in <path>
+Automatic merge failed; fix conflicts and then commit the result.
+error: you have unmerged files: resolve them and git add them first; nothing was run
+error: <what> of a merge commit (<commit>) isn't composed; nothing was run
+the sequencer's todo holds a '<word>' line, which the platform never runs; nothing was run
+The stash entry is kept in case you need it again.
+Patch is empty; nothing was run
+git <sub>: the worktree and the platform's index disagree after it (<path>); the files were put back and the index didn't move
+<path> is also inside <other>'s folders, which <other> writes; nothing was run
+<src> can't be read as a repo or a bundle from <project>'s sandbox (<why>); nothing was run
+fatal: couldn't find remote ref <ref>; nothing was run
+fetch into <ref> isn't served: only refs/heads/ (not the checked-out branch), refs/tags/ and refs/remotes/; nothing was run
+fatal: Remote branch <name> not found; the repo was made at <path> without a checkout
+fatal: '<name>' is already used by another worktree; nothing was run
+this repo's git dir was replaced since the platform recorded it; nothing was run
+fatal: '<path>' is not a working tree; nothing was run
+fatal: '<path>' contains modified or untracked files, use --force to delete it; nothing was run
+Removing worktrees/<name>: gitdir file points to non-existent location
+a tracked path named HEAD or a submodule entry can't enter the index through the platform (<path>); the index is unchanged
+error: cannot delete branch '<name>' used by this worktree; nothing was run
+error: the branch '<name>' is not fully merged (use -D); nothing was run
+branch -m takes the old and the new name; nothing was run
+fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository); nothing was run
+the config couldn't be changed
+Already on '<name>'
+Switched to branch '<name>'
+error: Entry '<path>' not uptodate. Cannot merge; nothing was run
+the stopped rebase's todo holds a '<word>' line, which the platform never runs: the rebase was aborted, and the branch is as it was before it
+Resolve the conflicts, git add them, then git rebase --continue (or --skip, or --abort).
+Resolve the conflicts, git add them, then git <what> --continue (or --skip, or --abort).
+The previous <what> is now empty (<commit>); the commits before it were applied
+The <what> of <commit> is empty; nothing was run
+the worktree's files couldn't all be removed (<path> is left); git's files for it were kept
+fatal: missing branch or commit argument; nothing was run
+fatal: a branch is expected, got '<name>': use --detach to look at a commit; nothing was run
+Patch failed at <k> <subject>; nothing moved (<why>)
+<ref>: only refs/heads/, refs/tags/ and refs/notes/ are written by name (root refs, pseudo-refs and refs/replace/ change what the owner's git sees)
+HEAD points only at a branch (refs/heads/…)
+symbolic-ref writes only HEAD
+fatal: invalid reference: <name>; nothing was run
+could not apply <what>
+error: could not <what> <commit>
+update-ref --stdin: only update, create, delete and verify lines
 --- git_wrapper.py
 git: the platform's git broker can't be reached (<why>): git <sub> writes through it, so it can't be done now; nothing was run
 git: the platform's git broker closed the connection; the call's outcome is unknown

@@ -1,5 +1,5 @@
 """E1 golden (docs/design/i18n.md) for the git broker's refusal texts (bin/git_allow.py, bin/git_broker.py,
-bin/git_wrapper.py; docs/design/git-broker.md, "Step 2 build list", slice a), on zh-Hant: what the allowlist says for a
+bin/git_wrapper.py, bin/git_compose.py; docs/design/git-broker.md, "Step 2 build list", slices a and b), on zh-Hant: what the allowlist says for a
 set of calls, and every message the broker and the wrapper give, each filled with its placeholders' names. In-process,
 nothing runs.
 
@@ -35,6 +35,11 @@ CALLS = [
     (["remote", "add", "o"], {}), (["remote", "add", "o/x", "u"], {}), (["remote", "set-branches", "o", "x"], {}),
     (["reflog", "expire"], {}), (["archive", "--remote=u"], {}), (["fsck", "--lost-found"], {}),
     (["format-patch", "-o", "d"], {}), (["hash-object", "-w", "--literally", "f"], {}), (["credential-store"], {}),
+    (["rebase", "-i", "x"], {}), (["rebase", "--exec", "make"], {}), (["am", "-3", "p"], {}),
+    (["apply", "--index", "p"], {}), (["checkout", "-p"], {}), (["stash", "save"], {}), (["worktree", "move", "a"], {}),
+    (["tag", "-a", "v1"], {}), (["update-index", "--cacheinfo", "x"], {}), (["read-tree", "-u", "HEAD"], {}),
+    (["cherry-pick", "-n", "x"], {}), (["switch", "--orphan", "x"], {}), (["restore", "-S", "f"], {}),
+    (["pull", "../o"], {}), (["clone", "https://e.invalid/x"], {}),
 ]
 
 
@@ -48,13 +53,14 @@ def msgids(path: pathlib.Path) -> list[str]:
 def render() -> str:
     import git_allow
     import git_broker
+    import git_compose
     import git_wrapper
     out = []
     for argv, env in CALLS:
         c = git_allow.classify(argv, env)
         shown = " ".join(argv).replace("\n", "\\n") + "".join(f"  [{k}={v}]" for k, v in env.items())
         out.append(f"$ git {shown}\n{git_allow.message(c) if c.reason else c.kind}")
-    for mod in (git_allow, git_broker, git_wrapper):
+    for mod in (git_allow, git_broker, git_compose, git_wrapper):
         out.append(f"--- {pathlib.Path(mod.__file__).name}")
         for m in msgids(pathlib.Path(mod.__file__)):
             kw = {f: f"<{f}>" for _l, f, _s, _c in string.Formatter().parse(m) if f}
