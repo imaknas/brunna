@@ -260,10 +260,12 @@ class Withdrawals(Instance):
         self.age()
         self.cli("update", "--all")
         self.assertEqual(self.entry()["commit"], first["commit"])   # told (a test reaches no bus), not taken
-        self.assertEqual(self.cli("update", "echo-svc", "--yes").returncode, 0)   # by hand, without --ref
+        r = self.cli("update", "echo-svc", "--yes")   # by hand, without --ref
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.entry()["ref"], "v1.1.0")
         git("tag", "v1.1.1", cwd=self.src)
-        self.assertEqual(self.cli("update", "echo-svc", "--ref", "v1.1.1", "--yes").returncode, 0)
+        r = self.cli("update", "echo-svc", "--ref", "v1.1.1", "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.entry()["follow"], "notify")   # still told after a take by hand
         self.assertEqual(self.cli("follow", "echo-svc", "tags").returncode, 0)
         self.assertEqual(self.entry()["follow"], "tags")
