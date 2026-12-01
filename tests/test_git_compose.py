@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import seatbelt  # noqa: E402
 from test_git_broker import FENCED, Fixture, OwnerCanaries  # noqa: E402
 
-PROTECT = [{"name": ".mcp.json", "tree": False}, {"name": ".tool", "tree": True}]
+PROTECT = [{"name": "TOOL.md", "tree": False}, {"name": ".tool", "tree": True}]
 
 
 class Base(Fixture):

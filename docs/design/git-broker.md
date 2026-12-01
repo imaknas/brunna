@@ -2776,8 +2776,8 @@ is continued and aborted by the owner's `rebase --continue` / `--abort`; a stopp
 broker's `remove`.
 
 **Measured, each refusal with its control:**
-- **Control files** (r1 S11): a checkout of a branch holding a tracked `.mcp.json`, and of one holding a file under a
-  runtime's control folder, is refused before anything moves. Control: plain git under P2 writes part of the tree and
+- **Control files** (r1 S11): a checkout of a branch holding a tracked control file (`TOOL.md` in the test's policy,
+  standing for a runtime's `.mcp.json`), and of one holding a file under a runtime's control folder, is refused before anything moves. Control: plain git under P2 writes part of the tree and
   fails on the control file.
 - **S-c:** an unrelated local change survives a switch; a failed check puts the worktree back as it was (the index and
   HEAD unmoved, untracked files kept), and a retry then works.
@@ -2921,9 +2921,9 @@ through `git_fence.read_index`) is a later optimisation.
   expiry); one outside them (the owner's own worktree) is never pruned through the broker. Prune and `worktree add`
   take the same lock.
 - **B2 also on `reset --mixed` / `--soft`'s target, `restore --staged`'s source, and a branch written by name**
-  (`update-ref refs/heads/…`, `branch <name> <commit>`). A tag, a note and a fetch into `refs/remotes/` aren't checked:
-  nothing checks them out through the broker, and the owner's own checkout of one rests on `safe.bareRepository=explicit`
-  (r2 B2).
+  (`update-ref refs/heads/…`, `branch <name> <commit>`, `reset --soft`). A tag, a note and a fetch from a path (into
+  `refs/heads/` too) aren't checked: the broker's own checkout of what they name is (B2 above), and the owner's own
+  checkout of one rests on `safe.bareRepository=explicit` (r2 B2).
 - **Branches checked out in any worktree** aren't forced, deleted, renamed or moved by `update-ref` (git's own rule for
   the first three, stricter for the last).
 - **`rebase --continue`** picks again only `pick` lines (a `drop` or `noop` the owner left is skipped).

@@ -895,9 +895,9 @@ class Ops(Compose):
             raise gb.Answer(_("fatal: only one reset mode at a time; nothing was run"), 128)
         mode = modes[0] if modes else "--mixed"
         if mode in ("--soft", "--mixed") or paths or len(before) > 1:
-            if mode != "--soft" and (src := before[0] if before and (len(before) == 1 or paths) else "HEAD"):
-                if self.rev(src) is not None:
-                    self.check_tree(self.tree(self.must(src)))   # B2 on what enters the index (slice b's review, 4)
+            src = before[0] if before and (len(before) == 1 or paths) else "HEAD"
+            if self.rev(src) is not None:   # B2 on what enters the index, or the branch (--soft) (slice b's review, 4)
+                self.check_tree(self.tree(self.must(src)))
             return self.whole_p1()
         _ref, cur = self.head()
         target = self.must(before[0] if before else "HEAD")

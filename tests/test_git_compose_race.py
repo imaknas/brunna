@@ -58,6 +58,7 @@ except OSError:
 print(n)
 """
 RESULTS: dict = {}
+TODO = "exec touch /nonexistent/never\n"   # the tree's own rebase-merge/ (planted, it would be found by its todo)
 
 
 class Race(Base):
@@ -70,7 +71,7 @@ class Race(Base):
         self.owner_git("add", "d/keep")
         self.owner_git("commit", "-q", "-m", "d")
         files = {f"d/{MARK}{i:04}": f"{i}\n" for i in range(FILES)}
-        files["d/rebase-merge/git-rebase-todo"] = "exec touch /nonexistent/never\n"
+        files["d/rebase-merge/git-rebase-todo"] = TODO
         files["d/rebase-merge/head-name"] = "refs/heads/main\n"
         self.big = self.commit_on("big", files, "big", base="base")
         self.base = self.owner_git("rev-parse", "base").stdout.strip()
@@ -81,7 +82,9 @@ class Race(Base):
         out = []
         for g in gitdirs or (self.ws / ".git",):
             for root, dirs, files in os.walk(g):
-                out += [os.path.join(root, n) for n in files + dirs if n.startswith(MARK) or n == "rebase-merge"]
+                out += [os.path.join(root, n) for n in files if n.startswith(MARK)]
+                out += [os.path.join(root, n) for n in files if n == "git-rebase-todo"
+                        and pathlib.Path(root, n).read_text(errors="replace") == TODO]
         return out
 
     def attacker(self, where: pathlib.Path):
@@ -108,7 +111,7 @@ class Race(Base):
         self.owner_git("checkout", "-q", "-f", "-B", branch, at or self.base)
         self.owner_git("clean", "-q", "-fdx", "-e", ".hub-run")
 
-    def race(self, name: str, prepare, op, *, moves: bool | str = True, where=None, gitdirs=()):
+    def race(self, name: str, prepare, op, *, moves: bool | str = True, where=None, gitdirs=(), stops=False):
         """Rounds of op() against the attacker. moves: True (HEAD moves on success), False (it never moves), or the
         commit it reaches."""
         done = refused = swaps = 0
@@ -126,11 +129,14 @@ class Race(Base):
             dirs = [self.ws / ".git", *(g(n) if callable(g) else g for g in gitdirs)]
             self.assertEqual(self.planted(*[d for d in dirs if d.exists()]), [],
                              f"{name}, round {n}: files of the tree in a git dir")
-            self.assertFalse((self.ws / ".git" / "rebase-merge").exists(), f"{name}, round {n}")
+            if not stops:   # a stop's own state is legitimate until the round completes
+                self.assertFalse((self.ws / ".git" / "rebase-merge").exists(), f"{name}, round {n}")
             self.assertFalse((self.ws / ".git" / "index.lock").exists(), f"{name}, round {n}")
             after = self.head()
             if code == 0:
                 done += 1
+                if not (self.ws / "d.x").exists():
+                    self.assertEqual(self.owner_git("diff", "--name-only").stdout, "", f"{name}, round {n}")
                 if moves is False:
                     self.assertEqual(after, before, f"{name}, round {n}")
                 elif isinstance(moves, str):
@@ -252,3 +258,89 @@ class Repos(Race):
         """The round the attacker is started for (race() starts it before calling op(n))."""
         self._hint = getattr(self, "_hint", 0) + 1
         return self._hint
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Stops(Race):
+    """The forms around a stop (r3 S-f: each gets the race): a conflicted merge, --squash, --abort, stash apply, and
+    --continue / --skip / --abort of rebase, cherry-pick and revert. The stops are made by the owner's git where the
+    broker isn't what is measured."""
+
+    def setUp(self):
+        super().setUp()
+        self.bigc = self.commit_on("bigc", {"d/keep": "big\n"}, "bigc", base=self.big)
+        files = {f"d/{MARK}{i:04}": f"{i}\n" for i in range(FILES)}
+        self.bigx = self.commit_on("bigx", {**files, "d/keep": "big\n"}, "bigx", base="base")
+        self.bigx2 = self.commit_on("bigx2", {"d/keep": "later\n"}, "bigx2", base=self.bigx)
+        self.sidec = self.commit_on("sidec", {"d/keep": "side\n"}, "sidec", base="base")
+        self.commit_on("topic", {"d/keep": "topic\n"}, "c1", base="base")
+        self.topic = self.commit_on("topic", {"t2": "2\n"}, "c2")
+
+    def owner(self, *args):
+        return subprocess.run(["git", *args], cwd=self.ws, capture_output=True, text=True,
+                              env={**__import__("test_git_broker").plain_env(self.home, self.owner_cfg),
+                                   "GIT_EDITOR": ":"})
+
+    def resolved(self):
+        (self.ws / "d" / "keep").write_text("resolved\n")
+        self.owner("add", "d/keep")
+
+    def test_merges_and_stash_apply(self):
+        self.race("merge, conflicted", lambda: self.fresh(at=self.sidec), lambda n: self.code("merge", "bigc"),
+                  moves=False)
+        self.race("merge --squash", lambda: self.fresh(), lambda n: self.code("merge", "--squash", "big"), moves=False)
+
+        def conflicted():
+            self.fresh(at=self.sidec)
+            self.owner("merge", "bigc")
+            self.assertTrue((self.ws / ".git" / "MERGE_HEAD").exists())
+        self.race("merge --abort", conflicted, lambda n: self.code("merge", "--abort"), moves=False, stops=True)
+        self.fresh()
+        self.owner_git("checkout", "-q", "big", "--", "d")
+        stash = self.owner_git("stash", "create").stdout.strip()
+
+        def with_stash():
+            self.fresh()
+            self.owner_git("stash", "clear")
+            self.owner_git("stash", "store", "-q", stash)
+        self.race("stash apply", with_stash, lambda n: self.code("stash", "apply"), moves=False)
+
+    def test_rebase_stops(self):
+        def stopped():
+            self.fresh("topic", at=self.topic)
+            self.owner("rebase", "bigc")
+            self.assertTrue((self.ws / ".git" / "rebase-merge").is_dir())
+            self.assertTrue((self.ws / "d" / f"{MARK}0000").exists())
+
+        def stopped_resolved():
+            stopped()
+            self.resolved()
+        self.race("rebase --abort", stopped, lambda n: self.code("rebase", "--abort"), moves=True, stops=True)
+        self.race("rebase --continue", stopped_resolved, lambda n: self.code("rebase", "--continue"), stops=True)
+        self.race("rebase --skip", stopped, lambda n: self.code("rebase", "--skip"), stops=True)
+
+    def test_pick_and_revert_stops(self):
+        def picked():
+            self.fresh(at=self.sidec)
+            self.owner("cherry-pick", "bigx")
+            self.assertTrue((self.ws / ".git" / "CHERRY_PICK_HEAD").exists())
+            self.assertTrue((self.ws / "d" / f"{MARK}0000").exists())
+
+        def picked_resolved():
+            picked()
+            self.resolved()
+        self.race("cherry-pick --abort", picked, lambda n: self.code("cherry-pick", "--abort"), moves=False, stops=True)
+        self.race("cherry-pick --skip", picked, lambda n: self.code("cherry-pick", "--skip"), moves=False, stops=True)
+        self.race("cherry-pick --continue", picked_resolved, lambda n: self.code("cherry-pick", "--continue"), stops=True)
+
+        def reverted():
+            self.fresh(at=self.bigx2)
+            self.owner("revert", "--no-edit", "bigx")
+            self.assertTrue((self.ws / ".git" / "REVERT_HEAD").exists())
+
+        def reverted_resolved():
+            reverted()
+            self.resolved()
+        self.race("revert --abort", reverted, lambda n: self.code("revert", "--abort"), moves=False, stops=True)
+        self.race("revert --skip", reverted, lambda n: self.code("revert", "--skip"), moves=False, stops=True)
+        self.race("revert --continue", reverted_resolved, lambda n: self.code("revert", "--continue"), stops=True)

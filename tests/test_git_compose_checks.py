@@ -126,7 +126,7 @@ class Repos(Base):
 class Refusals(Base):
     def test_control_files_are_refused_before_anything_moves(self):
         self.made()
-        for files in ({".mcp.json": "{}\n", "a1": "1\n"}, {".tool/settings": "s\n", "a1": "1\n"}):
+        for files in ({"TOOL.md": "{}\n", "a1": "1\n"}, {".tool/settings": "s\n", "a1": "1\n"}):
             with self.subTest(files):
                 self.commit_on("ctl", files, base="main")
                 before = self.head()
@@ -138,7 +138,7 @@ class Refusals(Base):
                 self.assertEqual(self.status(), "")
                 self.owner_git("branch", "-q", "-D", "ctl")
         # the control: plain git under P2 writes part of the tree and fails on the control file
-        self.commit_on("ctl", {".mcp.json": "{}\n", "a1": "1\n"}, base="main")
+        self.commit_on("ctl", {"TOOL.md": "{}\n", "a1": "1\n"}, base="main")
         old = self.owner_git("rev-parse", "main^{tree}").stdout.strip()
         new = self.owner_git("rev-parse", "ctl^{tree}").stdout.strip()
         import shutil
@@ -150,8 +150,8 @@ class Refusals(Base):
         r = subprocess.run(["/usr/bin/sandbox-exec", "-p", prof, self.broker.git, "read-tree", "-m", "-u", old, new],
                            cwd=self.ws, env=env, capture_output=True, text=True)
         self.assertTrue((self.ws / "a1").exists(), "control: part of the tree was written")
-        self.assertFalse((self.ws / ".mcp.json").exists())
-        self.assertIn(".mcp.json", r.stderr, "control: git failed on the control file")
+        self.assertFalse((self.ws / "TOOL.md").exists())
+        self.assertIn("TOOL.md", r.stderr, "control: git failed on the control file")
 
     def test_s_c_a_failed_check_puts_the_worktree_back_and_a_retry_works(self):
         self.made()
@@ -511,7 +511,8 @@ class ReviewFindings(Base):
         evil = self.head()
         self.owner_git("checkout", "-q", "-f", "main")
         before = self.head()
-        for args in (("reset", evil), ("reset", "--mixed", evil), ("restore", "--staged", "--source", evil, "f"),
+        for args in (("reset", evil), ("reset", "--mixed", evil), ("reset", "--soft", evil),
+                     ("restore", "--staged", "--source", evil, "f"),
                      ("update-ref", "refs/heads/x", evil), ("branch", "y", evil)):
             with self.subTest(args):
                 r = self.wrapped(*args)
