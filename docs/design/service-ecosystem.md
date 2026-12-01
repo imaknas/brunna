@@ -1772,6 +1772,30 @@ with it inside each of those waits, ends the process within `STOP_GRACE_S` plus 
 8. **The era cache** is one file per (service, version) under `<state>/services/eras/`, written then renamed; a file that
    can't be read counts as no entry (a probe).
 
+#### For the build (r5's blind review, 12-01: nothing blocking; its should-fix items, taken)
+
+1. **Every main-thread wait wakes on a signal**, beyond r5's list: `Client.finish()` (it skips threads whose request was
+   already answered with a task, so it never waits on a detached call), `hubbus_cli`'s and the connect flow's subprocesses
+   (polled in short slices, killed on the signal). The wakeup is `signal.set_wakeup_fd` (written from C on any thread),
+   not a Python handler's write. r5's test covers a signal during a mail tool and after stdin's end with a task open.
+2. **The poller's restart** is of the service's *current* child when that one is dead (never a draining old one), checks
+   `stopped` before it starts and adopts (as `_start_one`, `_admit` and `_swap` do; `call()`'s restart gains the same check),
+   and is bounded: after 3 restarts in `TASK_MAX_S` that die, the service's open tasks end with its reason.
+3. **Task tools and slots.** `task_status` and `task_cancel` (and a client's `tasks/get` / `tasks/cancel`) take no
+   service-call slot (a table read, a cancel); `task_result`'s waits have a pool of their own (`TASK_WAITS`, 8). A client's
+   `tasks/*` refused for load gets a JSON-RPC error, never a tool result.
+4. **brunna's own endings carry a JSON-RPC error**, as `failed` must: `-32603` with the reason in `message` and a stable
+   `data.reason` (`removed`, `withdrawn`, `not_consumed`, `time_limit`, `no_tasks_in_new_version`, `lost_on_restart`,
+   `server_stopped`). The service's own errors pass as they came.
+5. **Call records.** One writer per task, guarded once: the poller for a service task, the held call's `finally` for a
+   brunna-made one; `stop()` writes only for tasks neither will (and marks them written). `ok` is false for `failed` and
+   `session`, true for `completed` (a tool error included), false for `cancelled`. There is no contract file for
+   `calls.jsonl` yet: the field is documented in `service_index.record_call`'s docstring, and readers ignore it when absent.
+6. **The era cache.** A project's own service without drain has no version to key on: it is keyed by the service alone
+   and re-probed when a request fails (r4); a child that exits on `server/discover` is cached as legacy (that is
+   deterministic for its version), so it starts once, not twice.
+7. **The self-pipe** of r5 is `set_wakeup_fd`'s descriptor (item 1).
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1809,7 +1833,7 @@ Each gets its own blind review before it is built.
     session within a minute, with `tools/list_changed`. Built 12-01.
 13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
     MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r4 12-01,
-    after four blind reviews; a service's tasks end with their session (the owner).
+    after five blind reviews, the last with nothing blocking; a service's tasks end with their session (the owner).
 
 ## Decided by the owner (11-28), and open
 
