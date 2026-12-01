@@ -58,5 +58,9 @@
  "llm.points.{key} pins the provider {provider}, but {key} is an agent call, which runs on the runtime {runtime}; not run (pin only a model, or make it a model call)": "llm.points.{key} 指定了 provider {provider},但 {key} 是 agent 呼叫,在執行環境 {runtime} 上跑;不執行(只能指定模型,或改成模型呼叫)",
  "the platform's bridge to {server} was stopped before a request finished: {why}": "平台到 {server} 的 bridge 在請求完成前被停掉:{why}",
  "channel leasing doesn't run on a login billed per use yet": "借對話還不能在按用量計費的登入上跑",
- "stopped at the most it may cost (${cap}): {settings} llm.budget.caps.{point} raises it": "碰到花費上限停下來(${cap}):{settings} llm.budget.caps.{point} 可以調高"
+ "stopped at the most it may cost (${cap}): {settings} llm.budget.caps.{point} raises it": "碰到花費上限停下來(${cap}):{settings} llm.budget.caps.{point} 可以調高",
+ "{point} doesn't continue a session: --session is refused": "{point} 不是接著某個 session 跑的判斷點,所以拒絕 --session",
+ "the session {session} can't be continued in the background": "session {session} 不能在背景接著跑",
+ "--session takes no arguments after --: the session's runtime gives them": "--session 後面不收 -- 之後的參數：那些參數由該 session 的 runtime 給",
+ "continue this session in the background (a mailbox fork): the run takes its runtime and that runtime's arguments for it": "在背景接著這個 session 跑(信箱的 fork):這次執行用它的 runtime,以及那個 runtime 給它的參數"
 }

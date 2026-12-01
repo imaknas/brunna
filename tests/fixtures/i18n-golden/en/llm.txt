@@ -20,6 +20,7 @@ $ llm.py run --help    # help
 [exit 0]
 --- stdout
 usage: llm.py run [-h] [--cwd CWD] [--model MODEL] [--prompt-file PROMPT_FILE] [--dry-run]
+                  [--session SESSION]
                   point [extra ...]
 
 positional arguments:
@@ -32,6 +33,8 @@ options:
   --model MODEL
   --prompt-file PROMPT_FILE
   --dry-run             only print the command that would run; no model call
+  --session SESSION     continue this session in the background (a mailbox fork): the run takes
+                        its runtime and that runtime's arguments for it
 --- stderr
 
 $ llm.py exec --help    # help

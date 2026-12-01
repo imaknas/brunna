@@ -292,6 +292,7 @@ class Dispatch(unittest.TestCase):
     def test_conversation_idle_small_context_resumes(self):
         self.rt.live.add("A")
         self.rt.tokens["A"] = 40_000
+        self.seen("A", minutes_ago=600)
         self.send("m1", "proj", "question", to_session="A", minutes_ago=10)
         self.dispatch()
         self.assertEqual(self.resumed, [("m1", "A")])
@@ -315,12 +316,35 @@ class Dispatch(unittest.TestCase):
     def test_conversation_to_hub_session_resumes(self):
         hub = self.m.hubconf.hub_project()
         self.rt.tokens["H"] = 10_000
+        self.seen("H", proj=hub, minutes_ago=600)
         self.send("m1", hub, "question", to_session="H")
         self.dispatch()
         self.assertEqual(self.resumed, [("m1", "H")])
 
+    def test_a_session_its_hooks_never_recorded_here_is_never_forked(self):
+        """A letter's to_session is a hint its sender sets: only a session whose hooks recorded it in the recipient project
+        is forked (docs/design/runtime-codex.md, Step 3 r4)."""
+        self.rt.tokens["A"] = 1_000
+        self.rt.tokens["B"] = 1_000
+        self.seen("B", proj="other", minutes_ago=600)   # another project's session
+        self.send("m1", "proj", "question", to_session="A", minutes_ago=10)
+        self.send("m2", "proj", "question", to_session="B", minutes_ago=10)
+        self.dispatch()
+        self.assertEqual(self.resumed, [])
+        self.assertEqual(sorted(i for _p, ids in self.handled for i in ids), ["m1", "m2"])
+
+    def test_a_sandboxed_projects_session_is_never_forked(self):
+        """D13: a background fork only for a project that isn't sandboxed, on every runtime."""
+        self.rt.tokens["A"] = 1_000
+        self.seen("A", minutes_ago=600)
+        with unittest.mock.patch.object(self.m, "outboxed", lambda proj: proj == "proj"):
+            self.send("m1", "proj", "question", to_session="A", minutes_ago=10)
+            self.dispatch()
+        self.assertEqual(self.resumed, [])
+
     def test_failed_resume_is_redelegated(self):
         self.rt.tokens["A"] = 1_000
+        self.seen("A", minutes_ago=600)
         self.send("m1", "proj", "question", to_session="A", minutes_ago=60)
         self.dispatch()
         self.assertEqual(self.resumed, [("m1", "A")])
@@ -333,6 +357,7 @@ class Dispatch(unittest.TestCase):
 
     def test_resumed_letter_shown_once_to_its_session(self):
         self.rt.tokens["A"] = 1_000
+        self.seen("A", minutes_ago=600)
         self.send("m1", "proj", "question", to_session="A", minutes_ago=60)
         self.dispatch()
         # the branch is done
@@ -566,6 +591,7 @@ class McpPresence(unittest.TestCase):
     def test_a_conversation_is_routed_as_before(self):
         self.using()
         self.rt.tokens["A"] = 1_000
+        self.seen("A", minutes_ago=600)
         self.send("m1", "proj", "question", to_session="A", minutes_ago=10)
         self.dispatch()
         self.assertEqual(self.resumed, [("m1", "A")])

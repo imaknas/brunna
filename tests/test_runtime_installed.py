@@ -120,12 +120,17 @@ class ClaudeOnlyToday(Bus):
         self.assertEqual(self.dispatch({SID}, {SID: 1000}), (1, []))
 
     def test_an_idle_session_is_resumed_with_claudes_arguments(self):
+        """llm.py is handed the session alone and takes its runtime's arguments itself (--session; runtime-codex.md, Step 3
+        r4); for a Claude Code session they are --resume and --fork-session."""
+        self.hb.record_presence(self.c, SID, "proj", self.ws)
+        self.c.commit()
         self.send("m1", "question", to_session=SID, minutes_ago=10)
         waiting, started = self.dispatch(set(), {SID: 1000})
         self.assertEqual(len(started), 1)
         argv = started[0]
         self.assertEqual(argv[1:5], [str(BIN / "llm.py"), "run", "mailbox-conversation", "--cwd"])
-        self.assertEqual(argv[6:], ["--", "--resume", SID, "--fork-session"])
+        self.assertEqual(argv[6:], ["--session", SID])
+        self.assertEqual(runtime_ports.Sessions().resume_args(SID), ["--resume", SID, "--fork-session"])
 
     def test_a_live_session_a_wake_could_reach_but_cant_yet_gets_no_fork(self):
         """Claude has the wake port, so a session of its with no waiter goes on to triage: no fork pretends to be the session

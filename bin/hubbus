@@ -2282,6 +2282,17 @@ def can_resume(rt, sid) -> bool:
     return not gated(rt, sid) and (bool(fn(sid)) if callable(fn) else True)
 
 
+def forkable(c, proj, sid) -> bool:
+    """Whether a background fork of this session may answer a letter of proj (docs/design/runtime-codex.md, Step 3 r4): its
+    hooks recorded it in this project (the presence table, which only hooks write: a letter's to_session is a hint any
+    unsandboxed sender can set, and a runtime's fork can find an id anywhere in the user's home), and the project's
+    sessions aren't sandboxed (D13: a background fork only for a project that isn't; on every runtime)."""
+    if not sid or str(sid).startswith("mcp:") or outboxed(now_named(proj)):
+        return False
+    r = c.execute("SELECT project FROM presence WHERE session=?", (sid,)).fetchone()
+    return bool(r) and r["project"] in own_names(proj)
+
+
 def recent_session(c, proj, live, rt=None, keep=None) -> str | None:
     """The live session with recent activity in this project (within FORK_RECENT_H; lease sessions don't record
     presence) that can be forked. An MCP server's row is never one: there is no session behind it to fork; nor is a
@@ -2290,7 +2301,8 @@ def recent_session(c, proj, live, rt=None, keep=None) -> str | None:
     mine = own_names(proj)
     for r in c.execute(f"SELECT session FROM presence WHERE project IN ({','.join('?' * len(mine))}) AND seen >= ?"
                        " AND session NOT LIKE 'mcp:%' ORDER BY seen DESC", (*mine, cutoff)):
-        if r["session"] in live and (rt is None or can_resume(rt, r["session"])) and (keep is None or keep(r["session"])):
+        if r["session"] in live and forkable(c, proj, r["session"]) and (rt is None or can_resume(rt, r["session"])) \
+                and (keep is None or keep(r["session"])):
             return r["session"]
     return None
 
@@ -2623,8 +2635,9 @@ def resume(c, r, sid, cwd, rt, ws=None, prompt=None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     try:
         with open(out / f"resume-{r['id']}.log", "w") as fh:
+            # llm.py takes the runtime and its arguments from the session itself (runtime_ports.Sessions)
             p = subprocess.Popen([sys.executable, str(HUB / "bin" / "llm.py"), "run", "mailbox-conversation",
-                                  "--cwd", str(cwd), "--", *rt.resume_args(sid)],
+                                  "--cwd", str(cwd), "--session", sid],
                                  stdin=subprocess.PIPE, stdout=fh, stderr=subprocess.STDOUT, cwd=str(cwd), text=True,
                                  start_new_session=True, env={**chain_env([r]), "MAILBOX_PROJECT": r["to_project"],
                                                               LETTERS_ENV: json.dumps([r["id"]], ensure_ascii=False)})
@@ -3293,7 +3306,8 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             sid = None
             if not has_via(c, r["id"], "resume") and not outboxed(sender_of(r)):
                 if conversation:
-                    sid = to_s if can_resume(rt, to_s) and (to_s not in live or t.no_wake_port(to_s)) else None
+                    sid = to_s if forkable(c, proj, to_s) and can_resume(rt, to_s) \
+                        and (to_s not in live or t.no_wake_port(to_s)) else None
                 else:
                     sid = recent_session(c, proj, live, rt, keep=t.no_wake_port)
             if sid and sid not in sizes:   # a letter stays open now, and a transcript isn't read per letter per tick

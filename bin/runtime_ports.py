@@ -258,6 +258,7 @@ THROWAWAY_POINTS = ("mailbox-propose",)
 # Judgment points whose callers pass the default runtime's own arguments (resuming a session): they cannot be pinned
 # to another runtime (hub.json llm.points.<point>.runtime), which would drop those arguments.
 RUNTIME_ARG_POINTS = ("mailbox-conversation", "lease-handover")
+RESUME_POINT = "mailbox-conversation"   # what a background fork of a session runs (Sessions.can_resume, llm.py --session)
 
 
 # What a runtime needs for its sessions in a sandboxed project to be served (hub-event, render-project-settings): the platform
@@ -1108,9 +1109,9 @@ def runtime_of(sid: str | None) -> tuple[str | None, str | None]:
 class Sessions:
     """The sessions port over every installed runtime that has it, each call routed by runtime_of(sid): what dispatch
     asks (live_sessions is their union, in the platform's ids). wake goes to the session's runtime when it has the
-    wake port. Resuming or forking a session in the background runs the mailbox-conversation point, which runs on
-    runtime.default and can't be pinned elsewhere (RUNTIME_ARG_POINTS): only sessions of that runtime, when it has the
-    agent port, can be resumed (can_resume); the others are handled as delegations."""
+    wake port. Resuming or forking a session in the background runs the mailbox-conversation point on the session's own
+    runtime (llm.py --session), when that runtime has the agent port and runs the point (can_resume); the others are
+    handled as delegations."""
 
     def __init__(self, names=None):
         self.mods, self._gated = {}, {}
@@ -1149,17 +1150,30 @@ class Sessions:
         return self._gated[sid]
 
     def can_resume(self, sid) -> bool:
-        """Whether a background copy of this session can be started: its runtime runs it, the session isn't gated, and
-        a fork of its version by the platform's copy isn't refused (fork_refusal; section 5)."""
+        """Whether a background copy of this session can be started: its own runtime (installed, with the agent port and
+        resume_args) runs mailbox-conversation (its optional point_refusal admits it), the session isn't gated, and a fork
+        of its version by the platform's copy isn't refused (fork_refusal; section 5). llm.py runs the point on that
+        runtime (--session; docs/design/runtime-codex.md, Step 3 r4). Which project's session it is, and whether that
+        project is sandboxed, is hubbus's question (forkable: the presence its hooks recorded)."""
         name, _native = runtime_of(sid)
-        return name == default_name() and name in self.mods and "agent" in capabilities(name) \
-            and callable(getattr(self.mods[name], "resume_args", None)) and not self.gated(sid) \
-            and fork_refusal(sid) is None
+        if name not in self.mods or "agent" not in capabilities(name) \
+                or not callable(getattr(self.mods[name], "resume_args", None)):
+            return False
+        refusal = getattr(self.mods[name], "point_refusal", None)
+        if callable(refusal):
+            import yaml
+            import hubconf
+            try:
+                spec = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"][RESUME_POINT]
+            except (OSError, KeyError, TypeError, yaml.YAMLError):
+                return False
+            if refusal(RESUME_POINT, spec):
+                return False
+        return not self.gated(sid) and fork_refusal(sid) is None
 
     def resume_args(self, sid) -> list[str]:
         if not self.can_resume(sid):
-            raise Unsupported(_("session {sid} can't be resumed in the background (its runtime isn't {runtime})",
-                                sid=sid, runtime=default_name()))
+            raise Unsupported(_("session {sid} can't be resumed in the background", sid=sid))
         m, native = self._mod(sid)
         return m.resume_args(native)
 

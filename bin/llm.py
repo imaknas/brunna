@@ -106,9 +106,12 @@ def model_for(point: str, spec: dict | None = None, cli: str | None = None, runt
     if cli:
         return cli
     spec = spec if spec is not None else points()["points"].get(point) or {}
-    name = runtime or point_runtime(point, spec) or runtime_ports.default_name()
+    own = point_runtime(point, spec) or runtime_ports.default_name()
+    name = runtime or own
     pin = ((hubconf.get("llm") or {}).get("points") or {}).get(point) or {}
-    if pin.get("model") and pin.get("provider") in (None, name):
+    # a pin naming no provider is for the runtime the point runs on; a run on another one (a session's own runtime, a
+    # mailbox fork) takes it only when the pin names that runtime
+    if pin.get("model") and (pin.get("provider") == name or (pin.get("provider") is None and name == own)):
         return pin["model"]
     return runtime_ports.models(name).get(spec.get("model_group") or "standard")
 
@@ -312,7 +315,7 @@ def project_agent(project: str, name: str, request: pathlib.Path, cwd: str) -> i
     return run(a)
 
 
-def deny_unnamed_servers(point: str, task):
+def deny_unnamed_servers(point: str, task, runtime: str | None = None):
     """A judgment point declaring `tool_servers: allowed_only` (policy.tool_server_denials): ask the runtime which of
     the environment's tool servers this run would load, and deny every one the run's allow list doesn't name.
     → (task with deny_servers, None, True); (task, None, False) for a run that loads none of them (sealed); or (task,
@@ -320,7 +323,7 @@ def deny_unnamed_servers(point: str, task):
     import policy
     import runtime_ports
     try:
-        rt = runtime_ports.load(point_runtime(point, task.spec), ports=("tool_servers",))
+        rt = runtime_ports.load(runtime or point_runtime(point, task.spec), ports=("tool_servers",))
         loaded = rt.ambient_servers(task)
         if loaded is None:
             return task, None, False
@@ -356,6 +359,23 @@ def memory_copy_alert(of: str, why: str | None) -> None:
         print(_("llm.py: the alert was not sent: {error!r}", error=e), file=sys.stderr)
 
 
+def session_run(point: str, session: str) -> tuple[str | None, tuple, str | None]:
+    """(the runtime, its arguments, None) for a run that continues this session (a platform id); (None, (), why) when it
+    can't: the point isn't one whose callers pass a session (runtime_ports.RUNTIME_ARG_POINTS), or the session's runtime
+    isn't installed or can't resume it in the background (runtime_ports.Sessions.can_resume)."""
+    import runtime_ports
+    if point not in runtime_ports.RUNTIME_ARG_POINTS:
+        return None, (), _("{point} doesn't continue a session: --session is refused", point=point)
+    name, _native = runtime_ports.runtime_of(session)
+    try:
+        sessions = runtime_ports.Sessions()
+        if name is None or not sessions.can_resume(session):
+            return None, (), _("the session {session} can't be continued in the background", session=session)
+        return name, tuple(sessions.resume_args(session)), None
+    except runtime_ports.Unsupported as e:
+        return None, (), str(e)
+
+
 def run(a) -> int:
     """The judgment-point layer: read the declaration, build the Task, decide the login, hand over to the runtime
     (runtime_ports' agent interface; Claude Code is just one implementation).
@@ -380,10 +400,22 @@ def run(a) -> int:
         return fail(key, spec, str(e))
     if tier:   # the job's strength is the run's group; an owner's pin on the point still wins (model_for)
         spec = {**spec, "model_group": tier}
+    # --session: a run that continues a session (a mailbox fork) runs on that session's own runtime, never the default's,
+    # and with that runtime's own arguments for it, never the caller's (docs/design/runtime-codex.md, Step 3 r4)
+    if getattr(a, "session", None):
+        a.runtime, extra, why = session_run(a.point, a.session) if not a.extra else \
+            (None, (), _("--session takes no arguments after --: the session's runtime gives them"))
+        if why:
+            if getattr(a, "dry_run", False):
+                print(why, file=sys.stderr)
+                return 2
+            return fail(key, spec, why)
+        a.extra = extra
+    name = getattr(a, "runtime", None) or point_runtime(a.point, spec)
     # a call's own pin (llm.points.<project>/<name>), else the point's
     pins = ((hubconf.get("llm") or {}) if isinstance(hubconf.get("llm"), dict) else {}).get("points") or {}
-    model = model_for(key, spec, a.model, runtime=point_runtime(a.point, spec)) if key != a.point and key in pins \
-        else model_for(a.point, spec, a.model)
+    model = model_for(key, spec, a.model, runtime=name) if key != a.point and key in pins \
+        else model_for(a.point, spec, a.model, runtime=name)
     if a.cmd == "run" and spec.get("shape") == "completion" and not getattr(a, "dry_run", False):
         return run_completion(a, spec, prompt, model)
     # declared permissions (unattended allow:, settings: platform) must be honoured, never dropped by a runtime that
@@ -411,7 +443,7 @@ def run(a) -> int:
             + (("run_server",) if mail_tools(spec, os.environ) or job_credentials(spec, os.environ) else ()) \
             + (("credential_tools",) if job_credentials(spec, os.environ) else ())
         # a dry run starts nothing: it describes the run even with no checked copy of the tool to start it with
-        rt = runtime_ports.load(point_runtime(a.point, spec), ports=ports, platform_runs=not getattr(a, "dry_run", False))
+        rt = runtime_ports.load(name, ports=ports, platform_runs=not getattr(a, "dry_run", False))
     except runtime_ports.Unsupported as e:   # no coding agent, or no checked copy of it: the declared failure path, said
         return fail(key, spec, str(e))
     # a runtime that runs only some points says which it doesn't (its optional point_refusal; runtime-codex.md, Step 1)
@@ -434,11 +466,11 @@ def run(a) -> int:
             return fail(key, spec, why)
     # restricted: a runtime that can't be told to load no settings file runs it only in the platform's throwaway copy (doctor says what
     # that leaves), never anywhere else with the ask dropped. A memory copy just checked is fine too: there the flag only reinforces
-    if spec.get("restricted") and not in_memory and "confine" not in runtime_ports.capabilities(point_runtime(a.point, spec)) \
+    if spec.get("restricted") and not in_memory and "confine" not in runtime_ports.capabilities(name) \
             and not hubconf.is_throwaway_copy(a.cwd or os.getcwd(), marked=os.environ.get("HUB_THROWAWAY_COPY") or ""):
         return fail(key, spec, _("{point} asks that no settings file be loaded, and this runtime can't be told that: it runs only in the "
                                      "platform's throwaway copy, and {cwd} is not one", point=a.point, cwd=a.cwd or os.getcwd()))
-    if "auth" in runtime_ports.capabilities(point_runtime(a.point, spec)):
+    if "auth" in runtime_ports.capabilities(name):
         env, why = auth_env(spec, rt)
         if env is None:
             return fail(key, spec, why)
@@ -450,7 +482,7 @@ def run(a) -> int:
         env = {k: v for k, v in os.environ.items() if k not in drop}
     how = None
     if tier:
-        how, why = billing_gate(a.point, spec, rt, env, tier)
+        how, why = billing_gate(a.point, spec, rt, env, tier, name)
         if why:
             if getattr(a, "dry_run", False):
                 print(why, file=sys.stderr)
@@ -485,12 +517,12 @@ def job_tier(spec: dict, env) -> str | None:
     return tier
 
 
-def billing_gate(point: str, spec: dict, rt, env: dict, tier: str) -> tuple[str | None, str | None]:
+def billing_gate(point: str, spec: dict, rt, env: dict, tier: str, runtime: str | None = None) -> tuple[str | None, str | None]:
     """(how the run is paid for, why it doesn't run) for a run at a strength its project chose
     (docs/design/project-agent-calls.md A5): the runtime's auth interface says; unknown is refused, metered runs only
     when the owner allowed metered models for the project and today's metered spending is under the budget."""
     import runtime_ports
-    name = point_runtime(point, spec) or runtime_ports.default_name()
+    name = runtime or point_runtime(point, spec) or runtime_ports.default_name()
     restricted = spec.get("settings") == "platform" or bool(spec.get("restricted"))
     how = rt.billing(auth_mode(spec, name), env, restricted) if "auth" in runtime_ports.capabilities(name) else "unknown"
     if how == "unknown":
@@ -776,7 +808,7 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
                 return 2
             return fail(key, spec, why)
     if spec.get("tool_servers") == "allowed_only":
-        task, why, checked = deny_unnamed_servers(a.point, task)
+        task, why, checked = deny_unnamed_servers(a.point, task, getattr(a, "runtime", None))
         real = a.cmd == "run" and not getattr(a, "dry_run", False)   # a dry run only shows, never alerts
         if why:
             if real:
@@ -792,7 +824,7 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
             print(_("llm.py: {point} does not declare stream: true, so it cannot run under exec", point=a.point), file=sys.stderr)
             return 2
         import spending
-        if spending.held(point_runtime(a.point, spec) or runtime_ports.default_name(), auth_mode(spec)):   # a conversation has no cap yet
+        if spending.held(getattr(a, "runtime", None) or point_runtime(a.point, spec) or runtime_ports.default_name(), auth_mode(spec)):   # a conversation has no cap yet
             return fail(key, spec, _("channel leasing doesn't run on a login billed per use yet"))
         if not hasattr(rt, "exec_stream"):
             print(_("llm.py: {point}: this runtime does not support long-running streaming sessions", point=a.point),
@@ -813,7 +845,8 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
     # every run is a usage row, opened before it starts (bin/usage_log.py; the metered ones count toward the budget)
     import completion
     import usage_log
-    name, project = point_runtime(a.point, spec) or runtime_ports.default_name(), env.get(spec.get("project_env") or "") or None
+    name = getattr(a, "runtime", None) or point_runtime(a.point, spec) or runtime_ports.default_name()
+    project = env.get(spec.get("project_env") or "") or None
     paid = how or (rt.billing(auth_mode(spec, name), env, spec.get("settings") == "platform" or bool(spec.get("restricted")))
                    if "auth" in runtime_ports.capabilities(name) else "unknown")
     import spending
@@ -925,6 +958,8 @@ def main() -> int:
     r.add_argument("--model")
     r.add_argument("--prompt-file")
     r.add_argument("--dry-run", action="store_true", help=_("only print the command that would run; no model call"))
+    r.add_argument("--session", help=_("continue this session in the background (a mailbox fork): the run takes its "
+                                       "runtime and that runtime's arguments for it"))
     r.add_argument("extra", nargs="*", help=_("extra claude arguments (after --)"))
     e = sub.add_parser("exec", help=_("long-running streaming session: build the flags from the declaration, then exec "
                                       "claude (stdin/stdout are stream-json)"))

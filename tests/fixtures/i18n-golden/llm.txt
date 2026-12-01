@@ -18,6 +18,7 @@ $ llm.py run --help    # help
 [exit 0]
 --- stdout
 usage: llm.py run [-h] [--cwd CWD] [--model MODEL] [--prompt-file PROMPT_FILE] [--dry-run]
+                  [--session SESSION]
                   point [extra ...]
 
 positional arguments:
@@ -30,6 +31,7 @@ options:
   --model MODEL
   --prompt-file PROMPT_FILE
   --dry-run             只印出會執行的指令,不呼叫模型
+  --session SESSION     在背景接著這個 session 跑(信箱的 fork):這次執行用它的 runtime,以及那個 runtime 給它的參數
 --- stderr
 
 $ llm.py exec --help    # help

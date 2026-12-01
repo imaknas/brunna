@@ -27,7 +27,6 @@
  "way to wake an idle session": "叫醒閒置 session 的方法",
  "an idle open session is woken when a letter arrives for it": "有信來時叫醒開著但閒置的 session",
  "{label}: {why}": "{label}:{why}",
- "session {sid} can't be resumed in the background (its runtime isn't {runtime})": "session {sid} 不能在背景接著跑(它的 runtime 不是 {runtime})",
  "way to tell whether a session is busy, idle or waiting on a dialog": "判斷 session 在忙、閒置或卡在對話框的方法",
  "way to read how a session's last reply ended": "讀取 session 最後回覆結尾的方法",
  "agent runs outside the platform's throwaway worktree": "在平台拋棄式 worktree 以外跑 agent",
@@ -44,5 +43,6 @@
  "way to tell which of a server's tools a credentials job's rules name": "分辨憑證 job 的規則列出 server 哪些工具的方法",
  "unattended jobs on the platform's own MCP grants (credentials:)": "使用平台自有 MCP 授權的無人值守 job(credentials:)",
  "way to let only a sandboxed project's sessions write a folder (brunna push requests)": "只讓沙盒專案的 session 寫一個資料夾的方法(brunna push 請求)",
- "way to render its own settings for a sandboxed project's sessions": "為沙盒專案的 session 渲染它自己設定的方法"
+ "way to render its own settings for a sandboxed project's sessions": "為沙盒專案的 session 渲染它自己設定的方法",
+ "session {sid} can't be resumed in the background": "session {sid} 不能在背景接著跑"
 }
