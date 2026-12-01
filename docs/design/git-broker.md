@@ -2817,39 +2817,54 @@ operation runs. Asserted every round: no file of the tree in a git dir, no `reba
 unmoved on a refused round (on a completed one, where it should be). The control (P1's rules plus the worktree, one
 process) lands files of the tree in `.git`. The `full` tier runs 2 rounds per operation (the owner's point 21).
 
-**The recorded run (12-01, git 2.54.0, Apple Git-157, branch commit a7be85b9):** `GIT_BROKER_RACE_ROUNDS=40
-GIT_BROKER_RACE_SECONDS=90`, so at least 40 rounds and 90 s of swapping per operation (r1 S12, the owner's point 21).
-It passed for all 21 operations, 33 min in all. In every round of every operation, no file of the tree reached a git
-dir, no `rebase-merge/` or `index.lock` was left, and HEAD stayed where it was on every refused round. The review's
-fixes after it (below) don't touch the protocol; the `full` tier's rounds run on the final tree.
+**The recorded run (12-01, git 2.54.0, Apple Git-157, on the slice's final protocol):** `GIT_BROKER_RACE_ROUNDS=40
+GIT_BROKER_RACE_SECONDS=90`, so at least 40 rounds and 90 s of swapping per operation (r1 S12, the owner's point 21),
+34 operations, 52 min in all, after the review's fixes and with every form around a stop (r3 S-f). It passed for
+every one: in every round, no file of the tree reached a git dir, no `rebase-merge/` of the tree's and no
+`index.lock` was left, HEAD stayed where it was on every refused round, and a completed round left the worktree as
+the index says. (A first run of the 21 forms without the stop forms, before the review's fixes, passed too.)
 
 | operation | rounds | completed | refused | swaps |
 |---|---|---|---|---|
-| `stash pop` | 78 | 11 | 67 | 25559 |
-| `stash push` | 58 | 17 | 41 | 14752 |
-| `apply` | 79 | 14 | 65 | 18246 |
-| `am` | 40 | 5 | 35 | 22384 |
-| `rm` | 57 | 50 | 7 | 18429 |
-| `mv` | 109 | 0 | 109 | 16712 |
-| `reset --hard` | 66 | 58 | 8 | 17820 |
-| `reset --keep` | 116 | 17 | 99 | 33160 |
-| `restore --source` | 152 | 129 | 23 | 27746 |
-| `checkout <rev> -- <paths>` | 99 | 83 | 16 | 23493 |
-| `switch` | 88 | 22 | 66 | 31620 |
-| `checkout` | 95 | 24 | 71 | 35100 |
-| `merge` | 97 | 15 | 82 | 40270 |
-| `merge --ff-only` | 103 | 18 | 85 | 33631 |
-| `rebase` | 133 | 3 | 130 | 33260 |
-| `cherry-pick` | 87 | 12 | 75 | 38252 |
-| `revert` | 66 | 21 | 45 | 29189 |
-| `pull` | 80 | 13 | 67 | 42524 |
-| `clone` | 77 | 0 | 77 | 2278 |
-| `worktree add` | 110 | 0 | 110 | 6222 |
-| `worktree remove` | 183 | 103 | 80 | 20388 |
+| `stash pop` | 106 | 20 | 86 | 36546 |
+| `stash push` | 137 | 13 | 124 | 24606 |
+| `apply` | 193 | 7 | 186 | 27984 |
+| `am` | 128 | 16 | 112 | 54612 |
+| `rm` | 190 | 181 | 9 | 44756 |
+| `mv` | 256 | 0 | 256 | 19914 |
+| `reset --hard` | 141 | 105 | 36 | 34480 |
+| `reset --keep` | 229 | 19 | 210 | 57483 |
+| `restore --source` | 236 | 187 | 49 | 37086 |
+| `checkout <rev> -- <paths>` | 177 | 153 | 24 | 41063 |
+| `switch` | 99 | 15 | 84 | 38764 |
+| `checkout` | 94 | 22 | 72 | 36156 |
+| `merge` | 103 | 20 | 83 | 39680 |
+| `merge --ff-only` | 174 | 16 | 158 | 56409 |
+| `rebase` | 219 | 4 | 215 | 50890 |
+| `cherry-pick` | 138 | 8 | 130 | 65205 |
+| `revert` | 128 | 12 | 116 | 57791 |
+| `pull` | 130 | 11 | 119 | 65365 |
+| `clone` | 142 | 0 | 142 | 4333 |
+| `worktree add` | 183 | 0 | 183 | 10025 |
+| `worktree remove` | 349 | 214 | 135 | 34159 |
+| `merge, conflicted` | 179 | 0 | 179 | 62184 |
+| `merge --squash` | 180 | 21 | 159 | 60726 |
+| `merge --abort` | 212 | 0 | 212 | 38840 |
+| `stash apply` | 169 | 9 | 160 | 56222 |
+| `cherry-pick --abort` | 220 | 0 | 220 | 39740 |
+| `cherry-pick --skip` | 236 | 0 | 236 | 40353 |
+| `cherry-pick --continue` | 230 | 230 | 0 | 42540 |
+| `revert --abort` | 162 | 125 | 37 | 38372 |
+| `revert --skip` | 206 | 184 | 22 | 39872 |
+| `revert --continue` | 264 | 264 | 0 | 41027 |
+| `rebase --abort` | 116 | 106 | 10 | 28864 |
+| `rebase --continue` | 61 | 61 | 0 | 34962 |
+| `rebase --skip` | 65 | 48 | 17 | 15837 |
 
 A completed round is one the attack didn't hit while P2 wrote; a refused one is the check turning the attack
-into a refusal, with what P2 wrote put back. `clone` and `worktree add` never completed under the attack: the
-attacker starts on the folder as soon as it appears, during the checkout.
+into a refusal, with what P2 wrote put back. `clone` and `worktree add` never completed under the attack (the
+attacker starts on the folder as soon as it appears); the `--continue` forms write little in `d`, so the attack
+rarely meets them. A conflicted merge exits 1 by design, so its rounds count as refused.
 
 **Timings** (each composition through the wrapper and the broker, on an idle machine; r2's prototype in the second
 column):
