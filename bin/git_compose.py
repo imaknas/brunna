@@ -1011,3 +1011,500 @@ class Ops(Compose):
                 raise Fail(_("git {sub}: the worktree couldn't be written as the operation says ({why}); the index "
                              "didn't move", sub=self.sub, why=why))
         self.p1("update-index", "-q", "--refresh")
+
+    # ----- shared by merge, rebase, cherry-pick and revert -----
+
+    def xopts(self) -> list[str]:
+        strategy = self.opt("-s", "--strategy")
+        if strategy not in (None, "ort", "recursive"):
+            raise gb.Answer(_("the {name} strategy isn't composed: the platform's merges are git's ort; nothing was run",
+                              name=strategy))
+        return [f"-X{v}" for o, v in self.call.opts if o in ("-X", "--strategy-option")]
+
+    def merge_tree(self, ours: str, theirs: str, base: str | None = None, unrelated: bool = False):
+        """(tree, clean, stages) of a three-way merge, written as objects by P1 (merge-tree --write-tree); the tree
+        holds the conflict markers, stages are the conflict paths' entries."""
+        args = ["merge-tree", "--write-tree", "-z", "--no-messages", *self.xopts()]
+        if base:
+            args.append(f"--merge-base={base}")
+        if unrelated:
+            args.append("--allow-unrelated-histories")
+        r = self.p1(*args, ours, theirs)
+        if r.code not in (0, 1):
+            self.ok(r, "merge-tree")
+        parts = r.out.split(b"\0")
+        stages = []
+        for rec in parts[1:]:
+            if not rec:
+                break
+            meta, path = rec.split(b"\t", 1)
+            mode, oid, st = meta.decode().split(" ")
+            stages.append((os.fsdecode(path), int(st), mode, oid))
+        return parts[0].decode().strip(), r.code == 0, stages
+
+    def commit_tree(self, tree: str, parents: list[str], message: bytes, author: dict | None = None) -> str:
+        self.check_tree(tree)
+        args = ["commit-tree", tree, *(x for p in parents for x in ("-p", p))]
+        return self.ok(self.p1(*args, stdin=message, env=author or {}), "commit-tree").text.strip()
+
+    def author_of(self, commit: str) -> dict:
+        r = self.ok(self.p1("show", "-s", "--format=%an%x00%ae%x00%ad", "--date=raw", commit), "show")
+        name, email, date = r.out.rstrip(b"\n").decode("utf-8", errors="replace").split("\0")
+        return {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": date}
+
+    def message_of(self, commit: str) -> bytes:
+        return self.ok(self.p1("show", "-s", "--format=%B", commit), "show").out.rstrip(b"\n") + b"\n"
+
+    def parents_of(self, commit: str) -> list[str]:
+        r = self.ok(self.p1("rev-list", "--parents", "-n", "1", commit), "rev-list")
+        return r.text.split()[1:]
+
+    def ancestor(self, a: str, b: str) -> bool:
+        return self.p1("merge-base", "--is-ancestor", a, b).code == 0
+
+    def require_clean_index(self, what: str) -> None:
+        idx = self.ls_index(None)
+        if any(s for (_p, s) in idx):
+            raise gb.Answer(_("error: {what} isn't possible because you have unmerged files; nothing was run",
+                              what=what), 128)
+        if self.p1("diff-index", "--cached", "--quiet", "HEAD", "--").code != 0:
+            raise gb.Answer(_("error: your index has staged changes: commit or stash them before {what}; nothing was "
+                              "run", what=what), 128)
+
+    def require_clean(self, what: str) -> None:
+        self.require_clean_index(what)
+        if self.p1("diff-files", "--quiet").code != 0:
+            raise gb.Answer(_("error: cannot {what}: you have unstaged changes; commit or stash them; nothing was run",
+                              what=what), 128)
+
+    def conflict_text(self, stages) -> str:
+        return "".join(_("CONFLICT: merge conflict in {path}", path=p) + "\n"
+                       for p in sorted({s[0] for s in stages}))
+
+    def commit_index(self, parents: list[str], message: bytes, author: dict | None = None) -> str:
+        """The current index (checked: B2, no gitlink) as a commit on these parents."""
+        self.b.check_index(self.ctx)
+        tree = self.ok(self.p1("write-tree"), "write-tree").text.strip()
+        return self.commit_tree(tree, parents, message, author)
+
+    # ----- merge -----
+
+    def op_merge(self) -> int:
+        if self.has("--abort"):
+            return self.merge_abort()
+        if self.has("--continue"):
+            return self.merge_continue()
+        if self.has("--quit"):
+            self.clear_state()
+            return 0
+        if self.read_state("MERGE_HEAD") is not None:
+            raise gb.Answer(_("fatal: you have not concluded your merge (MERGE_HEAD exists): commit, or merge --abort; "
+                              "nothing was run"), 128)
+        if len(self.call.pos) != 1:
+            raise gb.Answer(_("merge takes one commit (an octopus merge isn't composed); nothing was run"))
+        msg_file = self.opt("-F", "--file")
+        if msg_file not in (None, "-"):
+            raise gb.Answer(_("merge -F <file>: give the message with -m, or on stdin with -F -; nothing was run"))
+        name = self.call.pos[0]
+        theirs = self.must(name)
+        ref, cur = self.head()
+        squash, no_commit = self.has("--squash"), self.has("--no-commit")
+        if cur is None:
+            raise gb.Answer(_("merge into an unborn branch isn't composed: use git reset --hard {name}; nothing was run",
+                              name=name))
+        self.require_clean_index("merging")
+        if self.ancestor(theirs, cur):
+            self.say(_("Already up to date."))
+            return 0
+        ff = self.ancestor(cur, theirs)
+        if self.has("--ff-only") and not ff:
+            raise gb.Answer(_("fatal: Not possible to fast-forward, aborting; nothing was run"), 128)
+        old_tree = self.tree(cur)
+        if ff and not self.has("--no-ff") and not squash and not no_commit:
+            self.transition(old_tree, self.tree(theirs))
+            self.move_head(cur, theirs, f"merge {name}: Fast-forward")
+            self.say(_("Updating {a}..{b}\nFast-forward", a=cur[:7], b=theirs[:7]))
+            return 0
+        tree, clean, stages = self.merge_tree(cur, theirs, unrelated=self.has("--allow-unrelated-histories"))
+        message = self.merge_message(name, ref)
+        if not clean:
+            self.transition(old_tree, tree, stages=stages)
+            self.write_merge_state(theirs, message, stages, squash)
+            self.say(self.conflict_text(stages) + _("Automatic merge failed; fix conflicts and then commit the result."))
+            return 1
+        if squash:
+            self.transition(old_tree, tree)
+            self.write_state({"SQUASH_MSG": self.squash_message(cur, theirs)})
+            self.say(_("Squash commit -- not updating HEAD"))
+            return 0
+        if no_commit:
+            self.transition(old_tree, tree)
+            self.write_merge_state(theirs, message, [], False)
+            self.say(_("Automatic merge went well; stopped before committing as requested"))
+            return 0
+        commit = self.commit_tree(tree, [cur, theirs], message)
+        self.transition(old_tree, tree)
+        self.move_head(cur, commit, f"merge {name}: Merge made by the 'ort' strategy.")
+        self.say(_("Merge made by the 'ort' strategy."))
+        return 0
+
+    def merge_message(self, name: str, ref: str | None) -> bytes:
+        given = self.opt("-m", "--message")
+        if self.opt("-F", "--file") == "-":
+            return self.stdin or b""
+        if given is not None:
+            return (given.rstrip("\n") + "\n").encode()
+        if self.rev(f"refs/heads/{name}") is not None:
+            what = f"branch '{name}'"
+        elif self.p1("rev-parse", "-q", "--verify", f"refs/remotes/{name}").code == 0:
+            what = f"remote-tracking branch '{name}'"
+        else:
+            what = f"commit '{name}'"
+        into = (ref or "").removeprefix("refs/heads/")
+        return (f"Merge {what}" + (f" into {into}" if into and into not in ("main", "master") else "") + "\n").encode()
+
+    def squash_message(self, cur: str, theirs: str) -> bytes:
+        r = self.p1("log", "--format=commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n%w(0,4,4)%B", f"{cur}..{theirs}")
+        return b"Squashed commit of the following:\n\n" + r.out
+
+    def write_merge_state(self, theirs: str, message: bytes, stages, squash: bool) -> None:
+        paths = sorted({s[0] for s in stages})
+        note = ("\n# Conflicts:\n" + "".join(f"#\t{p}\n" for p in paths)).encode() if paths else b""
+        if squash:
+            self.write_state({"SQUASH_MSG": message + note})
+            return
+        self.write_state({"MERGE_HEAD": (theirs + "\n").encode(), "MERGE_MSG": message + note,
+                          "MERGE_MODE": b"no-ff" if self.has("--no-ff") else b""})
+
+    def merge_abort(self) -> int:
+        if self.read_state("MERGE_HEAD") is None:
+            raise gb.Answer(_("fatal: there is no merge to abort (MERGE_HEAD missing); nothing was run"), 128)
+        _ref, cur = self.head()
+        tree = self.tree(cur)
+        self.reset_merge(tree, tree)
+        self.clear_state()
+        return 0
+
+    def merge_continue(self) -> int:
+        theirs = (self.read_state("MERGE_HEAD") or b"").decode().split()
+        if not theirs:
+            raise gb.Answer(_("fatal: there is no merge in progress (MERGE_HEAD missing); nothing was run"), 128)
+        if any(s for (_p, s) in self.ls_index(None)):
+            raise gb.Answer(_("error: Committing is not possible because you have unmerged files; nothing was run"),
+                            128)
+        _ref, cur = self.head()
+        msg = self.read_state("MERGE_MSG") or b"Merge\n"
+        msg = b"".join(x + b"\n" for x in msg.split(b"\n") if not x.startswith(b"#")).rstrip(b"\n") + b"\n"
+        commit = self.commit_index([cur, *theirs], msg)
+        self.move_head(cur, commit, "commit (merge): " + msg.decode("utf-8", errors="replace").splitlines()[0])
+        self.clear_state()
+        return 0
+
+    # ----- the sequencer: rebase, cherry-pick, revert -----
+
+    def check_stop(self) -> None:
+        """The check after a stop (N2): the todo and done lines a stopped rebase holds; an exec line aborts the
+        operation by composition."""
+        for name in ("git-rebase-todo", "done"):
+            for line in (self.read_state(name, REBASE_DIR) or b"").decode("utf-8", errors="replace").splitlines():
+                word = line.strip().split(" ", 1)[0] if line.strip() else ""
+                if word and not word.startswith("#") and word not in ("pick", "p", "drop", "d", "noop"):
+                    self.abort_rebase(quiet=True)
+                    raise Fail(_("the stopped rebase's todo holds a '{word}' line, which the platform never runs: the "
+                                 "rebase was aborted, and the branch is as it was before it", word=word), gb.NOT_RUN)
+
+    def rebase_state(self) -> dict | None:
+        head_name = self.read_state("head-name", REBASE_DIR)
+        if head_name is None:
+            return None
+        get = lambda n: (self.read_state(n, REBASE_DIR) or b"").decode("utf-8", errors="replace")  # noqa: E731
+        return {"head_name": head_name.decode().strip(), "onto": get("onto").strip(), "orig": get("orig-head").strip(),
+                "todo": [x for x in get("git-rebase-todo").splitlines() if x.strip() and not x.startswith("#")],
+                "done": [x for x in get("done").splitlines() if x.strip()],
+                "stopped": get("stopped-sha").strip(), "message": get("message").encode()}
+
+    def write_rebase_state(self, head_name: str, onto: str, orig: str, done: list[str], todo: list[str],
+                           stopped: str, message: bytes, author: dict) -> None:
+        """rebase-merge/ in git's own format (git 2.54's merge backend), no exec lines: the owner's git continues or
+        aborts it as its own."""
+        def q(v):
+            return "'" + v.replace("'", "'\\''") + "'"
+        script = "".join(f"{k}={q(v if k != 'GIT_AUTHOR_DATE' else '@' + v)}\n" for k, v in author.items())
+        files = {"head-name": head_name + "\n", "onto": onto + "\n", "orig-head": orig + "\n",
+                 "git-rebase-todo": "".join(x + "\n" for x in todo), "done": "".join(x + "\n" for x in done),
+                 "msgnum": f"{len(done)}\n", "end": f"{len(done) + len(todo)}\n", "author-script": script,
+                 "interactive": "", "stopped-sha": stopped + "\n", "drop_redundant_commits": "",
+                 "no-reschedule-failed-exec": ""}
+        self.write_state({k: v.encode() for k, v in files.items()} | {"message": message}, folder=REBASE_DIR)
+        self.write_state({"REBASE_HEAD": (stopped + "\n").encode()})
+
+    def abort_rebase(self, quiet: bool = False) -> int:
+        st = self.rebase_state()
+        if st is None:
+            raise gb.Answer(_("fatal: no rebase in progress; nothing was run"), 128)
+        _ref, cur = self.head()
+        self.transition(self.tree(cur), self.tree(st["orig"]), mode="reset",
+                        before={**self.ls_tree(self.tree(cur)),
+                                **{p: v for (p, _s), v in self.ls_index(None).items()}})
+        if st["head_name"].startswith("refs/heads/"):
+            self.ok(self.p1("symbolic-ref", "-m", "rebase (abort): returning to " + st["head_name"], "HEAD",
+                            st["head_name"]), "symbolic-ref")
+        else:
+            self.ok(self.p1("update-ref", "--no-deref", "-m", "rebase (abort)", "HEAD", st["orig"]), "update-ref")
+        self.drop_folder(REBASE_DIR)
+        self.write_state({"REBASE_HEAD": None})
+        return 0
+
+    def op_rebase(self) -> int:
+        if self.has("--abort"):
+            return self.abort_rebase()
+        if self.has("--quit"):
+            self.drop_folder(REBASE_DIR)
+            self.write_state({"REBASE_HEAD": None})
+            return 0
+        if self.has("--continue") or self.has("--skip"):
+            return self.rebase_resume(skip=self.has("--skip"))
+        if self.rebase_state() is not None:
+            raise gb.Answer(_("fatal: a rebase is already in progress: --continue, --skip or --abort it; nothing was "
+                              "run"), 128)
+        pos = list(self.call.pos)
+        if len(pos) > 1:
+            raise gb.Answer(_("rebase <upstream> <branch> isn't composed: switch to the branch first; nothing was run"))
+        ref, cur = self.head()
+        if cur is None:
+            raise gb.Answer(_("fatal: no commit to rebase yet; nothing was run"), 128)
+        upstream = self.must(pos[0]) if pos else self.must("@{upstream}")
+        onto_name = self.opt("--onto")
+        onto = self.must(onto_name) if onto_name else upstream
+        if self.has("--keep-base"):
+            onto = self.ok(self.p1("merge-base", upstream, cur), "merge-base").text.split()[0]
+        self.require_clean("rebase")
+        r = self.ok(self.p1("rev-list", "--reverse", "--no-merges", "--right-only", "--cherry-pick",
+                            f"{upstream}...{cur}"), "rev-list")
+        commits = r.text.split()
+        if onto_name is None and self.ancestor(upstream, cur) and not self.has("--keep-base") \
+                and self.ok(self.p1("merge-base", upstream, cur)).text.split()[0] == upstream:
+            self.say(_("Current branch {name} is up to date.", name=(ref or "HEAD").removeprefix("refs/heads/")))
+            return 0
+        head_name = ref or "detached HEAD"
+        return self.sequence("rebase", commits, onto, cur, head_name, done=[])
+
+    def todo_line(self, commit: str) -> str:
+        subj = self.p1("show", "-s", "--format=%s", commit).text.strip()
+        return f"pick {commit} # {subj}"
+
+    def sequence(self, kind: str, commits: list[str], base: str, orig: str, head_name: str, done: list[str],
+                 worktree_at: str | None = None, onto: str | None = None) -> int:
+        """The commits picked one at a time onto base (merge-tree, then commit-tree); the worktree moves once at the end
+        (or to the stop's tree at a conflict, with the state written for --continue): rebase's own sequence."""
+        cur = base
+        start_tree = self.tree(worktree_at or orig)
+        for i, c in enumerate(commits):
+            parents = self.parents_of(c)
+            if len(parents) > 1:
+                continue
+            tree, clean, stages = self.merge_tree(cur, c, base=parents[0] if parents else self.empty_tree())
+            line = self.todo_line(c)
+            if not clean:
+                msg = self.message_of(c)
+                note = ("\n# Conflicts:\n" + "".join(f"#\t{p}\n" for p in sorted({s[0] for s in stages}))).encode()
+                self.transition(start_tree, tree, stages=stages)
+                self.ok(self.p1("update-ref", "--no-deref", "-m", f"rebase: stopped at {c[:7]}", "HEAD", cur),
+                        "update-ref")
+                self.write_rebase_state(head_name, onto or base, orig,
+                                        done + [line], [self.todo_line(x) for x in commits[i + 1:]], c, msg + note,
+                                        self.author_of(c))
+                self.write_state({"ORIG_HEAD": (orig + "\n").encode()})
+                self.check_stop()
+                self.say(self.conflict_text(stages) + _("could not apply {what}", what=self.short(c)) + "\n"
+                         + _("Resolve the conflicts, git add them, then git rebase --continue (or --skip, or "
+                             "--abort)."))
+                return 1
+            done = done + [line]
+            if tree == self.tree(cur):
+                continue
+            cur = self.commit_tree(tree, [cur], self.message_of(c), self.author_of(c))
+        if self.tree(cur) != start_tree:
+            self.transition(start_tree, self.tree(cur))
+        self.finish_rebase(head_name, cur, orig)
+        return 0
+
+    def finish_rebase(self, head_name: str, cur: str, orig: str) -> None:
+        if head_name.startswith("refs/heads/"):
+            self.ok(self.p1("update-ref", "-m", f"rebase (finish): {head_name}", head_name, cur), "update-ref")
+            self.ok(self.p1("symbolic-ref", "-m", f"rebase (finish): returning to {head_name}", "HEAD", head_name),
+                    "symbolic-ref")
+        else:
+            self.ok(self.p1("update-ref", "--no-deref", "-m", "rebase (finish)", "HEAD", cur), "update-ref")
+        self.write_state({"ORIG_HEAD": (orig + "\n").encode(), "REBASE_HEAD": None})
+        self.drop_folder(REBASE_DIR)
+        self.say(_("Successfully rebased and updated {name}.", name=head_name))
+
+    def rebase_resume(self, skip: bool) -> int:
+        st = self.rebase_state()
+        if st is None:
+            raise gb.Answer(_("fatal: no rebase in progress; nothing was run"), 128)
+        self.check_stop()
+        _ref, cur = self.head()
+        if skip:
+            tree = self.tree(cur)
+            self.reset_merge(tree, tree)
+        else:
+            if any(s for (_p, s) in self.ls_index(None)):
+                raise gb.Answer(_("error: you have unmerged files: resolve them and git add them first; nothing was "
+                                  "run"), 128)
+            if self.p1("diff-index", "--cached", "--quiet", "HEAD", "--").code != 0:
+                msg = b"".join(x + b"\n" for x in st["message"].split(b"\n")
+                               if not x.startswith(b"#")).rstrip(b"\n") + b"\n"
+                author = self.author_of(st["stopped"]) if st["stopped"] else None
+                new = self.commit_index([cur], msg, author)
+                self.ok(self.p1("update-ref", "--no-deref", "-m", "rebase (continue)", "HEAD", new), "update-ref")
+                cur = new
+        commits = [x.split()[1] for x in st["todo"]]
+        self.write_state({"REBASE_HEAD": None})
+        return self.sequence_from(st, commits, cur)
+
+    def sequence_from(self, st: dict, commits: list[str], cur: str) -> int:
+        """Rebase's sequence again from cur, the worktree at cur's tree (after a resolved or skipped stop)."""
+        self.drop_folder(REBASE_DIR)
+        return self.sequence("rebase", commits, cur, st["orig"], st["head_name"], st["done"], worktree_at=cur,
+                             onto=st["onto"])
+
+    def op_cherry_pick(self) -> int:
+        return self.pick(revert=False)
+
+    def op_revert(self) -> int:
+        return self.pick(revert=True)
+
+    def pick(self, revert: bool) -> int:
+        head_file = "REVERT_HEAD" if revert else "CHERRY_PICK_HEAD"
+        what = "revert" if revert else "cherry-pick"
+        if self.has("--abort"):
+            return self.pick_abort(head_file)
+        if self.has("--quit"):
+            self.write_state({head_file: None, "MERGE_MSG": None})
+            self.drop_folder("sequencer")
+            return 0
+        if self.has("--continue") or self.has("--skip"):
+            return self.pick_resume(revert, skip=self.has("--skip"))
+        if self.read_state(head_file) is not None or self.read_state("head", "sequencer") is not None:
+            raise gb.Answer(_("error: a {what} is already in progress: --continue, --skip or --abort it; nothing was "
+                              "run", what=what), 128)
+        if not self.call.pos:
+            raise gb.Answer(_("fatal: no commit given; nothing was run"), 128)
+        commits = []
+        for spec in self.call.pos:
+            if ".." in spec:
+                commits += self.ok(self.p1("rev-list", "--reverse", "--no-merges", spec), "rev-list").text.split()
+            else:
+                commits.append(self.must(spec))
+        ref, cur = self.head()
+        if cur is None:
+            raise gb.Answer(_("fatal: no commit to {what} onto yet; nothing was run", what=what), 128)
+        self.require_clean_index(what)
+        for c in commits:
+            if len(self.parents_of(c)) > 1:
+                raise gb.Answer(_("error: {what} of a merge commit ({commit}) isn't composed; nothing was run",
+                                  what=what, commit=c[:7]), 128)
+        return self.pick_sequence(revert, commits, cur, cur)
+
+    def pick_message(self, c: str, revert: bool) -> bytes:
+        if revert:
+            subj = self.p1("show", "-s", "--format=%s", c).text.strip()
+            return f'Revert "{subj}"\n\nThis reverts commit {c}.\n'.encode()
+        msg = self.message_of(c)
+        if self.has("-x"):
+            msg = msg.rstrip(b"\n") + f"\n\n(cherry picked from commit {c})\n".encode()
+        return msg
+
+    def pick_sequence(self, revert: bool, commits: list[str], cur: str, orig: str) -> int:
+        what = "revert" if revert else "cherry-pick"
+        start_tree = self.tree(cur)
+        for i, c in enumerate(commits):
+            parents = self.parents_of(c)
+            parent = parents[0] if parents else self.empty_tree()
+            base, theirs = (c, parent) if revert else (parent, c)
+            tree, clean, stages = self.merge_tree(cur, theirs, base=base)
+            msg = self.pick_message(c, revert)
+            author = None if revert else self.author_of(c)
+            if not clean:
+                if self.tree(cur) != start_tree:
+                    self.transition(start_tree, self.tree(cur))
+                    self.ok(self.p1("update-ref", "-m", f"{what}: fast-forward", "HEAD", cur), "update-ref")
+                note = ("\n# Conflicts:\n" + "".join(f"#\t{p}\n" for p in sorted({s[0] for s in stages}))).encode()
+                self.transition(self.tree(cur), tree, stages=stages)
+                self.write_state({"REVERT_HEAD" if revert else "CHERRY_PICK_HEAD": (c + "\n").encode(),
+                                  "MERGE_MSG": msg + note})
+                rest = commits[i:]
+                if len(rest) > 1:
+                    verb = "revert" if revert else "pick"
+                    todo = "".join(f"{verb} {x[:7]} {self.p1('show', '-s', '--format=%s', x).text.strip()}\n"
+                                   for x in rest)
+                    opts = "[options]\n\trecord-origin = true\n" if self.has("-x") else ""
+                    self.write_state({"head": (orig + "\n").encode(), "abort-safety": (cur + "\n").encode(),
+                                      "todo": todo.encode(), **({"opts": opts.encode()} if opts else {})},
+                                     folder="sequencer")
+                self.say(self.conflict_text(stages) + _("error: could not {what} {commit}", what=what,
+                                                        commit=self.short(c)) + "\n"
+                         + _("Resolve the conflicts, git add them, then git {what} --continue (or --skip, or --abort).",
+                             what=what))
+                return 1
+            if tree == self.tree(cur) and not self.has("--allow-empty"):
+                raise Fail(_("The previous {what} is now empty ({commit}); the commits before it were applied",
+                             what=what, commit=c[:7]), 1) if i else gb.Answer(
+                    _("The {what} of {commit} is empty; nothing was run", what=what, commit=c[:7]), 1)
+            cur = self.commit_tree(tree, [cur], msg, author)
+        if self.tree(cur) != start_tree:
+            self.transition(start_tree, self.tree(cur))
+        self.ok(self.p1("update-ref", "-m", f"{what}: done", "HEAD", cur), "update-ref")
+        self.drop_folder("sequencer")
+        return 0
+
+    def pick_resume(self, revert: bool, skip: bool) -> int:
+        head_file = "REVERT_HEAD" if revert else "CHERRY_PICK_HEAD"
+        stopped = (self.read_state(head_file) or b"").decode().strip()
+        todo = (self.read_state("todo", "sequencer") or b"").decode().splitlines()
+        orig = (self.read_state("head", "sequencer") or b"").decode().strip()
+        if not stopped and not todo:
+            raise gb.Answer(_("error: no {what} in progress; nothing was run",
+                              what="revert" if revert else "cherry-pick"), 128)
+        for line in todo:
+            if line.split(" ", 1)[0] not in ("pick", "revert", "p"):
+                raise Fail(_("the sequencer's todo holds a '{word}' line, which the platform never runs; nothing was "
+                             "run", word=line.split(" ", 1)[0]), gb.NOT_RUN)
+        _ref, cur = self.head()
+        if skip:
+            tree = self.tree(cur)
+            self.reset_merge(tree, tree)
+        elif stopped:
+            if any(s for (_p, s) in self.ls_index(None)):
+                raise gb.Answer(_("error: you have unmerged files: resolve them and git add them first; nothing was "
+                                  "run"), 128)
+            msg = self.read_state("MERGE_MSG") or b""
+            msg = b"".join(x + b"\n" for x in msg.split(b"\n") if not x.startswith(b"#")).rstrip(b"\n") + b"\n"
+            new = self.commit_index([cur], msg, None if revert else self.author_of(stopped))
+            self.ok(self.p1("update-ref", "-m", "commit (cherry-pick)", "HEAD", new), "update-ref")
+            cur = new
+        self.write_state({head_file: None, "MERGE_MSG": None})
+        rest = [self.must(line.split()[1]) for line in todo[1:]] if todo else []
+        if not rest:
+            self.drop_folder("sequencer")
+            return 0
+        return self.pick_sequence(revert, rest, cur, orig or cur)
+
+    def pick_abort(self, head_file: str) -> int:
+        orig = (self.read_state("head", "sequencer") or b"").decode().strip()
+        if self.read_state(head_file) is None and not orig:
+            raise gb.Answer(_("error: no cherry-pick or revert in progress; nothing was run"), 128)
+        _ref, cur = self.head()
+        target = orig or cur
+        tree = self.tree(cur)
+        if target == cur:
+            self.reset_merge(tree, tree)
+        else:
+            self.transition(tree, self.tree(target), mode="reset",
+                            before={**self.ls_tree(tree), **{p: v for (p, _s), v in self.ls_index(None).items()}})
+            self.ok(self.p1("update-ref", "-m", "cherry-pick: abort", "HEAD", target), "update-ref")
+        self.write_state({head_file: None, "MERGE_MSG": None})
+        self.drop_folder("sequencer")
+        return 0

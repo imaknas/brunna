@@ -115,6 +115,195 @@ class Checkout(Base):
         self.assertEqual(self.owner_git("config", "--get", "branch.feat2.merge").stdout.strip(), "refs/heads/feat")
 
 
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Merges(Base):
+    def diverged(self):
+        """main and b each change f's one line (a conflict); b also adds g."""
+        self.made()
+        self.commit_on("b", {"f": "b\n", "g": "g\n"}, base="main")
+        self.commit_on("main", {"f": "m\n"})
+
+    def test_clean_merge_makes_a_two_parent_commit(self):
+        self.made()
+        self.commit_on("b", {"g": "g\n"}, base="main")
+        self.commit_on("main", {"h": "h\n"})
+        self.ok("merge", "b")
+        self.assertEqual(len(self.owner_git("rev-list", "--parents", "-n1", "HEAD").stdout.split()), 3)
+        self.assertEqual((self.ws / "g").read_text(), "g\n")
+        self.assertEqual(self.status(), "")
+        self.assertIn("Merge branch 'b'", self.owner_git("log", "-1", "--format=%s").stdout)
+
+    def test_fast_forward_and_ff_only(self):
+        self.made()
+        tip = self.commit_on("b", {"g": "g\n"}, base="main")
+        self.ok("merge", "--ff-only", "b")
+        self.assertEqual(self.head(), tip)
+        self.assertEqual(self.status(), "")
+
+    def test_conflicted_then_resolved_with_two_parents(self):
+        self.diverged()
+        before = self.head()
+        r = self.wrapped("merge", "b")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.head(), before)
+        self.assertIn("<<<<<<<", (self.ws / "f").read_text())
+        self.assertIn("UU f", self.status())
+        self.assertTrue((self.ws / ".git" / "MERGE_HEAD").exists())
+        (self.ws / "f").write_text("resolved\n")
+        self.ok("add", "f")
+        self.ok("commit", "-q", "--no-edit")
+        self.assertEqual(len(self.owner_git("rev-list", "--parents", "-n1", "HEAD").stdout.split()), 3)
+        self.assertEqual(self.status(), "")
+        self.assertFalse((self.ws / ".git" / "MERGE_HEAD").exists())
+
+    def test_the_owners_commit_completes_the_brokers_merge_state(self):
+        self.diverged()
+        self.wrapped("merge", "b")
+        (self.ws / "f").write_text("resolved\n")
+        self.owner_git("add", "f")
+        self.owner_git("commit", "-q", "--no-edit")
+        self.assertEqual(len(self.owner_git("rev-list", "--parents", "-n1", "HEAD").stdout.split()), 3)
+        self.assertIn("Merge branch 'b'", self.owner_git("log", "-1", "--format=%s").stdout)
+
+    def test_merge_continue_and_abort(self):
+        self.diverged()
+        before = self.head()
+        self.wrapped("merge", "b")
+        (self.ws / "local").write_text("untracked stays\n")
+        self.ok("merge", "--abort")
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.status(), "?? local\n")
+        self.assertEqual((self.ws / "f").read_text(), "m\n")
+        self.assertFalse((self.ws / "g").exists())
+        self.assertFalse((self.ws / ".git" / "MERGE_HEAD").exists())
+        self.wrapped("merge", "b")
+        (self.ws / "f").write_text("r\n")
+        self.ok("add", "f")
+        self.ok("merge", "--continue")
+        self.assertEqual(len(self.owner_git("rev-list", "--parents", "-n1", "HEAD").stdout.split()), 3)
+
+    def test_squash(self):
+        self.made()
+        self.commit_on("b", {"g": "g\n"}, base="main")
+        self.commit_on("main", {"h": "h\n"})
+        before = self.head()
+        self.ok("merge", "--squash", "b")
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.status(), "A  g\n")
+        self.assertTrue((self.ws / ".git" / "SQUASH_MSG").exists())
+        self.assertFalse((self.ws / ".git" / "MERGE_HEAD").exists())
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Rebases(Base):
+    def setup_topic(self, conflict: bool):
+        self.made()
+        self.commit_on("topic", {"t1": "1\n"}, "t1", base="main")
+        self.commit_on("topic", {"f": "topic\n" if conflict else "x\n", "t2": "2\n"}, "t2")
+        self.commit_on("topic", {"t3": "3\n"}, "t3")
+        self.commit_on("main", {"f": "main\n" if conflict else "x\n", "m": "m\n"}, "m1")
+        self.owner_git("checkout", "-q", "topic")
+
+    def subjects(self) -> list[str]:
+        return self.owner_git("log", "--format=%s", "main..HEAD").stdout.split()
+
+    def test_without_conflicts(self):
+        self.setup_topic(conflict=False)
+        self.ok("rebase", "main")
+        self.assertEqual(self.branch(), "topic")
+        self.assertTrue(self.owner_git("merge-base", "--is-ancestor", "main", "HEAD").returncode == 0)
+        self.assertEqual(self.subjects(), ["t3", "t2", "t1"])
+        self.assertEqual(self.status(), "")
+        self.assertEqual((self.ws / "m").read_text(), "m\n")
+
+    def test_conflict_then_continue(self):
+        self.setup_topic(conflict=True)
+        r = self.wrapped("rebase", "main")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertTrue((self.ws / ".git" / "rebase-merge" / "git-rebase-todo").exists())
+        self.assertIn("UU f", self.status())
+        (self.ws / "f").write_text("both\n")
+        self.ok("add", "f")
+        self.ok("rebase", "--continue")
+        self.assertEqual(self.branch(), "topic")
+        self.assertEqual(self.subjects(), ["t3", "t2", "t1"])
+        self.assertEqual(self.owner_git("show", "HEAD~1:f").stdout, "both\n")
+        self.assertFalse((self.ws / ".git" / "rebase-merge").exists())
+        self.assertEqual(self.status(), "")
+
+    def test_conflict_then_skip_and_abort(self):
+        self.setup_topic(conflict=True)
+        orig = self.head()
+        self.wrapped("rebase", "main")
+        self.ok("rebase", "--abort")
+        self.assertEqual(self.head(), orig)
+        self.assertEqual(self.branch(), "topic")
+        self.assertEqual(self.status(), "")
+        self.wrapped("rebase", "main")
+        self.ok("rebase", "--skip")
+        self.assertEqual(self.subjects(), ["t3", "t1"])
+        self.assertEqual(self.status(), "")
+
+    def test_the_owners_git_continues_and_aborts_the_brokers_rebase(self):
+        self.setup_topic(conflict=True)
+        orig = self.head()
+        self.wrapped("rebase", "main")
+        self.owner_git("rebase", "--abort")
+        self.assertEqual(self.head(), orig)
+        self.assertEqual(self.branch(), "topic")
+        self.wrapped("rebase", "main")
+        (self.ws / "f").write_text("both\n")
+        self.owner_git("add", "f")
+        r = subprocess.run(["git", "rebase", "--continue"], cwd=self.ws, capture_output=True, text=True,
+                           env={**__import__("test_git_broker").plain_env(self.home, self.owner_cfg), "GIT_EDITOR": ":"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.subjects(), ["t3", "t2", "t1"])
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Picks(Base):
+    def test_cherry_pick_and_revert(self):
+        self.made()
+        c = self.commit_on("b", {"g": "g\n"}, "add g", base="main")
+        self.ok("cherry-pick", "-x", "b")
+        self.assertEqual((self.ws / "g").read_text(), "g\n")
+        self.assertIn(f"cherry picked from commit {c}", self.owner_git("log", "-1", "--format=%B").stdout)
+        self.ok("revert", "HEAD")
+        self.assertFalse((self.ws / "g").exists())
+        self.assertIn('Revert "add g"', self.owner_git("log", "-1", "--format=%s").stdout)
+        self.assertEqual(self.status(), "")
+
+    def test_a_conflicted_pick_continues_and_aborts(self):
+        self.made()
+        self.commit_on("b", {"f": "b\n"}, "fb", base="main")
+        self.commit_on("main", {"f": "m\n"}, "fm")
+        before = self.head()
+        r = self.wrapped("cherry-pick", "b")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertTrue((self.ws / ".git" / "CHERRY_PICK_HEAD").exists())
+        self.ok("cherry-pick", "--abort")
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.status(), "")
+        self.wrapped("cherry-pick", "b")
+        (self.ws / "f").write_text("r\n")
+        self.ok("add", "f")
+        self.ok("cherry-pick", "--continue")
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s").stdout.strip(), "fb")
+        self.assertFalse((self.ws / ".git" / "CHERRY_PICK_HEAD").exists())
+
+    def test_the_owners_git_continues_a_brokers_pick(self):
+        self.made()
+        self.commit_on("b", {"f": "b\n"}, "fb", base="main")
+        self.commit_on("main", {"f": "m\n"}, "fm")
+        self.wrapped("cherry-pick", "b")
+        (self.ws / "f").write_text("r\n")
+        self.owner_git("add", "f")
+        r = subprocess.run(["git", "cherry-pick", "--continue"], cwd=self.ws, capture_output=True, text=True,
+                           env={**__import__("test_git_broker").plain_env(self.home, self.owner_cfg), "GIT_EDITOR": ":"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s").stdout.strip(), "fb")
+
+
 RACE_ROUNDS = int(os.environ.get("GIT_BROKER_RACE_ROUNDS") or 3)
 RACE_SECONDS = float(os.environ.get("GIT_BROKER_RACE_SECONDS") or 0)
 MARK = "racefile"
