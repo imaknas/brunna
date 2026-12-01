@@ -10,6 +10,9 @@ Claude Code does today.
   it is called follows what Claude Code's are called.
 - **D11:** the owner's Codex login may be used for the measurements Step 1 and Step 2 left (B1 on 0.172, `--output-schema`
   per schema, D14, `TELLS_ON`).
+- Built 12-01: Step 3's `session_status` and `session_summary` (the rollout read back from its end; a conformance
+  check on the owner's login sees a real session busy, then idle with its reply); `current_session` inside Codex's
+  sandbox (`inside_own_sandbox`); `REFRESH_INTERVAL_S` from Codex's source.
 - Who builds which (12-01): this session's platform runs and sessions (Step 3, the Step 1 and Step 2 leftovers); the other
   brunna session sandboxed sessions and the fence (Step 4, git-broker.md slices b–d). The Antigravity adapter follows
   (direction.md, the adapters' item 4).
@@ -1564,8 +1567,11 @@ only in `runtime.installed`** (this machine), and a test holds that:
   - `clean_env` drops `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_*`;
   - `billing` (an API key, or the file's `auth_mode`);
   - `credentials` (the file, and a note for a keyring store);
-  - `login_window`: `last_refresh` against `REFRESH_INTERVAL_S`, 7 days, a guess short of Codex's own until the login
-    list reads it, plus an hour's margin;
+  - `login_window`: `last_refresh` against `REFRESH_INTERVAL_S`, plus an hour's margin. Read from 0.172's source
+    (12-01, `codex-rs/login/src/auth/manager.rs`, `proactive_refresh_reason`): Codex refreshes within 5 minutes of the
+    access token's own expiry when the token carries one, and only otherwise 8 days after `last_refresh`. The platform
+    reads only `auth_mode` and `last_refresh`, never the token, so the guard covers the second rule alone; the first is
+    D14's case;
   - `login_check` (the file, its store, `codex login status` through a run home);
   - `doctor_notes`. Only `auth_mode` and `last_refresh` are read from the login file.
 - **`unconfined()`** reads the newest of all of a version's results, full and session.
@@ -1656,7 +1662,7 @@ test: `llm.providers.codex` (`impl: codex`, `models.standard: gpt-5.6-terra`) an
   so with `llm.budget.daily_usd` set it isn't made.
 
 **Left for later:**
-- `--output-schema` per schema; `REFRESH_INTERVAL_S` from Codex's source; D14's measurement;
+- `--output-schema` per schema; D14's measurement (now the main case: a refresh by the access token's expiry);
 - what Codex's git runs after a session's start (B1 on 0.172).
 
 #### Step 1 after its two cold code reviews (11-14)

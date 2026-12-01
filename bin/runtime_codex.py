@@ -2117,9 +2117,12 @@ def run(task):
 
 # ---------- auth (runtime_ports' auth port) ----------
 
-# How often Codex refreshes a ChatGPT login, assumed short of what its source says until the login list confirms it (r2
-# (9)): a check that would run past it waits for the next night instead
-REFRESH_INTERVAL_S = 7 * 86400
+# When Codex refreshes a ChatGPT login (0.172's codex-rs/login/src/auth/manager.rs, proactive_refresh_reason): within 5
+# minutes of the access token's own expiry when the token carries one, and only otherwise TOKEN_REFRESH_INTERVAL, 8 days,
+# after last_refresh. The platform reads only auth_mode and last_refresh from the login file, never the token, so this
+# guard (a check that would run past it waits for the next night) covers only the second rule; a refresh by the first
+# during a run is D14's case (the grace kill)
+REFRESH_INTERVAL_S = 8 * 86400
 LOGIN_MARGIN_S = 3600
 _LOGIN_ERROR = re.compile(r"401|unauthori[sz]ed|not logged in|log ?in|authentication|refresh token|expired", re.I)
 
