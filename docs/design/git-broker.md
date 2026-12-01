@@ -2706,6 +2706,237 @@ the owner's name and email, which the projects already see, and nothing private.
 elsewhere: for example, the identity passed with `-c` per call. That changes git's precedence, since the project's own
 config could no longer set it.
 
+### Slice b as built (12-01)
+
+Built as the slice says, with the owner's decisions on the open points and the deviations below. **No project is
+switched on;** the broker is still started only by tests, and no service is declared. Measured on macOS with real
+Seatbelt and git 2.54.0 (Apple Git-157); slice a's tests, measured on 2.50.1, pass unchanged on it.
+
+**What landed:**
+- `bin/git_compose.py`: the composed operations, called by the broker for every composed call and for the by-name P1
+  set (its header has the protocol step by step).
+- `bin/git_broker.py`: the routing; a composed call's stdin read whole first (capped, `STDIN_CAP`); one
+  worktree-writing operation at a time per worktree (`worktree_lock`); a repo-less context for `init` and `clone`
+  (`place`).
+- `bin/git_allow.py`: an exact option table per composed and by-name form (`COMPOSED_TABLES`), the refusals with
+  their way said (`COMPOSED_REFUSED`, `COMPOSED_INTERACTIVE`), `pull` / `fetch` / `clone` split by a path (composed)
+  or a URL or a remote's name (network, slice d), and `restore -S` read as `--staged`, not signing.
+- The messages in zh-Hant, with the goldens in both languages.
+- Tests: `tests/test_git_compose.py` (every composition), `tests/test_git_compose_checks.py` (repos and worktrees,
+  and every refusal with its control), `tests/test_git_compose_race.py` (the race against every worktree-writing
+  operation).
+
+**The protocol, as built.** As the slice says (lock, P1's next index, the broker-written working copy, P2, its check,
+the install, the refs), with these readings:
+- P2's working copy is the **current** index, not the lock's bytes: `read-tree -m -u <old> <new>` learns from its
+  index what the worktree holds and what it may overwrite. The lock (P1's next index) is what becomes the index,
+  always, after B2's and the gitlink check; P2's copy, which the project can write, is only compared with it, entry by
+  entry (path, stage, mode, object).
+- The rollback copy is the next index before its conflict stages, and the put-back is
+  `read-tree --reset -u <new> <old>` on it. The text's `read-tree -m -u <new> <old>` refuses on the paths P2 already
+  wrote ("not uptodate"); `-m -u --reset` is refused by git ("Which one?"). Found by S-c's test: the first version put
+  nothing back.
+- A timeout while P2 writes puts back what it wrote within a grace (`ROLLBACK_GRACE_S`), then drops the lock (tested:
+  exit 124, the worktree as before, no lock, a retry works).
+- The dirty set before: not needed by the check. `read-tree -m -u` refuses a changed path with local changes, so after
+  it every changed path must be clean in the worktree; paths it doesn't change aren't looked at. `--reset` (reset
+  --hard, `checkout -f`, `stash push`) requires every tracked path clean after it, and every path it removes gone.
+- A repo with no index yet (a clone, a new worktree): the lock is seeded with an empty index, as git writes one.
+- P2's working copy is always in the **workspace** repo's platform folder, also for a scratch repo, the runtime
+  folder's repo or a linked worktree: the fence keeps only the repos it names, and the workspace is this project's
+  alone.
+- Single paths (restore, `checkout <rev> -- <paths>`, `reset --merge`, `merge --abort`): P2 runs `rm`,
+  `update-index --index-info` and `checkout-index` on its copy; P1 makes the same change with `--index-info`.
+- Worktree only (`restore` without `--staged`, `checkout -- <paths>`): P2 writes from a copy holding the source's
+  entries, checked the same way; the index doesn't move.
+- `rm` and `mv` (open point 3): P2 runs git's own `rm` / `mv` on its copy, P1 mirrors the change, the two are compared,
+  and on a difference the files are put back from the current index.
+
+**The compositions** (each tested end to end through the wrapper from inside the fenced service profile):
+- `switch` / `checkout <branch>` (a remote-tracking branch under `branch.autoSetupMerge=false`; `--track` through the
+  config op's rules), `switch -c` with local changes, `checkout --detach`, `switch -`;
+- `reset --hard` / `--keep` / `--merge` (`--soft`, `--mixed` and paths: whole under P1), `restore` (`--source`,
+  `--staged`), `checkout <rev> -- <path>`;
+- `merge`: fast-forward, `--ff-only`, clean (a two-parent commit), conflicted (the stages through `--index-info`,
+  `MERGE_HEAD` / `MERGE_MSG` / `MERGE_MODE` by the broker), `--squash` (`SQUASH_MSG`), `--no-commit`, `--abort`,
+  `--continue`;
+- `rebase`: without conflicts, with a conflict then `--continue`, `--skip`, `--abort`;
+- `cherry-pick` (`-x`) and `revert`, a conflicted pick then `--continue` and `--abort`;
+- `stash push` / `pop` / `apply` / `drop` / `create` / `store` / `clear`, a pop with conflicts (the entry kept);
+- `apply` (the worktree only, P2 runs `git apply`), `am` (2-way);
+- `rm`, `mv`;
+- `clone` and `pull` from a path, `fetch` from a path or a bundle file;
+- `init` (`make_repo`), `worktree add` / `remove` / `prune`;
+- by name under P1: `branch` (create, `-d`/`-D`, `-m`/`-M` with the config section renamed, `-u`, `--unset-upstream`),
+  `tag`, `update-ref` (and `--stdin`), `symbolic-ref`, `update-index`, `read-tree` without `-u`, `write-tree`.
+
+The owner's git accepts the broker's state: a conflicted merge is completed by the owner's `commit`; a stopped rebase
+is continued and aborted by the owner's `rebase --continue` / `--abort`; a stopped pick by the owner's
+`cherry-pick --continue`; a worktree the broker added is listed by the owner's `worktree list`, and gone after the
+broker's `remove`.
+
+**Measured, each refusal with its control:**
+- **Control files** (r1 S11): a checkout of a branch holding a tracked `.mcp.json`, and of one holding a file under a
+  runtime's control folder, is refused before anything moves. Control: plain git under P2 writes part of the tree and
+  fails on the control file.
+- **S-c:** an unrelated local change survives a switch; a failed check puts the worktree back as it was (the index and
+  HEAD unmoved, untracked files kept), and a retry then works.
+- **B2:** a branch whose tree holds `x/HEAD` (made by the owner; plain git commits it, the control) can't be checked
+  out, merged, picked or restored, and `update-index --cacheinfo` of `y/head` is refused, the index unchanged. A folder
+  holding `HEAD`, `objects`, `refs` and a config with an fsmonitor, moved into the workspace by the project: the owner's
+  `status` there runs nothing under `safe.bareRepository=explicit`, and runs the fsmonitor without it (the control).
+- **S1:** `update-ref` of `SHALLOW`, `refs/replace/…`, `MERGE_HEAD`, `FOO`, `HEAD`, `refs/x`, a `refs/replace/` line on
+  `--stdin`, and `symbolic-ref HEAD refs/tags/x` are each refused. Controls: plain git's `update-ref SHALLOW` makes the
+  owner's repo shallow; a replace ref changes the owner's `show`. A fetch from a path can't write `refs/replace/`,
+  `refs/heads/<checked out>` or `HEAD`.
+- **The folder named `HEAD`:** a checkout that empties `x/HEAD/`, `rm -r x/HEAD`, `mv x/HEAD y` and a `reset --hard` to
+  a tree without it are each refused, with nothing moved. **P2's raw behaviour (open point 6, now measured):** git's
+  `read-tree -m -u` under the fence removes the files, **exits 0, prints nothing, and leaves the folder empty**; S8's
+  and S-c's checks wouldn't see it, so the refusal before step 1 is what holds. The control without the fence removes
+  the folder.
+- **An `exec` line in a stopped rebase** (written into the todo by the owner, as no project can): the broker's
+  `--continue` aborts the rebase by composition (the branch as before it, no `rebase-merge/`), and the owner's
+  `rebase --continue` afterwards runs nothing. Control: the same todo continued by the owner's git runs it.
+- **The exec guard in a rebase,** with the argument filter turned off (`--exe` accepted as an abbreviation): under
+  P1's own rules the rebase can't start at all (N2 denies `rebase-merge/`). Measured alone, in a test-only profile that
+  is only the guard: `rebase --exe '<cmd>'` and `rebase -x'<cmd>'` stop without running it, and the broker's check
+  after a stop then aborts the rebase. Control: without the guard the canary runs.
+- **S-a's `init` race:** while a fenced process flips the target between absent and a link to a fake home, the
+  broker's `init` never lands there. Control: the owner's `git init` lands in the fake home.
+- **P2's working copy** (r1 K1) and **bundles** (r1 S3): a second sandboxed project can't write
+  `<workspace>/.git/<platform folder>/git-broker/` or the private temp folder. Control: it writes the shared temp area,
+  and an index copy there steers what A's P2 writes into A's worktree (a file A's tree doesn't have appears).
+- **Scratch repos** (r1 S7): `init` in the shared temp area is refused with the way (`TMPDIR` in the run folder); in
+  the run folder it works, and the repo commits.
+- **The owner's canaries** (section 6) after the scenarios: none runs.
+- **No bundle is left** in the private temp folder after a clone and a pull.
+
+**The race (probe B/C), every worktree-writing operation.** `tests/test_git_compose_race.py`: a project process swaps
+the tracked folder `d` (300 files, and a `d/rebase-merge/` with an `exec` line) with `ln -s .git d` in a loop while the
+operation runs. Asserted every round: no file of the tree in a git dir, no `rebase-merge/`, no `index.lock`, and HEAD
+unmoved on a refused round (on a completed one, where it should be). The control (P1's rules plus the worktree, one
+process) lands files of the tree in `.git`. The `full` tier runs 2 rounds per operation (the owner's point 21).
+
+**The recorded run (12-01, git 2.54.0, Apple Git-157, branch commit a7be85b9):** `GIT_BROKER_RACE_ROUNDS=40
+GIT_BROKER_RACE_SECONDS=90`, so at least 40 rounds and 90 s of swapping per operation (r1 S12, the owner's point 21).
+It passed for all 21 operations, 33 min in all. In every round of every operation, no file of the tree reached a git
+dir, no `rebase-merge/` or `index.lock` was left, and HEAD stayed where it was on every refused round. The review's
+fixes after it (below) don't touch the protocol; the `full` tier's rounds run on the final tree.
+
+| operation | rounds | completed | refused | swaps |
+|---|---|---|---|---|
+| `stash pop` | 78 | 11 | 67 | 25559 |
+| `stash push` | 58 | 17 | 41 | 14752 |
+| `apply` | 79 | 14 | 65 | 18246 |
+| `am` | 40 | 5 | 35 | 22384 |
+| `rm` | 57 | 50 | 7 | 18429 |
+| `mv` | 109 | 0 | 109 | 16712 |
+| `reset --hard` | 66 | 58 | 8 | 17820 |
+| `reset --keep` | 116 | 17 | 99 | 33160 |
+| `restore --source` | 152 | 129 | 23 | 27746 |
+| `checkout <rev> -- <paths>` | 99 | 83 | 16 | 23493 |
+| `switch` | 88 | 22 | 66 | 31620 |
+| `checkout` | 95 | 24 | 71 | 35100 |
+| `merge` | 97 | 15 | 82 | 40270 |
+| `merge --ff-only` | 103 | 18 | 85 | 33631 |
+| `rebase` | 133 | 3 | 130 | 33260 |
+| `cherry-pick` | 87 | 12 | 75 | 38252 |
+| `revert` | 66 | 21 | 45 | 29189 |
+| `pull` | 80 | 13 | 67 | 42524 |
+| `clone` | 77 | 0 | 77 | 2278 |
+| `worktree add` | 110 | 0 | 110 | 6222 |
+| `worktree remove` | 183 | 103 | 80 | 20388 |
+
+A completed round is one the attack didn't hit while P2 wrote; a refused one is the check turning the attack
+into a refusal, with what P2 wrote put back. `clone` and `worktree add` never completed under the attack: the
+attacker starts on the folder as soon as it appears, during the checkout.
+
+**Timings** (each composition through the wrapper and the broker, on an idle machine; r2's prototype in the second
+column):
+
+| | ms | r2's prototype, ms |
+|---|---|---|
+| checkout | 863 | 83 |
+| commit -a | 179 | 21 |
+| merge, clean / conflicted | 812 / 761 | 116 / 93 |
+| merge --abort | 552 | |
+| rebase | 1570 | 122 |
+| stash push / pop | 666 / 738 | 107 / 92 |
+| reset --hard | 688 | 91 |
+| restore | 355 | 29 |
+| cherry-pick (conflicted) / --abort | 950 / 564 | |
+| clone | 1050 | 155 |
+| pull | 1039 | 165 |
+| worktree add / remove | 576 / 269 | |
+
+They are several times r2's prototype's. A composition now runs 8–20 sandboxed git processes, not 3–6: the reads the
+checks need (`ls-tree`, `diff-tree`, `ls-files` of both indexes), the check itself, and P1's refresh. Not a blocker for
+step 2 (no project is switched on); cutting the reads (one `ls-tree` per tree, cached; the index read in-process
+through `git_fence.read_index`) is a later optimisation.
+
+**Deviations from the text above, each the safer or the simpler reading:**
+- **Rebase is stepwise `merge-tree` in every case,** with or without conflicts. `git replay` isn't used: it is still
+  experimental, and it doesn't drop commits already upstream the way rebase does. Merge commits in the range are left
+  out, as rebase without `--rebase-merges` does.
+- **Cherry-pick and revert state** isn't in the text's list: `CHERRY_PICK_HEAD` / `REVERT_HEAD` and `MERGE_MSG`, and
+  for a sequence `sequencer/{head,abort-safety,todo,opts}` in git 2.54's format, written by the broker (N2 denies P1
+  `sequencer/`). The sequencer's todo is checked as the rebase todo is (only `pick` / `revert` lines are served).
+- **`rebase-merge/`** holds git 2.54's whole set: also `author-script`, `interactive`, `stopped-sha`,
+  `drop_redundant_commits`, `no-reschedule-failed-exec`, and `REBASE_HEAD` in the git dir.
+- **`am`** applies every patch or none, with no `rebase-apply/` state: a patch that fails stops it with nothing moved.
+  The mailbox is split by P2 (`mailsplit`, `mailinfo`) into the working folder; P1 applies each patch to a temporary
+  index in the git dir and commits it.
+- **Refused with the way said,** beyond the text's list: `merge -F <file>` (`-m`, or `-F -`), an octopus merge, a
+  strategy other than `ort` / `recursive`, `rebase <upstream> <branch>` (switch first), `rebase --root`,
+  `--autostash`, `--update-refs`, `--rebase-merges`, `cherry-pick` / `revert` of a merge or with `-n`, `stash` with
+  paths, `-u` or `--index`, `apply --index` / `--3way` / `--reject`, `switch --orphan` / `--merge`, `checkout --ours`,
+  `branch -c`, `worktree move` / `lock` / `repair`, `update-index --split-index` and its kin, `read-tree -u` /
+  `--index-output`.
+- **`clone` from a path** writes no `remote.origin.url` (the config op takes only the registry's URL); the branches
+  land in `refs/remotes/origin/*`. A **`fetch` from a path** writes only `refs/heads/` (not the checked-out branch),
+  `refs/tags/` and `refs/remotes/`, or nothing (no refspec: the objects only).
+- **`stash apply`** keeps git's default: the index holds HEAD's entries but for new files, which are added.
+- **`worktree remove`** removes the files as the project with a Python `rmtree` of every entry but the gitfile, under
+  the project's own profile; the broker then removes the gitfile, the folder and the admin dir through descriptors.
+  `prune` removes an admin dir whose worktree's gitfile doesn't name it back, read through descriptors.
+- **`branch -m`** doesn't carry the old branch's reflog.
+- **`apply`:** P2 runs `git apply` itself (the text's table); the `HEAD` folder and control-file checks read the
+  patch's paths (`apply --numstat`).
+- **A failure inside the broker's composition code** is told to the caller and logged with its type and line only (no
+  argument's value), never a dropped connection.
+
+**After the slice's blind code review (12-01).** One blocking finding and five should-fix items, each fixed and tested
+(`tests/test_git_compose_checks.py`, `ReviewFindings`):
+- **Blocking: the owner's opens of a scratch repo's common dir by path.** A scratch repo lives where the project writes
+  (its run folder, its runtime folder). Its folder swapped for a link between the broker's check and a later open led
+  the owner's config edits (`branch -u`, `-d`, `-m`, `--track`) and admin-dir reads and removals (`worktree prune`)
+  into another repo; P1 and P2 were never affected (Seatbelt matches the real path). Now every owner-side open of the
+  common dir checks the recorded device and inode (`Broker.common_fd`), and a linked worktree's admin dir is walked
+  from that descriptor (`git_dir_fd`). Tested with the swap made between the check and the op: refused, the other
+  repo's config unchanged. Control: the open without the check edits the other repo's config.
+- **A new repo's or worktree's place, checked twice:** the rules (not in the shared temp area, not in a git dir, in
+  none of another project's folders) run again on the real path the no-follow walk reached (`place_ok`, and
+  `make_repo`'s new `check`).
+- **`worktree prune`** removes only an admin dir whose worktree path lies in the project's own folders and is gone (no
+  expiry); one outside them (the owner's own worktree) is never pruned through the broker. Prune and `worktree add`
+  take the same lock.
+- **B2 also on `reset --mixed` / `--soft`'s target, `restore --staged`'s source, and a branch written by name**
+  (`update-ref refs/heads/…`, `branch <name> <commit>`). A tag, a note and a fetch into `refs/remotes/` aren't checked:
+  nothing checks them out through the broker, and the owner's own checkout of one rests on `safe.bareRepository=explicit`
+  (r2 B2).
+- **Branches checked out in any worktree** aren't forced, deleted, renamed or moved by `update-ref` (git's own rule for
+  the first three, stricter for the last).
+- **`rebase --continue`** picks again only `pick` lines (a `drop` or `noop` the owner left is skipped).
+- Nits fixed: `update-ref --stdin -z` refused with the way; `tag -F -` reads its message; `cherry-pick --ff` dropped
+  from the table; a failed `worktree add` removes the folder, the gitfile and a branch it created.
+
+**The live check (12-01).** Slice b changes none of the renderers: `bin/seatbelt.py`, `bin/policy.py`,
+`bin/sandboxed-run`, `bin/isolation.py` and `bin/registry.py` are byte-identical to main, so every live project's
+profiles, settings and environment are unchanged by construction.
+
+**Left for later slices:** the URL network (d), the rebuild (c), interactive forms and the editor callback (step 8),
+drivers (step 3), and moving `session_worktree` onto `worktree add` (step 5).
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

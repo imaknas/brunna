@@ -151,7 +151,13 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      Slice a built 11-15 ("Slice a as built"): the sockets and nonce, P1, the init profile and P2's profile, the
      allowlists, the config op, B2's check for commit and apply --cached, the wrapper and `brunna git`; the broker is
      started only by tests, no service is declared, no project is switched on, and every live rendering is unchanged.
-     Left: slices b, c, d, then steps 3–6. Still open: B-1's option 4. **Built ahead of the slices (11-15, the
+     Slice b built 12-01 ("Slice b as built"): every composed operation (`bin/git_compose.py`: switch and checkout,
+     reset, restore, merge, rebase, cherry-pick, revert, stash, apply, am, rm, mv, pull/fetch/clone from a path, init,
+     worktrees) and the by-name ref and index writers, each split between P1 and P2 with the broker writing git's own
+     stop state; the race passed for all 21 worktree-writing operations in the recorded run (git 2.54.0, at least 40
+     rounds and 90 s each), and the `full` tier runs 2 rounds of each. A blind review's blocking finding (the owner's
+     opens of a scratch repo's common dir by path) is fixed. Still no project switched on, no service declared, the
+     renderers untouched. Left: slices c and d, then steps 3–6. Still open: B-1's option 4. **Built ahead of the slices (11-15, the
      owner's decision): `brunna push`**, slice d's push half run by the owner (`git_remote.py`): a sandboxed project's branch is bundled as the project and
      pushed from a platform-owned bare repo, fast-forward only, `.github/` changes only with `enforce.git_ci`, for
      every sandboxed project whether switched on or not ("Owner-run push, built first"). Sessions' own pushes
