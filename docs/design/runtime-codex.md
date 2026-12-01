@@ -249,8 +249,14 @@ own runtime), login, billing, budget, usage and the tool-server question. `bin/r
 asks the session's runtime's `point_refusal`; `Sessions.session_origin`; `RESUME_POINT`. Conformance (session side, the
 owner's login): `session-wake` and `sessions-fork` passed on 0.172 (the fork recalled the parent's word, called a
 stand-in of the platform's server, wrote a note, and neither read a file planted in the folder nor wrote outside its
-notes). Tests: `tests/test_codex_wake.py` (a stand-in daemon), `tests/test_codex_fork.py`, `tests/test_llm_session.py`,
-and the dispatch tests for presence, origin and sandboxed projects.
+notes). Offline, the platform's side: `fork-profile` (the fork's profile under `codex sandbox`: notes written, a .env, a
+declared secret, a write outside the notes, a rules-file name or git's files there refused), `tool-servers-sealed` (a
+folder's own `.codex/config.toml` server and AGENTS.md don't load in a run) and `run-server-tools`, all passed on 0.172;
+`rule-check` is named not checkable (a fork's rules are point_refusal's table, which Codex never parses). Tests:
+`tests/test_codex_wake.py` (a stand-in daemon), `tests/test_codex_fork.py`, `tests/test_llm_session.py`, and the dispatch
+tests for presence, origin and sandboxed projects. The code's blind review found nothing blocking; its should-fix were
+taken (a call's own model pin outside a `--session` run, doctor's reason for Codex's sessions, the registry saying confined
+jobs don't run on a runtime whose `point_refusal` refuses them, `recent_session`'s cheap checks first).
 
 Status (11-14): step 0 (fail closed) built 11-08; **Step 2 built 11-14** (`bin/runtime_codex.py`, lifecycle + sessions;
 "Step 2: progress (11-14)" below); steps 3, 4 not built (**12-01: Step 4 layer 1 built** as hardening, its sessions still not confined until the git broker's fence:
