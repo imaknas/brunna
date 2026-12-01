@@ -46,5 +46,9 @@
  "the message on stdin is over {n} bytes; nothing was run": "stdin 上的訊息超過 {n} 位元組;什麼都沒執行",
  "{n} calls of {project}'s already wait for their turn; nothing was run": "{project} 已經有 {n} 個呼叫在排隊;什麼都沒執行",
  "the input on stdin is over {n} bytes; nothing was run": "stdin 的輸入超過 {n} bytes;什麼都沒執行",
- "this worktree's git dir isn't inside its repo's; nothing was run": "這個 worktree 的 git 目錄不在它的 repo 裡;什麼都沒執行"
+ "this worktree's git dir isn't inside its repo's; nothing was run": "這個 worktree 的 git 目錄不在它的 repo 裡;什麼都沒執行",
+ "{project} is in service_sandbox_exempt: its services and jobs run with no sandbox": "{project} 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒",
+ "{project}'s services and jobs aren't fenced here ({why})": "{project} 的服務和 job 在這台沒有圍起來({why})",
+ "safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it": "你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立",
+ "the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)": "平台的 git broker 還沒做完:{project} 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)"
 }

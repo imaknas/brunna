@@ -2952,6 +2952,144 @@ profiles, settings and environment are unchanged by construction.
 **Left for later slices:** the URL network (d), the rebuild (c), interactive forms and the editor callback (step 8),
 drivers (step 3), and moving `session_worktree` onto `worktree add` (step 5).
 
+### Slice c as built (12-01)
+
+Built as the slice says, with the owner's decisions 7 and 9 and the deviations below. **No project is switched on,
+and none was rebuilt;** the broker is still started only by tests, and no service is declared. Measured on macOS with
+real Seatbelt and git 2.54.0 (Apple Git-157).
+
+**What landed:**
+- `bin/git_rebuild.py`: the command, `brunna git-broker rebuild <project> [--check] [--accept <path>]…
+  [--accept-detached <path>]…` and `brunna git-broker restore <project> --at <time>` (in `brunna help all`), and
+  `preconditions()`. It only reads: no-follow descriptors, regular files only, size caps, no git and no sandbox run.
+- `bin/git_rebuild_write.py`: `rebuild_repo` (the slice's steps 1 to 9), `restore`, the hold of the project's services
+  and jobs, and the command's order. It is loaded only after `preconditions()` found nothing, and never by `--check`.
+- `bin/git_broker.py`:
+  - `Broker.init_at`, the init, config and platform-folder part of `make_repo`, factored out so the rebuild can make
+    its repo in the platform's state and record it only after the swap;
+  - `not_ready(project, doc)` with `FINISHED = False`: what doctor's row for a switched-on project says besides "not
+    rebuilt" (exempt from the service sandbox, no `git-dirs-fenced` here, no `safe.bareRepository=explicit`, the
+    broker unfinished). The rebuild refuses on any of them. Doctor keeps its own rows, which hold the same conditions.
+- The messages in zh-Hant, with the goldens in both languages (`tests/test_i18n_golden_git_broker.py` covers the two
+  new modules).
+- Tests: `tests/test_git_rebuild.py`.
+
+**Per repo, as built.** The order of the text (bundle → fresh dir → config → index → stashes → files → worktrees →
+swap → record), with these readings:
+- **A pack, not a bundle.** `pack-objects --stdout --revs --all --reflog --indexed-objects`, plus each worktree's
+  detached `HEAD`, is run under the project's own profile with the exec guard. It goes on stdout into the private
+  temp folder, and P1 takes it in with `index-pack --strict`. A bundle carries only what refs reach, so these would be
+  lost: staged blobs in no commit, stash entries older than the newest (they live in `refs/stash`'s reflog), and a
+  worktree's detached `HEAD`. The tests carry each of them.
+- **Refs:** `for-each-ref` is read as the project and written by P1's `update-ref --stdin`. Only `refs/heads/`,
+  `refs/tags/`, `refs/remotes/` (with its symbolic `HEAD`) and `refs/notes/` are carried. Any other ref is dropped and
+  said, `refs/replace/` and `refs/original/` among them (S1: a replace ref changes what the owner's git shows). `HEAD`
+  is carried as it was, symbolic or detached. Reflogs aren't carried; `refs/stash`'s entries are, through
+  `stash store`, oldest first.
+- **The config:** the old one is read as the text says. Every key the config op would take goes in with `init`'s:
+  `git_fence.check_key` narrowed by r2 S3, a remote only with the registry's URL, and a remote's other keys only
+  when its URL stays. `core.*` and `extensions.*` come from `init` (a sha256 repo is made with
+  `--object-format=sha256`). The rest is dropped and listed. A reftable repo is refused.
+- **The index:** `ls-files --stage` shows neither skip-worktree nor intent-to-add, so the old index's bytes are read by
+  `/bin/cat` under the project's own profile (a link there reaches only what the project reads). The entries and both
+  flags are parsed in the broker (`git_rebuild.index_entries`, versions 2 to 4; a split or sparse index refuses).
+  Then P1 runs `update-index -z --index-info`, `--skip-worktree`, `add -N` (an intent-to-add entry whose file is gone
+  is said and left), and `update-index --refresh`. B2 and the gitlink check run on the entries again.
+- **Files:** `info/exclude` and both spellings of the platform folder are copied: regular files only, 64 MB each, no
+  link followed; anything else is said and left. The platform folder's `git-broker/` (P2's working copies) isn't
+  carried.
+- **Worktrees:** as the text says. The gitfile is written as a fresh file beside it and renamed over `.git`, inside the
+  worktree's folder opened through no-follow descriptors from the project's root. An admin `gitdir` git wrote
+  relative (`worktree.useRelativePaths`) is read relative to its admin dir. A worktree whose folder is gone loses its
+  admin dir, and that is said.
+- **The swap:** `renameatx_np(RENAME_SWAP)` through ctypes, resolved when called (the module imports on Linux). Before
+  it, the `.git` there must still be the folder the facts were read from (device and inode) and on the platform
+  state's volume. Anything that fails before the swap removes the build folder; the old repo is as it was. The
+  gitfiles, rewritten with the same target, are the one exception.
+- **Records:** `repos.json` as `make_repo` records, written after the swap from an `fstat` of the swapped-in dir. Each
+  rebuild goes in `rebuilds.json` (each repo's kept `before-<time>`), which `restore` reads.
+
+**The command, as built:**
+- The order: services stopped (launchd's `bootout` of each of the project's labels, through `render-services.py`'s own
+  functions, imported and unchanged); the scheduler's lock held (`.state/scheduler.lock`), so no tick runs while the
+  rebuild runs; the folders checked again with no process excepted; each repo rebuilt; the services bootstrapped again
+  in a `finally`; then `git_fence.py --report --project`. Nothing in `scheduler.py` or `render-services.py` changed.
+  The lock holds every project's jobs, not only this one's, for the rebuild's minutes.
+- **"No session open"** is `hubconf.cwd_users` over the project's folders. The pids launchd runs its services as are
+  excepted in `preconditions`, since the command stops them itself; children of those services aren't excepted.
+- **Options:** exactly `--check`, `--accept` and `--accept-detached` (the owner's decision 9 adds the third). Each value
+  is a path. `--accept-detached` takes only a worktree the check lists. `--accept` takes a listed `HEAD` entry, or a
+  path in one of the project's repos whose name folds to `HEAD` (a tracked path the branches may hold, which the
+  rebuild checks in its copy). `--check` runs from a linked worktree of the hub, since it only reads. The rebuild and
+  `restore` don't.
+- **The tracked `HEAD` paths on the branches** are checked in the platform's copy, under P1, after the objects are in
+  and before the swap. They aren't checked in `preconditions`: reading trees needs git, and `--check` runs no git,
+  because a sandbox can't be applied inside a sandbox (measured: `sandbox_apply: Operation not permitted`). So
+  `--check` covers the index's entries, and the rebuild covers the branches.
+- **`restore`** also refuses while anything runs in the project's folders. The rebuilt dir is kept beside the old one
+  as `rebuilt-<time>`. A rebuild is restored once.
+
+**Measured** (`tests/test_git_rebuild.py`; every refused probe with its control):
+- **Survives:**
+  - commits on two branches, a staged change, a staged file in no commit, an unstaged change, an untracked file, an
+    intent-to-add entry, two stash entries with their contents, `info/exclude`, the outbox;
+  - `.agent-memory` and a tool worktree, the latter with a skip-worktree file left out;
+  - a detached `HEAD` in a worktree, holding a commit no ref reaches.
+
+  The owner's `status`, `diff`, `diff --cached`, `stash list`, `ls-files -s -t`, the index flags, `for-each-ref` and
+  `worktree list` are the same before and after, in the workspace and in both worktrees. Afterwards the broker serves
+  the repo: a `commit` through the wrapper lands, where before the rebuild it was answered "isn't rebuilt yet".
+- **Cut:** a hard-linked index, a hard-linked file and a symbolic link in the platform folder. The control shows they
+  are links in the old dir; in the new one no entry is a link and every file has one name.
+- **S2's probes:**
+  - the old config's `core.fsmonitor` doesn't run (the control: the owner's git in a repo with it runs it);
+  - an alternates file into project B stops the rebuild, nothing moves, and B's object isn't in A (the control: the
+    owner's `cat-file` in A reads B's object through it);
+  - an admin `gitdir` aimed at a fake home is listed as an unknown worktree, refused, and with `--accept-detached`
+    nothing is written there (the control: the owner's `worktree repair` on the kept old dir writes a gitfile there,
+    and `worktree list` shows it);
+  - a gitfile or an admin `gitdir` changed between the write and the read-back fails the rebuild with nothing swapped
+    (the control: unchanged, it passes).
+- **The old config:** a FIFO, a link and an oversized file each stop it at once; a regular one passes.
+- **The swap:** a thread polling `lstat(.git)` through the rebuild never missed it.
+- **Refused, each with its control:**
+  - a process with its working folder in a worktree;
+  - a conflicted merge, and `BISECT_LOG` in a worktree's admin dir;
+  - an unknown worktree (listed; with `--accept-detached` the rebuild goes on, its gitfile points nowhere, its files
+    stay);
+  - a `HEAD` file outside a `.git` (listed; accepted with `--accept`; a folder named `HEAD` is ordinary);
+  - a tracked `x/HEAD` on a branch (stopped before the swap, nothing moved; accepted, it goes on);
+  - a different volume (through the comparison's seam);
+  - a shallow repo;
+  - the switch off.
+
+  The broker being unfinished is a refusal on its own, so step 2 refuses every project.
+- **No bypass:** thirteen spellings beyond the three options exit 2. With the preconditions failing, neither
+  `rebuild_repo` nor the write path's `command` is reached through any option, environment variable (five force-like
+  names tried) or `git_broker.*` setting (every one read as true). The control: the same patch sees the call once
+  the preconditions pass.
+- **`--check` can't write:** it runs to the end under a Seatbelt profile that denies every write. It lists the
+  refusals, the `HEAD` file among them, loads neither `git_rebuild_write` nor `git_compose`, and leaves the test's
+  whole tree byte-identical (the control: the same profile refuses `touch`).
+- **The order:** lock, stop, the check of the folders, the rebuild, start, unlock, scan. Start and unlock also run when
+  the rebuild fails, and when the second check of the folders finds a process.
+- **Restore:** refused while the switch is on. Switched off, the old dir is back exactly (every entry's kind, mode,
+  link target, content hash and inode), the record is gone, the scan ran, and a second restore is refused.
+- **The index reader:** versions 2, 3 and 4, with both flags, as git wrote them; a split index refuses.
+
+**The live check (12-01).**
+- `bin/seatbelt.py`, `bin/policy.py`, `bin/sandboxed-run`, `bin/isolation.py`, `bin/registry.py`,
+  `bin/render-project-settings.py` and `bin/render-services.py` are byte-identical to main, so every live
+  rendering is unchanged.
+- `brunna git-broker rebuild <project> --check` was run for each of the six live sandboxed projects under a profile
+  that denies every write. Each exited 1 with its refusals: not switched on, and the broker unfinished, plus programs
+  running in the folders of four of them. It found the `.agent-memory` worktree in each, and a runtime folder's repo
+  in one. Nothing was written: no change under `<state>/git-broker`.
+
+**Left:** slice d (the URL network); the hooks the platform keeps for the owner's git, re-rendered once step 5 moves
+the hook installer onto the broker (a rebuilt repo has none until then); the runtime folder's deploy `git pull`
+(step 5); and turning the switch on (the owner's own edit).
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

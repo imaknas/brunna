@@ -1,0 +1,658 @@
+#!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
+"""`brunna git-broker`: the rebuild of a switched-on project's repos into ones the platform's git broker owns, and its
+restore (docs/design/git-broker.md, "Step 2 build list", slice c; the owner's decisions 7 and 9). Owner-run, never a
+session command.
+
+  brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
+  brunna git-broker restore <project> --at <time>
+
+The owner's two steps (open point 7): enforce.git: platform set by hand in the registry, then `rebuild`. In between the
+broker answers "switched on, not rebuilt" and git writes fail loudly. `restore` refuses while the switch is on.
+
+This module only reads. preconditions() opens what it looks at read-only (no-follow descriptors, regular files only,
+size caps), runs no git and no sandbox (so `--check` runs to the end under a profile that denies every write), and
+returns the refusals. The write path is bin/git_rebuild_write.py, loaded only after preconditions() found nothing, and
+never by `--check`. No option, environment variable or setting skips preconditions(): the options are exactly the
+three above.
+
+The rebuild refuses unless all of these hold:
+  - the registry has the switch on (policy.git_platform);
+  - the adapter fences git dirs (git_broker.unsupported: refused on Linux's Landlock);
+  - the project is otherwise ready (git_broker.not_ready: what doctor's row for it says besides "not rebuilt"; in step
+    2 its sessions aren't fenced, so this refuses for every project);
+  - no process runs in its folders (hubconf.cwd_users) but its own services, which the command stops itself (and the
+    command checks again, with none excepted, once they are stopped);
+  - in each repo the fence names (the workspace's and the runtime folder's .git): a real folder, not shallow, no
+    alternates file, no rebase, merge, cherry-pick, revert, sequence or bisect in progress (in it or in any worktree's
+    admin dir), a config and an index that can be read (a regular file, within a size cap), no split or sparse index,
+    no submodule entry, and no index entry whose last component folds to HEAD unless accepted;
+  - every linked worktree is one the platform knows: the project's .agent-memory, one in a coding agent's worktree
+    folder of the project (worktrees._agent_folders), or a path in its registry entry. Any other is listed, and goes
+    on only with --accept-detached <path>: its gitfile is left pointing nowhere, for the owner to re-attach (decision 9);
+  - every entry whose name folds to HEAD, other than a folder, outside a .git, in every folder the project may write
+    (its workspace, runtime folder and allow_write), is listed, and goes on only once gone or accepted with
+    --accept <path> (r2 B2);
+  - the platform's state is on the same volume as each repo (the swap is one rename).
+Every --accept and --accept-detached must name a path the check lists. The tracked HEAD paths on the branches are
+checked by the rebuild itself, in the platform's copy before the swap (reading trees needs git, which this module
+doesn't run).
+
+  preconditions(project, accepted, detached) → Plan   what the rebuild would do, and why it can't (Plan.refusals)
+  repo_facts(project, doc, root, …) → Repo             one repo, read through descriptors
+  main(argv)
+"""
+from __future__ import annotations
+
+import dataclasses
+import errno
+import os
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import hubconf  # noqa: E402
+import i18n  # noqa: E402
+
+_ = i18n.domain(__file__)
+
+CONFIG_CAP = 1 << 20
+INDEX_CAP = 256 << 20
+POINTER_CAP = 4096
+WALK_CAP = 1_000_000
+STOPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "BISECT_START", "REBASE_HEAD")
+STOP_DIRS = ("rebase-merge", "rebase-apply", "sequencer")
+DIRF = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+FILEF = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+OPTIONS = ("--check", "--accept", "--accept-detached")
+SKIP_WORKTREE, INTENT_TO_ADD, EXTENDED = 0x4000, 0x2000, 0x4000
+
+
+class Unreadable(Exception):
+    """A file the rebuild must read can't be read safely (a link, not a regular file, over its cap)."""
+
+
+@dataclasses.dataclass
+class Entry:
+    """One index entry: what update-index --index-info takes, and its two flags."""
+    path: bytes
+    mode: int
+    oid: str
+    stage: int
+    skip: bool
+    ita: bool
+
+
+@dataclasses.dataclass
+class Worktree:
+    admin: str               # its admin dir's name under worktrees/
+    path: pathlib.Path       # the worktree's folder (real path, as its admin dir names it)
+    head: bytes              # its admin dir's HEAD, as written
+    known: bool              # one the platform knows
+    gone: bool = False       # its folder isn't there any more: the rebuild drops its admin dir
+
+
+@dataclasses.dataclass
+class Repo:
+    root: pathlib.Path       # the folder whose .git it is (real path)
+    workspace: bool          # the workspace's repo (else the runtime folder's)
+    dev: int = 0
+    ino: int = 0
+    sha256: bool = False
+    worktrees: list = dataclasses.field(default_factory=list)
+    refusals: list = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class Plan:
+    project: str
+    doc: dict
+    repos: list
+    refusals: list
+    heads: list              # HEAD entries outside a .git (accepted ones included)
+    detached: list           # worktrees left detached (--accept-detached)
+
+
+# ---------- reading, without following a link and without blocking ----------
+
+def open_dir(base, parts=()) -> int:
+    """A folder below base, each step opened no-follow, non-blocking; base itself opened no-follow too."""
+    fd = os.open(base, DIRF)
+    try:
+        for p in parts:
+            nfd = os.open(p, DIRF, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_file(dfd: int, name: str, cap: int) -> bytes | None:
+    """A regular file in an open folder; None when it is missing. Unreadable for a link, a FIFO or another kind, or
+    a file over cap (never blocking on a FIFO)."""
+    try:
+        f = os.open(name, FILEF, dir_fd=dfd)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.EMLINK):
+            raise Unreadable(_("{name} is a link", name=name)) from None
+        raise Unreadable(_("{name} can't be opened ({why})", name=name, why=e.strerror)) from None
+    try:
+        st = os.fstat(f)
+        if not stat.S_ISREG(st.st_mode):
+            raise Unreadable(_("{name} isn't a regular file", name=name))
+        if st.st_size > cap:
+            raise Unreadable(_("{name} is over {cap} bytes", name=name, cap=cap))
+        chunks, n = [], 0
+        while chunk := os.read(f, 1 << 16):
+            n += len(chunk)
+            if n > cap:
+                raise Unreadable(_("{name} is over {cap} bytes", name=name, cap=cap))
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(f)
+
+
+def exists_at(dfd: int, name: str) -> bool:
+    try:
+        os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def folds_to_head(name: bytes) -> bool:
+    import git_broker
+    return git_broker.folds_to_head(name)
+
+
+# ---------- the index ----------
+
+def _varint(data: bytes, off: int) -> tuple[int, int]:
+    c = data[off]
+    off += 1
+    val = c & 0x7F
+    while c & 0x80:
+        val += 1
+        c = data[off]
+        off += 1
+        val = (val << 7) + (c & 0x7F)
+    return val, off
+
+
+def index_entries(data: bytes, hash_len: int = 20) -> list[Entry]:
+    """The entries of an index (versions 2 to 4), with their skip-worktree and intent-to-add flags. ValueError for an
+    index git couldn't read either, a split index (its shared part is another file) and a sparse one (folder entries)."""
+    import hashlib
+    import struct
+    if len(data) < 12 + hash_len or data[:4] != b"DIRC":
+        raise ValueError("not an index")
+    version, count = struct.unpack(">II", data[4:12])
+    if version not in (2, 3, 4):
+        raise ValueError(f"version {version}")
+    end = len(data) - hash_len
+    digest = data[end:]
+    if digest != b"\0" * hash_len and (hashlib.sha1 if hash_len == 20 else hashlib.sha256)(data[:end]).digest() != digest:
+        raise ValueError("checksum")
+    out, off, prev = [], 12, b""
+    try:
+        for _i in range(count):
+            start = off
+            (mode,) = struct.unpack(">I", data[start + 24:start + 28])
+            oid = data[start + 40:start + 40 + hash_len].hex()
+            off += 40 + hash_len
+            (flags,) = struct.unpack(">H", data[off:off + 2])
+            off += 2
+            ext = 0
+            if flags & EXTENDED:
+                (ext,) = struct.unpack(">H", data[off:off + 2])
+                off += 2
+            length = flags & 0xFFF
+            if version == 4:
+                strip, off = _varint(data, off)
+                if strip > len(prev):
+                    raise ValueError("prefix")
+                stop = data.index(b"\0", off, end)
+                name = prev[:len(prev) - strip] + data[off:stop]
+                off = stop + 1
+            else:
+                stop = data.index(b"\0", off, end) if length == 0xFFF else off + length
+                name = data[off:stop]
+                off = start + (((off - start) + len(name) + 8) & ~7)
+            if off > end:
+                raise ValueError("truncated")
+            if stat.S_ISDIR(mode):
+                raise ValueError("sparse")
+            out.append(Entry(name, mode, oid, (flags >> 12) & 3, bool(ext & SKIP_WORKTREE), bool(ext & INTENT_TO_ADD)))
+            prev = name
+        while off < end:
+            sig, (size,) = data[off:off + 4], struct.unpack(">I", data[off + 4:off + 8])
+            if sig == b"link":
+                raise ValueError("split")
+            if sig == b"sdir":
+                raise ValueError("sparse")
+            off += 8 + size
+    except (struct.error, IndexError) as e:
+        raise ValueError("truncated") from e
+    return out
+
+
+# ---------- the facts ----------
+
+def roots_of(doc: dict) -> list[pathlib.Path]:
+    import git_broker
+    return git_broker.project_roots(doc)
+
+
+def repo_roots(doc: dict) -> list[tuple[pathlib.Path, bool]]:
+    """The folders whose .git the fence names (open point 11): the workspace, and the runtime folder when it has one."""
+    import registry
+    d = registry.dirs(doc)
+    out = []
+    for key in ("workspace", "runtime"):
+        p = d.get(key)
+        if p and os.path.lexists(os.path.join(p, ".git")):
+            out.append((pathlib.Path(os.path.realpath(p)), key == "workspace"))
+    return out
+
+
+def agent_folders(ws: pathlib.Path) -> list[pathlib.Path]:
+    """The coding agents' own worktree folders in this project (worktrees._agent_folders)."""
+    try:
+        import worktrees
+        return worktrees._agent_folders(ws)
+    except Exception:   # a runtime that can't be loaded: none of its folders are known
+        return []
+
+
+def known_places(doc: dict) -> tuple[set[pathlib.Path], list[pathlib.Path]]:
+    """(paths a worktree may have, folders a worktree may be in) that the platform records: the project's
+    .agent-memory and its registry paths; the coding agents' worktree folders."""
+    import registry
+    d = registry.dirs(doc)
+    ws = d.get("workspace")
+    exact = {pathlib.Path(os.path.realpath(hubconf.path(v))) for v in (doc.get("paths") or {}).values()
+             if isinstance(v, str) and v.startswith(("/", "~"))}
+    folders = []
+    if ws:
+        exact.add(pathlib.Path(os.path.realpath(ws)) / ".agent-memory")
+        folders = [pathlib.Path(os.path.realpath(f)) for f in agent_folders(pathlib.Path(ws))]
+    return exact, folders
+
+
+def alternates(fd: int) -> list[str]:
+    """The alternates files in a git dir (objects/info/alternates, http-alternates), looked up without following a
+    link; a link on the way is reported as one."""
+    try:
+        ofd = os.open("objects", DIRF, dir_fd=fd)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return ["objects"]
+    try:
+        try:
+            ifd = os.open("info", DIRF, dir_fd=ofd)
+        except FileNotFoundError:
+            return []
+        except OSError:
+            return ["info"]
+        try:
+            return [n for n in ("alternates", "http-alternates") if exists_at(ifd, n)]
+        finally:
+            os.close(ifd)
+    finally:
+        os.close(ofd)
+
+
+def stops_in(dfd: int) -> list[str]:
+    return [n for n in (*STOPS, *STOP_DIRS) if exists_at(dfd, n)]
+
+
+def head_of(text: bytes) -> bool:
+    """A HEAD as git writes it: a symbolic ref under refs/, or a commit id."""
+    return bool(re.fullmatch(rb"ref: refs/[!-~]+\n?|[0-9a-f]{40}\n?|[0-9a-f]{64}\n?", text))
+
+
+def admin_path(common: pathlib.Path, admin: str, data: bytes) -> pathlib.Path | None:
+    """The worktree a gitdir file names (absolute, or relative to its admin dir as worktree.useRelativePaths writes)."""
+    m = re.fullmatch(rb"([^\n]+)\n?", data or b"")
+    if not m:
+        return None
+    p = pathlib.Path(os.fsdecode(m.group(1)))
+    if not p.is_absolute():
+        p = pathlib.Path(os.path.normpath(common / "worktrees" / admin / p))
+    return p.parent if p.name == ".git" else None
+
+
+def repo_facts(project: str, doc: dict, root: pathlib.Path, workspace: bool, accepted=(), detached=()) -> Repo:
+    """One repo, read through descriptors; its refusals in Repo.refusals."""
+    rep = Repo(root=root, workspace=workspace)
+    say = rep.refusals.append
+    try:
+        fd = open_dir(root, [".git"])
+    except OSError as e:
+        say(_("{path}/.git isn't a folder the rebuild can open without following a link ({why})", path=root,
+              why=e.strerror))
+        return rep
+    try:
+        st = os.fstat(fd)
+        rep.dev, rep.ino = st.st_dev, st.st_ino
+        common = root / ".git"
+        if exists_at(fd, "shallow"):
+            say(_("{path} is shallow: a shallow repo isn't rebuilt (fetch its whole history first)", path=common))
+        for alt in alternates(fd):
+            say(_("{path} has an alternates file (objects/info/{name}): the rebuild stops and never follows it",
+                  path=common, name=alt))
+        if (stops := stops_in(fd)):
+            say(_("{path}: an operation is in progress ({what}): finish or abort it first", path=common,
+                  what=", ".join(stops)))
+        try:
+            config = read_file(fd, "config", CONFIG_CAP) or b""
+            rep.sha256 = bool(re.search(rb"(?im)^\s*objectformat\s*=\s*sha256\s*$", config))
+        except Unreadable as e:
+            say(_("{path}: its config can't be read: {why}", path=common, why=e))
+        index_refusals(fd, common, rep, accepted, say)
+        worktree_facts(project, doc, fd, common, rep, accepted, detached, say)
+    finally:
+        os.close(fd)
+    return rep
+
+
+def index_refusals(fd: int, where, rep: Repo, accepted, say, name: str = "index") -> list[Entry] | None:
+    try:
+        data = read_file(fd, name, INDEX_CAP)
+    except Unreadable as e:
+        say(_("{path}: its index can't be read: {why}", path=where, why=e))
+        return None
+    if data is None:
+        return []
+    try:
+        entries = index_entries(data, 32 if rep.sha256 else 20)
+    except ValueError as e:
+        why = {"split": _("a split index"), "sparse": _("a sparse index")}.get(str(e), str(e))
+        say(_("{path}: its index can't be rebuilt ({why})", path=where, why=why))
+        return None
+    for e in entries:
+        p = os.fsdecode(e.path)
+        if e.mode & 0o170000 == 0o160000:
+            say(_("{path}: the index holds a submodule entry ({entry}): submodules aren't served (the owner's decision)",
+                  path=where, entry=p))
+        elif folds_to_head(e.path) and str(rep.root / p) not in accepted:
+            say(_("{path}: the index tracks {entry}, whose name folds to HEAD (a git-dir shape): remove it, or accept it "
+                  "with --accept {full}", path=where, entry=p, full=rep.root / p))
+    return entries
+
+
+def worktree_facts(project, doc, fd, common, rep: Repo, accepted, detached, say) -> None:
+    try:
+        wfd = os.open("worktrees", DIRF, dir_fd=fd)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        say(_("{path}/worktrees can't be opened without following a link ({why})", path=common, why=e.strerror))
+        return
+    exact, folders = known_places({**doc, "name": project})
+    roots = roots_of({**doc, "name": project})
+    try:
+        for admin in sorted(os.listdir(wfd)):
+            where = common / "worktrees" / admin
+            try:
+                afd = os.open(admin, DIRF, dir_fd=wfd)
+            except OSError:
+                say(_("{path} isn't a folder the rebuild can open without following a link", path=where))
+                continue
+            try:
+                try:
+                    gd = read_file(afd, "gitdir", POINTER_CAP)
+                    head = read_file(afd, "HEAD", POINTER_CAP) or b""
+                except Unreadable as e:
+                    say(_("{path}: {why}", path=where, why=e))
+                    continue
+                path = admin_path(common, admin, gd or b"")
+                if path is None or not head_of(head):
+                    say(_("{path}: its gitdir or HEAD isn't as git writes them", path=where))
+                    continue
+                if (stops := stops_in(afd)):
+                    say(_("{path}: an operation is in progress in the worktree {wt} ({what}): finish or abort it first",
+                          path=where, wt=path, what=", ".join(stops)))
+                real = pathlib.Path(os.path.realpath(path))
+                gone = not os.path.lexists(path)
+                known = (real in exact or any(real.parent == f for f in folders)) and \
+                    any(real == r or r in real.parents for r in roots)
+                wt = Worktree(admin, real, head, known, gone)
+                if not gone and not known and str(real) not in detached:
+                    say(_("the worktree {wt} isn't one the platform knows (not .agent-memory, a coding agent's worktree "
+                          "folder or a registry path): remove it, or leave it detached with --accept-detached {wt} "
+                          "(its gitfile then points nowhere; re-attach it later with git worktree add at the same path)",
+                          wt=real))
+                if not gone and known:
+                    index_refusals(afd, where, rep, accepted, say)
+                rep.worktrees.append(wt)
+            finally:
+                os.close(afd)
+    finally:
+        os.close(wfd)
+
+
+def head_entries(roots, cap: int = WALK_CAP) -> tuple[list[pathlib.Path], bool]:
+    """Every entry whose name folds to HEAD, other than a folder, outside a .git, below these folders; no link
+    followed (a link is listed when its own name folds to HEAD, never entered). (found, whether the walk hit its cap)."""
+    found, seen, todo, done = [], 0, [], set()
+    for r in roots:
+        try:
+            todo.append((os.open(r, DIRF), pathlib.Path(r)))
+        except OSError:
+            continue
+    while todo:
+        fd, at = todo.pop()
+        try:
+            st = os.fstat(fd)
+            if (st.st_dev, st.st_ino) in done:
+                continue
+            done.add((st.st_dev, st.st_ino))
+            for e in os.scandir(fd):
+                seen += 1
+                if seen > cap:
+                    for f, _a in todo:
+                        os.close(f)
+                    return found, True
+                name = e.name
+                if name.casefold() == ".git":
+                    continue
+                try:
+                    is_dir = e.is_dir(follow_symlinks=False)
+                except OSError:
+                    is_dir = False
+                if folds_to_head(os.fsencode(name)) and not is_dir:
+                    found.append(at / name)
+                if is_dir:
+                    try:
+                        todo.append((os.open(name, DIRF, dir_fd=fd), at / name))
+                    except OSError:
+                        pass
+        finally:
+            os.close(fd)
+    return sorted(set(found)), False
+
+
+def same_volume(a, b) -> bool:
+    """The swap is one rename: the platform's state and the repo must be on one volume (a seam for the test)."""
+    return os.stat(a).st_dev == os.stat(b).st_dev
+
+
+def service_pids(project: str, doc: dict) -> set[int]:
+    """The pids the service manager runs the project's services as (the command stops these itself)."""
+    import registry
+    if hubconf.service_manager() != "launchd":
+        return set()
+    out = set()
+    for svc in doc.get("services") or []:
+        try:
+            label = registry.service_label(project, doc, svc)
+        except (KeyError, TypeError):
+            continue
+        r = subprocess.run(["/bin/launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, text=True,
+                           timeout=20)
+        for line in r.stdout.splitlines() if r.returncode == 0 else []:
+            if line.strip().startswith("pid = "):
+                try:
+                    out.add(int(line.split("=", 1)[1]))
+                except ValueError:
+                    pass
+    return out
+
+
+def users(doc: dict, but: set[int] = frozenset()) -> list[str]:
+    """Processes whose working folder is in the project's folders ("name(pid)"), but these pids."""
+    procs = hubconf.process_cwds()
+    found = set()
+    for r in roots_of(doc):
+        found |= {u for u in hubconf.cwd_users(r, procs) if int(u.rsplit("(", 1)[1].rstrip(")")) not in but}
+    return sorted(found)
+
+
+def preconditions(project: str, accepted=(), detached=(), projects=None, state=None, procs_but=None) -> Plan:
+    """What the rebuild of project would do, and every reason it can't (Plan.refusals). Only reads."""
+    import git_broker
+    import policy
+    projects = projects if projects is not None else hubconf.projects()
+    state = pathlib.Path(state or hubconf.STATE)
+    accepted = {os.path.abspath(os.path.expanduser(a)) for a in accepted}
+    detached = {os.path.realpath(os.path.expanduser(a)) for a in detached}
+    doc = projects.get(project)
+    plan = Plan(project, {**(doc or {}), "name": project}, [], [], [], [])
+    say = plan.refusals.append
+    if not doc:
+        say(_("{project} isn't a registered project", project=project))
+        return plan
+    doc = plan.doc
+    if not policy.git_platform(doc):
+        say(_("{project}'s git doesn't go through the platform: set enforce.git: platform in its registry entry first "
+              "(the owner's own edit), then run the rebuild", project=project))
+    if (why := git_broker.unsupported()):
+        say(_("git through the platform isn't supported on this system ({why})", why=why))
+    for why in git_broker.not_ready(project, doc):
+        say(why)
+    but = service_pids(project, doc) if procs_but is None else procs_but
+    if (who := users(doc, but)):
+        say(_("programs run in {project}'s folders ({who}): close its sessions and stop what runs there first",
+              project=project, who=", ".join(who)))
+    roots = repo_roots(doc)
+    if not roots:
+        say(_("{project}'s workspace has no .git to rebuild", project=project))
+    listed_wt = set()
+    for root, ws in roots:
+        rep = repo_facts(project, doc, root, ws, accepted, detached)
+        plan.repos.append(rep)
+        plan.refusals += rep.refusals
+        listed_wt |= {str(w.path) for w in rep.worktrees if not w.known and not w.gone}
+        plan.detached += [w.path for w in rep.worktrees if str(w.path) in detached]
+        try:
+            if not same_volume(policy.git_broker_dir(project, state).parent.parent, root / ".git"):
+                say(_("{path} isn't on the same volume as the platform's state: the swap can't be one rename",
+                      path=root / ".git"))
+        except OSError as e:
+            say(_("the platform's state can't be compared with {path} ({why})", path=root / ".git", why=e.strerror))
+    heads, capped = head_entries(roots_of(doc))
+    plan.heads = heads
+    if capped:
+        say(_("{project}'s folders hold over {cap} entries: the check for files named HEAD didn't finish",
+              project=project, cap=WALK_CAP))
+    for h in heads:
+        if str(h) not in accepted:
+            say(_("{path} is named HEAD (a git-dir shape the fence refuses): remove it, or accept it with --accept "
+                  "{path}", path=h))
+    # an --accept names a listed entry, or a tracked path (in a repo, its name folding to HEAD) the branches may hold,
+    # which the rebuild checks in its copy
+    tracked = {a for a in accepted if folds_to_head(os.fsencode(a)) and
+               any(r.root in pathlib.Path(a).parents for r in plan.repos)}
+    for a in sorted(accepted - {str(h) for h in heads} - tracked):
+        say(_("--accept {path}: the check lists no such entry", path=a))
+    for a in sorted(detached - listed_wt):
+        say(_("--accept-detached {path}: the check lists no such worktree", path=a))
+    return plan
+
+
+# ---------- the command ----------
+
+def usage() -> str:
+    return _("usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n"
+             "       brunna git-broker restore <project> --at <time>")
+
+
+def parse(argv: list[str]) -> tuple[str, str, dict] | None:
+    """(command, project, options) or None: only the options above, each value a path."""
+    if len(argv) < 2 or argv[0] not in ("rebuild", "restore") or argv[1].startswith("-"):
+        return None
+    cmd, project, rest = argv[0], argv[1], argv[2:]
+    opts: dict = {"check": False, "accept": [], "detached": [], "at": None}
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if cmd == "rebuild" and a == "--check":
+            opts["check"] = True
+            i += 1
+        elif cmd == "rebuild" and a in ("--accept", "--accept-detached") and i + 1 < len(rest) \
+                and not rest[i + 1].startswith("-"):
+            opts["accept" if a == "--accept" else "detached"].append(rest[i + 1])
+            i += 2
+        elif cmd == "restore" and a == "--at" and i + 1 < len(rest) and opts["at"] is None:
+            opts["at"] = rest[i + 1]
+            i += 2
+        else:
+            return None
+    if cmd == "restore" and not opts["at"]:
+        return None
+    return cmd, project, opts
+
+
+def show(plan: Plan) -> None:
+    for r in plan.repos:
+        print(_("{path}: {n} linked worktree(s) carried, {d} left detached", path=r.root / ".git",
+                n=sum(1 for w in r.worktrees if w.known and not w.gone),
+                d=sum(1 for w in r.worktrees if w.path in plan.detached)))
+    for why in plan.refusals:
+        print("  - " + why)
+
+
+def main(argv: list[str]) -> int:
+    if argv in (["-h"], ["--help"]):
+        print(usage())
+        return 0
+    got = parse(argv)
+    if got is None:
+        print(usage(), file=sys.stderr)
+        return 2
+    cmd, project, opts = got
+    if hubconf.worktree_lookup() and not opts["check"]:   # --check only reads
+        print(_("git-broker: {root} is a linked worktree of the hub; the rebuild and the restore run only from the main "
+                "checkout ({main}); --check works here", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+        return 1
+    if cmd == "restore":
+        import git_rebuild_write
+        return git_rebuild_write.restore_command(project, opts["at"])
+    plan = preconditions(project, opts["accept"], opts["detached"])
+    if opts["check"]:
+        if plan.refusals:
+            print(_("{project} can't be rebuilt now:", project=project))
+        else:
+            print(_("{project} can be rebuilt (the branches' trees are checked during the rebuild):", project=project))
+        show(plan)
+        return 1 if plan.refusals else 0
+    if plan.refusals:
+        print(_("{project} wasn't rebuilt; nothing was changed:", project=project), file=sys.stderr)
+        for why in plan.refusals:
+            print("  - " + why, file=sys.stderr)
+        return 1
+    import git_rebuild_write
+    return git_rebuild_write.command(plan, opts["accept"])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

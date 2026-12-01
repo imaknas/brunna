@@ -135,6 +135,11 @@ owner (you; not commands for project sessions):
                         For your own terminal: refused where it can tell it runs in a sandbox or a coding agent's
                         session (a guard against routine use; a sandboxed project's sessions are meant not to reach
                         gh's credentials at all, pending a check of the Keychain)
+  brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
+                        a project switched on for git through the platform (enforce.git: platform, your own edit):
+                        its repos rebuilt into ones the platform's git broker owns, the old ones kept; --check only
+                        says what stops it. restore <project> --at <time> puts them back once it is switched off
+                        (bin/git_rebuild.py)
 for project sessions (these are what the rules files name; the permission rules allow only these, not the admin commands above):
   brunna send | inbox | show | ack | pass | done | thread | open-questions | review …   = the project mailbox (bin/hubbus
                         subcommands of the same name)

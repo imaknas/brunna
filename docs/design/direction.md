@@ -157,7 +157,14 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      stop state; the race passed for all 34 worktree-writing forms in the recorded run (git 2.54.0, at least 40
      rounds and 90 s each), and the `full` tier runs 2 rounds of each. A blind review's blocking finding (the owner's
      opens of a scratch repo's common dir by path) is fixed. Still no project switched on, no service declared, the
-     renderers untouched. Left: slices c and d, then steps 3–6. Still open: B-1's option 4. **Built ahead of the slices (11-15, the
+     renderers untouched. Slice c built 12-01 ("Slice c as built"): `brunna git-broker rebuild <project> [--check]
+     [--accept <path>] [--accept-detached <path>]` and `restore <project> --at <time>` (`bin/git_rebuild.py`, read
+     only; the write path `bin/git_rebuild_write.py`): a switched-on project's repos (workspace and runtime folder)
+     rebuilt into fresh ones the broker records, objects through a pack read as the project, refs, config, indexes
+     with their flags, stashes, recorded worktrees and the platform folder carried, swapped in with one
+     `RENAME_SWAP`, the old one kept for `restore`. Its preconditions refuse every live project (none is switched on,
+     and the broker isn't finished: `git_broker.FINISHED`), and `--check`, run against each under a profile that
+     denies every write, wrote nothing. Left: slice d, then steps 3–6. Still open: B-1's option 4. **Built ahead of the slices (11-15, the
      owner's decision): `brunna push`**, slice d's push half run by the owner (`git_remote.py`): a sandboxed project's branch is bundled as the project and
      pushed from a platform-owned bare repo, fast-forward only, `.github/` changes only with `enforce.git_ci`, for
      every sandboxed project whether switched on or not ("Owner-run push, built first"). Sessions' own pushes

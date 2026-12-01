@@ -113,6 +113,11 @@ owner (you; not commands for project sessions):
                         For your own terminal: refused where it can tell it runs in a sandbox or a coding agent's
                         session (a guard against routine use; a sandboxed project's sessions are meant not to reach
                         gh's credentials at all, pending a check of the Keychain)
+  brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
+                        a project switched on for git through the platform (enforce.git: platform, your own edit):
+                        its repos rebuilt into ones the platform's git broker owns, the old ones kept; --check only
+                        says what stops it. restore <project> --at <time> puts them back once it is switched off
+                        (bin/git_rebuild.py)
 for project sessions (these are what the rules files name; the permission rules allow only these, not the admin commands above):
   brunna send | inbox | show | ack | pass | done | thread | open-questions | review …   = the project mailbox (bin/hubbus
                         subcommands of the same name)
@@ -3175,6 +3180,9 @@ COMMANDS = {
     # the owner publishes a GitHub release of a sandboxed project (docs/design/platform-push.md, "11-16: releases");
     # never a session command: refused in a sandbox and in a coding agent's session
     "release": passthrough("git_release.py"),
+    # the owner rebuilds a switched-on project's repos for the git broker, or restores them (docs/design/git-broker.md,
+    # slice c); never a session command
+    "git-broker": passthrough("git_rebuild.py"),
     # after a merge of agent-hub, run by merge-branch from the merged tree (docs/design/test-waiting.md step 2.2;
     # step 2.3 adds the hook install): the registry index rebuilt by the code that just landed
     "land": cmd_land,

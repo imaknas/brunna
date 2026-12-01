@@ -311,6 +311,42 @@ def unsupported() -> str | None:
     return isolation.can_sandbox() or isolation.unmet({"git_fence": {"names": [".git"]}})
 
 
+# Whether the broker is finished for a switched-on project: its sessions fenced (step 4), hooks through the forwarder
+# (step 3), the platform's own git flows on the broker (step 5), the service declared (step 6). Until then doctor's row
+# for a switched-on project is bad, and the rebuild refuses (open point 7).
+FINISHED = False
+
+
+def not_ready(project: str, doc: dict) -> list[str]:
+    """Why a switched-on project isn't ready for its rebuild: what doctor's row for it says besides "not rebuilt"
+    (bin/agenthub doctor_git_platform holds the same conditions). Only reads (the owner's global git config)."""
+    import isolation
+    out = []
+    if project in (hubconf.get("service_sandbox_exempt", []) or []):
+        out.append(_("{project} is in service_sandbox_exempt: its services and jobs run with no sandbox",
+                     project=project))
+    if "git-dirs-fenced" not in isolation.guarantees():
+        out.append(_("{project}'s services and jobs aren't fenced here ({why})", project=project,
+                     why=isolation.can_sandbox() or isolation.unmet({"git_fence": True})))
+    if (owner_setting("safe.bareRepository") or "").lower() != "explicit":
+        out.append(_("safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository "
+                     "explicit): no project's git fence holds without it"))
+    if not FINISHED:
+        out.append(_("the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and "
+                     "the platform's own git work for it doesn't go through the broker (steps 3 and 5)",
+                     project=project))
+    return out
+
+
+def owner_setting(key: str) -> str | None:
+    """A value of the owner's global git config (read, never written)."""
+    r = subprocess.run(["git", "config", "--global", "--get", key], capture_output=True, text=True, timeout=20,
+                       stdin=subprocess.DEVNULL,
+                       env={k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "XDG_CONFIG_HOME",
+                                                                         "GIT_CONFIG_GLOBAL")})
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
 def default_policy(name: str, doc: dict, projects: dict) -> dict:
     import policy
     return policy.policy(name, doc, {"projects": projects})
@@ -359,6 +395,12 @@ class Broker:
         for name, doc in sorted(self.projects().items()):
             if self._switched_on(name, doc):
                 self.bind(name)
+
+    def ready(self) -> None:
+        """The git programs and the broker's own config, for work done outside serve (make_repo, the rebuild)."""
+        if self.git is None:
+            self.git, self.git_paths = git_programs()
+            self.prepare()
 
     def _switched_on(self, name: str, doc: dict | None) -> bool:
         import policy
@@ -1170,13 +1212,9 @@ class Broker:
         init profile, whose only writable folder is <real path>/.git; then the config replaced whole (the keys init
         wrote that the allowlist holds, plus the presets), the platform folder made, and the repo recorded (real path,
         device and inode of its .git)."""
-        import git_fence
-        import seatbelt
         if (why := unsupported()):
             raise Answer(_("git through the platform isn't supported on this system ({why}); nothing was run", why=why))
-        if self.git is None:
-            self.git, self.git_paths = git_programs()
-            self.prepare()
+        self.ready()
         projects = self.projects()
         doc = {**projects[project], "name": project}
         want = pathlib.Path(os.path.abspath(path))
@@ -1199,11 +1237,29 @@ class Broker:
         finally:
             os.close(fd)
         pol = self.policy_for(project, doc, projects)
+        st = self.init_at(doc, pol, real)
+        ws = registry_ws(doc)
+        self.record(project, real / ".git", st, workspace=bool(ws) and real == pathlib.Path(os.path.realpath(ws)))
+        return real
+
+    def readable_of(self, doc: dict, pol: dict) -> list[pathlib.Path]:
+        """What P1 and the init profile may read: the project's workspace, its runtime folder and its policy read."""
         import registry
         d = registry.dirs(doc)
-        readable = [p for p in (d.get("workspace"), d.get("runtime")) if p] + [pathlib.Path(r) for r in pol.get("read") or []]
-        prof = seatbelt.git_init_profile(pol, real / ".git", [*readable, real], self.git_paths)
-        r = subprocess.run([SANDBOX_EXEC, "-p", prof, self.git, *self.hardened(), "init", "-q", "--template=",
+        return [pathlib.Path(p) for p in (d.get("workspace"), d.get("runtime")) if p] + \
+            [pathlib.Path(r) for r in pol.get("read") or []]
+
+    def init_at(self, doc: dict, pol: dict, real: pathlib.Path, object_format: str | None = None,
+                more=()) -> os.stat_result:
+        """`git init --template=` at real (a folder the caller made and checked) under the init profile, whose only
+        writable folder is <real>/.git; then the config replaced whole (the keys init wrote that the allowlist holds,
+        then more, then the presets not given), and the platform folder made. Returns the new .git's stat (make_repo
+        records it; the rebuild records it after its swap). Records nothing."""
+        import git_fence
+        import seatbelt
+        prof = seatbelt.git_init_profile(pol, real / ".git", [*self.readable_of(doc, pol), real], self.git_paths)
+        fmt = [f"--object-format={object_format}"] if object_format else []
+        r = subprocess.run([SANDBOX_EXEC, "-p", prof, self.git, *self.hardened(), "init", "-q", "--template=", *fmt,
                             "-b", self.default_branch, str(real)], cwd=str(real), env=self.env({}),
                            capture_output=True, text=True, timeout=setting("timeout_s", 600), stdin=subprocess.DEVNULL,
                            start_new_session=True)
@@ -1214,18 +1270,17 @@ class Broker:
             pairs = self._pairs_of(gfd)
             keep = [(k, v) for k, v in pairs if v is not None and git_fence.check_key(k, v, set()) is None]
             have = {k.lower() for k, _v in keep}
+            keep += [(k, v) for k, v in more if k.lower() not in have or k.lower().split(".")[0] != "core"]
+            have |= {k.lower() for k, _v in more}
             keep += [(k, v) for k, v in PRESETS if k.lower() not in have]
             self.replace_config(gfd, keep)
             try:
                 os.mkdir(names.current("repo_dir"), 0o755, dir_fd=gfd)
             except FileExistsError:
                 pass
-            st = os.fstat(gfd)
+            return os.fstat(gfd)
         finally:
             os.close(gfd)
-        ws = registry_ws(doc)
-        self.record(project, real / ".git", st, workspace=bool(ws) and real == pathlib.Path(os.path.realpath(ws)))
-        return real
 
     def replace_config(self, fd: int, pairs) -> None:
         import shutil

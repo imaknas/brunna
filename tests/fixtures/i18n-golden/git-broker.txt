@@ -181,6 +181,10 @@ git <sub> <action> 不在允許清單裡
 <var> 不會傳進平台的 git
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
+<project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
+<project> 的服務和 job 在這台沒有圍起來(<why>)
+你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
+平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
 不服務 <project>:它的工作區在每個沙盒專案都能寫的暫存區;什麼都沒執行
 不支援 submodule(擁有者的決定)
 <key>:push 只會送到平台算出的目的地
@@ -375,3 +379,84 @@ update-ref --stdin:只接受 update、create、delete 和 verify 這幾種行
 git:連不上平台的 git broker(<why>):git <sub> 要經由它寫入,所以現在做不了;什麼都沒執行
 git:平台的 git broker 關掉了連線;這次呼叫的結果不明
 git:這個程序無法證明自己是 broker 在這個 socket 上服務的專案(<why>);什麼都沒執行
+--- git_rebuild.py
+用法:brunna git-broker rebuild <專案> [--check] [--accept <路徑>]… [--accept-detached <路徑>]…
+      brunna git-broker restore <專案> --at <時間>
+<project> 不是登記過的專案
+<project> 的 git 沒有經由平台:先在它的登記裡設 enforce.git: platform(擁有者自己改),再跑重建
+這個系統不支援經由平台的 git(<why>)
+<project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
+<project> 的 workspace 沒有可以重建的 .git
+<project> 的資料夾裡超過 <cap> 個項目:找名叫 HEAD 的檔案沒有找完
+--accept <path>:檢查沒有列出這一項
+--accept-detached <path>:檢查沒有列出這個 worktree
+<path>:帶過去 <n> 個 linked worktree,<d> 個留著斷開
+git-broker:<root> 是 hub 的 linked worktree;重建和還原只從主 checkout(<main>)跑;--check 在這裡可以用
+<project> 沒有重建;什麼都沒改:
+<name> 打不開(<why>)
+<name> 不是一般檔案
+<name> 超過 <cap> bytes
+<path>/.git 不是重建能不跟著連結打開的資料夾(<why>)
+<path> 是 shallow 的:shallow repo 不重建(先把整個歷史 fetch 下來)
+<path> 有 alternates 檔(objects/info/<name>):重建停下來,也從不跟著它走
+<path>:有操作做到一半(<what>):先做完或放棄
+<path>:它的 index 讀不了:<why>
+<path>:它的 index 沒辦法重建(<why>)
+<path>:index 裡有 submodule 項目(<entry>):不支援 submodule(擁有者的決定)
+<path>/worktrees 不跟著連結就打不開(<why>)
+<path> 叫做 HEAD(圍欄拒絕的 git dir 形狀):刪掉它,或用 --accept <path> 接受
+<project> 現在不能重建:
+<project> 可以重建(各分支的 tree 在重建時檢查):
+<name> 是連結
+<path>:它的 config 讀不了:<why>
+<path>:index 追蹤著 <entry>,它的名字折起來是 HEAD(git dir 的形狀):刪掉它,或用 --accept <full> 接受
+<path> 跟平台的狀態不在同一個磁碟區:交換沒辦法一次 rename 完成
+沒辦法拿平台的狀態跟 <path> 比對(<why>)
+split index
+sparse index
+<path> 不是重建能不跟著連結打開的資料夾
+<path>:它的 gitdir 或 HEAD 不是 git 寫的樣子
+<path>:worktree <wt> 裡有操作做到一半(<what>):先做完或放棄
+worktree <wt> 不是平台認得的(不是 .agent-memory、coding agent 的 worktree 資料夾,也不是登記裡的路徑):刪掉它,或用 --accept-detached <wt> 讓它斷開(它的 gitfile 之後指向不存在的地方;之後在同一個路徑用 git worktree add 接回來)
+<path>:<why>
+--- git_rebuild_write.py
+<project>:在 <at> 重建好了(要復原:先切回來,再跑 brunna git-broker restore <project> --at <at>)
+<project>:重建停了:<why>
+<git>:重建好了;舊的留在 <before>
+<project> 不是登記過的專案
+<project> 的開關還開著(enforce.git: platform):先在它的登記裡關掉(擁有者自己改),再還原
+<project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
+<project> 沒有 <at> 的重建可以還原
+<git>:放回重建前的樣子了
+重建 <path> 時 git <what> 失敗:<why>
+<path> 的 ref 存在 reftable 裡:不重建
+<path>/HEAD 不是 git 寫的樣子
+以 <project> 的身分讀不了 <path>
+<path> 超過 <cap> bytes
+<path>:沒帶過去的 config key(config 操作不會收):<keys>
+<path>:沒帶過去的 ref:<refs>
+<path>:有分支追蹤著 <entries>,名字折起來是 HEAD(git dir 的形狀):從分支裡拿掉,或每個都用 --accept <路徑> 接受
+<path>:檔案已經不在的 intent-to-add 項目沒帶過去:<paths>
+worktree <wt>:寫完之後它的 gitfile 跟 admin dir 的 gitdir 沒有互相指到對方(中間被改了);什麼都沒交換
+排程器的鎖 5 分鐘內沒空出來(某次 tick 跑很久):再試一次
+<project>:停下來之前已經重建了:<repos>(要復原:把專案切回來之後跑 brunna git-broker restore <project> --at <at>)
+<path> 不是平台留著的 git dir
+<project> 沒有還原:<why>
+<path> 有 alternates 檔(objects/info/<name>):重建停下來,也從不跟著它走
+<path> 沒辦法重建(<why>)
+舊的 config 讀不了(<why>)
+<path>:index 裡有平台不處理的 <entry>
+worktree <wt> 不在它的 admin dir 說的地方
+<wt>/.git 不是 gitfile
+重建的時候 <path> 被換掉了;什麼都沒交換
+<path> 跟平台的狀態不在同一個磁碟區:交換沒辦法一次 rename 完成
+worktree <wt> 已經不在了:它的 admin dir 沒帶過去
+<project> 的資料夾裡還有程式在跑(<who>):什麼都沒改
+<path> 或 <kept> 不是資料夾;什麼都沒交換
+<path>/info 不是資料夾:沒帶過去
+<path> 沒帶過去:它不是一般檔案也不是資料夾
+worktree <wt> 留著斷開:在同一個路徑用 git worktree add 接回來
+<path>/info/exclude 沒帶過去:<why>
+<path>/<name> 不是資料夾:沒帶過去
+<path> 沒帶過去(讀的時候變了)
+<path> 沒帶過去:<why>

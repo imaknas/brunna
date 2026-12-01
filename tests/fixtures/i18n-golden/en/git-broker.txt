@@ -181,6 +181,10 @@ git <sub> <action> isn't in the allowlist
 <var> isn't passed through the platform's git
 <var> names a file git would write
 --- git_broker.py
+<project> is in service_sandbox_exempt: its services and jobs run with no sandbox
+<project>'s services and jobs aren't fenced here (<why>)
+safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
+the platform's git broker isn't finished: <project>'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)
 <project> isn't served: its workspace is in the temp area every sandboxed project writes; nothing was run
 submodules aren't served (the owner's decision)
 <key>: pushes go only where the platform computes it
@@ -375,3 +379,84 @@ update-ref --stdin: only update, create, delete and verify lines
 git: the platform's git broker can't be reached (<why>): git <sub> writes through it, so it can't be done now; nothing was run
 git: the platform's git broker closed the connection; the call's outcome is unknown
 git: this process can't prove the project the broker serves on this socket (<why>); nothing was run
+--- git_rebuild.py
+usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
+       brunna git-broker restore <project> --at <time>
+<project> isn't a registered project
+<project>'s git doesn't go through the platform: set enforce.git: platform in its registry entry first (the owner's own edit), then run the rebuild
+git through the platform isn't supported on this system (<why>)
+programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
+<project>'s workspace has no .git to rebuild
+<project>'s folders hold over <cap> entries: the check for files named HEAD didn't finish
+--accept <path>: the check lists no such entry
+--accept-detached <path>: the check lists no such worktree
+<path>: <n> linked worktree(s) carried, <d> left detached
+git-broker: <root> is a linked worktree of the hub; the rebuild and the restore run only from the main checkout (<main>); --check works here
+<project> wasn't rebuilt; nothing was changed:
+<name> can't be opened (<why>)
+<name> isn't a regular file
+<name> is over <cap> bytes
+<path>/.git isn't a folder the rebuild can open without following a link (<why>)
+<path> is shallow: a shallow repo isn't rebuilt (fetch its whole history first)
+<path> has an alternates file (objects/info/<name>): the rebuild stops and never follows it
+<path>: an operation is in progress (<what>): finish or abort it first
+<path>: its index can't be read: <why>
+<path>: its index can't be rebuilt (<why>)
+<path>: the index holds a submodule entry (<entry>): submodules aren't served (the owner's decision)
+<path>/worktrees can't be opened without following a link (<why>)
+<path> is named HEAD (a git-dir shape the fence refuses): remove it, or accept it with --accept <path>
+<project> can't be rebuilt now:
+<project> can be rebuilt (the branches' trees are checked during the rebuild):
+<name> is a link
+<path>: its config can't be read: <why>
+<path>: the index tracks <entry>, whose name folds to HEAD (a git-dir shape): remove it, or accept it with --accept <full>
+<path> isn't on the same volume as the platform's state: the swap can't be one rename
+the platform's state can't be compared with <path> (<why>)
+a split index
+a sparse index
+<path> isn't a folder the rebuild can open without following a link
+<path>: its gitdir or HEAD isn't as git writes them
+<path>: an operation is in progress in the worktree <wt> (<what>): finish or abort it first
+the worktree <wt> isn't one the platform knows (not .agent-memory, a coding agent's worktree folder or a registry path): remove it, or leave it detached with --accept-detached <wt> (its gitfile then points nowhere; re-attach it later with git worktree add at the same path)
+<path>: <why>
+--- git_rebuild_write.py
+<project>: rebuilt at <at> (undo: switch it off, then brunna git-broker restore <project> --at <at>)
+<project>: the rebuild stopped: <why>
+<git>: rebuilt; the old one is kept in <before>
+<project> isn't a registered project
+<project>'s switch is on (enforce.git: platform): switch it off in its registry entry first (the owner's own edit), then restore
+programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
+<project> has no rebuild at <at> to restore
+<git>: put back as it was before the rebuild
+git <what> failed in the rebuild of <path>: <why>
+<path> keeps its refs in a reftable: not rebuilt
+<path>/HEAD isn't as git writes it
+<path> can't be read as <project>
+<path> is over <cap> bytes
+<path>: config keys not carried (the config op wouldn't take them): <keys>
+<path>: refs not carried: <refs>
+<path>: a branch tracks <entries>, whose name folds to HEAD (a git-dir shape): remove it from the branches, or accept each with --accept <path>
+<path>: intent-to-add entries whose file is gone weren't carried: <paths>
+the worktree <wt>: its gitfile and its admin dir's gitdir don't name each other after they were written (changed meanwhile); nothing was swapped
+the scheduler's lock wasn't free within 5 minutes (a long tick): try again
+<project>: rebuilt before it stopped: <repos> (undo with brunna git-broker restore <project> --at <at>, after switching the project off)
+<path> isn't a kept git dir of the platform's
+<project> wasn't restored: <why>
+<path> has an alternates file (objects/info/<name>): the rebuild stops and never follows it
+<path> can't be rebuilt (<why>)
+the old config can't be read (<why>)
+<path>: the index holds <entry>, which the platform doesn't serve
+the worktree <wt> isn't where its admin dir says
+<wt>/.git isn't a gitfile
+<path> was replaced while it was rebuilt; nothing was swapped
+<path> isn't on the same volume as the platform's state: the swap can't be one rename
+the worktree <wt> is gone: its admin dir wasn't carried
+programs still run in <project>'s folders (<who>): nothing was changed
+<path> or <kept> isn't a folder; nothing was swapped
+<path>/info isn't a folder: not carried
+<path> not carried: it isn't a regular file or a folder
+the worktree <wt> is left detached: re-attach it with git worktree add at the same path
+<path>/info/exclude not carried: <why>
+<path>/<name> isn't a folder: not carried
+<path> not carried (it changed while it was read)
+<path> not carried: <why>
