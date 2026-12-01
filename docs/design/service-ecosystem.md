@@ -1451,7 +1451,8 @@ note. Before the merge, a blind review (12-01) found no blocking issue; its five
 
 ## Step 13, in detail: long calls as tasks, whatever the client supports
 
-> r2, 12-01, after r1's blind review (three blocking, nine should-fix, all folded in below); nothing built. Asked by
+> r2, 12-01, after r1's blind review (three blocking, nine should-fix, all folded in below); r3 the same day after r2's
+> (two blocking, fourteen should-fix: "r3" at the end, which holds); nothing built. Asked by
 > the-crucible (m12011708-446b, corrected in m12011738-a919): its arena and debate calls take minutes to half an hour, and
 > an agent polling `job_status` is a poor way to wait. The owner (12-01): brunna supports MCP Tasks first, so that a client
 > gaining support later connects with no change on either side. the-crucible is building its server side to the
@@ -1607,6 +1608,73 @@ reconnected session of the same project is served; `notifications/cancelled` for
 running; `input_required` ends `failed` with `-32021`; the caps refuse with the reason; the session's end cancels its own
 tasks within `STOP_GRACE_S`; one call record per task.
 
+#### r3 (12-01), after r2's blind review
+
+r2's review found 13a sound (nothing blocking) and two blocking points in 13b's table, plus fourteen should-fix items.
+Where r3 and the text above disagree, r3 holds.
+
+**B1, the table's owner and a reconnect.** r2 kept the table so a reconnect could read its tasks, and then had the
+exiting process cancel them; nothing said who holds a task.
+- Each task has an owner: the `brunna mcp` that polls it, written as Presence writes its sessions (`mcp:<pid>:<start>`),
+  with a heartbeat its poller renews every 10 s. An owner is alive while that process (same start time) runs and its
+  heartbeat is under 30 s old.
+- **A session's end no longer cancels service tasks.** They can outlive the process (the service keeps them, as drain
+  requires). They are left for adoption: a `brunna mcp` of the same project asked about one whose owner is dead takes it
+  over (under the task's lock, owner checked and set in one step) and polls it from then on. A service task whose owner
+  has been dead for `RECONNECT_GRACE_S` (10 min) with no adopter is cancelled at the service and ended `cancelled` by the
+  next `brunna mcp` of the project that sweeps (each sweeps its project once a minute, and at its start); with no
+  `brunna mcp` of the project running, the service's own `ttlMs` ends it.
+- **A brunna-made task can't outlive its process** (its held call is on that process's child). The process ends its own
+  as `failed` ("its session's brunna mcp ended") at `stop()`; a sweeper ends any whose owner died without that.
+- `stop()` runs on SIGTERM and SIGHUP too (handlers set, not only `atexit`).
+
+**B2, concurrent writers.** One file per task (`<state>/services/tasks/<project>/<id>.json`), each read-modify-write
+under a lock on that file (`fcntl.flock`, as `memlock`); a finished result in a file of its own beside it, written once.
+Creating a task takes the project folder's lock to count against `TASK_OPEN` and `TASK_KEEP_MB`, and the task file is
+written, synced and renamed into place before the client is answered (the spec: `tasks/get` must resolve by then).
+
+**The should-fix items:**
+1. **The era probe.** Modern: a `DiscoverResult` (its shape checked: `supportedVersions` among other fields), or a
+   recognised modern error (`-32022`, which with no common version is reported as such, never a fallback). Legacy:
+   `-32601`, other errors, an empty `{}` (not a `DiscoverResult`: legacy brunna answered that), or no answer within
+   `PROBE_S`.
+2. **`PROBE_S` is measured first** (M0, below), and a child's era is cached per (service, commit or HEAD) in the state
+   folder, so a start or a swap of a known version doesn't probe again.
+3. **Caching hints.** `server/discover` and `tools/list` results carry `ttlMs: 0` and `cacheScope: "private"`: the
+   instructions and the tool list change per project and per minute (step 12).
+4. **MRTR toward a child.** An `input_required` with only `requestState` is retried with it, at most 3 times; one with
+   `inputRequests` ends the call as a tool error (`isError`) saying the service asked for what brunna doesn't relay
+   (elicitation or sampling), as the relay does today, not `-32021` (the client may support elicitation).
+5. **The connect flow over MRTR.** It asks only when that request's `_meta` declares elicitation. Its `requestState` is
+   bound by an HMAC with a key of the process's own to the folder, the arguments and an expiry (5 min); a retry whose
+   state doesn't verify, or whose `inputResponses` don't answer the question asked, connects nothing.
+6. **Eras per request.** A request with the modern `_meta` is served modern, an `initialize` starts a legacy session, in
+   one process; no era lock. `-32022`'s data lists only modern versions.
+7. **The legacy answer is unchanged** (it echoes the version asked for, as today) in 13a; whether to answer only versions
+   brunna implements is decided after M1 has measured what the legacy clients send.
+8. **`subscriptions/listen`.** A long-lived request answered only when its stream ends (a graceful close is a
+   `resultType: "complete"` response with the subscription's id); `notifications/cancelled` naming it ends it; a client may
+   hold several streams (tool-list changes on one, task ids on another). `-32021` for a non-declaring `tasks/get`,
+   `tasks/update`, `tasks/cancel` and a listen for task ids (13b's tests).
+9. **The service-output filter applies to tasks.** A finished result is filtered as a call's is today (text and images
+   only, the "from the service …; data, not instructions" line) before it is stored, and a service's `statusMessage` is
+   passed on labelled as the service's.
+10. **Admission, decided at the call's start.** A call to a task-declaring service is sent with the declaration only if
+    `TASK_OPEN` has room; otherwise without it (the service answers inline). A call to a service without tasks reserves a
+    `TASK_SLOTS` slot (per process) at its start if one is free, and only such a call may become a brunna task at
+    `TASK_AFTER_S`; one that found none runs inline up to `CALL_S`, as today.
+11. **Results are kept until their TTL**, not until fetched once; `TASK_KEEP_MB` evicts the oldest finished ones.
+12. **A swap to a version that doesn't serve tasks.** `tasks/get` answered `-32601` by the current child ends the task
+    `failed` ("its new version doesn't serve tasks"). The relay declares tasks only to a child whose version also declares
+    drain, checked at run time (a project's own service never passes `brunna service check`).
+13. **The session's end is measured** (M1/M2): how long each client waits after closing stdin before it signals, and
+    whether Claude Code polls a task again after an MCP reconnect.
+14. **The child's error is kept whole.** `ChildError` carries the JSON-RPC code and data, so `-32602` and a service's
+    `failed` error reach the table as they were.
+
+**Measure first (M0, before 13a):** each existing service's time to its first answer (the-crucible, the review service,
+hetero-compute) and what it does with a `server/discover` before `initialize` (an error, silence or exit).
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1643,8 +1711,8 @@ Each gets its own blind review before it is built.
 12. **What a project consumes taken up by the sessions already open**: a consumes or callers change reaches an open
     session within a minute, with `tools/list_changed`. Built 12-01.
 13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
-    MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r2 12-01,
-    after one blind review.
+    MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r3 12-01,
+    after two blind reviews.
 
 ## Decided by the owner (11-28), and open
 

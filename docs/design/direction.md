@@ -474,7 +474,7 @@ the platform's proxy, on macOS; Linux not confined) built 11-29. The review serv
 wants no Linux special case, 11-29; designed, r4 after three rounds of blind review; measured on Ubuntu 24.04's 6.8 and
 GitHub's runners) built 11-29: no Linux special case is left. Step 10 (a service's earlier data brought in, `import`) and
 step 11 (a new version taken up by the sessions already open: drain) built 11-30; step 12 (a consumes or callers change
-taken up by the sessions already open, with `tools/list_changed`) built 12-01. Step 13 (long calls as MCP tasks: `brunna mcp` ends the Tasks extension at both sides, with its own task tools for clients without it, so a client gaining support connects unchanged; the owner's direction 12-01) designed 12-01: r2 after a blind review (r1 took 2026-07-28 for a revision negotiated at `initialize`; it is a stateless era, so 13a first moves `brunna mcp` and its relay to both eras, 13b adds tasks); not built. Decided
+taken up by the sessions already open, with `tools/list_changed`) built 12-01. Step 13 (long calls as MCP tasks: `brunna mcp` ends the Tasks extension at both sides, with its own task tools for clients without it, so a client gaining support connects unchanged; the owner's direction 12-01) designed 12-01: r3 after two blind reviews (r1 took 2026-07-28 for a revision negotiated at `initialize`; it is a stateless era, so 13a first moves `brunna mcp` and its relay to both eras, 13b adds tasks); not built. Decided
 the same day: installed services follow release tags automatically; the public review service is the only public one
 first. Left: steps 1–7 of the doc; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
 brunna's reading (m11282143-5394).
