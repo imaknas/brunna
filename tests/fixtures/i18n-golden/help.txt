@@ -42,6 +42,9 @@ brunna 的指令。`brunna --help` 列出你自己會用到的幾個;`brunna <�
   brunna user-settings --install --runtime <名稱>
                         把平台的 hook 放進那個 agent 的使用者設定(Codex:$CODEX_HOME/hooks.json,以及 config.toml
                         裡它們的信任);只有你會跑它,平台自己從不跑
+  brunna user-settings --trust <專案> --runtime codex
+                        在 Codex 裡信任沙盒專案的資料夾,讓它的 session 載入平台在那裡渲染的 profile;
+                        它的工具資料夾裡不完全是平台寫的那份就拒絕;只有你會跑它
   brunna init --questions [--answers <檔案>] | --answers <檔案>
                         給在對話裡幫你設定 brunna 的 AI agent 用(README 的「Set up through your agent」):先把問題
                         印成 JSON;再套用答案,最後一行是一個 JSON。同意與金鑰一律直接問你(螢幕上的視窗、瀏覽器裡的頁面),

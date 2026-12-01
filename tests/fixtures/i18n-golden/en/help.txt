@@ -47,6 +47,9 @@ Getting started:
   brunna user-settings --install --runtime <name>
                         put the platform's hooks into that agent's settings for your user (Codex: $CODEX_HOME/hooks.json
                         and their trust in config.toml); only you run it, nothing in the platform does
+  brunna user-settings --trust <project> --runtime codex
+                        trust a sandboxed project's folder in Codex, so its sessions load the profile the platform
+                        rendered there; refused unless its tool folder holds exactly that; only you run it
   brunna init --questions [--answers <file>] | --answers <file>
                         for an AI agent setting brunna up in its chat (README, "Set up through your agent"): the
                         questions as JSON; then the answers applied, ending with one JSON line. Consents and keys are

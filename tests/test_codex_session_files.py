@@ -54,6 +54,7 @@ class World(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.ws)], check=True)
         for p in (mock.patch.object(rc, "codex_home", lambda: self.home),
                   mock.patch.object(hubconf, "STATE", self.state),
+                  mock.patch.object(hubconf, "lang_ui", lambda: "en"),   # the reasons are matched in English
                   mock.patch.object(runtime_ports, "agent_homes", lambda but: [str(self.tmp / "claude-home")])):
             p.start()
             self.addCleanup(p.stop)
