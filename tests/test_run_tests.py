@@ -106,7 +106,11 @@ class Stopped(unittest.TestCase):
         env = {**os.environ, "TEST_JOBS": "3", "TMPDIR": str(run_tmp)}
         env.pop("TEST_DURATIONS", None)   # the tier's own timings: not the nested run's to write
         tests = self.tmp / "suite"
-        p = subprocess.Popen([sys.executable, str(self.tmp / "hub" / "bin" / "run-tests"), str(tests)], env=env,
+        # SIGINT back to its default first: a run started as a shell's background job (`… &`) has it ignored, and an
+        # ignored SIGINT is inherited through every exec, so the interrupt test would wait out its module
+        argv = [sys.executable, "-c", "import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                "os.execv(sys.argv[1], sys.argv[1:])", sys.executable, str(self.tmp / "hub" / "bin" / "run-tests"), str(tests)]
+        p = subprocess.Popen(argv, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.wait)
