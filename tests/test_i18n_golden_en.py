@@ -17,9 +17,12 @@ import tempfile
 import unittest
 
 TESTS = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS.parent / "bin"))
+import names  # noqa: E402
+
 MODULES = sorted(p.stem for p in TESTS.glob("test_i18n_golden*.py") if p.stem != pathlib.Path(__file__).stem)
 _proc = None
-BY_RUNNER = bool(os.environ.get("AGENT_HUB_TEST_RUNNER"))   # bin/run-tests runs the en pass itself
+BY_RUNNER = bool(names.env("TEST_RUNNER"))   # bin/run-tests runs the en pass itself (either spelling it sets)
 if not os.environ.get("I18N_GOLDEN_LANG") and not BY_RUNNER:   # nor inside the en pass itself
     _out = tempfile.TemporaryFile(mode="w+")
     _proc = subprocess.Popen([sys.executable, "-m", "unittest", *MODULES], cwd=TESTS, stdout=_out,

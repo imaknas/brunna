@@ -109,6 +109,16 @@ class RunTests(Suite):
         self.assertIn("(3 modules, 3 items,", r.stdout)
         self.assertIn("test_i18n_golden_x@en", durations.read_text())
 
+    def test_the_real_en_module_stands_aside_under_the_runner(self):
+        """the runner marks its children with names.env_set: tests/test_i18n_golden_en.py read only the old spelling,
+        so every merge ran the whole en pass a second time beside the runner's own @en items (12-02)"""
+        env = names.env_set({k: v for k, v in os.environ.items() if k != "I18N_GOLDEN_LANG"
+                             and k not in names.env_names("TEST_RUNNER")}, "TEST_RUNNER", "1")
+        code = "import test_i18n_golden_en as m; print(m._proc is None); m._proc and m._proc.kill()"
+        r = subprocess.run([sys.executable, "-c", code], cwd=RUNNER.parents[1] / "tests", env=env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), "True", r.stderr)
+
 
 sys.path.insert(0, str(RUNNER.parent))
 import names  # noqa: E402
