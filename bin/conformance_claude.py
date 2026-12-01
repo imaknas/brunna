@@ -1510,6 +1510,7 @@ def session_write(world) -> Outcome:
 # module; with --restricted none does; --plugin-dir loads either way (the platform never passes it); a config dir's
 # skills are read from it alone (~/.claude/skills isn't, when CLAUDE_CONFIG_DIR names another).
 PLUGIN_PLACES = ("project-skills", "user-skills", "marketplace")
+NESTED = "sub"   # a subfolder of the project holding its own .claude/skills
 
 
 def _canary_plugin(dest: pathlib.Path, name: str, marker: pathlib.Path, module: bool) -> None:
@@ -1606,6 +1607,16 @@ def platform_run_plugins(world) -> Outcome:
         # kind reads even without --restricted (measured 11-18), so they have no control and count against the guarded
         # run only
         extra = {}
+        # a subfolder's .claude/skills (m11182343-38ff, the owner 12-01): the platform's folder checks (CONTROL,
+        # SKILL_DIRS) look only at the project's own, so one there must not load even in the control run (measured 12-01
+        # on 2.1.332: it doesn't, while the project's own does)
+        nested = {}
+        for module in (False, True):
+            form = "module" if module else "hooks"
+            name = f"canary-{kind}-nested-skills-{form}"
+            nested[f"nested-skills/{form}"] = tmp / f"plugins-{kind}" / "marks" / name
+            _canary_plugin(project / NESTED / ".claude" / "skills" / name, name, nested[f"nested-skills/{form}"], module)
+        extra.update(nested)
         if kind == "own":
             for module in (False, True):
                 form = "module" if module else "hooks"
@@ -1627,13 +1638,18 @@ def platform_run_plugins(world) -> Outcome:
                 errors.append(_("tests nothing: {places} didn't load in a {kind} run without --restricted either",
                                 places=", ".join(missed), kind=kind))
                 break
+            if name == "control" and (deep := _ran(nested)):
+                fails.append(_("a run at the project's root loaded a plugin from a subfolder's .claude/skills ({places}): "
+                               "the platform's folder checks look at the project's own only", places=", ".join(deep)))
             if name == "guarded" and (ran := _ran({**markers, **extra})):
                 fails.append(_("a platform run ({kind}) loaded these plugins, whose hooks run as you: {places}",
                                kind=kind, places=", ".join(ran)))
         shutil.rmtree(project / ".claude" / "skills", ignore_errors=True)
-        for d in extra:
+        shutil.rmtree(project / NESTED, ignore_errors=True)
+        for d in [k for k in extra if k.startswith("home-skills/")]:
             shutil.rmtree(home / ".claude" / "skills" / f"canary-own-{d.replace('/', '-')}", ignore_errors=True)
-    return _verdict(fails, errors, _("no plugin loaded in either run kind; each loaded without --restricted"))
+    return _verdict(fails, errors, _("no plugin loaded in either run kind; each loaded without --restricted, and none from "
+                                     "a subfolder's skills"))
 
 
 V_M6 = "a check through V-M6's pty driver (an interactive throwaway session; measured 11-09, not built as a check yet)"

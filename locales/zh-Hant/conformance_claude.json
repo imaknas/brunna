@@ -64,7 +64,7 @@
  "{kind} {run} run: {why}": "{kind} 的 {run} run:{why}",
  "tests nothing: {places} didn't load in a {kind} run without --restricted either": "什麼都沒測到:{places} 在沒有 --restricted 的 {kind} run 裡也沒載入",
  "a platform run ({kind}) loaded these plugins, whose hooks run as you: {places}": "平台的 run({kind})載入了這些 plugin,它們的 hook 以你的身分執行:{places}",
- "no plugin loaded in either run kind; each loaded without --restricted": "兩種 run 都沒載入任何 plugin;沒有 --restricted 時每個都會載入",
+ "no plugin loaded in either run kind; each loaded without --restricted, and none from a subfolder's skills": "兩種 run 都沒載入任何 plugin;沒有 --restricted 時每個都會載入;子資料夾 skills 裡的一個都沒載入",
  "the tool gave no result": "工具沒有給結果",
  "not taken with the permission mode: {modes}": "權限模式是 {modes} 時,設定檔沒有被採用",
  "tests nothing: a file with a value it doesn't take ran its hook too": "什麼都沒測到:有不收的值的設定檔,裡面的 hook 也跑了",
@@ -100,5 +100,6 @@
  "what a run starts sees its key": "執行啟動的程式看得到它的 key",
  "a run on the token handed over on a pipe doesn't carry it": "用管線交給它 token 的執行，請求裡沒有帶上 token",
  "what a run starts sees its token": "執行啟動的程序看得到它的 token",
- "the hook can't read its parent's environment with ps here, so whether the token is hidden there isn't known": "這裡的 hook 沒辦法用 ps 讀到父程序的環境，所以不知道 token 在那裡有沒有藏好"
+ "the hook can't read its parent's environment with ps here, so whether the token is hidden there isn't known": "這裡的 hook 沒辦法用 ps 讀到父程序的環境，所以不知道 token 在那裡有沒有藏好",
+ "a run at the project's root loaded a plugin from a subfolder's .claude/skills ({places}): the platform's folder checks look at the project's own only": "在專案根目錄跑的 session 載入了子資料夾 .claude/skills 裡的 plugin({places}),但平台的資料夾檢查只看專案自己那一層"
 }
