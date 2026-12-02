@@ -1700,7 +1700,8 @@ Where r4 and the text above (r3 included) disagree, r4 holds.
 **What goes:** r3's owners, heartbeats, adoption, sweeper and `RECONNECT_GRACE_S`; the per-project table in the state
 folder, its per-task files and locks (r3 B2); open point 3 (only the session that made a task reads it). **The table is
 the process's own**, in memory, as r1 had it: brunna's task id → (service, the service's task id or the held call, the
-child's version, status, times, the filtered result). A task id from another `brunna mcp` is `-32602`.
+child's version, status, times, the filtered result). A task id from another `brunna mcp` is `-32602` (12-03: one this
+project's `brunna mcp` made answers `failed`, "The owner's answers" below).
 
 **The session's end:** `stop()` sends `tasks/cancel` for each open service task (`STOP_GRACE_S`, 5 s), then stops the
 children as today; brunna-made tasks end with their held calls. Each open task's call record is written then, as
@@ -1734,7 +1735,8 @@ children as today; brunna-made tasks end with their held calls. Each open task's
 - 13b: a declaring request gets a task and its result; a non-declaring one gets the text and the fallback tools; a plain
   call past `TASK_AFTER_S` becomes a task, runs to `TASK_MAX_S`, is cancelled by `task_cancel`; the poller ends a task's
   record unasked; `tasks/get` after a swap reaches the new child, `-32601` from a version without tasks ends it `failed`;
-  `-32602` from the service after its restart ends it with the reason; an id from another process is `-32602`; an answered
+  `-32602` from the service after its restart ends it with the reason; an id from another process is `-32602` (12-03: see
+  "The owner's answers"); an answered
   request id's `notifications/cancelled` leaves the task; admission at the cap with parallel calls; a result kept
   `TASK_KEEP_S`, eviction answering "expired"; SIGTERM while the main thread holds `Services.lock` ends cleanly, cancelling
   the service's tasks; `-32021` for every non-declaring `tasks/*` and task listen; the filter on a stored result.
@@ -1891,7 +1893,7 @@ not measured.
 - Side effect: the two measured calls each made a thread in the-crucible's data (one finished, one killed mid-turn); the
   project was told.
 
-**What it means for the design's numbers. Each point that contradicts the design is reported to the owner, not decided here.**
+**What it means for the design's numbers. Each point that contradicts the design was reported to the owner, not decided here; the owner's answers (12-03) follow.**
 - **`TASK_AFTER_S`:** the owner's rule (the shortest measured client timeout, less 10 s) gives **290 s**, Codex's 300 s
   being the shortest (Claude Code's is at least 30 min). That contradicts the "about 50 s" the rule was given with (Codex's
   default was taken as 60 s). The rule stands; whether 290 s is the value wanted, or a lower one so that a client sees a
@@ -1926,6 +1928,30 @@ not measured.
   reconnects by hand, and then the point above applies.
 - **`stop()`'s `tasks/cancel` comes from brunna alone:** Claude Code's "Exit and stop tasks" sends none to the server, and
   kills it 0.5 s after the SIGINT; the `STOP_GRACE_S` point above holds for interactive sessions too.
+
+
+#### The owner's answers to the measurements (12-03)
+
+The owner took each recommendation. Where this and the text above disagree, this holds.
+
+1. **A task brunna no longer holds ends `failed`, not `-32602`** (M1b: Claude Code polls an id answered `-32602` until the
+   session ends). brunna's task ids carry a marker of the project (a short hash of its name, never the name) beside their
+   random part. `tasks/get` for an id with this project's marker that isn't in the process's table answers a `failed` task
+   (`-32603`, "lost when brunna mcp restarted: a task is kept only by the process that made it"); `tasks/cancel` for one
+   answers the same. An evicted result answers `failed` too ("its result expired after `TASK_KEEP_S`"), replacing r3's
+   "`-32602` "expired", never `failed`". An id without the marker (another project's, a mistyped one) stays `-32602`.
+2. **`PROBE_S` goes; the probe waits up to `START_S`.** The probe is a child's first request, so waiting for its answer is
+   waiting for its start. A child that answers nothing by `START_S` is never sent `initialize` on that connection: it is
+   restarted and served legacy, as r4 has for one that exits on the probe, and its silence isn't cached (r5 item 2).
+3. **`stop()` writes first and doesn't wait.** On a signal or `atexit` it writes each open task's call record ("ended with
+   the session") before anything else, then sends `tasks/cancel` for each open service task without waiting for the
+   answers, then stops the children as today. `STOP_GRACE_S` becomes 0.3 s and bounds only the cancels' sending (r5
+   item 4's joins), so the whole of `stop()` fits in the 0.5 s Claude Code leaves (M1, M1b). r5's test bound becomes: the
+   process ends within 0.5 s of the signal, every open task's record written; the cancels are checked at the stand-in,
+   not required.
+4. **`TASK_AFTER_S` is 290 s**, the owner's rule as it stands (Codex's 300 s less 10 s). A lower value would only show a
+   client a task sooner, not bring its result sooner.
+5. **SIGINT is handled as SIGTERM and SIGHUP are** (the self-pipe of r5's blocking point): it is Claude Code's first signal.
 
 ## Steps
 
