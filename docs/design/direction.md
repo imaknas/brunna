@@ -376,6 +376,10 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 - **LLM providers:** a full nightly run on a local model in an isolated home (`llm-providers.md` step 7).
 - **Newcomer path:** the dry run of story 2 in both desktop apps.
 - **herdr:** phase 2 (herdr as a session host), only on demand.
+- **Paseo, Orca, T3 Code** (`workspace-apps.md`, 12-02): researched, and Paseo and Orca's worktrees measured with a
+  project that is not sandboxed; nothing built. Left: the project rule for `.worktreeinclude`; sandboxed projects in
+  these apps (only a Paseo plugin could hand worktree creation to the platform); a Paseo panel first, Orca's panel API
+  unread, T3 Code layer 1 only; a whole turn, the letter hooks and Orca's own agent launch not run.
 - **Two designs never moved here:** the schedule-hardening phase 1 and phase 2 designs (10-21/22: the central registry,
   versioned contracts, enforcement) are still only in untracked files in the hub's state folder. `new-user.md` says they
   were to move to `docs/design/` (after a check for private material).

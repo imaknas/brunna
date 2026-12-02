@@ -4,6 +4,9 @@ Status (11-13): phase 1 built 11-03 (glance, the mod), run in herdr's app (the p
 the `herdr-mod` topic. Left: the compatibility check in the Linux container (rules block, a letter reaching the
 session; only the macOS hook was checked). Phase 2 only on demand.
 
+The same question for Paseo, Orca and T3 Code, and what was measured about their worktrees, is in
+`workspace-apps.md`.
+
 ## Why
 
 herdr (herdr.dev, Apache-2.0, about 48k stars on GitHub in November 2026) is a terminal workspace for running many
