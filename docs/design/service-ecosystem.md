@@ -1798,7 +1798,7 @@ with it inside each of those waits, ends the process within `STOP_GRACE_S` plus 
    deterministic for its version), so it starts once, not twice.
 7. **The self-pipe** of r5 is `set_wakeup_fd`'s descriptor (item 1).
 
-#### Measured 12-01 (M0–M3, before 13a and 13b)
+#### Measured 12-01 and 12-02 (M0–M3, before 13a and 13b)
 
 Versions: Claude Code 2.1.332 (the CLI; the Desktop app's own copy, 2.1.331, not measured apart), Codex CLI 0.172.0,
 the-crucible main 14913f2 (mcp 2.3.0, FastMCP 4.1.3), hetero-compute's main of 12-01. The services were driven with raw
@@ -1806,15 +1806,14 @@ JSON-RPC over stdio, each started as `service_index.launch` starts it for the re
 stand-in server (standard library only, logging every frame and every signal with its time), given to them only on the
 command line (`--strict-mcp-config --mcp-config`, Codex's `-c` with `--ignore-user-config`) in a scratch folder; no
 user-level settings were touched. Each result below says how it was got: **measured**, **read** (from the client's own
-code, not run), or **not measured**.
+code, not run), or **not measured**. 12-02 (M1b below): Claude Code 2.1.334 (the hub's copy had updated overnight), the
+same stand-in, a scratch config folder, `claude -p` and interactive sessions driven through a terminal.
 
-**Not measured, and why.** The owner's Claude Code login on the hub machine has expired ("reached its time limit and
-cannot be renewed"; renewing it is the owner's `claude auth login`), and running claude for a measurement on the
-platform's headless token was refused by the measuring session's permission check. So Claude Code was measured up to its
-first model turn and not past it: whether it backgrounds a long call and polls `tasks/get`, whether it re-lists tools on a
-`list_changed`, whether it polls a task again after an MCP reconnect, the connect flow's question, and an interactive
-session's exit. They wait for the login (an owner to-do) and are the first thing to run then; 13a's own tests don't need
-them, 13b's native path does (below).
+**Not measured 12-01, and why.** The owner's Claude Code login on the hub machine has expired ("reached its time limit and
+cannot be renewed"), and running claude for a measurement on the platform's headless token was refused by the measuring
+session's permission check. So on 12-01 Claude Code was measured up to its first model turn and not past it. On 12-02 the
+owner approved the headless token for these runs, and the rest was measured (M1b); the connect flow's question is still
+not measured.
 
 **M0, the services (measured).**
 - the-crucible: first answer 0.95 s after its start (five runs, 0.95–0.96 s, the machine at rest); **3.5–7.5 s** in six runs
@@ -1830,11 +1829,11 @@ them, 13b's native path does (below).
 **M1, Claude Code 2.1.332 as a client (measured up to the first model turn, `claude -p`).**
 - Against a modern server: it probes at once (`server/discover`, id `server-discover-probe-1`), then
   `subscriptions/listen` for `toolsListChanged` (only because the server declared `tools.listChanged`; it took the
-  acknowledgment), then `server/discover` again and `tools/list`, all within 6 ms (110 ms loaded). **Every request
-  declares the tasks extension** in `_meta[…clientCapabilities].extensions`, with `roots` and elicitation (`form`, `url`),
-  the probe and the listen included: `claude -p` declares too, which the base text's "`claude -p` not" (about backgrounding)
-  doesn't cover. A `list_changed` sent 50 ms after its `tools/list` drew no new `tools/list` in the second before the run
-  ended (inconclusive: the run ended on the login).
+  acknowledgment), then `server/discover` again and `tools/list`, all within 6 ms (110 ms loaded). Each of these requests
+  declares the tasks extension in `_meta[…clientCapabilities].extensions`, with `roots` and elicitation (`form`, `url`),
+  the probe and the listen included. (12-02 corrects what 12-01 drew from this: `claude -p` does **not** declare it on
+  `tools/call`, M1b.) A `list_changed` sent 50 ms after its `tools/list` drew no new `tools/list` in the second before the
+  run ended (inconclusive on 12-01: the run ended on the login; measured 12-02, M1b).
 - Against a server refusing the probe (`-32601`): it falls back at once to `initialize` at **2025-11-25** (roots,
   elicitation, no extensions), `notifications/initialized`, `tools/list`: legacy, unchanged. Answered `2025-06-18` to that
   `initialize`, it goes on as before. So r3 item 7's question has its data: Claude Code asks 2025-11-25 and accepts 2025-06-18;
@@ -1845,6 +1844,28 @@ them, 13b's native path does (below).
 - **The session's end (measured, `claude -p`):** SIGINT first, with stdin still open; SIGTERM 0.10 s later; killed 0.49–0.50
   s after the SIGINT (three runs; a stubborn stand-in's heartbeat stops there). These runs ended on the login error; a run
   that ends normally, and an interactive session's `/exit`, are not measured.
+
+**M1b, Claude Code 2.1.334 past the first model turn (measured 12-02).** Each a run of its own, Haiku, the stand-in's
+`slow` tool marked `execution.taskSupport: optional` unless said otherwise.
+- **`claude -p` never declares tasks on `tools/call`**, though it declares them on the probe, the listen and `tools/list`:
+  plain `-p`, `-p` with `--input-format stream-json`, and a tool marked `taskSupport: required` all sent the call without
+  the extension, so the stand-in answered inline (a 20 s call came back inline after 20 s). Read: a call goes without
+  tasks when the session isn't interactive (unless it runs for a waiting subagent or a background hook), when the
+  `tengu_glowing_lark` flag is off (on by default only for the `cli` entrypoint) or `CLAUDE_CODE_DISABLE_MCP_TASKS` is
+  set, and for servers on a `tengu_gleaming_creek` list.
+- **Interactive: a task is moved to the background at once.** The call declared the extension, got a `CreateTaskResult`,
+  sent a first `tasks/get` 14 ms later and then one every 5.0 s (the `pollIntervalMs` given); the model's turn ended in
+  about 6 s ("moved to the background as a server-side task … I'll get the result as a task notification"), and when
+  `tasks/get` said `completed` (40 s) the result reached the model as a task notification and it answered with it.
+- **`tools/list_changed`: a new `tools/list` 2 ms after the notification**, in `-p` and interactive alike, while a task
+  was being polled; a tool added that way was called in the next turn.
+- **A stdio server killed mid-task isn't restarted**: in 95 s no new server was started, its tools were gone ("no longer
+  available in this session"), polling stopped, and the task stayed "still running" (its status "not known because the
+  server isn't connected") until the session ended. **Reconnected by hand (`/mcp`, Reconnect), it polls the old task id
+  on the new server every 5 s, and a `-32602` "unknown task" doesn't end it**: fifteen of them in 70 s, the task still
+  shown running, until the session ended.
+- **The session's end, interactive, a task open:** `/exit` asks "Exit and stop tasks"; chosen, it sends **no
+  `tasks/cancel`**, then SIGINT, SIGTERM 0.10 s later, and a kill 0.49 s after the SIGINT, as `-p` does (M1).
 
 **M2, each client's call timeout.**
 - Codex 0.172.0 (measured): `tool_timeout_sec`'s default is **300 s**, not the 60 s the base text has: a 120 s call came back
@@ -1889,9 +1910,22 @@ them, 13b's native path does (below).
   0.5–0.9 s; r5's test bound ("within `STOP_GRACE_S` plus a second") can't hold under them. And Claude Code's first signal is
   **SIGINT**, which r4/r5 don't name (they name SIGTERM and SIGHUP). The children run in their own session
   (`start_new_session`), so a killed `brunna mcp` leaves them to end on their stdin's end.
-- **The native path for `claude -p`:** it declares the extension on every request, so 13b would answer it a
-  `CreateTaskResult`; whether `-p` (without stream-json and `CLAUDE_AUTO_BACKGROUND_TASKS`) then polls to the end or drops
-  the call is not measured, and must be before 13b ships.
+- **The native path (M1b):** only an interactive Claude Code session declares tasks on a call; it backgrounds the task at
+  once, polls at `pollIntervalMs` and hands the result to the model, which is the path 13b plans. `claude -p` (the
+  platform's own headless runs among them) never declares them on a call, so 13b serves it inline, within its call
+  timeout (M2, at least 30 min of silence), and the task tools (`brunna mcp`'s own, for clients without the extension) are
+  what it has for longer calls. Nothing in the design assumed otherwise; 12-01's line that `-p` declares on every request
+  was wrong for calls.
+- **A `-32602` doesn't end a task at Claude Code (contradicts the design's use of it).** The design answers `-32602` for a
+  task id from another `brunna mcp` (the table is the process's own) and for an evicted result ("expired"). After a
+  reconnect, which starts a new `brunna mcp`, Claude Code keeps polling its old ids every 5 s, gets `-32602` each time, and
+  shows the task running until the session ends: the client's wait never ends, and nothing tells the model. A `failed`
+  task status (with the reason) would end it; which to answer, and whether a new process can tell an id it never issued
+  from a mistyped one, is the owner's. Not changed here.
+- **A killed `brunna mcp` isn't restarted by Claude Code** (M1b): its tasks are lost to the session until the owner
+  reconnects by hand, and then the point above applies.
+- **`stop()`'s `tasks/cancel` comes from brunna alone:** Claude Code's "Exit and stop tasks" sends none to the server, and
+  kills it 0.5 s after the SIGINT; the `STOP_GRACE_S` point above holds for interactive sessions too.
 
 ## Steps
 
