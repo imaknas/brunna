@@ -55,13 +55,8 @@ SKIP_DIRS = {"node_modules", ".venv", "venv", ".git", "dist", "build", "__pycach
 
 
 def locate(project: str, doc: dict, raw: str) -> pathlib.Path | None:
-    """The platform's own paths (modules included) are resolved by hubconf.path (secrets are in secrets_dir(), not in
-    the hub root after the move); a project's are relative to its runtime/workspace."""
-    if raw.startswith(("~", "/")) or project == hubconf.hub_project() or doc.get("type") == "module":
-        return hubconf.path(raw)
-    d = registry.dirs(doc)
-    base = d["runtime"] if doc.get("runtime") is not None else d["workspace"]
-    return base / raw if base else None
+    """registry.secret_location: the same place the backup takes it from."""
+    return registry.secret_location(project, doc, raw)
 
 
 def has_key(path: pathlib.Path, key: str) -> bool:
@@ -102,7 +97,8 @@ def check(project: str, doc: dict, sec: dict, today: datetime.date) -> tuple[lis
     if sec.get("env_key") and path.is_file() and not has_key(path, sec["env_key"]):
         probs.append(_("{name}: {path} has no {key} (or it is empty)", name=name, path=path, key=sec["env_key"]))
     if sec.get("backup", True) and not backup.covers(path):
-        probs.append(_("{name} is not backed up ({path}) — add it to {settings} backup.include, or write backup: false + why "
+        probs.append(_("{name} is not backed up ({path}) — keep it in the project's own workspace or runtime folder "
+                       "(declared there, it is backed up), add it to {settings} backup.include, or write backup: false + why "
                        "in the registry", name=name, path=path))
     exp = None
     if sec.get("expires"):

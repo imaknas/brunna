@@ -148,6 +148,31 @@ def declared() -> list[project_data.Entry]:
     return [e for e in project_data.entries(include=owner_included()) if e.path and e.backup]
 
 
+def declared_secrets() -> list[pathlib.Path]:
+    """The projects' declared credentials (registry secrets:) the backup takes, so that one declared is one backed up
+    without the owner adding it to backup.include: each that exists, isn't backup: false, isn't a platform grant (kind:
+    re-granted, never backed up), and is inside the project's own workspace or runtime folder. One anywhere else (~/…, an
+    absolute path) still needs backup.include: a project could otherwise name a folder of the owner's and have it all
+    taken; check-secrets says so."""
+    import registry
+    out = []
+    for name, doc in sorted(hubconf.projects().items()):
+        if name == hubconf.hub_project() or not isinstance(doc, dict) or doc.get("type") == "module":
+            continue
+        own = [d.resolve() for d in registry.dirs(doc).values() if d is not None and d != hubconf.ROOT and d.exists()]
+        for sec in doc.get("secrets") or []:
+            if not isinstance(sec, dict) or sec.get("kind") or sec.get("backup", True) is False:
+                continue
+            raw = str(sec.get("path") or "")
+            at = registry.secret_location(name, doc, raw) if raw else None
+            if at is None or not at.exists():
+                continue
+            at = at.resolve()
+            if at not in out and any(at != base and at.is_relative_to(base) for base in own):
+                out.append(at)
+    return out
+
+
 _SERVICES: list | None = None   # one walk per run: included() and excludes() both ask
 
 
@@ -177,10 +202,11 @@ def services() -> list[tuple[str, pathlib.Path, list[str]]]:
 
 
 def included() -> list[pathlib.Path]:
-    """What the backup takes as folders: the owner's include, then the projects' declared data (resolved: restic
-    matches excludes against the path as given, and stores a symlink argument as the link only), then the installed
-    services' state and secrets."""
-    return owner_included() + [e.path for e in declared()] + [folder for _n, folder, _x in services()]
+    """What the backup takes as folders and files: the owner's include, then the projects' declared data (resolved:
+    restic matches excludes against the path as given, and stores a symlink argument as the link only) and declared
+    secrets in their own folders, then the installed services' state and secrets."""
+    return owner_included() + [e.path for e in declared()] + declared_secrets() + \
+        [folder for _n, folder, _x in services()]
 
 
 def excludes() -> list[str]:

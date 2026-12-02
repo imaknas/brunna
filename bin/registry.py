@@ -87,7 +87,8 @@ schema v1 (contracts/project.v1.md has the full description):
                                   ~/ or an absolute path; env_key = the file is a .env and the credential is one line
                                   of it (only checks that the key is there); expires is "YYYY-MM-DD" (quote it);
                                   max_age_days counts from the file's modification time (replacing it restarts the
-                                  count); backup: false needs a why (e.g. just reissue it). None of the project's
+                                  count); one in the project's own workspace or runtime folder is backed up nightly as declared (elsewhere it needs
+                                  backup.include); backup: false needs a why (e.g. just reissue it). None of the project's
                                   confined runs reads or writes them (a relative path under both its workspace and
                                   runtime; policy.secret_paths); `registry.py check --secrets-report` lists what that
                                   keeps from which jobs
@@ -270,6 +271,17 @@ def dirs(doc: dict) -> dict[str, pathlib.Path | None]:
     ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
     rt = hubconf.p("services_root") / name if doc.get("runtime") is not None else None
     return {"runtime": rt, "workspace": ws, "hub": hubconf.ROOT}
+
+
+def secret_location(project: str, doc: dict, raw: str) -> pathlib.Path | None:
+    """Where a secrets: entry's path is: the platform's own (modules included) through hubconf.path (secrets are in
+    secrets_dir()); a project's relative path under its runtime folder if it has one, else its workspace; ~/ and absolute
+    ones as given. The one answer for check-secrets and the backup."""
+    if raw.startswith(("~", "/")) or project == hubconf.hub_project() or doc.get("type") == "module":
+        return hubconf.path(raw)
+    d = dirs(doc)
+    base = d["runtime"] if doc.get("runtime") is not None else d["workspace"]
+    return base / raw if base else None
 
 
 def runs_sandboxed(doc: dict, stem: str | None = None) -> bool:
