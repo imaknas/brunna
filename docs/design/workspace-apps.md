@@ -152,6 +152,12 @@ does not apply to them as it does to Orca's terminal send. Still only on demand,
   next session start printed the warning with the `rmdir` to run. Not specific to these apps; it is what an aborted
   hook leaves.
 - Orca adds the user's home folder as a project the first time it opens. Its own default.
+- **The apps write into the project's `.git/config`**, as the owner. Orca wrote `push.autoSetupRemote = true` once and
+  `branch.<name>.base = refs/heads/main` for every branch it made; T3 Code wrote `branch.<name>.t3-merge-base = main`;
+  Paseo wrote nothing. In the sandboxed project the platform's git-fence reported the Orca keys as not on its harmless
+  list (a repo's config is the project's to write and git reads it before anything, so the fence watches it). They are
+  harmless in themselves, but a sandboxed project used with Orca will raise that warning on every new branch, and the
+  fence's list does not know these tools yet.
 
 ## What was not measured
 
