@@ -72,13 +72,25 @@ folder. The worktree has **no `.claude/settings.local.json` at all**, so a Claud
 sandbox, no deny rules and none of the platform's hooks, and gets no memory, no mail and no rules block. (The same is
 true of any worktree the owner makes by hand outside a sandboxed project; these apps make it one click.)
 
-The route exists on one side only: Paseo's plugin hooks (`worktree.create.before`, and `registerWorktreeManager` in its
-plugin reference) can replace how a worktree is made. A Paseo plugin that hands creation to the platform would be the
-`worktree_maker` port of a runtime (`runtime_ports`) written for an app instead of a coding agent. Putting Paseo's
-`worktrees.root` inside the project's folder would only move the worktree: git still runs as the owner there, which is
-the race the platform closes. Orca documents no hook on worktree creation or removal. Until a route exists the rule is:
-**a sandboxed project's sessions use its coding agent's own worktree mode, not these apps'** (the app can still show
-its agents). Nothing enforces that today; a check the platform could add is in Open.
+Two routes exist, one per app, neither built:
+
+- **Orca: a plugin can refuse the creation.** Its plugin typings (not its docs) list hooks a trusted worker answers
+  with `{ deny: reason }`: `workspace.create.before`, `agent.launch.before` (and may change its `command` and `env`),
+  `agent.prompt.before`, `agent.tool.before`, `terminal.send`. **Measured**: a probe plugin that denies
+  `workspace.create.before` for one project made `orca worktree create` in the sandboxed project fail with
+  `denied_by_plugin` and the plugin's reason, while the same command in the other project went through. (The event's
+  `projectId` is the bare repo id, not `repo:<id>`; the first try matched the wrong form and let the create pass. Only
+  the CLI was tried, not the app's own button. The manifest entry takes `onError: "pass"|"deny"`, a veto that fails
+  closed.) A guard plugin would take the sandboxed projects from the registry (`brunna` would have to say which, with a
+  command that does not exist yet) and could also deny `agent.launch.before` in a worktree that already exists.
+- **Paseo: a plugin can replace how the worktree is made.** `worktree.create.before` (it returns a new request, path
+  included) and `registerWorktreeManager`, in its plugin reference and hooks pages (not run). A plugin that hands
+  creation to the platform would be the `worktree_maker` port of a runtime (`runtime_ports`) written for an app instead
+  of a coding agent. Putting Paseo's `worktrees.root` inside the project's folder would only move the worktree: git
+  still runs as the owner there, which is the race the platform closes.
+
+Until one is built the rule is: **a sandboxed project's sessions use its coding agent's own worktree mode, not these
+apps'** (the app can still show its agents). Nothing enforces that today.
 
 ## Layer 2: a panel
 
@@ -96,16 +108,21 @@ What each app lets a third party draw:
   dev request|shot`). A panel is TSX with no build step against Orca's own components (`Stack`, `Row`, `Text`,
   `Button`…, state as `atom`s), not React. `execution` is `sandboxed-ui`, or `trusted-worker`, which Orca describes as
   running the plugin's own code in a separate Node.js process on the host "with your user account's access to that
-  machine", reached from the panel by `plugin.request` and answered in `worker/main.mjs`. So a worker can run
-  `brunna glance --json`; a probe plugin that does so validated and inspected clean. **It was not run**: loading it
-  needs an explicit `--approve <fingerprint>`, and Orca's own output says to confirm that with the user first. Still
-  unknown: a timer for a 60-second poll and a way to raise a notification (neither is in any example read), and how a
-  plugin is published to the catalog (a "Publish a plugin" link, not followed).
+  machine", reached from the panel by `plugin.request` and answered in `worker/main.mjs`. Loading one needs an
+  explicit `--approve <fingerprint>` of the access it asks for (the owner said yes to the probe). **Measured with a
+  probe plugin**: the worker ran `~/.local/bin/brunna glance --json` and returned its counts to `orca plugin dev
+  request`; `setInterval` in the worker fires (it is plain Node); `statusBar.update` changed a `contributes.statusBarItems`
+  item with no extra capability (a place for "N need you"); `notifications.show` is refused with `capability_denied`
+  until the manifest asks for `notifications:show`, which needs a new approval and was **not** granted or tried; the
+  panel's TSX was written but not rendered (`orca plugin check|shot` not run). Not followed: how a plugin is published
+  to the catalog (a "Publish a plugin" link). The plugin system is off by default (`orca plugin system on`), and all
+  of the above ran on the owner's Orca only for the test, then was unloaded and turned off.
 - **T3 Code**: none. The only customisation is custom CSS in a theme. Its third-party surfaces are an MCP endpoint
   (OAuth), the `t3` CLI (`t3 thread list|show|start|send`, `--json`) and MCP Events webhooks that send *out* from T3.
 
 Fit: **Paseo** is the closest to the herdr mod and goes further: a phone gets the panel and the toast for something
-that needs the owner. **Orca** has the same shape and its worker can run the program; polling and notifying are open.
+that needs the owner. **Orca** has the same shape and more than herdr: its worker runs the program, polls, and shows a status bar item, and the
+same plugin can veto a worktree for a sandboxed project; a notification needs one more approval.
 **T3 Code** can have layer 1 only.
 
 The panel stays what the herdr one is: a thin client of `brunna glance --json` (`glance.v1`) that runs only `brunna`,
@@ -141,7 +158,8 @@ does not apply to them as it does to Orca's terminal send. Still only on demand,
 - A whole conversation turn in any app (the login on the test machine had expired), the prompt and stop hooks, and the
   waiter.
 - T3 Code's `merge-branch`, cleanup and delete, and T3 Code in a sandboxed project.
-- Paseo's plugin API (a server plugin running a program; a toast), and Orca's timer and notification.
+- Paseo's plugin API (a server plugin running a program; a toast; its `worktree.create.before`), Orca's notification
+  (needs a capability the owner did not grant) and its panel rendered, and a veto from the app's own create button.
 - The apps on Linux. `bin/linux-test` has a container, but a run would need a brunna instance, Claude Code and each app
   inside it; not tried.
 - Orca could not be started from an agent session on the test machine: its process stopped in the dynamic loader before
@@ -152,12 +170,13 @@ does not apply to them as it does to Orca's terminal send. Still only on demand,
 
 - Nothing is built, as with herdr: the reason to support an app is its users' reach.
 - Order if built: **Paseo** panel first (the plugin runs on the hub machine; the phone is the new reach), the rule for
-  `.worktreeinclude` in the project rules, then Orca once its worker's timer and notification are known, then T3 Code's
-  layer 1 notes only.
-- Open: **sandboxed projects**. The session in a worktree outside the project has no sandbox. A guard would be
-  `worktree-memory.sh` saying so (one line printed into the session, and an alert) instead of exiting silently, and
-  `render-project-settings` or doctor listing a sandboxed project's worktrees that are outside its folder. Whether
-  brunna should own a Paseo worktree-manager plugin so that Paseo is one app they can use.
+  `.worktreeinclude` in the project rules, then Orca (its worker plugin is measured to run brunna, poll, show a status
+  item and veto), then T3 Code's layer 1 notes only.
+- Open: **sandboxed projects**. The session in a worktree outside the project has no sandbox. Guards, in order of
+  cost: `worktree-memory.sh` saying so (one line printed into the session, and an alert) instead of exiting silently;
+  `render-project-settings` or doctor listing a sandboxed project's worktrees that are outside its folder; an Orca
+  guard plugin (measured to work) and a Paseo worktree-manager plugin, which would need a way for a client to ask
+  brunna which projects are sandboxed.
 - Open: what the project rules say about these apps' worktrees (`.worktreeinclude`, the sandbox rule above).
 - Open: the owner's decision on adding GitHub topics or a mods listing for Paseo, as `herdr-mod` was for herdr.
 - Open: the aborted-hook lock (a stale `agent-hub-op.lock` that nothing clears), if it should be cleared by the next

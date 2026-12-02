@@ -379,9 +379,10 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 - **Paseo, Orca, T3 Code** (`workspace-apps.md`, 12-02): researched and measured (worktrees, the start hook, letters,
   `merge-branch`, delete; a sandboxed project in Paseo and Orca); nothing built. Left: the project rule for
   `.worktreeinclude`; **a sandboxed project's session in these apps' worktrees runs with no sandbox** (the start hook
-  exits silently outside the project's folder; only a Paseo plugin could hand worktree creation to the platform); a
-  Paseo panel first, Orca's worker plugin (runs a program, unapproved and not run; timer and notification unknown),
-  T3 Code layer 1 only; a whole turn, the prompt and stop hooks and Linux not run.
+  exits silently outside the project's folder; an Orca plugin that vetoes the create was measured to work, a Paseo one
+  is untried); a Paseo panel first; Orca's worker plugin runs `brunna glance`, polls and shows a status item (a
+  notification needs a capability not granted); T3 Code layer 1 only; a whole turn, the prompt and stop hooks and
+  Linux not run.
 - **Two designs never moved here:** the schedule-hardening phase 1 and phase 2 designs (10-21/22: the central registry,
   versioned contracts, enforcement) are still only in untracked files in the hub's state folder. `new-user.md` says they
   were to move to `docs/design/` (after a check for private material).
