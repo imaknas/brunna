@@ -175,9 +175,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      platform's checks (gate strict, commit_gate, the commit title, and B2 on the in-flight index) through a compiled
      hook forwarder that git runs under P1 and that hands the request back over a pipe. The test runner's export
      writes into its own object folder, which changes every project's gate today with the same tree ids. Against the
-     project's own processes those checks stay advisory, as today (`--no-verify`). Slices 2–4 (the project's own hooks
-     folder, the hook-tool token and `PRE_COMMIT_HOME`, named drivers) are open; the owner decided A–E as recommended
-     on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
+     project's own processes those checks stay advisory, as today (`--no-verify`). Slice 2 built 12-03: a
+     project's own hooks folder (registry `git_hooks`), its `pre-commit`, `prepare-commit-msg`, `commit-msg` and
+     `post-commit` run inside its sandbox before the platform's checks read the result, with the worktree's index and
+     HEAD held for the commit. Slices 3–4 (the hook-tool token and `PRE_COMMIT_HOME`, named drivers) are open; the
+     owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
      built 12-03 as a change of its own ("Open point E"): a run started outside the project's sandbox keeps
      `<state>/test-results/<project>.jsonl` and believes only what the run inside reports on a pipe; a session's own run
      inside the sandbox keeps the repo's store (the owner was asked whether it should take no hits at all). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
