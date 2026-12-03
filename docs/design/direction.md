@@ -520,7 +520,7 @@ own `START_S`, and silence stays uncached, `brunna service check` naming a serve
 brunna's task and polls it, any other client is answered inline up to 290 s and then polls with `task_status`,
 `task_result` and `task_cancel`; one poller per service ends every task with a call record; an id this project's
 earlier `brunna mcp` made answers `failed`; SIGTERM, SIGHUP and SIGINT end the process within 0.5 s, records first;
-six defaults reported to the owner, "Built 12-03 (13b)" in the step; not measured on a real client's task path). Decided
+six defaults the owner accepted the same day, "Built 12-03 (13b)" in the step, the next release's notes to say the 290 s change; not measured on a real client's task path). Decided
 the same day: installed services follow release tags automatically; the public review service is the only public one
 first. Left: steps 1–7 of the doc; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
 brunna's reading (m11282143-5394).

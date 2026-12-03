@@ -2063,6 +2063,10 @@ and the-crucible through the relay (calling its tools writes into its data; M3 m
 6. **The 290 s change** (a call between `TASK_AFTER_S` and `CALL_S` from a client without the extension now gets the
    text and polls) is said in the rules topic `services` and the commit; it carries no `!`.
 
+**The owner accepted all six as built (12-03).** For 6: the commit can't be retitled (the repo is public), so the next
+release's notes say the change in a line of their own: a call still running at 290 s, from a client without the
+extension, now gets the text naming the task and polls, where it used to be held up to `CALL_S`.
+
 ## Steps
 
 Each gets its own blind review before it is built.
