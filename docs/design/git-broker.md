@@ -4318,6 +4318,22 @@ compared byte for byte.
   - `memory-fetch`'s refused refs, and its refusal outside the memory checkout;
   - the dropped keys, and another value still refused.
 - **Left for 5d:** refusing to remove the memory worktree, or to rename or delete its branch (the one guard).
+- **After the blind code review (12-04).** One blocking finding, three should-fix and four nits:
+  - **Blocking: a memory commit held no lock on its worktree.** A call from a linked worktree switching HEAD to main
+    (`symbolic-ref`, which the broker serves) landed a hook-free commit on main; the review reproduced both windows.
+    Now every commit in the project's own repo holds its worktree (`holding`), and whether it is the memory checkout is
+    decided inside the hold.
+  - **`symbolic-ref HEAD -- <ref>`** writes (git takes the `--` away); a form with `--` is no longer a read.
+  - **worktree-remove's `-c status.showUntrackedFiles=all` and `-c core.fsmonitor=false`** are dropped now, not in 5b.
+    `checkout-index -a` (session-worktree) stays 5b's.
+  - **Composed operations in the memory checkout** (a merge, `reset --hard`, `update-ref`) don't check the tree. That is
+    defence in depth only: `project_git.fetch_bundle` refuses such commits before they reach the platform's repo.
+  - **Nits:**
+    - the bare is `policy.memory_bare` (the configured `git_origin`);
+    - the bundle's timeout is an answer;
+    - `memory_ff` without an upstream returns 1, as the merge did;
+    - the memory checkout is told by its path and branch, not by a recorded admin dir. A worktree the project made there
+      on that branch is the same thing in effect.
 
 ### Owner-run push, built first (11-15)
 

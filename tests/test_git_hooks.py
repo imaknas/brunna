@@ -1186,6 +1186,28 @@ class MemoryBranch(HooksBase):
         self.assertNotEqual(r.returncode, 0, "only in the memory checkout")
         self.assertIn("only in the project's memory checkout", r.stderr.decode())
 
+    def test_a_memory_commit_holds_its_worktree(self):
+        """5a's code review, 1: a call that moved HEAD to main between the look and the commit landed a hook-free commit
+        there. The memory commit holds its worktree like any other, decided inside the hold."""
+        seen = []
+        real = git_broker.Broker.run
+        gd = self.owner_git("rev-parse", "--absolute-git-dir", cwd=self.mem).stdout.strip()
+
+        def run(b, conn, argv, cwd, env, timeout, *a, **k):
+            if "commit" in argv:
+                seen.append(b.in_commit(gd))
+            return real(b, conn, argv, cwd, env, timeout, *a, **k)
+        (self.mem / "memory" / "c.md").write_text("c\n")
+        self.assertEqual(self.wrapped("add", "memory", cwd=self.mem).returncode, 0)
+        with mock.patch.object(git_broker.Broker, "run", run):
+            r = self.wrapped("commit", "-q", "-m", "notes", cwd=self.mem)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(seen, [True])
+
+    def test_symbolic_ref_with_a_dashdash_isnt_a_read(self):
+        self.assertNotEqual(git_allow.classify(["symbolic-ref", "HEAD", "--", "refs/heads/x"], {}).kind, "in_place")
+        self.assertEqual(git_allow.classify(["symbolic-ref", "-q", "--short", "HEAD"], {}).kind, "in_place")
+
     def test_the_memory_flows_keys_are_dropped_and_others_kept(self):
         c = git_allow.classify(["-c", "core.hooksPath=/dev/null", "-c", "merge.autoStash=false", "-c",
                                 "rebase.autoStash=false", "commit", "-m", "x"], {})

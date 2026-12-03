@@ -124,7 +124,7 @@ memory_ff() {
     # (docs/design/git-broker.md, step 5, slice 5a), into the tracking ref the upstream names
     local track dir=.
     [ "${1:-}" = -C ] && dir="${2:-.}"
-    track=$(git "$@" rev-parse --symbolic-full-name '@{u}' 2>/dev/null) || return 2
+    track=$(git "$@" rev-parse --symbolic-full-name '@{u}' 2>/dev/null) || return 1   # no upstream: as the merge said
     (cd "$dir" && "$_hp_bin/py" "$_hp_bin/broker_op.py" memory-fetch "$track") || return 2
     memory_git "$@" merge -q --ff-only '@{u}'
     return

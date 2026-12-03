@@ -817,8 +817,8 @@ class Broker:
         if not isinstance(track, str) or not (track == names.repo_ref("memory-remote") or re.fullmatch(
                 r"refs/remotes/[A-Za-z0-9._-]+/" + re.escape(memory_paths.BRANCH), track)):
             raise Answer(_("memory-fetch writes only the memory branch's tracking ref; nothing was run"))
-        bare = pathlib.Path(os.path.expanduser((doc.get("paths") or {}).get("memory_bare")
-                                               or f"~/git-origin/{project}-memory.git"))
+        import policy
+        bare = policy.memory_bare(project, doc)
         if not (bare / "HEAD").is_file():
             raise Answer(_("{project}'s memory repo isn't there ({path}); nothing was run", project=project, path=bare))
         import shutil
@@ -828,10 +828,14 @@ class Broker:
             # the bare repo is the platform's own: bundled by its own git (a local fetch would run upload-pack through a
             # shell, which P1's exec guard refuses), and P1 fetches that one file, readable for this call
             bundle = work / "memory.bundle"
-            r = subprocess.run(["git", "--git-dir", str(bare), "bundle", "create", "-q", str(bundle),
-                                f"refs/heads/{memory_paths.BRANCH}"], capture_output=True, text=True, timeout=120,
-                               stdin=subprocess.DEVNULL, cwd="/",
-                               env={**self.env({}), "GIT_CEILING_DIRECTORIES": "/"})
+            try:
+                r = subprocess.run(["git", "--git-dir", str(bare), "bundle", "create", "-q", str(bundle),
+                                    f"refs/heads/{memory_paths.BRANCH}"], capture_output=True, text=True, timeout=120,
+                                   stdin=subprocess.DEVNULL, cwd="/",
+                                   env={**self.env({}), "GIT_CEILING_DIRECTORIES": "/"})
+            except subprocess.TimeoutExpired:
+                raise Answer(_("{project}'s memory repo couldn't be read ({why}); nothing was run", project=project,
+                               why="timed out")) from None
             if r.returncode != 0:
                 raise Answer(_("{project}'s memory repo couldn't be read ({why}); nothing was run", project=project,
                                why=r.stderr.strip()[-200:]))
@@ -1357,10 +1361,13 @@ class Broker:
                 verify = False
             elif o == "--verify":
                 verify = True
-        memory = self.memory_worktree(ctx)   # the platform's notes: no project hooks, only what a memory branch holds
-        hooks = self.own_repo(ctx) and not memory
-        gate = git_hooks.Gate(self, conn, ctx, call) if hooks else None
-        with self.holding(ctx["git_dir"]) if hooks else contextlib.nullcontext():
+        own = self.own_repo(ctx)
+        # the worktree held for the whole commit, the memory checkout's included, and whether it is that checkout told
+        # inside the hold: nothing moves its HEAD between the look and the commit (5a's code review, 1)
+        with self.holding(ctx["git_dir"]) if own else contextlib.nullcontext():
+            memory = own and self.memory_worktree(ctx)   # the platform's notes: no project hooks, only notes
+            hooks = own and not memory
+            gate = git_hooks.Gate(self, conn, ctx, call) if hooks else None
             ref, before = self.head_of(ctx)
             code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts, hooks=hooks), ctx["cwd"],
                                 env, timeout, stdin_data=stdin, gate=gate)

@@ -79,7 +79,10 @@ INERT_KEYS = {"user.name": None, "user.email": None, "core.quotepath": None, "in
 INERT_PREFIXES = ("color.", "advice.")
 # accepted and not passed on (git-broker.md step 5, slice 5a): the platform's own memory flows set them for a git of
 # their own; the broker's git has its own hooks folder, and its composed operations never autostash
-DROPPED_KEYS = {"core.hookspath": "/dev/null", "merge.autostash": "false", "rebase.autostash": "false"}
+DROPPED_KEYS = {"core.hookspath": "/dev/null", "merge.autostash": "false", "rebase.autostash": "false",
+                # project-git-job's worktree-remove (slice 5b): the broker passes --untracked-files=normal itself, and
+                # its hardened() sets core.fsmonitor=false
+                "status.showuntrackedfiles": "all", "core.fsmonitor": "false"}
 
 # ---------- subcommands by class ----------
 READS = {"status", "diff", "log", "show", "blame", "annotate", "grep", "rev-parse", "ls-files", "ls-tree", "cat-file",
@@ -429,7 +432,7 @@ def kind_of(sub: str, args: list[str]) -> tuple[str, str | None]:
     if sub == "symbolic-ref":   # one name and no -d: it only reads which branch HEAD names
         pos = [a for a in head if not a.startswith("-")]
         flags = {a for a in head if a.startswith("-")}
-        if len(pos) == 1 and flags <= {"-q", "--quiet", "--short", "--no-recurse", "--recurse"}:
+        if len(pos) == 1 and "--" not in args and flags <= {"-q", "--quiet", "--short", "--no-recurse", "--recurse"}:
             return IN_PLACE, None
     if sub in BY_NAME and sub in COMPOSED_SUBS:   # the plumbing by name (branch and tag: by their form, below)
         return P1, sub
