@@ -143,7 +143,7 @@ class WriterProfile(unittest.TestCase):
                      "[iI][nN][fF][oO]/[sS][pP][aA][rR][sS][eE]-[cC][hH][eE][cC][kK][oO][uU][tT]",
                      "[wW][oO][rR][kK][tT][rR][eE][eE][sS]/[^/]+/([rR][eE][bB][aA][sS][eE]-[mM][eE][rR][gG][eE]|"):
             self.assertIn(f'(regex #"^{re.escape(str(GD))}/{name}', text, name)
-        pins = next(x for x in got if x.startswith("(deny file-write-unlink"))
+        pins = next(x for x in got if x.startswith("(deny file-write-unlink (regex"))   # the folders the writer keeps (not each root's own entry)
         for p in ("[oO][bB][jJ][eE][cC][tT][sS]", "[rR][eE][fF][sS]", "[lL][oO][gG][sS]", "[iI][nN][fF][oO]",
                   "[wW][oO][rR][kK][tT][rR][eE][eE][sS]", "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c
                                                                   for c in names.current("repo_dir"))):
