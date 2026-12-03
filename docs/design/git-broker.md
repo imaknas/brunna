@@ -4343,6 +4343,65 @@ compared byte for byte.
 - **Test:** `SessionWorktree`. project-git-job's session-worktree runs as the project through the broker: the worktree
   is made, its files written, a tracked control file stays skipped and unwritten, and the worktree is clean.
 
+### Slice 5d: the ref guard and `land` (12-04)
+
+The review's choke point (B1), built without the broker in the loop.
+
+**The ref guard.** A second small compiled program, `bin/git-ref-guard.c`, built like the forwarder, is the
+`reference-transaction` hook of every git the broker runs in a switched-on project's own repo. It needs no pipe pair,
+so P1, composed and network gits can all carry it.
+- Git runs it at each phase with the updates on stdin (`<old> <new> <ref>`).
+- In the `prepared` phase it exits 1, which aborts the whole transaction, when an update's name, case-folded
+  (ASCII), equals one of `REF_GUARD_PROTECTED`. That list is the broker's `protected()` set (the default branch,
+  `main`, `master`, the registry's branch) plus `refs/heads/agent-memory`.
+- **Two exceptions, each set by the broker for one git:**
+  - `REF_GUARD_LAND=1` for `land`'s own fast-forward;
+  - `REF_GUARD_MEMORY=1` for a call in the memory checkout. Its writes to `refs/heads/agent-memory` pass; the default
+    branch never does.
+
+  A request can't set either variable: `Broker.env` passes on only `ENV_PASS`. Any other phase passes.
+- **The hooks folders:**
+  - `hooks/` (the forwarder's copies) gains a `reference-transaction` copy of the guard;
+  - a new `guard/` holds the guard alone, for every other git the broker runs in the project's own repo: P1 ops,
+    composed ops' P1, the network path's P1;
+  - scratch repos keep `no-hooks/`.
+
+  The exec guard gains the guard's copies, as it has the forwarder's.
+- **The self-check** adds a case: an `update-ref` of a protected ref in a scratch repo under the guard must be refused,
+  and the control passes with `REF_GUARD_LAND=1`.
+- **What it closes:**
+  - the case-fold rewind (`update-ref refs/heads/MAIN`);
+  - `branch -m/-M/-f/-D` of main, and `worktree add -B` / `checkout -B` / `switch -C`;
+  - a fetch into `refs/heads/main`;
+  - `symbolic-ref HEAD refs/heads/main` then a commit (the commit's update of main through HEAD is in the transaction,
+    as the review measured);
+  - a rebase or merge ending on main;
+  - the agent-memory branch from anywhere but the memory checkout.
+
+  Measured before relying on it (M11): the guard in a real transaction for each of these, and that a symbolic-ref update
+  shows its target.
+- **Left:** the slice b checks that compare names literally stay. The guard is what holds, they only explain earlier.
+
+**`land {commit}`** (a broker op, `broker_op.py land <commit>`), asked by merge-branch for a switched-on project:
+- the commit must be a fast-forward of the default branch: the old value is read once and kept as the compare-and-swap;
+- merge-branch's refusals:
+  - a memory tree (`memory_paths.is_memory_tree`);
+  - a branch named `agent-memory`;
+  - under `commits: conventional`, the titles of `main..commit`;
+- the registry's `merge` tiers run on the commit's tree, wrapped as the project as the commit gate's runner is
+  (`test-runner.py --rev <commit> --project <p> --when merge`), its output to the caller, its limit `GATE_TIMEOUT`;
+- then P1 runs `update-ref refs/heads/<default> <commit> <old>` with `REF_GUARD_LAND=1`; the main checkout's worktree
+  follows with a composed checkout;
+- merge-branch for a switched-on project asks `land` in place of its own `merge --ff-only`.
+
+**Tests:**
+- each way to move main or agent-memory, refused by the guard;
+- the guard's land and memory exceptions;
+- a request carrying the variables, ignored;
+- `land`: a fast-forward with passing tiers lands; failing tiers, a non-fast-forward, a memory tree and a bad title
+  are refused;
+- the self-check's guard case.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
