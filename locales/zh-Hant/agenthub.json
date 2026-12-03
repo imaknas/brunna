@@ -417,5 +417,14 @@
  "{project}: {runtime} sessions not confined, so the platform's hooks give them nothing: {why}": "{project}:{runtime} session 不受限,所以平台的 hook 什麼都不給它們:{why}",
  "untrust that folder in {runtime}, or remove what isn't the platform's": "在 {runtime} 取消信任那個資料夾,或移除不是平台寫的東西",
  "brunna user-settings --trust {project} --runtime {runtime} once its profile is rendered": "profile 渲染好之後跑 brunna user-settings --trust {project} --runtime {runtime}",
- "the platform's git broker can't build its hook forwarder, so it won't start: {why}": "平台的 git broker 建不起 hook 轉送器，所以不會啟動:{why}"
+ "the platform's git broker can't build its hook forwarder, so it won't start: {why}": "平台的 git broker 建不起 hook 轉送器，所以不會啟動:{why}",
+ "no session host is in use ({settings} session_hosts is empty): panes of an app that runs your agents' terminals aren't shown": "沒有在用 session host({settings} 的 session_hosts 是空的):跑 agent 終端機的 app 裡的窗格不會顯示",
+ "session host {name}: in use": "session host {name}:使用中",
+ "to use one, name it in {settings} session_hosts (adapters here: {names})": "要用的話，把它寫進 {settings} 的 session_hosts(這裡有的轉接器:{names})",
+ "session host {name}: no host route now ({why})": "session host {name}:現在沒有 host 這條路({why})",
+ "session host {name}: there is no adapter by that name": "session host {name}:沒有這個名字的轉接器",
+ "remove it from {settings} session_hosts, or use one of: {names}": "把它從 {settings} 的 session_hosts 拿掉，或改用其中一個:{names}",
+ "{host}: {feature}: available": "{host}:{feature}:可用",
+ "{host}: {feature}: not built yet": "{host}:{feature}:還沒做",
+ "{host}: {feature}: off (has no {missing})": "{host}:{feature}:關閉(沒有{missing})"
 }

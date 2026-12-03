@@ -1,0 +1,20 @@
+{
+ "way to list its panes": "列出窗格的方法",
+ "way to type into a pane": "在窗格裡打字的方法",
+ "stream of pane and worktree events": "窗格與 worktree 的事件串流",
+ "display text in its sidebar": "在側欄顯示文字的方法",
+ "notice of its own": "自己的通知",
+ "display text on a pane": "在窗格上顯示文字的方法",
+ "{name} {version} hasn't been checked yet (bin/conformance.py host {name})": "{name} {version} 還沒檢查過(bin/conformance.py host {name})",
+ "{name} {version} failed its checks ({verdict}): what the platform reads from it is off": "{name} {version} 沒通過檢查({verdict}):平台從它讀的東西都先關掉",
+ "no session host adapter: {name}": "沒有這個 session host 轉接器:{name}",
+ "session host {name} is missing: {missing}": "session host {name} 缺少:{missing}",
+ "session host {name} has no {missing}": "session host {name} 沒有{missing}",
+ "panes counted per project on the status page and in brunna surface": "狀態頁和 brunna surface 上依專案算窗格數",
+ "each project's open letters shown in the host's sidebar": "在 host 的側欄顯示每個專案還沒結案的信",
+ "what needs the owner shown as the host's own notice": "需要 owner 處理的事用 host 自己的通知顯示",
+ "a platform run's state shown on its pane": "在平台執行的窗格上顯示它的狀態",
+ "a sandboxed project's worktree made in the host noticed at once": "沙箱專案在 host 裡建的 worktree 立刻察覺",
+ "{name} can't be read: {why}": "{name} 讀不到:{why}",
+ "{name} broke: {error}": "{name} 出錯:{error}"
+}

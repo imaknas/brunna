@@ -1,7 +1,7 @@
 # Session hosts: Claude Code and herdr as the two complete integrations
 
 Status (12-03): design, revised after two blind review rounds (architecture, safety, facts; then a re-review that found
-nothing blocking for steps 0 to 4), and **step 0 measured** (see "Step 0 results"); nothing built. The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
+nothing blocking for steps 0 to 4), **step 0 measured** (see "Step 0 results") and **step 1 built** (the port, a fake, the config key, doctor's rows, the conformance form; no behaviour change). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
 completely, as the two it is built and measured against; every other agent or workspace app (Codex, Paseo, Orca, T3
 Code, a future terminal manager) joins as an adapter. The aim is that **once the port exists, adding a host or a runtime
 edits no core file** (open for extension, closed for modification). Building the port itself does edit core, once, in
@@ -120,8 +120,8 @@ not kept.
 | Starting a session for a project inside the host | done: Claude Code is started by the owner | **open, not decided**: `agent start`, `layout.apply` could open a project's session in a pane; no owner need yet |
 | Remote use (the hub is another computer) | not applicable | the mod's `machine` prop; presence and wake for remote panes are **not offered** (below) |
 
-Claude Code's one open item is not a missing feature: doctor warns that 4 letters in 7 days woke a session that did not
-take them (the newest 12-03). Step 0 explains it: not a broken wake (see Step 0 results).
+Claude Code's one open item was not a missing feature: doctor warned that 4 letters in 7 days woke a session that did
+not take them. Step 0 explained it, and it is closed (12-03): see Step 0 results.
 
 ## The extension point
 
@@ -240,10 +240,11 @@ tool call (`via: post-tool`), which is minutes later when the turn is a long rep
 tool for 6 minutes). Each such wake also spends one of the project's 12 daily wakes, and the doctor's "woke a session
 that did not take it" warning counts any wake whose letter was not told within 5 minutes, so it reports these. So it is
 neither a broken waiter nor a changed Claude Code: it is the doctor's definition meeting a wake that was harmless and
-unneeded. Two ways to close it, a choice for the owner (neither is built): skip busy sessions in the notice path (the
-letter still arrives at the next tool hook, and no wake is spent), or let the check ignore a non-actionable letter that
-was delivered by a hook. A live reproduction (a busy session, an `info` letter, the waiter's end) would confirm the busy
-state at the time; the bus does not record it.
+unneeded. The sessions' transcripts then confirmed it: in all four the session was inside one long tool call
+(`merge-branch`'s tests twice, a 590-second command, a 5-minute wait); Claude Code queued the waiter's notice and showed it
+with the post-tool hook's letter the moment the tool returned, and a session mid-tool lists as `busy`. **Closed (owner's
+choice, 12-03)**: the notice path wakes only an idle or unknown session, within an hour of the letter instead of five
+minutes (`mailbox-session-first.md`, "nor while it is busy").
 
 **Links and claims in herdr** (the join and rules 1, 5):
 - `pane process-info` returns `shell_pid`, `foreground_process_group_id` and every foreground process (pid, argv, cwd).
@@ -324,6 +325,16 @@ merge.
    (step 2's conformance).
 1. **The port and a fake**: `session_host_ports.py`, `session_host_fake.py`, the registry, the config key and schema, the
    boundary test, the doctor rows ("no session host" is a state), the `conformance.py` extension. No behaviour change.
+   **Built 12-03.** As built: an adapter is found by its module name (`session_host_<name>.py`), so a new host edits no
+   file of the port (no list of names to add to); `TEST_ONLY` keeps the fake out of what doctor offers. Capabilities are
+   inferred from the functions an adapter has, as a runtime's ports are, and a half-implemented one is `MissingFunctions`.
+   A host's version is used only once `conformance.py host <name>` recorded a pass for it
+   (`<state>/session-host-conformance/<host>/<version>.json`): unchecked, failed or unreachable, `reads_off` says why and
+   every capability is off. Every call goes through `session_host_ports.call`, caught per host and said by the error's
+   kind, never its text. Config: `session_hosts`, a list of adapter names. Doctor: one info row when none is in use; per
+   host, a bad row for an unknown name, an info row for "no host route now (why)", else its feature table (each feature
+   "not built yet" until its step sets `BUILT`). The boundary test looks for a host's use (its command as a list item or
+   with a subcommand, its environment variables, its socket), not its name, so the mentions in words stay.
 2. **herdr: panes, read only** (`session_host_herdr.py`, `session_host_conformance` with a minimum-version check): counts
    per project on the status page and `surface`. No join, no wake.
 3. **The join**: a pane to a session, with the platform's own check, shown (not acted on) in the status page and doctor.

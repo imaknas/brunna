@@ -48,6 +48,8 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   the tool's native protection; there the platform advises and does not guarantee.
 - **Tool syntax lives only in adapters**: `runtime_<name>.py`, `provider_<name>.py`, `sessions_<tool>.py` (reading one
   tool's session files), `conformance_<runtime>.py` (one tool's conformance checks, run by `bin/conformance.py`),
+  `session_host_<name>.py` and `conformance_session_host_<name>.py` (an app that runs the agents' terminals, such as a
+  terminal manager: `bin/session_host_ports.py`, docs/design/session-hosts.md; `tests/test_session_host_boundary.py`),
   `modules/<tool>.yaml`. Everywhere else the platform uses only neutral terms (the `runtime_ports` interfaces, paths, commands, tiers, event names).
 - **When a capability is missing, turn the feature off explicitly and say why** (`runtime_ports.Unsupported`, doctor's
   feature table); never run on with empty data.

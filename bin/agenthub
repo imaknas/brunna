@@ -2144,6 +2144,7 @@ def cmd_doctor(argv: list[str]) -> int:
                           "nothing they said", runtime=name, missing=runtime_ports.or_list(miss)))
     doctor_versions(add, rname, installed)
     doctor_wake_misses(add)
+    doctor_session_hosts(add)
     doctor_propose(add)
     doctor_memory_branches(add)
     doctor_credentials(add)
@@ -2501,6 +2502,43 @@ def doctor_wake_misses(add) -> None:
                       "(the latest: {id} to {to}); the coding agent may have changed how it handles the wake",
                       n=len(misses), days=misses[0]["days"], id=misses[-1]["id"], to=misses[-1]["to"]),
             _("the status page's mailbox section shows each letter's path; hub-event.log has each waiter's end"))
+
+
+def doctor_session_hosts(add) -> None:
+    """The session hosts {settings} session_hosts names (docs/design/session-hosts.md): none is a state, said once; each
+    named one says whether it can be used now (reached, its version checked), then what the platform does with it. A name
+    with no adapter is a mistake in the settings."""
+    import session_host_ports as shp
+    names = shp.configured()
+    if not names:
+        offered = shp.adapters()
+        add("info", _("no session host is in use ({settings} session_hosts is empty): panes of an app that runs your agents' "
+                      "terminals aren't shown"),
+            _("to use one, name it in {settings} session_hosts (adapters here: {names})", names=", ".join(offered))
+            if offered else "")
+        return
+    for name in names:
+        try:
+            shp.load(name)
+        except KeyError:
+            add("bad", _("session host {name}: there is no adapter by that name", name=name),
+                _("remove it from {settings} session_hosts, or use one of: {names}", names=", ".join(shp.adapters()) or "-"))
+            continue
+        except shp.MissingFunctions as e:
+            add("bad", str(e))
+            continue
+        why = shp.reads_off(name)
+        if why:
+            add("info", _("session host {name}: no host route now ({why})", name=name, why=why))
+            continue
+        add("ok", _("session host {name}: in use", name=name))
+        for feat, state, miss in shp.feature_table(name):
+            if state == "ok":
+                add("ok", _("{host}: {feature}: available", host=name, feature=feat))
+            elif state == "unbuilt":
+                add("info", _("{host}: {feature}: not built yet", host=name, feature=feat))
+            else:
+                add("info", _("{host}: {feature}: off (has no {missing})", host=name, feature=feat, missing=miss))
 
 
 def doctor_throwaway_runtimes(add, default: str) -> None:

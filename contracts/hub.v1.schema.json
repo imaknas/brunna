@@ -371,6 +371,14 @@
       "type": "object",
       "properties": {"check": {"type": "boolean", "default": true, "description": "look once a day whether a newer brunna release is out (docs/install.md): a git ls-remote of the checkout's own remote; false turns off the job brunna/release-check, doctor's lookup and the reminders"}}
     },
+    "session_hosts": {
+      "type": "array",
+      "description": "docs/design/session-hosts.md: the apps that run the agents' terminals and show them (each an adapter, bin/session_host_<name>.py) the platform reads; empty or absent: none, and doctor says so",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      }
+    },
     "runtime": {
       "type": "object",
       "properties": {

@@ -23,6 +23,11 @@ daemon that updates itself; its result goes where the per-version gate reads it,
 - a check whose run is None is not-checkable, with the measurement that would make it checkable;
 - results keep pass / fail / error / not-checkable and a short reason, never the tool's output.
 
+  conformance.py host <name> [--report]
+        run a session host's checks (conformance_session_host_<name>.CHECKS, docs/design/session-hosts.md) against the
+        version installed now and record the result; there is no copy to promote or pin (the host is the owner's own
+        install), so a version that fails only turns off what the platform reads from it (session_host_ports.reads_off)
+
 Results: <state>/runtime-conformance/<runtime>/<version>.json: {runtime, version, binary, digest (sha256), at, checks:
 {name: {port, kind, state, reason, tries}}}: what promotion reads (bin/update-runtimes.py). A version seen in the user's
 sessions has its session-side checks (Check.side "session") recorded beside it as <version>.session.json, with the
@@ -64,7 +69,8 @@ REASON_MAX = 300
 
 
 def usage() -> str:
-    return _("usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]")
+    return _("usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n"
+             "       conformance.py host <name> [--report]")
 
 
 # ---------- the throwaway world ----------
@@ -365,6 +371,125 @@ def login_unrun(doc: dict) -> list[str]:
     return [n for n, c in doc.get("checks", {}).items() if c.get("login") and c.get("state") not in ("pass", "fail")]
 
 
+# ---------- session hosts (docs/design/session-hosts.md) ----------
+# A host's checks read the host the owner runs (no throwaway world: the platform never installs or starts a host), each
+# in this process, bounded by the adapter's own call timeouts. Results: <state>/session-host-conformance/<host>/<version>.json.
+
+def _host_results() -> pathlib.Path:
+    return hubconf.STATE / "session-host-conformance"
+
+
+def host_checks(name: str) -> list[Check]:
+    import importlib
+    import session_host_ports
+    session_host_ports.module(name)   # KeyError: no such adapter
+    mod_name = f"conformance_{session_host_ports.PREFIX}{name}"
+    try:
+        mod = importlib.import_module(mod_name)
+    except ModuleNotFoundError as e:
+        if e.name == mod_name:
+            return []
+        raise
+    return list(getattr(mod, "CHECKS", None) or [])
+
+
+def host_run(name: str) -> dict:
+    """Every check of a session host against the version installed now; the result document (not written)."""
+    import session_host_ports
+    mod = session_host_ports.load(name)
+    why = mod.available()
+    if why:
+        raise RuntimeError(why)
+    version = mod.version()
+    if not runtime_ports.checkable_version(version):
+        raise RuntimeError(_("{exe} does not say its version", exe=name))
+    todo = host_checks(name)
+    if not todo:
+        raise RuntimeError(_("the session host {name} has no checks", name=name))
+    out = {"host": name, "version": version, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+           "checks": {}}
+    for c in todo:
+        tries, got = 1, _host_one(c)
+        if got.state == "fail" and c.kind == "function":
+            tries, got = 2, _host_one(c)
+        out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": got.state, "reason": got.reason, "tries": tries}
+    return out
+
+
+def _host_one(check: Check) -> Outcome:
+    if check.run is None:
+        return Outcome("not-checkable", _short(check.measurement))
+    try:
+        got = check.run()
+    except Exception as e:   # said by its kind only: its text may hold a pane's
+        return Outcome("error", _("the check broke: {error}", error=type(e).__name__))
+    if not isinstance(got, Outcome) or got.state not in runtime_ports.CHECK_STATES:
+        return Outcome("error", _("the check answered no state"))
+    return Outcome(got.state, _short(got.reason))
+
+
+def host_results_file(name: str, version: str) -> pathlib.Path | None:
+    if not name.isidentifier() or not runtime_ports.checkable_version(version):
+        return None
+    return _host_results() / name / f"{version}.json"
+
+
+def host_record(doc: dict) -> pathlib.Path:
+    f = host_results_file(doc["host"], doc["version"])
+    if f is None:
+        raise RuntimeError(_("not a version: {version!r}", version=doc.get("version")))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
+    tmp.replace(f)
+    return f
+
+
+def host_result(name: str, version: str) -> dict | None:
+    """The recorded result of this host's version, or None (never checked, or unreadable)."""
+    f = host_results_file(name, version)
+    try:
+        doc = json.loads(f.read_text()) if f else None
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("checks"), dict) else None
+
+
+def show_host(doc: dict) -> str:
+    lines = [_("{host} {version}: {verdict} (checked {at})", host=doc["host"], version=doc["version"],
+               verdict=verdict(doc), at=doc["at"])]
+    for name, c in doc["checks"].items():
+        lines.append(f"  {c['state']:<13} {name} ({c['port']}, {c['kind']})" + (f": {c['reason']}" if c["reason"] else ""))
+    return "\n".join(lines)
+
+
+def host_main(argv: list[str]) -> int:
+    """conformance.py host <name> [--report]"""
+    if len(argv) not in (1, 2) or (len(argv) == 2 and argv[1] != "--report"):
+        print(usage(), file=sys.stderr)
+        return 2
+    report = "--report" in argv
+    if hubconf.worktree_lookup() and not report:
+        print(_("conformance: {root} is a linked worktree of the hub; results are recorded only from the main checkout "
+                "({main}); --report works here", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+        return 1
+    try:
+        doc = host_run(argv[0])
+    except KeyError as e:
+        print(f"conformance: {e.args[0] if e.args else e}", file=sys.stderr)
+        return 1
+    except (RuntimeError, runtime_ports.Unsupported, runtime_ports.MissingFunctions) as e:
+        print(f"conformance: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:   # the host couldn't be read (HostUnknown) or the adapter broke
+        print(f"conformance: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    print(show_host(doc))
+    if not report:
+        print(_("recorded: {file}", file=host_record(doc)))
+    return 0 if verdict(doc) == "pass" else 1
+
+
 # ---------- the child ----------
 
 def child(runtime: str, name: str, root: str, exe: str, pair: str = "") -> int:
@@ -416,6 +541,8 @@ def main(argv: list[str]) -> int:
     if argv in (["-h"], ["--help"]):
         print(usage())
         return 0
+    if argv[:1] == ["host"]:
+        return host_main(argv[1:])
     if argv[:1] != ["run"] or len(argv) < 2 or not hubconf.known_args(argv[2:], {"--report"}, {"--binary", "--pair", "--only"}):
         print(usage(), file=sys.stderr)
         return 2
