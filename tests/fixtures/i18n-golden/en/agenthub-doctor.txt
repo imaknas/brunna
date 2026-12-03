@@ -40,6 +40,7 @@ $ agenthub doctor    # launchd, problems
 ✗ the runtime claude starts no platform run: no checked copy of Claude Code yet: brunna runtimes install claude makes one (the nightly brunna/update-runtimes does too)
     → no npm from nvm's node on this machine: the platform installs its own copy of Claude Code with it. Install nvm and a node version (nvm install --lts), then run brunna runtimes install claude
 · no session host is in use (hub.json session_hosts is empty): panes of an app that runs your agents' terminals aren't shown
+    → to use one, name it in hub.json session_hosts (adapters here: herdr)
 ! agent login (no login chosen for the platform's runs): missing
     → brunna llm set-key --agent
 ! agent login (~/.claude/.credentials.json): missing
@@ -97,6 +98,7 @@ $ agenthub doctor    # launchd, all fine
 ! 2 letters in the last 7 days woke a session that then didn't take them (the latest: <ID> to beta); the coding agent may have changed how it handles the wake
     → the status page's mailbox section shows each letter's path; hub-event.log has each waiter's end
 · no session host is in use (hub.json session_hosts is empty): panes of an app that runs your agents' terminals aren't shown
+    → to use one, name it in hub.json session_hosts (adapters here: herdr)
 ✓ agent login (headless token): present
 ! agent login (~/.claude/.credentials.json): missing
     → run claude once in a terminal on the hub machine so it refreshes, or /login again
@@ -130,6 +132,7 @@ $ agenthub doctor    # systemd, runtime none
 ! AI agent features are off: no AI agent is set up for brunna to run. Notes, schedules and the mailbox work without one
     → set one up: brunna init --agent claude|codex
 · no session host is in use (hub.json session_hosts is empty): panes of an app that runs your agents' terminals aren't shown
+    → to use one, name it in hub.json session_hosts (adapters here: herdr)
 ✗ no AI model for brunna's decisions, so the nightly tidy-up doesn't happen (no digest, and STATE.md and todo.md are not updated): no AI agent and no model provider is set up
     → brunna llm setup (pick one: an API key or a local Ollama)
 ✓ scheduler (local.brunna-scheduler.timer): enabled
@@ -169,6 +172,7 @@ $ agenthub doctor    # no service manager, unnamed assistant
 ! AI agent features are off: no AI agent is set up for brunna to run. Notes, schedules and the mailbox work without one
     → set one up: brunna init --agent claude|codex
 · no session host is in use (hub.json session_hosts is empty): panes of an app that runs your agents' terminals aren't shown
+    → to use one, name it in hub.json session_hosts (adapters here: herdr)
 ✗ no AI model for brunna's decisions, so the nightly tidy-up doesn't happen (no digest, and STATE.md and todo.md are not updated): no AI agent and no model provider is set up
     → brunna llm setup (pick one: an API key or a local Ollama)
 ✗ scheduler, watchdog: HOME (<TMP>/home) is not this account's home directory: the platform leaves the account's background services alone (installing one from here would replace the account's real one)
@@ -218,6 +222,7 @@ $ agenthub doctor    # two coding agents
 · the runtime acp is unversioned: the platform can't install or check a fixed version of it, so its runs use whichever copy is on PATH
 · the runtime acp runs in a project's folder, and whether it runs git of its own there, outside any sandbox, isn't known: a sandboxed project's repo config could then run as you
 · no session host is in use (hub.json session_hosts is empty): panes of an app that runs your agents' terminals aren't shown
+    → to use one, name it in hub.json session_hosts (adapters here: herdr)
 ✓ agent login (headless token): present
 ! agent login (~/.claude/.credentials.json): missing
     → run claude once in a terminal on the hub machine so it refreshes, or /login again
