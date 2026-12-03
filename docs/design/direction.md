@@ -188,8 +188,15 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      waiting for the owner's approval in the session). The owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
      built 12-03 as a change of its own ("Open point E"): a run started outside the project's sandbox keeps
      `<state>/test-results/<project>.jsonl` and believes only what the run inside reports on a pipe; a session's own run
-     inside the sandbox keeps the repo's store (the owner's decision, 12-03: "keep", since that path can move main itself until D). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
-     runtimes' session renderings,
+     inside the sandbox keeps the repo's store (the owner's decision, 12-03: "keep", since that path can move main itself until D). **Step 4's Claude rendering built 12-04:** a switched-on project's
+     sessions get the git fence (`.git`, `HEAD` and their folds denied to the file tools, the `git-fence` canary gating
+     `holds="git-platform"`), its platform folder at `<top>/.brunna/`, and run uv through the platform's runner (the
+     `uv` capability, network only through the proxy's allowlist of the session's domains; the sessions never write
+     the uv root). Lacks: a `brunna test` tier run inside such a session still calls the real uv and fails; no stdin
+     through the runner; `with-lock.sh`'s link check comes before its `mkdir`; the canary's uv job state lives in the
+     project's folder; on Linux the uv capability has no proxy rendering (its runner refuses a switched-on project's
+     jobs there); a not-checkable canary doesn't yet stop a switch-on. **Left before the owner switches a first project
+     on:** step 3's other slices, steps 4–6 (Codex's session rendering,
      brunna's own git flows onto the broker, the service declared and a throwaway project switched on end to end), and
      `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Switching on is then the
      owner's: `enforce.git: platform` in the registry entry, then `brunna git-broker rebuild <project>` (refused while
