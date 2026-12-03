@@ -387,7 +387,14 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 - **Principal Handoff:** sending 0.6 waits on the principal side reading it, then on one settings change.
 - **LLM providers:** a full nightly run on a local model in an isolated home (`llm-providers.md` step 7).
 - **Newcomer path:** the dry run of story 2 in both desktop apps.
-- **herdr:** phase 2 (herdr as a session host), only on demand. Its own worktrees (`herdr worktree create`, root
+- **Claude Code and herdr, complete; everything else an adapter** (owner's decision 12-03, `session-hosts.md`): Claude Code is
+  the complete runtime (doctor: every feature available; open: 4 wakes in 7 days that no session took) and herdr is to be the
+  complete session host, through a new extension point beside `runtime_ports` (`session_host_ports.py`, one adapter per
+  host, a boundary test that keeps a host's name out of the core). Measured herdr 0.9.5 has an agent API (list, prompt that
+  refuses a blocked agent, events, display metadata, remote machines), so phase 2 below is built on that, not on `hc`.
+  Steps 0-6 in the design; step 0 (measure what is left) is first. Paseo, Orca and T3 Code wait until the port has run
+  with one host.
+- **herdr:** phase 2 (herdr as a session host): now `session-hosts.md` (12-03; was "only on demand"). Its own worktrees (`herdr worktree create`, root
   `~/.herdr/worktrees`) are outside a project's folder too, so a sandboxed project's session there has no sandbox
   (measured 12-03, `workspace-apps.md`); no veto route known.
 - **Paseo, Orca, T3 Code** (`workspace-apps.md`, 12-02): researched and measured (worktrees, the start hook, letters,

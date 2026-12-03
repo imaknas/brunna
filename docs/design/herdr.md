@@ -4,6 +4,10 @@ Status (11-13): phase 1 built 11-03 (glance, the mod), run in herdr's app (the p
 the `herdr-mod` topic. Left: the compatibility check in the Linux container (rules block, a letter reaching the
 session; only the macOS hook was checked). Phase 2 only on demand.
 
+Update (12-03): phase 2 below was written before herdr had an agent API and assumed a `hc` command; herdr 0.9.5 ships
+`herdr agent list|prompt|wait|…` and an event stream instead. The session-host design is now `session-hosts.md`, which
+supersedes phase 2's mechanism (its safety rules stay).
+
 The same question for Paseo, Orca and T3 Code, and what was measured about their worktrees, is in
 `workspace-apps.md`; so is herdr's own worktree feature (12-03): its worktrees land outside a project's folder, so a
 sandboxed project's session started in one has no sandbox.
