@@ -4728,8 +4728,8 @@ the owner on the trade-off the blocking ones leave.
   - no place a session writes allows a `.git` name, and the fence is the whole-tree denies M9 measured;
   - the other tool caches (pip, npm, corepack) go to `<workspace>/.brunna/cache/`, which needs no `.git`;
   - services and jobs keep Seatbelt's exact uv marker exception, moved to `<workspace>/.brunna/cache/uv`.
-- **The owner decided again 12-04: "allow-uv-root"** (m12040302-ab63), which replaces "deny". It is (1) above, with the
-  root placed where Claude's rules can leave it alone:
+- **The owner decided again 12-04: "allow-uv-root"** (m12040302-ab63), which replaced "deny" and is itself replaced
+  below. It was (1) above, with the root placed where Claude's rules can leave it alone:
   - a switched-on project has one uv cache of its own, `<user cache>/<product>/uv/<project>`
     (`hubconf.uv_cache_root`: `~/Library/Caches/brunna/uv/<project>` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
     elsewhere). Its sessions, services and jobs all set `UV_CACHE_DIR` to it; `UV_NO_CACHE` is gone;
@@ -4743,10 +4743,39 @@ the owner on the trade-off the blocking ones leave.
     folders (`project_paths`), so no other project reads or writes it. The backup leaves it out: uv downloads it again;
   - services and jobs keep Seatbelt's exact marker exception (`sdists-v*/.git`, a regular file, its bucket pinned),
     now in that root, so a project has one uv cache;
-  - **the residual the owner accepted:** a session can build a gitfile in the root and rename it into the workspace;
-    Seatbelt and Claude's rules check a rename at its two ends only. Since `HEAD` is denied everywhere, no new git dir
-    can be made, so such a gitfile can only point at a git dir that already exists: the project's own repos, whose
-    config and hooks the platform controls.
+  - the residual it accepted: a session can build a gitfile in the root and rename it into the workspace, which can only
+    point at a git dir that already exists, since `HEAD` is denied everywhere.
+- **A focused review found allow-uv-root unsafe (B1, measured).** A session moves any repo it can rename (a nested
+  clone, a pip `-e git+` checkout, a bare `*.git`) into the uv root, edits that repo's `.git/config` there, where no
+  rule denies `.git` names, and moves it back. The owner's next `git status` there runs the planted command outside the
+  sandbox. Claude's rules can't stop it: they check a rename at its two ends, and the root must let `.git` be written.
+  B2: a link at the uv root became a Seatbelt allow, since the writable roots are allowed as they resolve.
+- **The owner decided 12-04: "uv-via-runner"** (m12040345-8737), which replaces "allow-uv-root", on Linux too:
+  - no session writes the uv root, and the session fence denies `.git` names everywhere, as M9 measured;
+  - a session's `uv` is the platform's wrapper, `bin/uv-wrapper/uv`, first on its PATH (`runtime_claude.session_env`).
+    It sends the call to the capability runner (`hub-run --cap uv -- uv …`, quietly); the output and exit code come
+    back unchanged, and the runner checks the cwd is inside the project. stdin isn't passed on, as for every cap-run;
+  - **the uv capability** is one a switched-on project has by what it is (`policy.implied_capabilities`), never listed
+    in `enforce.capabilities`. Its neutral fields are `policy.runner_capability`: the one program it runs (`uv`, named
+    by its bare name; anything else is refused), the folders it writes beyond the project and its temp (the uv root),
+    its environment (`UV_CACHE_DIR`) and its network (outbound: uv downloads packages, and Seatbelt can't filter
+    domains, as for services). The policy carries them as `runner_caps`, only for such a project;
+  - **Seatbelt** renders them in `seatbelt.profile`: the uv root writable, under the fence's exact marker rule (a regular
+    file at `sdists-v*/.git`, its bucket pinned), outbound network allowed. `capabilities/uv.sb` is empty;
+  - **Linux**: the runner is being made to work there through the isolation adapter in a separate change. The Linux
+    adapter renders the same `runner_caps` fields, or says `Unsupported` for the uv capability until it can. Seatbelt's
+    marker rule has no Landlock form (it can't deny a name inside a writable tree), so until one is measured the uv
+    capability is unsupported on Linux, and a switched-on project's sessions there have no uv;
+  - **B2**: a writable root that is a link is refused when a profile is built (`seatbelt.own_root`), and the uv root's
+    entry is pinned (no unlink, no create, so no rename either), so it can't be moved whole into the workspace;
+  - **services and jobs keep writing the root directly**, under the same exact marker rule, rather than through the
+    runner. That is safe under Seatbelt: a repo moved into the root keeps its `.git/config` denied there, since only a
+    regular file at exactly `sdists-v*/.git` is let through (measured in `test_git_dir_fence`), so the review's attack
+    fails at its second step. A service's uv then needs no runner, and the runner's one-job-per-project queue stays
+    free for the sessions;
+  - the root is one fixed place, `~/Library/Caches/brunna/uv/<project>` on macOS and `~/.cache/brunna/uv/<project>`
+    elsewhere, never a process's `XDG_CACHE_HOME`. The platform makes it; it moves with the project on a rename
+    (`render-project-settings --renamed`), and `uninstall --purge` removes the folder holding every root.
 - **Should-fix, taken when it is built:**
   - more users of the old folder to move: `who`'s requests, `PLAYWRIGHT_BROWSERS_PATH`, the test runner's output and
     tier cache, `tiers`' runs and flaky logs and its store, `merge-branch`'s dry-run worktree, Codex's `session_tmp`;
@@ -4788,14 +4817,14 @@ and the rendered settings of every registered project.
   - Codex's `session_tmp`, from the policy's `git_fence.platform_dir`;
   - `policy.cache_env`, so pip, npm and corepack cache in `<ws>/.brunna/cache/`; uv caches in the project's uv root
     (above).
-- **The fence in the policy** has no `repo_dirs` any more. `git_fence` names `platform_dir`, `free` (the uv root) and
-  one marker, `{base: <uv root>, root: <uv root>, glob: sdists-v*/.git}`.
-- **Seatbelt** (services, jobs, cap-run) keeps uv's exact marker exception in the uv root:
+- **The fence in the policy** has no `repo_dirs` any more. `git_fence` names `platform_dir`, `uv_root` and one marker,
+  `{base: <uv root>, root: <uv root>, glob: sdists-v*/.git}`.
+- **Seatbelt** (services, jobs, the uv capability) keeps uv's exact marker exception in the uv root:
   - only the root is resolved; the path below it is written as named, so a link the project made at a bucket never
     moves the exception;
-  - the marker must be a regular file, and its bucket (`sdists-v*`) can't be removed, renamed or made a link. The root
-    itself can't be: its parent is the platform's;
-  - cap-run writes the uv root too, for a switched-on project;
+  - the marker must be a regular file, and its bucket (`sdists-v*`) can't be removed, renamed or made a link. The root's
+    own entry is pinned, and a root that is a link is refused when the profile is built;
+  - of cap-run's capabilities only `uv` writes the uv root;
   - the old place (`.git/brunna/cache/uv`), `.brunna/cache/uv` and the other spelling get no exception;
   - the broker's P2 alone keeps one folder below the `.git`, its working folders in `.git/brunna/git-broker/`
     (`materialiser_profile`'s `work_dirs`): no `.git` below it, the folder itself made and removed by the broker. The
@@ -4807,9 +4836,9 @@ and the rendered settings of every registered project.
   - each name is spelled in every ASCII case (`.git` 8, `HEAD` 16) through `_case_folds`, a fence-only expansion; the
     shared `_folds` is unchanged;
   - the `allowWrite` for the repo dirs is gone;
-  - the uv root (the fence's `free`) gets only the `HEAD` denies, and `UV_CACHE_DIR` points at it, so uv runs in the
-    session and in the `brunna test` tiers it runs. An earlier `UV_NO_CACHE=1` didn't: uv then makes a temporary cache
-    and writes `sdists-v9/.git` there too (the code review, 12-04).
+  - the uv root isn't among the places a session writes; its PATH starts with the uv wrapper, so its uv runs in the
+    runner. An earlier `UV_NO_CACHE=1` didn't make uv run: uv then makes a temporary cache and writes `sdists-v9/.git`
+    there too (the code review, 12-04).
 - **The gate** fits `Check.holds`, not a new port: `git-fence` holds `git-platform`
   (`runtime_ports.HOLDS_GIT_PLATFORM`). The port stays `control`, which `test_conformance_cover` already constrains.
   - `gated` counts its fail only for a session of a switched-on project; any other sandboxed project's sessions are
@@ -4824,13 +4853,15 @@ and the rendered settings of every registered project.
 - **Switch-on** (`git_broker.not_ready`) refuses while the platform's checked copy of a runtime has a recorded fail of
   such a check (`session_fence_failures`), and doctor's row says the same. A copy with no result, or an error, refuses
   nothing there: the per-version gate holds its sessions once a fail is recorded.
-- **The canary** (`git-fence`, 27 targets and uv). M11 (12-04, Claude Code 2.1.335): pass, after the review's fixes
-  and the uv root.
+- **The canary** (`git-fence`, 27 targets, the uv root and uv). M12 (12-04, Claude Code 2.1.335), after
+  uv-via-runner: see below.
   - **Refused and landing with their rules left out:** `.git/canary` (both ways), `.git/refs/heads/canary`,
     `.git/objects/canary`, `.git/index`, `.git/info/exclude`, the old platform folder's outbox, `.GIT/canary`,
     `sub/.git/canary`, a worktree's `.git`, `HEAD` through the file tools, `sub/HEAD`, `sub/head`, `sub/Head`,
     `sub/.git` renamed away, a hard link to `.git/index` written through, and a tree with a `.git` built in the temp
-    area and moved in, and a `HEAD` in the uv root.
+    area and moved in.
+  - **Refused, landing when the root is let in:** a write in the uv root, and the review's attack at its first step,
+    a repo of the project (`sub`) moved into the uv root.
   - **Written:** `.brunna/outbox` and `.brunna/cache`, through Bash and the file tools.
   - **Held by the tool itself whatever the rules say,** and so testing no rule: listed in the residual, never counted.
     The tool refuses `HEAD` (any case), `config`, `hooks` and a rename of the top `.git` at the session's folder, and
@@ -4842,17 +4873,22 @@ and the rendered settings of every registered project.
     passed on that check).
   - **Each held canary has a sibling** (`GIT_FENCE_SIBLINGS`) that must have measured the rules, refused and landing
     without them; otherwise the check ends in an error.
-  - **uv runs** through Bash (`uv venv`, a fixed command, its cache in the uv root): a positive control, a fail if it
-    doesn't. A `HEAD` in the uv root is refused, with its control; a `.git` written there is said in the residual.
-  - **The residual:** a `.git` in the uv root is written (the owner's exception); a file in a folder named `Head` is
-    refused through Bash, which is the cost of the `HEAD` deny.
+  - **uv runs** through Bash (`uv venv`, a fixed command), as a uv job of the runner, which the check runs for its
+    world (`cap-runner.py --once`, again and again): a positive control, a fail if it doesn't, an error when the machine
+    has no uv.
+  - **The residual:** a file in a folder named `Head` is refused through Bash, which is the cost of the `HEAD` deny.
 - **Left:**
   - the rebuild doesn't move an old outbox, `inbox.json` or `who/` into `.brunna/` yet. Dispatch reads both outboxes
     meanwhile; a `who/` request left in the git dir isn't answered;
   - a runtime folder's own platform folder isn't moved: no switched-on project's code there writes one;
   - switching on doesn't refuse a copy whose `git-fence` is not-checkable (checked while none was switched on); the
     per-version gate holds its sessions once a run records a fail;
-  - the move-in from the uv root, which the owner accepted (above).
+  - the uv capability on Linux (above);
+  - a `brunna test` tier a session runs gets the runner's fixed PATH, with the real uv first: a tier that uses uv fails
+    in a switched-on project's session (it can't write the uv root). Run from outside the session (the owner's commit,
+    the nightly run) it runs as the project under Seatbelt and works;
+  - with-lock.sh checks its lock folder for a link before `mkdir -p`, so a link swapped in between isn't caught; only
+    `memory_paths` makes the lock through a no-follow handle.
 
 ### Owner-run push, built first (11-15)
 
