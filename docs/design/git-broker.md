@@ -3392,8 +3392,9 @@ the order's step 7).
   the commit (0 made it, 1 refused it). No socket is needed, so P1 keeps its no-network rules.
 - **M4, what git hands a hook.** `pre-commit` gets no argument. `prepare-commit-msg` and `commit-msg` get the message
   file, `COMMIT_EDITMSG` in the request's git dir. `GIT_INDEX_FILE` is `index` for a plain commit, `index.lock` for
-  `-a` and `next-index-<pid>.lock` for a pathspec commit, always in the request's git dir. In a main checkout the path
-  is relative (`.git/…`); in a linked worktree it's absolute. The working folder is the worktree's top.
+  `-a` and `next-index-<pid>.lock` for a pathspec commit, always in the request's git dir. With the broker's absolute
+  `GIT_DIR` (re-measured after the review), both are `<GIT_DIR>/<name>` for a main checkout and a linked worktree
+  alike. The working folder is the worktree's top.
 
 **Slices.** Each merges on its own, and `FINISHED` stays `False` through all of them.
 1. The forwarder, the platform's three checks on it (gate, commit gate, commit title), and the test runner's export
@@ -3403,68 +3404,124 @@ the order's step 7).
    recorded scratch root (S7 above).
 4. Named drivers (open point B, the old question 10).
 
-**Slice 1, built:**
-- **The forwarder.** `bin/git-hook-forwarder.c`, about 60 lines, would be the repo's first C (the nit after r3 named
-  it: "or a compiled helper").
-  - The broker builds it when it starts: `xcrun cc` with fixed flags and a fixed environment, into
-    `<state>/git-broker/etc/bin/forwarder`. It is rebuilt when the source's hash changes.
-  - The broker refuses to start without a compiler. Doctor says why. On macOS, git itself comes with the Command Line
-    Tools, which hold `cc`.
-  - `<state>/git-broker/etc/hooks/` holds one hard link of the forwarder per served hook name: `pre-commit`,
-    `pre-merge-commit`, `prepare-commit-msg` and `commit-msg`. Every other name is absent, and git skips it.
-  - The exec guard gains one literal: the forwarder's real path.
-  - It writes one request on descriptor 3: its own name, its arguments, and `GIT_INDEX_FILE`, separated by NUL and
-    capped. Then it reads one verdict byte on descriptor 4 and exits with it.
-  - Anything else exits 125, which refuses the commit: a descriptor missing, a short write, end of file before the
-    verdict. It never reads its stdin, since `pre-push` isn't served (pushes are `brunna push`'s).
-- **The self-check (M2).** The broker refuses to start until it has measured that its hooks actually run: one commit
-  in a scratch repo under P1 must reach it through the forwarder. Without that, the first silent skip would be a gate
-  that passed.
-- **The broker's side.** A call whose git may run hooks gets the two pipes on 3 and 4. For now that is `commit`. The
-  composed operations make their commits with `commit-tree` and run no hooks; they call the same checks in process,
-  for the hooks git would run there: `pre-merge-commit` and `commit-msg` for a merge that makes a commit, and none
-  for `cherry-pick`, `revert` or `rebase`, as in git.
-  - The pump loop reads requests beside stdout and stderr.
-  - A request's index is accepted only by its name and folder:
-    - the name is `index`, `index.lock` or `next-index-<digits>.lock`;
-    - the folder is the request's git dir, as the broker set `GIT_DIR`, or `.git` relative to the worktree's top
-      for a main checkout.
-  - The index and the message file are read through the git dir's descriptor without following links, capped
-    (`INDEX_CAP`, `MESSAGE_CAP`). Their bytes are copied into the broker's private temp folder (S-a: contents, never
-    paths).
-  - The call's timeout pauses while a hook runs. The hook has its own limit, the runner's.
+**What the checks are for** (after the review, 1). The checks are what today's hooks give, no more. Against the
+project's own processes they are advisory, as they are today: `commit --no-verify`, `update-ref`, `am`, a rebase or
+a composed merge write commits and move refs without any hook, through the broker or outside it. The broker adds
+two things:
+- none of the project's code runs with git-dir write;
+- the hooks that run are the platform's, which the project can't replace or remove.
+
+`merge-branch` checks again before main moves. That `main` itself refuses every write but `merge-branch`'s is open
+point D.
+
+**Slice 1, to build:**
+- **The forwarder.** `bin/git-hook-forwarder.c`, about 90 lines, would be the repo's first C. The nit after r3 named
+  it ("or a compiled helper").
+  - **The build** (after the review, 3): the broker builds it when it starts, and again when the source's hash
+    changes. Nothing it reads is writable by a project:
+    - clang by absolute path from `xcode-select -p`, never through `xcrun`, whose lookup cache is in the user's temp
+      folder, which sandboxed projects write. Measured: clang's `-###` shows no `xcrun` call;
+    - the SDK named with `-isysroot`;
+    - `-fno-modules`;
+    - `env -i` with a `TMPDIR` and `HOME` in `hubconf.private_tmp()`;
+    - the output renamed into `<shared>/git-broker/etc/hooks/`.
+  - Without the Command Line Tools the broker refuses to start, and doctor names them.
+  - **The served hooks** are one copy per name, not a hard link (the review measured that the guard matches the path
+    exec'd, not the inode): `pre-commit` and `commit-msg`. `pre-merge-commit` and `prepare-commit-msg` have nothing
+    behind them and aren't served.
+  - The exec guard gains one literal per copy, in every profile git runs under with the broker's `core.hooksPath`. A
+    hook git runs anywhere else reaches the forwarder, which finds no descriptors and refuses (125), never a silent
+    skip.
+  - **The protocol:**
+    - `BRUNNA_HOOK_FDS=<write>,<read>` names the pair the broker hands git;
+    - it writes one request: a 4-byte length, then NUL-terminated fields (its name, whether `GIT_INDEX_FILE` is set,
+      its value, its arguments), capped;
+    - it reads one verdict byte and exits with it;
+    - anything else exits 125, which refuses: a descriptor missing, a short write, end of file before the verdict;
+    - it reads no stdin and prints nothing.
+- **Which repos get hooks** (after the review, 5): only the recorded workspace repo and its linked worktrees.
+  - Scratch repos and the fetch staging repo get `core.hooksPath` set to an empty folder. A test's commit in a temp
+    repo is never gated, as today.
+- **The self-check (M2).** The broker refuses to start until one commit in a scratch repo under P1 has reached it
+  through the forwarder.
+  - Per call (the review, 8): a commit that exits 0 with no `pre-commit` request has its ref put back by
+    compare-and-swap, is refused, and is logged as a hook that didn't run.
+- **The broker's side.** A served commit gets the two pipes.
+  - The pump loop reads requests beside stdout and stderr. It ends when git exits, not at the request pipe's end of
+    file: a detached child would hold the pipe (the review, 7). `-c maintenance.auto=false` joins `hardened()`;
+    `gc.auto=0` is already in the broker's config.
+  - **A request's paths** (re-measured under the broker's absolute `GIT_DIR`, 12-03):
+    - every path is absolute, `<GIT_DIR>/<name>`;
+    - the index name must be `index`, `index.lock` or `next-index-<digits>.lock`;
+    - the message must be `COMMIT_EDITMSG`;
+    - anything else is refused;
+    - both are read through the git dir's descriptor without following links, capped (`INDEX_CAP`, `MESSAGE_CAP`).
+  - **B2 and the gitlink check** move from `check_index`, which read `index` before git ran, to the in-flight index
+    at `pre-commit`. The review measured `commit -a` committing a gitlink past the old check (6).
+  - **The call's slot.** It is given back while a hook's verdict is computed, and taken again after. The gate's
+    tests may call the broker themselves (scratch repos): with the slot held, `concurrency: 1` would deadlock
+    (the review, 5).
+  - **The timeout.** The call's timeout pauses while a hook runs. The hook has the runner's own limit.
+  - **Stopping.** When the caller goes away, or the call is stopped, the hook's runner is stopped with git
+    (its process group).
   - The hook's output goes to the caller's stderr, as a local hook's does today.
-- **The checks** are exactly `render-project-settings.wanted_hooks`' text, run by the broker instead of from
-  `.git/hooks`:
-  - **gate strict:** no commit on `main` or `master`. `MERGE_GATE` from a request is not honoured: any session could
-    set it, and merge-branch moves onto the broker in step 5.
-  - **commit_gate:** the main checkout's `test-runner.py --index-file <copy> --when commit|merge`, the moment taken
-    from the branch HEAD names, as the hook does. It runs from the worktree's top with a fixed environment and real
-    git first on PATH, never the wrapper (the runner wraps itself into the project's sandbox, `run_as_project`, as
-    for the owner's commit). The verdict is its exit code: 0 passes, anything else refuses.
-  - **commits: conventional:** `commit_title.py --file <copy>`, the hook's own text, so the title rule and, for
-    brunna's own repo, the private-names check stay one program. `pre-push` stays the owner's, since the broker pushes
-    nothing.
-- **The test runner's export**, in its own commit first because it changes every project's gate today, brunna's
-  included:
-  - every git it runs gets `GIT_OBJECT_DIRECTORY=<run>/objects`, with the repo's objects as an alternate. So its
-    `write-tree` and `add -A` write nothing into the repo;
-  - `--index-file F` exports F's staged content instead of the repo's index;
-  - a characterization test pins it, before and after: the tree id for `--index`, the worktree and `--rev` is
-    unchanged, a recorded pass still hits, and the repo's object count doesn't move.
+- **The checks** are `render-project-settings.wanted_hooks`' text, run by the broker:
+  - **gate strict:** no commit on `main` or `master`. `MERGE_GATE` from a request is not honoured.
+  - **commit_gate:**
+    - the main checkout's `test-runner.py --index-stdin --project <name> --when commit|merge`, the moment taken from
+      the branch HEAD names;
+    - the in-flight index's bytes go on its stdin. The runner wraps itself into the project's sandbox
+      (`run_as_project`) and hands them on, so no path of the broker's is opened there (the review, 2: built
+      already);
+    - `--project` makes the runner refuse when the folder's claimant is another project (the review, 10);
+    - the export's own git is the real git, not the wrapper. It writes only the run folder, so it needs no broker.
+      The tiers' git goes through the wrapper like any of the project's processes;
+    - the verdict is its exit code: 0 passes, anything else refuses.
+  - **commits: conventional:** `commit_title.py --file <copy>`, the hook's own program, so the title rule and, for
+    brunna's own repo, the private-names check stay one program.
+  - `pre-push` stays the owner's, since the broker pushes nothing.
+- **The test runner's export** (built, 9cfab6ca):
+  - every git it runs gets `GIT_OBJECT_DIRECTORY=<run>/objects`, with the repo's objects as an alternate;
+  - `write-tree` reads a copy of the index;
+  - nothing is written into the repo;
+  - `--index-stdin` takes the staged bytes;
+  - the characterization test (088efca2, before the change) pins each source's tree id and files.
 - **`hook-write` in a switched-on project** (open point C): the broker's `core.hooksPath` already makes git ignore
-  `.git/hooks`. The installer's writes there move with step 5's `project_git` write ops.
+  `.git/hooks`. The installer's writes move with step 5.
 
 **Tests** (each refusal with its positive control; real Seatbelt, skipped on Linux):
-- a commit with a failing tier is refused, and a passing one is made, for plain, `-a`, pathspec and linked-worktree
-  commits; for each, the test runner saw exactly the in-flight index's tree;
+- a commit with a failing tier is refused and a passing one is made, for plain, `-a`, pathspec and linked-worktree
+  commits; for each, the runner saw exactly the in-flight index's tree;
 - a bad title is refused under `commits: conventional`;
 - the strict gate refuses a commit on `main` even with `MERGE_GATE` in the request;
+- `commit -a` of a tracked file turned into a nested repo is refused (B2 on the in-flight index);
+- a commit in a scratch repo runs no hook;
+- with `concurrency: 1`, a gate whose tier calls the broker finishes;
 - the forwarder fed garbage, a closed descriptor, or a verdict pipe closed early refuses the commit;
-- the forwarder left off the guard makes the self-check fail and the broker refuse to start (the control: git
-  skips the hook and commits, M2);
-- an index name outside the accepted forms, or a link in its place, is refused, and nothing is read through it;
-- the export's characterization test, and the live check (no project's rendering changes).
+- a forwarder off the guard: the self-check fails and the broker refuses to start. Control: git skips the hook and
+  commits (M2);
+- a commit that ran no `pre-commit` has its ref put back;
+- an index or message name outside the accepted forms, or a link in its place, is refused, and nothing is read
+  through it;
+- the build reads nothing from the user's temp folder (a planted `xcrun_db` is never opened);
+- the live check: no project's rendering changes.
+
+**After the blind design review (12-03).** The review found three blocking points, seven should-fix and four nits.
+- **The index copy unreadable by the sandboxed runner** (blocking 2) is fixed: the bytes go on stdin.
+- **The build through `xcrun`** (blocking 3) is fixed: the build above.
+- **The checks are skippable** (blocking 1). They are, and they already are today with `--no-verify`. The section
+  now says what the checks are for, and enforcing `main` is open point D.
+- **Should-fix 4–8 and 10** are taken above.
+- **Should-fix 9** is older than step 3. The pass store is in `<common>/brunna/`, which the project's sandbox writes,
+  so a project could add a pass for a tree's key, and `merge-branch` reads the same store. It is reported apart (open
+  point E); the broker's gate doesn't change it.
+- **The nits are taken:**
+  - the two unserved hooks are dropped;
+  - M4 is re-measured under the broker's `GIT_DIR`;
+  - M1 gains its second reason, below;
+  - doctor names the Command Line Tools.
+
+  M1's second reason: an allowed `sh` would also let any config-driven `sh -c` run under P1.
 
 **Open points for the owner** (asked together; slice 1 needs none of them):
 - **A. The project's own hooks folder.** The registry key would be `git_hooks: <tracked folder>`. Those hooks run as
@@ -3473,6 +3530,15 @@ the order's step 7).
 - **B. Named drivers** (git-lfs and the like). A driver runs under P1, so it widens the exec guard by one program.
   **Recommended:** an owner-only key, `enforce.git_drivers: [<name>]`.
 - **C. `hook-write`.** **Recommended:** it stops with step 5. Until then nothing is switched on, so nothing changes.
+- **D. Enforcing the default branch.**
+  - **Recommended:** in step 5, with `merge-branch` on the broker: in a switched-on project, every ref write to the
+    default branch is refused, except `merge-branch`'s own fast-forward. That is broker-internal, never chosen by a
+    request.
+  - The other checks stay advisory, re-run by `merge-branch`.
+- **E. The test pass store.** It is in `<common>/brunna/`, which a sandboxed project's sandbox writes; `merge-branch`
+  takes a hit from it.
+  - **Recommended:** passes recorded where only the platform writes, for every sandboxed project, switched on or not;
+  - a change of its own, apart from step 3.
 
 ### Owner-run push, built first (11-15)
 
