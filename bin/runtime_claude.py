@@ -457,7 +457,9 @@ def _fence_rules(pol: dict) -> list[str]:
         return []
     roots = list(dict.fromkeys([str(ws), *(os.path.expanduser(str(w)) for w in pol.get("write") or []),
                                 *temp_roots()]))
-    out = []
+    # its uv root, which only the runner writes, whole and in every spelling: the file tools are held only by denies
+    # (a person's approval, bypassPermissions), so without one they could plant a git dir there for the runner to move
+    out = list(_edit(fence["uv_root"], True)) if fence.get("uv_root") else []
     for root in roots:
         for name in fence.get("names") or []:
             for f in _case_folds(name):
@@ -503,7 +505,9 @@ def session_env(pol: dict) -> dict[str, str]:
 
 def uv_path() -> str:
     """A switched-on project's sessions' PATH: the folder holding only the platform's `uv` first, then the platform's
-    own PATH (the settings file's value replaces the process's)."""
+    PATH. The settings file's value replaces the session's whole: the tool doesn't expand $PATH in it (measured 12-04
+    on 2.1.335: `env: command not found`), so the wrapper can't be put before the session's own PATH. A shell startup
+    file that puts a real uv first again fails closed: that uv can't write the uv root."""
     import hubconf
     return f"{hubconf.ROOT / 'bin' / 'uv-wrapper'}:{hubconf.LAUNCHD_PATH}:/usr/sbin:/sbin"
 

@@ -395,9 +395,10 @@ class Seatbelt(unittest.TestCase):
 
     def test_the_uv_root_itself_is_pinned(self):
         """It can't be moved whole into the workspace, removed, or made again (as a link) from inside."""
-        for snippet in ('mv "$U" moved', 'rmdir "$U"', 'mv "$U" "$T/x" && ln -s "$PWD/.git" "$U"'):
-            with self.subTest(snippet):
-                r, ws, _t = self.run_in(snippet, fenced=True)
+        for snippet, kind in ((s, k) for s in ('mv "$U" moved', 'rmdir "$U"', 'mv "$U" "$T/x" && ln -s "$PWD/.git" "$U"')
+                              for k in ("service", "cap")):
+            with self.subTest(snippet=snippet, kind=kind):
+                r, ws, _t = self.run_in(snippet, fenced=True, kind=kind)
                 self.assertNotEqual(r.returncode, 0, r.stderr)
                 self.assertTrue((ws.parent / "uvroot").is_dir() and not (ws.parent / "uvroot").is_symlink())
 
@@ -406,11 +407,13 @@ class Seatbelt(unittest.TestCase):
         its .git/config edited there to be moved back. Lands without the fence; under it the edit is refused, since
         only uv's exact marker is a .git the fence lets be written."""
         snippet = 'mv r "$U"/r && echo "[core] fsmonitor = x" >> "$U"/r/.git/config'
-        for fenced in (False, True):
-            with self.subTest(fenced=fenced):
+        for fenced, kind in ((f, k) for f in (False, True) for k in ("service", "cap")):
+            with self.subTest(fenced=fenced, kind=kind):
                 tmp, ws, t, env = self.fixture()
                 subprocess.run(["git", "init", "-q", str(ws / "r")], check=True, capture_output=True, env=env)
-                r = subprocess.run(["/usr/bin/sandbox-exec", "-p", self.profile(ws, t, fenced), "/bin/sh", "-c",
+                # the cap-run profile writes the uv root only fenced (the uv capability): its control is the service's
+                prof = self.profile(ws, t, fenced, kind if fenced else "service")
+                r = subprocess.run(["/usr/bin/sandbox-exec", "-p", prof, "/bin/sh", "-c",
                                     snippet], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
                 landed = "fsmonitor" in (tmp / "uvroot" / "r" / ".git" / "config").read_text() \
                     if (tmp / "uvroot" / "r").is_dir() else False

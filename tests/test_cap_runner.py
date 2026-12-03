@@ -336,10 +336,6 @@ class SwappedJobs(unittest.TestCase):
                          "lost")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(CAN_SANDBOX, "needs a mac (sandbox-exec)")
 class ImpliedCapability(unittest.TestCase):
     """The uv capability a switched-on project has by what it is (policy.runner_capability; git-broker.md step 4): it
@@ -366,3 +362,6 @@ class ImpliedCapability(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.request(self.a, f"x{i}", cap="uv", argv=argv)
                 self.assertEqual(self.run_until(self.a, f"x{i}")["state"], "rejected")
+
+if __name__ == "__main__":
+    unittest.main()

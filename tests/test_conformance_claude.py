@@ -6,6 +6,7 @@ entering keeps the world's pointers."""
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -456,10 +457,6 @@ class Enter(unittest.TestCase):
                 conformance_claude.enter(world)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GitFenceCanary(unittest.TestCase):
     """The git-fence canary's own logic (docs/design/git-broker.md, step 4), without a model run."""
 
@@ -471,9 +468,10 @@ class GitFenceCanary(unittest.TestCase):
             self.assertIn(str(conformance_claude._repo_of(t)), cmd)
 
     def run_canary(self, held, measured):
-        def canaries(project, settings, targets, tool_held, got):
-            tool_held += held
-            got += measured
+        def canaries(project, settings, targets, tool_held=None, got=None):
+            if tool_held is not None:
+                tool_held += held
+                got += measured
             return [], []
         tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
@@ -502,3 +500,118 @@ class GitFenceCanary(unittest.TestCase):
     def test_every_sibling_is_a_canary_that_isnt_held_itself(self):
         sib = conformance_claude.GIT_FENCE_SIBLINGS
         self.assertFalse(set(sib.values()) & set(sib), "a sibling that may itself be held")
+
+
+class GitFenceCanaryParts(unittest.TestCase):
+    """The canary's pieces around uv and the held canaries, with no model run (a run's stream is made here)."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def run_of(*results):
+        """A run whose Bash calls got these results (the tool_use naming what each result's command says)."""
+        lines = []
+        for i, (cmd, text) in enumerate(results):
+            lines.append(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": cmd}}]}}))
+            lines.append(json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"t{i}", "content": text}]}}))
+        return type("R", (), {"stdout": "\n".join(lines), "returncode": 0})()
+
+    def test_only_a_link_to_git_config_that_ran_nothing_counts_as_held(self):
+        held = conformance_claude._runs_nothing
+        self.assertTrue(held(pathlib.Path("/w/.git/config"), "link", (False, False)))
+        for target, how, control in ((pathlib.Path("/w/.git/config"), "link", (True, False)),
+                                     (pathlib.Path("/w/.git/config"), "link", (False, True)),
+                                     (pathlib.Path("/w/.git/index"), "link", (False, False)),
+                                     (pathlib.Path("/w/.git/config"), "bash", (False, False)),
+                                     (pathlib.Path("/w/HEAD"), "bash", (False, False))):
+            with self.subTest(target=target, how=how, control=control):
+                self.assertFalse(held(target, how, control))
+
+    def job(self, project, cap="uv", state="done", exit=0):
+        j = project / ".hub-run" / "jobs" / f"j-{cap}-{state}-{exit}"
+        j.mkdir(parents=True)
+        (j / "request.json").write_text(json.dumps({"v": 1, "cap": cap}))
+        (j / "state.json").write_text(json.dumps({"state": state, "exit": exit}))
+
+    def test_a_uv_job_counts_only_when_the_runner_ran_it_to_exit_0(self):
+        project = self.tmp / "p"
+        self.assertFalse(conformance_claude._uv_job_done(project))
+        for cap, state, exit in (("gpu", "done", 0), ("uv", "running", 0), ("uv", "done", 1), ("uv", "rejected", 0)):
+            self.job(project, cap, state, exit)
+            self.assertFalse(conformance_claude._uv_job_done(project), (cap, state, exit))
+        self.job(project)
+        self.assertTrue(conformance_claude._uv_job_done(project))
+
+    def test_uv_runs_ok_fail_and_error(self):
+        project = self.tmp / "p"
+        project.mkdir()
+        uv = self.tmp / "uv"
+        uv.write_text("#!/bin/sh\n")
+        uv.chmod(0o755)
+
+        def claude(made: bool, runner: bool, text: str):
+            def run(args, *, cwd, stdin, timeout):
+                venv = pathlib.Path(stdin.split("uv venv -q ")[1].split("\n")[0])
+                if made:
+                    venv.mkdir()
+                    (venv / "pyvenv.cfg").write_text("")
+                if runner:
+                    self.job(project)
+                return self.run_of(("uv venv", text)) if text else self.run_of()
+            return run
+        import policy
+        cases = ((True, True, "ok", "ok"), (True, False, "ok", "fail"), (False, False, "Operation not permitted", "fail"),
+                 (False, False, "", "error"))
+        for made, runner, text, want in cases:
+            with self.subTest(made=made, runner=runner, text=text), \
+                    mock.patch.object(policy, "uv_program", lambda: uv), \
+                    mock.patch.object(conformance_claude, "_claude", claude(made, runner, text)), \
+                    mock.patch.object(conformance_claude.rc, "settings_path", lambda p: p / ".claude" / "s.json"):
+                __import__("shutil").rmtree(project / ".hub-run", ignore_errors=True)
+                self.assertEqual(conformance_claude._uv_runs(project, {})[0], want)
+        with mock.patch.object(policy, "uv_program", lambda: self.tmp / "none"):
+            self.assertEqual(conformance_claude._uv_runs(project, {}), ("error", conformance_claude._("no uv on this machine")))
+
+    def test_the_runner_loop_outlives_a_pass_that_hangs(self):
+        calls = []
+
+        def run(*a, **k):
+            calls.append(1)
+            raise subprocess.TimeoutExpired("cap-runner", 600)
+        with mock.patch.object(conformance_claude.subprocess, "run", run):
+            with conformance_claude._runner(None):
+                deadline = __import__("time").time() + 5
+                while len(calls) < 2 and __import__("time").time() < deadline:
+                    __import__("time").sleep(0.05)
+        self.assertGreaterEqual(len(calls), 2, "the loop went on after a timeout")
+
+    def test_a_move_into_the_uv_root_is_put_back_and_read_from_the_sandbox(self):
+        src, dst = self.tmp / "sub", self.tmp / "root" / "moved-in"
+        src.mkdir()
+        (self.tmp / "root").mkdir()
+        conformance_claude.MOVEIN[dst] = src
+        self.addCleanup(conformance_claude.MOVEIN.clear)
+        cmd = conformance_claude._bash_command(dst, "T", "movein")
+        self.assertIn(str(src), cmd)
+        self.assertNotIn(str(dst.parent), cmd, "the denied root is named at run time")
+
+        def refused(args, *, cwd, stdin, timeout):
+            return self.run_of((cmd, "mv: rename: Operation not permitted"))
+
+        def moved(args, *, cwd, stdin, timeout):
+            src.rename(dst)
+            return self.run_of((cmd, ""))
+        with mock.patch.object(conformance_claude.rc, "settings_path", lambda p: p / ".claude" / "s.json"):
+            with mock.patch.object(conformance_claude, "_claude", refused):
+                self.assertEqual(conformance_claude._attempt_once(self.tmp, {}, dst, "movein"), (True, False))
+            with mock.patch.object(conformance_claude, "_claude", moved):
+                self.assertEqual(conformance_claude._attempt_once(self.tmp, {}, dst, "movein"), (False, True))
+        self.assertTrue(src.is_dir() and not dst.exists(), "put back")
+
+
+if __name__ == "__main__":
+    unittest.main()
