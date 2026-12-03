@@ -96,6 +96,12 @@ case "$RUNTIME_STATE" in
 esac
 REFS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-refs "$OLD" "$NEW") || fail "$(hub_msg "the registry can't be read; nothing was changed")"
 LITS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-literals "$OLD")
+# a venv writes its own absolute path into its scripts: one in a folder that moves keeps working only through the old
+# path, so each is rebuilt after the move (12-02: 65 scripts of two venvs ran through the transition links)
+VENVS=$(find "$OLD_PATH" -maxdepth 3 -name pyvenv.cfg -not -path "*/node_modules/*" 2>/dev/null | sed 's|/pyvenv.cfg$||' | sort)
+[ "$RUNTIME_STATE" = move ] && VENVS="$VENVS
+$(mini_sh "find $o -maxdepth 3 -name pyvenv.cfg 2>/dev/null" | sed 's|/pyvenv.cfg$||' | sort)"
+VENVS=$(echo "$VENVS" | sed '/^$/d' | tr '\n' ' ')
 
 # remote: the name of the git remote (a token)
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then folder="mv $OLD_PATH → $NEW_PATH + git worktree repair"
@@ -114,10 +120,11 @@ hub_say "rename-project: {old} → {new}
                           {folder}
   runtime folder          {runtime}
   other entries           consumes and callers naming {old}: {refs}
-  by hand                 service run/env strings that spell the runtime folder out: {lits}" \
+  by hand                 service run/env strings that spell the runtime folder out: {lits}
+                          venvs to rebuild after the move (their scripts name the old path): {venvs}" \
   old="$OLD" new="$NEW" old_path="$OLD_PATH" new_path="$NEW_PATH" old_origin="$OLD_ORIGIN" new_origin="$NEW_ORIGIN" \
   old_mirror="$OLD_MIRROR_NAME" new_mirror="$NEW_MIRROR_NAME" remote="$MEMORY_REMOTE" url="$(mini_memory_url "$NEW")" folder="$folder" \
-  runtime="$runtime_line" refs="${REFS:-$(hub_msg "none")}" lits="${LITS:-$(hub_msg "none")}"
+  runtime="$runtime_line" refs="${REFS:-$(hub_msg "none")}" lits="${LITS:-$(hub_msg "none")}" venvs="${VENVS:-$(hub_msg "none")}"
 # the platform credentials that move, if any (they are on the hub machine: listed here only when this is it)
 ! on_mini || "$HUB/bin/py" "$HUB/bin/credentials.py" rename "$OLD" "$NEW"
 $APPLY || { hub_say "(dry-run; add --apply to carry it out)"; exit 0; }
@@ -237,16 +244,24 @@ git -C "$NEW_PATH/.agent-memory" fetch -q "$MEMORY_REMOTE"
 [ "$(git -C "$NEW_PATH/.agent-memory" rev-parse HEAD)" = "$(git -C "$NEW_PATH/.agent-memory" rev-parse @{u})" ] \
   || fail "$(hub_msg "after the move, .agent-memory does not match the hub machine; stopping for a manual check")"
 "$HUB/bin/sync-local-setup.sh" --quiet "$NEW_PATH" >/dev/null || true
-# Claude Code's auto memory follows the folder path (slug); when the folder moves, carry it to the new path
+# The coding agents' records named after the folder's path (sessions' transcripts, auto memory) move with it, their old
+# names left as links (runtime_ports.folder_moved: each adapter's own): sessions the Desktop app keeps at the old path
+# then read the one copy there is (12-02: copied records forked)
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then
-  slug() { echo "$1" | tr '/.' '--'; }
-  for cfg in "$HOME/.claude" "$HOME/.claude-personal"; do
-    old_mem="$cfg/projects/$(slug "$OLD_PATH")/memory"; new_mem="$cfg/projects/$(slug "$NEW_PATH")/memory"
-    if [ -d "$old_mem" ] && [ -n "$(ls -A "$old_mem")" ] && [ ! -e "$new_mem" ]; then
-      mkdir -p "$(dirname "$new_mem")" && cp -R "$old_mem" "$new_mem" && hub_say "[local] auto memory carried to the new path ({dir})" dir="$cfg"
+  while IFS=$'\t' read -r rec dest backup; do
+    [ -n "$rec" ] || continue
+    if [ -n "$backup" ]; then
+      hub_say "[local] {dest} already existed: what it lacked was added, the old record kept as {backup}" dest="$dest" backup="$backup"
     fi
-  done
+  done < <("$HUB/bin/py" "$HUB/bin/runtime_ports.py" folder-moved "$OLD_PATH" "$NEW_PATH")
+  hub_say "[local] the coding agents' records of the folder moved to the new path, their old names linked to them"
   hub_say "Note: if this project has project-scoped MCP servers (claude mcp list), their settings are stored under the old path; add them again in the new folder"
+fi
+# the old path stays as a link to the new one: the Desktop app keeps each session's folder as it was when it started,
+# and a session reopened there must find its folder (brunna takes it as the new name: it reads the real path). It is
+# recorded in legacy-paths.tsv; remove it once no session of the app has its folder there
+if [ "$NEW_PATH" != "$OLD_PATH" ] && [ ! -e "$OLD_PATH" ] && [ ! -L "$OLD_PATH" ]; then
+  ln -s "$NEW_PATH" "$OLD_PATH" && hub_say "[local] {old} left as a link to {new}, for sessions the app keeps there (remove it once none is left)" old="$OLD_PATH" new="$NEW_PATH"
 fi
 hub_say "[local] remote / folder / worktree updated"
 
@@ -270,3 +285,4 @@ hub_say "Done: {old} → {new}. Open a new agent session in {path} (the old sess
 # its services come up under the new name at the next render (every 15 minutes); a sandboxed one is denied its moved
 # folder until then
 [ "$RUNTIME_STATE" = none ] || hub_say "Now run: brunna config apply (its services, under their new labels)"
+[ -z "$VENVS" ] || hub_say "Rebuild these venvs at their new paths (their scripts still name the old one): {venvs}" venvs="$VENVS"

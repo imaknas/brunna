@@ -406,6 +406,21 @@ def user_controls() -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(dirs)), list(dict.fromkeys(files))
 
 
+def folder_moved(old: str, new: str) -> list[dict]:
+    """A project folder moved (rename-project.sh): each runtime whose adapter keeps records named after a folder's path
+    moves them along (the optional adapter function folder_moved(old, new) -> [{from, to, backup}]). Every runtime the
+    platform knows, installed or not: its records may be there from before."""
+    out = []
+    for name in RUNTIMES:
+        try:
+            fn = getattr(_module(name), "folder_moved", None)
+        except Exception:   # noqa: BLE001
+            continue
+        if callable(fn):
+            out += [{**r, "runtime": name} for r in fn(old, new)]
+    return out
+
+
 def mcp_registrations(folders=()) -> dict[str, list[dict] | str]:
     """Every installed runtime's MCP servers registered in the user's own settings (the optional adapter function
     mcp_registrations(folders) → [{name, scope, folder, words, cwd, env_values}]): {runtime: list, or why it can't be
@@ -1764,3 +1779,12 @@ def current_session(env=None) -> str | None:
         if len(inside) == 1:
             return qualify(inside[0], found[inside[0]])
     return None
+
+
+if __name__ == "__main__":
+    # rename-project.sh: `runtime_ports.py folder-moved <old> <new>` prints from<TAB>to<TAB>backup, one record a line
+    if sys.argv[1:2] == ["folder-moved"] and len(sys.argv) == 4:
+        for r in folder_moved(sys.argv[2], sys.argv[3]):
+            print("\t".join([r["from"], r["to"], r["backup"] or ""]))
+        sys.exit(0)
+    sys.exit("runtime_ports.py folder-moved <old> <new>")

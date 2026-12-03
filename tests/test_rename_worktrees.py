@@ -42,7 +42,7 @@ class Rename(unittest.TestCase):
         (outside / "wip.txt").write_text("not committed\n")
         out = self.rename("shop", "store", "--apply")
         new = self.ws / "store"
-        self.assertFalse(p.exists())
+        self.assertTrue(p.is_symlink() and p.resolve() == new.resolve(), "the old path is a link to the new one (sessions)")
         for wt in (new / ".claude" / "worktrees" / "fix", outside, new / ".agent-memory"):
             with self.subTest(worktree=wt):
                 common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir", env=self.env).strip()

@@ -183,6 +183,43 @@ def _home() -> pathlib.Path:
     return pathlib.Path(_config_dir_var(os.environ) or pathlib.Path.home() / ".claude").expanduser()
 
 
+def folder_moved(old: str, new: str) -> list[dict]:
+    """A project folder moved from old to new (rename-project.sh): Claude Code names a folder's records (its sessions'
+    transcripts, its auto memory) after the folder's path, and the Desktop app keeps a session's folder as it was when
+    the session started. So each record of old (and of the worktrees under its .claude/worktrees) moves to new's name and
+    its old name is left as a link: one copy, whichever path a session opens (12-02: copied records forked). A record of
+    new that is already there gets what it lacks, and the old one is kept beside as <name>.before-rename. Returns
+    [{"from", "to", "backup"}] for each record handled."""
+    import shutil
+    def slug(path: str) -> str:
+        return path.replace("/", "-").replace(".", "-")
+    so, sn = slug(old), slug(new)
+    done = []
+    for home in dict.fromkeys([_home(), pathlib.Path.home() / ".claude-personal"]):
+        root = home / "projects"
+        if not root.is_dir():
+            continue
+        for rec in [root / so, *sorted(root.glob(f"{so}--claude-worktrees-*"))]:
+            if not rec.is_dir() or rec.is_symlink():
+                continue
+            dest = root / (sn + rec.name[len(so):])
+            backup = None
+            if not dest.exists():
+                rec.rename(dest)
+            else:
+                for item in rec.rglob("*"):
+                    target = dest / item.relative_to(rec)
+                    if item.is_dir():
+                        target.mkdir(exist_ok=True)
+                    elif not target.exists():
+                        shutil.copy2(item, target)
+                backup = rec.with_name(rec.name + ".before-rename")
+                rec.rename(backup)
+            rec.symlink_to(dest.name)
+            done.append({"from": str(rec), "to": str(dest), "backup": str(backup) if backup else None})
+    return done
+
+
 def agent_home() -> list[str]:
     """Its home for the user (every project's conversations, its settings, ~/.claude.json beside it), denied whole to
     another agent's sessions in a sandboxed project (runtime_ports.agent_homes; docs/design/runtime-codex.md r2 S10).

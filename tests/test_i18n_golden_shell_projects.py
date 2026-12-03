@@ -367,8 +367,19 @@ class Golden(unittest.TestCase):
         user1 = self.hub / "projects" / "user1.yaml"
         user1.write_text(user1.read_text() + "consumes:\n- contract: service\n  from: alpha  # its pool\n  v: 1\n"
                          "callers:\n- alpha\n- zeta  # the owner's\n")
+        (alpha / ".venv").mkdir()
+        (alpha / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")   # a venv: listed, to be rebuilt after the move
         self.call("dry-run, a service project", s, ["alpha", "beta"])
         self.call("renamed", s, ["alpha", "beta", "--apply"])
+        # the old path stays as a link for sessions the app keeps there, and Claude Code's record of the folder moved
+        # with one link left: one copy whichever path a session opens
+        self.assertTrue(alpha.is_symlink())
+        self.assertEqual(alpha.resolve(), (self.ws / "beta").resolve())
+        records = self.home / ".claude" / "projects"
+        self.assertTrue((records / slug).is_symlink())
+        new_slug = str(self.ws / "beta").replace("/", "-").replace(".", "-")
+        self.assertEqual((records / new_slug / "memory" / "MEMORY.md").read_text(), "m\n")
+        self.assertEqual((records / slug / "memory" / "MEMORY.md").read_text(), "m\n", "the old name reads the same")
         runtimes = self.home / "services"
         self.assertTrue((runtimes / "beta" / "jobs" / "result.txt").is_file(), "the runtime folder moved")
         self.assertTrue((runtimes / "alpha").is_symlink(), "the old path is a link to the new")
