@@ -323,8 +323,13 @@ def main() -> int:
                                                "rebuilding the branch from its parent with `git cherry-pick` and an "
                                                "amend; then run again", commits="\n".join(named)))
         # 3. tests: the affected merge tiers through the main checkout's runner (a recorded pass for this tree is a
-        # hit; the hub's own declaration is read from the tree under test; docs/design/test-waiting.md B4)
-        if info.get("tests") or proj == hubconf.hub_project():
+        # hit; the hub's own declaration is read from the tree under test; docs/design/test-waiting.md B4).
+        # A project whose git goes through the platform, from its sandbox (the broker's socket is there): land runs
+        # them itself, on this commit, and moves the default branch (docs/design/git-broker.md, slice 5d)
+        via_land = policy.git_platform({**info, "name": proj}) and bool(names.env("GIT_SOCKET"))
+        if via_land:
+            report["tests"] = {"cmd": "land", "ok": None, "tail": _("run by the platform's land")}
+        elif info.get("tests") or proj == hubconf.hub_project():
             cmd = f"{names.current('cli')} test --when merge"
             t0 = time.monotonic()
             # the runner's run log counts this as the merge's run, not the agent's own (the waiting report, B7)
@@ -346,11 +351,21 @@ def main() -> int:
                     n=len(commits), branch=branch, base=base, tests=report["tests"]["ok"]))
             return 0
         # 4. fast-forward main
-        if git(main_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != base:
+        if via_land:
+            r = subprocess.run([*hubconf.launch(hubconf.MAIN / "bin" / "broker_op.py"), "land", head], cwd=wt, text=True,
+                               capture_output=True)
+            out = (r.stdout + r.stderr).strip()
+            if out:
+                print(out)
+            report["tests"]["ok"] = r.returncode == 0 or None
+            if r.returncode != 0:
+                return fail("main", _("the platform's land refused it:\n{output}", output=out[-1500:]))
+            report["merged"] = True
+        elif git(main_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != base:
             return fail("main", _("the main checkout ({path}) is not on {base}", path=main_dir, base=base))
         # --no-overwrite-ignore: git otherwise overwrites a file it ignores there with the branch's file of that name
-        r = git(main_dir, "merge", "--ff-only", "--no-overwrite-ignore", head)
-        if r.returncode != 0:
+        r = git(main_dir, "merge", "--ff-only", "--no-overwrite-ignore", head) if not via_land else None
+        if r is not None and r.returncode != 0:
             owners = _("The owner's uncommitted files in the main checkout are the owner's to commit there: an agent never moves, "
                        "changes or removes them, whatever git suggests. Tell the owner, and run this again when they have")
             if files := in_the_way(main_dir, base, head):
@@ -359,7 +374,8 @@ def main() -> int:
                                       "merged. {owners}", path=main_dir, files=", ".join(files), owners=owners))
             return fail("main", _("the main checkout cannot fast-forward: {output}\n{owners}", output=(r.stderr or r.stdout).strip(),
                                   owners=owners))
-        report["merged"] = True
+        if not via_land:
+            report["merged"] = True
         # 4b. the hub's own repo: what landed is the running platform. Its own code, started fresh from the main
         # checkout (not in this process, which imported the old modules), rebuilds what must match it, still under
         # the lock: `agenthub land` (docs/design/test-waiting.md step 2.2: the registry index; 2.3 adds the hooks)

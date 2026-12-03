@@ -412,6 +412,11 @@ class Gate:
         return [*hubconf.launch(hubconf.MAIN / "bin" / "test-runner.py"), "--index-stdin", "--project",
                 self.ctx["project"], "--when", moment]
 
+    def land_argv(self, commit: str) -> list[str]:
+        """The main checkout's test runner on a commit's own tree, for land (git-broker.md slice 5d)."""
+        return [*hubconf.launch(hubconf.MAIN / "bin" / "test-runner.py"), "--rev", commit, "--project",
+                self.ctx["project"], "--when", "merge"]
+
     def tests(self, index: bytes, moment: str) -> int:
         return self.child(self.runner_argv(moment), self.ctx["top"], index, GATE_TIMEOUT)
 

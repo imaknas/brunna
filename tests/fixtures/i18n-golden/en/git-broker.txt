@@ -253,6 +253,13 @@ an exclude pattern is one line of at most 1024 bytes; nothing was run
 memory-fetch runs only in the project's memory checkout; nothing was run
 memory-fetch writes only the memory branch's tracking ref; nothing was run
 <project>'s memory repo isn't there (<path>); nothing was run
+land takes the commit's full id; nothing was run
+land is for the project's own repo; nothing was run
+<commit> isn't a commit of this repo; nothing was run
+<ref> isn't there; nothing was run
+<commit> isn't a fast-forward of <ref>; nothing was landed
+<commit> carries commits of the memory branch; nothing was landed
+<commit>'s tree is a memory branch's; nothing was landed
 the working folder isn't an absolute path; nothing was run
 <path> isn't inside <project>'s own folders, where its git is served: use a worktree inside the project; nothing was run
 <project> isn't served: <other>'s folders hold or share its own, so <other> could act as it; nothing was run
@@ -276,6 +283,9 @@ git through the platform can't start: <why>
 git <sub> runs in place, inside your own sandbox, not through the platform; nothing was run
 git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
 <project>'s memory repo couldn't be read (<why>); nothing was run
+these commit titles are not Conventional Commits; nothing was landed:
+<titles>
+the merge tiers didn't pass on <commit>; nothing was landed
 git: stopped after <s> seconds (the platform's limit for one call)
 a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run
 another git call is changing this worktree; the commit wasn't started, try it again when that one ends
@@ -293,6 +303,7 @@ error: remote <name> already exists.
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
 info/exclude couldn't be written (<why>); nothing was changed
+land's merge isn't served (<why>); nothing was landed
 the message on stdin is over <n> bytes; nothing was run
 the input on stdin is over <n> bytes; nothing was run
 only a commit's own pre-commit hook writes its in-flight index, while that hook runs (<path>); nothing was run
@@ -301,6 +312,8 @@ a submodule entry can't be committed through the platform (<path>)
 fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository)
 the config couldn't be written: <why>
  (named in enforce.git_drivers, but running a named driver isn't built yet)
+<ref> is already at <commit>
+<ref> landed at <commit>
 git: <why>; the commit <oid> was taken back, <ref> is where it was
 git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
 <key> says how the repo is stored

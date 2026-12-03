@@ -4,6 +4,9 @@ on the socket sandboxed-run names (<prefix>GIT_SOCKET), with the same proof of t
 
   broker_op.py exclude-add <pattern>   the pattern as one line of the repo's info/exclude (shared by its worktrees), from
                                        the working folder's repo, when it isn't there yet
+  broker_op.py memory-fetch <track>    the platform's memory repo's branch into this memory checkout's tracking ref
+  broker_op.py land <commit>           the default branch fast-forwarded to this commit, once the broker's own checks
+                                       and the merge tiers pass (merge-branch, for a switched-on project)
 
 Exit: the broker's code; 2 when there is no socket or it can't be reached (a project whose git doesn't go through the
 platform has no socket: its callers write the file themselves)."""
@@ -18,7 +21,7 @@ import git_broker  # noqa: E402
 import git_wrapper  # noqa: E402
 import names  # noqa: E402
 
-OPS = {"exclude-add": ("pattern",), "memory-fetch": ("track",)}
+OPS = {"exclude-add": ("pattern",), "memory-fetch": ("track",), "land": ("commit",)}
 
 
 def main(argv: list[str]) -> int:

@@ -77,5 +77,17 @@
  "{project}'s memory repo isn't there ({path}); nothing was run": "{project} 的記憶 repo 不在({path});什麼都沒執行",
  "{project}'s memory repo couldn't be read ({why}); nothing was run": "讀不到 {project} 的記憶 repo({why});什麼都沒執行",
  "the platform's ref guard isn't in place ({path}); nothing was run": "平台的 ref guard 不在({path});什麼都沒執行",
- "git through the platform can't start: its ref guard doesn't hold here (refused {refused}, landed {landed})": "經由平台的 git 無法啟動：它的 ref guard 在這裡守不住(拒絕 {refused},land {landed})"
+ "git through the platform can't start: its ref guard doesn't hold here (refused {refused}, landed {landed})": "經由平台的 git 無法啟動：它的 ref guard 在這裡守不住(拒絕 {refused},land {landed})",
+ "land takes the commit's full id; nothing was run": "land 要給 commit 的完整 id;什麼都沒執行",
+ "land is for the project's own repo; nothing was run": "land 只用在專案自己的 repo;什麼都沒執行",
+ "{commit} isn't a commit of this repo; nothing was run": "{commit} 不是這個 repo 的 commit;什麼都沒執行",
+ "{ref} isn't there; nothing was run": "{ref} 不在;什麼都沒執行",
+ "{ref} is already at {commit}": "{ref} 已經在 {commit}",
+ "{commit} isn't a fast-forward of {ref}; nothing was landed": "{commit} 不是 {ref} 的 fast-forward;什麼都沒 land",
+ "{commit} carries commits of the memory branch; nothing was landed": "{commit} 帶有記憶分支的 commit;什麼都沒 land",
+ "{commit}'s tree is a memory branch's; nothing was landed": "{commit} 的樹是記憶分支的;什麼都沒 land",
+ "these commit titles are not Conventional Commits; nothing was landed:\n{titles}": "這些 commit 標題不是 Conventional Commits;什麼都沒 land:\n{titles}",
+ "the merge tiers didn't pass on {commit}; nothing was landed": "{commit} 的 merge tiers 沒有通過;什麼都沒 land",
+ "land's merge isn't served ({why}); nothing was landed": "land 的 merge 不被服務({why});什麼都沒 land",
+ "{ref} landed at {commit}": "{ref} 已 land 到 {commit}"
 }

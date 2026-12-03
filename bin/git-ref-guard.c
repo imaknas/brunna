@@ -8,7 +8,8 @@
  * GIT_CONFIG_PARAMETERS; the last of a key counts; a request can't set them: such a -c is refused, and so is its own
  * GIT_CONFIG_PARAMETERS):
  *   refguard.protected  the protected refs, separated by commas. Unset or empty: every update is refused
- *   refguard.land       "<old> <new> <ref>": the one line land's own fast-forward may write
+ *   refguard.land       "<old> <new> <ref>": the one update land's own fast-forward may write (its old value as
+ *                       land read it, or zeros: a composed merge names none)
  *   refguard.memory     "1" in the memory checkout: refs/heads/agent-memory may move there
  * A name is compared folded to ASCII lower case, whole (refs/ included). An update whose folded name equals an existing
  * ref's spelled otherwise is refused too (the volume would write that ref: another session's branch, say); the
@@ -134,6 +135,21 @@ static int aliased(const char *raw, const char *folded) {
     return other;
 }
 
+/* land's line "<old> <new> <ref>" against an update's: the same new value and ref, and the old value either land's or
+ * all zeros (a composed merge writes its ref without naming the old value; land checked the fast-forward from old). */
+static int land_matches(const char *land, const char *line) {
+    const char *l1 = strchr(land, ' '), *u1 = strchr(line, ' ');
+    if (!l1 || !u1 || strcmp(l1, u1) != 0)
+        return 0;
+    size_t n = (size_t)(u1 - line);
+    if ((size_t)(l1 - land) == n && strncmp(land, line, n) == 0)
+        return 1;
+    for (size_t i = 0; i < n; i++)
+        if (line[i] != '0')
+            return 0;
+    return n > 0;
+}
+
 static int listed(const char *list, const char *name) {
     size_t n = strlen(name);
     const char *p = list;
@@ -208,12 +224,12 @@ int main(int argc, char **argv) {
         }
         if (!listed(list, name))
             continue;
-        if (land && strcmp(land, line) == 0)
+        if (land && land_matches(land, line))
             continue;
         if (memory && strcmp(memory, "1") == 0 && strcmp(name, "refs/heads/agent-memory") == 0)
             continue;
-        fprintf(stderr, "the platform refuses this write to %s: only its own land moves the default branch, and only "
-                        "the memory checkout its notes; nothing is written\n", sp2 + 1);
+        fprintf(stderr, "the platform refuses this write to %s (%s): only its own land moves the default branch, and "
+                        "only the memory checkout its notes; nothing is written\n", sp2 + 1, line);
         refused = 1;
     }
     return refused;

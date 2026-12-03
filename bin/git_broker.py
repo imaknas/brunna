@@ -764,10 +764,12 @@ class Broker:
                        file, the new content (the old bytes as they were, and the line) renamed over it from a lock
                        made exclusively under a lock of the broker's per repo"""
         op, cwd = req.get("op"), req.get("cwd")
-        if op not in ("exclude-add", "memory-fetch") or not isinstance(cwd, str):
+        if op not in ("exclude-add", "memory-fetch", "land") or not isinstance(cwd, str):
             raise Answer(_("the platform's git broker has no operation {op}; nothing was run", op=op))
         if op == "memory-fetch":
             return self.memory_fetch(conn, project, doc, projects, cwd, req.get("track"))
+        if op == "land":
+            return self.land(conn, project, doc, projects, cwd, req.get("commit"))
         pattern = req.get("pattern")
         raw = pattern.encode("utf-8", errors="strict") if isinstance(pattern, str) else b""
         if not raw or len(raw) > 1024 or any(ch < 32 or ch == 0x7f for ch in raw) \
@@ -866,6 +868,79 @@ class Broker:
                                     ctx["cwd"], env, setting("timeout_s", 600), stdin_from_conn=False)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+        return self.finish(conn, code)
+
+    def land(self, conn, project: str, doc: dict, projects: dict, cwd, commit) -> int:
+        """land {commit}: the one way a switched-on project's default branch moves (git-broker.md slice 5d; owner point
+        D). The broker decides, never the request: a fast-forward of the default branch to this commit, none of whose
+        commits is in the memory branch's history and whose tree isn't a memory tree, whose titles pass under
+        commits: conventional, and whose merge tiers pass on its own tree (the main checkout's runner with --rev, wrapped
+        as the project, its output to the caller). Then the branch moves by a composed merge --ff-only in the worktree
+        that has it checked out (files and ref together), or by update-ref where none does, with the ref guard's land
+        mark naming exactly that update (its compare-and-swap)."""
+        import commit_title
+        import git_compose
+        import memory_paths
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+            raise Answer(_("land takes the commit's full id; nothing was run"))
+        call = git_allow.Call(git_allow.CONFIG, sub="land")
+        ctx = self.context(project, doc, projects, cwd, call)
+        if not self.own_repo(ctx):
+            raise Answer(_("land is for the project's own repo; nothing was run"))
+        branch = (doc.get("paths") or {}).get("branch") or self.default_branch
+        ref = f"refs/heads/{branch}"
+        env = self.env({}, {"GIT_DIR": str(ctx["git_dir"])})
+
+        def read(*args) -> str | None:
+            r = subprocess.run(self.p1_argv(ctx, list(args)), cwd=str(ctx["cwd"]), env=env, capture_output=True,
+                               text=True, timeout=120, stdin=subprocess.DEVNULL)
+            return r.stdout if r.returncode == 0 else None
+        if (read("rev-parse", "-q", "--verify", f"{commit}^{{commit}}") or "").strip() != commit:
+            raise Answer(_("{commit} isn't a commit of this repo; nothing was run", commit=commit[:12]))
+        old = (read("rev-parse", "-q", "--verify", ref) or "").strip()
+        if not old:
+            raise Answer(_("{ref} isn't there; nothing was run", ref=ref))
+        if old == commit:
+            send(conn, b"E", (_("{ref} is already at {commit}", ref=ref, commit=commit[:12]) + "\n").encode())
+            return self.finish(conn, 0)
+        if read("merge-base", "--is-ancestor", old, commit) is None:
+            raise Answer(_("{commit} isn't a fast-forward of {ref}; nothing was landed", commit=commit[:12], ref=ref))
+        new_ones = (read("rev-list", "--max-count=10000", f"{old}..{commit}") or "").split()
+        mem = read("rev-list", "--max-count=100000", f"refs/heads/{memory_paths.BRANCH}")
+        if mem and set(new_ones) & set(mem.split()):
+            raise Answer(_("{commit} carries commits of the memory branch; nothing was landed", commit=commit[:12]))
+        if not self.memory_problems(ctx, commit):
+            raise Answer(_("{commit}'s tree is a memory branch's; nothing was landed", commit=commit[:12]))
+        if doc.get("commits") == "conventional":
+            log = read("log", "--format=%H%x00%s", f"{old}..{commit}") or ""
+            bad = [f"{sha[:12]} {subject}: {why}" for sha, _sep, subject in (l.partition("\0") for l in log.splitlines())
+                   if (why := commit_title.problem(subject, final=True))]
+            if bad:
+                raise Answer(_("these commit titles are not Conventional Commits; nothing was landed:\n{titles}",
+                               titles="\n".join(bad)))
+        if doc.get("tests"):   # the merge tiers on the commit's own tree, recorded only in the platform's store
+            gate = git_hooks.Gate(self, conn, ctx, call)
+            if gate.child(gate.land_argv(commit), ctx["top"], None, git_hooks.GATE_TIMEOUT) != git_hooks.PASS:
+                raise Answer(_("the merge tiers didn't pass on {commit}; nothing was landed", commit=commit[:12]), 1)
+        line = f"{old} {commit} {ref}"
+        where = None
+        for block in (read("worktree", "list", "--porcelain") or "").split("\n\n"):
+            fields = dict(l.split(" ", 1) for l in block.splitlines() if " " in l)
+            if fields.get("branch") == ref and fields.get("worktree"):
+                where = fields["worktree"]
+        with self.queued(project):
+            if where is not None:
+                merge = git_allow.classify(["merge", "--ff-only", commit], {})
+                if merge.kind != git_allow.COMPOSED or merge.op is None:
+                    raise Answer(_("land's merge isn't served ({why}); nothing was landed", why=merge.reason or merge.kind))
+                wctx = {**self.context(project, doc, projects, where, merge), "land": line}
+                code = git_compose.run(self, conn, wctx, merge, None)
+            else:
+                code, _o = self.run(conn, self.p1_argv({**ctx, "land": line}, ["update-ref", "-m", "land", ref, commit,
+                                                                                old]),
+                                    ctx["cwd"], env, setting("timeout_s", 600), stdin_from_conn=False)
+        if code == 0:
+            send(conn, b"E", (_("{ref} landed at {commit}", ref=ref, commit=commit[:12]) + "\n").encode())
         return self.finish(conn, code)
 
     def message_stdin(self, conn, call) -> bytes | None:
@@ -1212,6 +1287,7 @@ class Broker:
         fails closed, never skipped), and its settings as -c pairs after the request's own: the protected refs, the
         memory checkout's mark (ctx["memory"]), land's one line. Ref packing off: its one transaction lists every ref."""
         guarded = hooks or (ctx is not None and ctx.get("git_dir") is not None and self.own_repo(ctx))
+        land = land or (ctx or {}).get("land")
         folder = self.etc / ("hooks" if hooks else "guard" if guarded else "no-hooks")
         out = ["-c", f"core.hooksPath={folder}", "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false",
                "-c", "transfer.fsckObjects=true", "-c", "gc.packRefs=false"]

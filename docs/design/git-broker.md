@@ -4489,6 +4489,32 @@ and so does the Kelvin sign, or an NFD spelling. So:
   The broker's other suites run with the guard in: their throwaway projects name `trunk` as the default branch, so
   they keep working on `main` as an ordinary branch.
 
+**Slice 5d, `land` as built (12-04).**
+- **`Broker.land`,** a broker op asked by `broker_op.py land <commit>` with the commit's full id. It checks, in order:
+  - the commit is a fast-forward of the default branch (the registry's branch, else the broker's default);
+  - none of `old..commit` is in agent-memory's history, and the commit's tree isn't a memory tree;
+  - under `commits: conventional`, the titles of `old..commit` (`commit_title.problem`);
+  - with tests declared, the merge tiers pass on the commit: `Gate.land_argv` (the main checkout's runner with
+    `--rev <commit> --project <p> --when merge`), run as the commit gate's runner is, its output streamed.
+
+  Then it moves the branch with the guard's land mark: by a composed `merge --ff-only` in the worktree that has the
+  branch checked out, or by `update-ref <ref> <commit> <old>` where none does.
+- **The land line** is `"<old> <new> <ref>"`. The guard accepts an update with the same new value and ref whose old
+  value is `old` or zeros: the composed merge writes its ref without naming the old value (measured), and `land` checked
+  the fast-forward from `old`.
+- **merge-branch,** in a switched-on project's sandbox (the broker's socket is there), skips its own tier run and its
+  fast-forward and asks `land` with the rebased commit, printing what `land` said. The owner's terminal keeps today's
+  path, without the guard.
+- **Tests:** `Land` covers:
+  - failing tiers refused, passing tiers landed (the runner asked with that commit);
+  - the worktree that has the branch moved with it (files and ref, clean);
+  - not a fast-forward, an unknown id, a name in place of an id, and a non-conventional title, each refused.
+- **Left:**
+  - merge-branch's land path has no test of its own here: it needs a registered switched-on project run end to end,
+    which is step 6's throwaway project;
+  - `--no-overwrite-ignore` isn't served, so `land`'s composed merge treats an ignored file in the way as the composed
+    checkout does. To measure in step 6.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

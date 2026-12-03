@@ -253,6 +253,13 @@ exclude 的 pattern 只能是一行，最多 1024 位元組;什麼都沒執行
 memory-fetch 只在專案的記憶 checkout 裡執行;什麼都沒執行
 memory-fetch 只寫記憶分支的 tracking ref;什麼都沒執行
 <project> 的記憶 repo 不在(<path>);什麼都沒執行
+land 要給 commit 的完整 id;什麼都沒執行
+land 只用在專案自己的 repo;什麼都沒執行
+<commit> 不是這個 repo 的 commit;什麼都沒執行
+<ref> 不在;什麼都沒執行
+<commit> 不是 <ref> 的 fast-forward;什麼都沒 land
+<commit> 帶有記憶分支的 commit;什麼都沒 land
+<commit> 的樹是記憶分支的;什麼都沒 land
 工作資料夾不是絕對路徑;什麼都沒執行
 <path> 不在 <project> 自己的資料夾裡,它的 git 只在那裡服務:請用專案裡的 worktree;什麼都沒執行
 不服務 <project>:<other> 的資料夾包含或共用它的資料夾,<other> 可以冒充它;什麼都沒執行
@@ -276,6 +283,9 @@ git init 失敗:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
 讀不到 <project> 的記憶 repo(<why>);什麼都沒執行
+這些 commit 標題不是 Conventional Commits;什麼都沒 land:
+<titles>
+<commit> 的 merge tiers 沒有通過;什麼都沒 land
 git:<s> 秒後停止(平台對單次呼叫的上限)
 這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次
@@ -293,6 +303,7 @@ error:remote <name> 已經存在。
 error:無法鎖定設定檔:config.lock 已存在(另一個 git 正在改它);什麼都沒執行
 <path> 裡已經有 .git;什麼都沒執行
 info/exclude 寫不進去(<why>);什麼都沒改
+land 的 merge 不被服務(<why>);什麼都沒 land
 stdin 上的訊息超過 <n> 位元組;什麼都沒執行
 stdin 的輸入超過 <n> bytes;什麼都沒執行
 只有 commit 自己的 pre-commit hook 在執行時，才能寫它進行中的 index(<path>);什麼都沒執行
@@ -301,6 +312,8 @@ submodule 項目不能透過平台 commit(<path>)
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 設定寫不進去:<why>
 (enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)
+<ref> 已經在 <commit>
+<ref> 已 land 到 <commit>
 git:<why>;commit <oid> 已撤回,<ref> 回到原來的位置
 git:<why>;commit <oid> 撤不回來(<ref> 在這段時間又動了)
 <key> 決定 repo 的儲存方式

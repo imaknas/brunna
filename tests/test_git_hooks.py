@@ -1242,10 +1242,8 @@ class SessionWorktree(HooksBase):
         self.assertEqual(self.owner_git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt).stdout.strip(), "one")
 
 
-@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
-class RefGuard(HooksBase):
-    """Slice 5d: the ref guard on every git the broker runs in a switched-on project's repo. The default branch (main
-    here: the registry names none) and the memory branch move only by land and from the memory checkout."""
+class RefGuardBase(HooksBase):
+    """A switched-on project whose default branch is main (the registry names none), on a branch of its own."""
 
     def setUp(self):
         super().setUp()
@@ -1256,6 +1254,12 @@ class RefGuard(HooksBase):
 
     def main(self) -> str:
         return self.owner_git("rev-parse", "main").stdout.strip()
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class RefGuard(RefGuardBase):
+    """Slice 5d: the ref guard on every git the broker runs in a switched-on project's repo. The default branch and the
+    memory branch move only by land and from the memory checkout."""
 
     def test_every_way_to_move_main_is_refused(self):
         before = self.main()
@@ -1320,6 +1324,67 @@ class RefGuard(HooksBase):
         r = self.wrapped("update-ref", "refs/heads/other", "side")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("ref guard isn't in place", r.stderr.decode())
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class Land(RefGuardBase):
+    """Slice 5d: land, the one way the default branch moves; the broker's checks and the merge tiers decide."""
+
+    def setUp(self):
+        super().setUp()
+        self.docs["pa"]["tests"] = [{"tier": "full", "run": "true", "when": ["merge"]}]
+        fake = self.tmp / "fake-land.py"   # the runner on a commit: what it was asked, its verdict from a file
+        fake.write_text("import os, sys\nopen(os.environ['FAKE_SEEN'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                        "print('the fake tiers ran')\nsys.exit(int(open(os.environ['FAKE_VERDICT']).read()))\n")
+        p = mock.patch.object(git_hooks.Gate, "land_argv", lambda g, commit: [PY, str(fake), "--rev", commit])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def land(self, commit, cwd=None):
+        return self.as_project([PY, str(BIN / "broker_op.py"), "land", commit], cwd=cwd or self.ws)
+
+    def commit_on_work(self, name="g", text="g\n", msg="feat: g"):
+        (self.ws / name).write_text(text)
+        self.assertEqual(self.wrapped("add", name).returncode, 0)
+        r = self.wrapped("commit", "-q", "-m", msg)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.head()
+
+    def test_land_fast_forwards_after_the_tiers_pass(self):
+        new = self.commit_on_work()
+        self.verdict.write_text("1")
+        before = self.main()
+        r = self.land(new)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("merge tiers didn't pass", r.stderr.decode())
+        self.assertEqual(self.main(), before)
+        self.verdict.write_text("0")
+        r = self.land(new)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.main(), new)
+        self.assertIn(f"--rev {new}", self.ran()[-1])
+
+    def test_land_moves_the_checkout_that_has_the_branch(self):
+        new = self.commit_on_work()
+        self.assertEqual(self.wrapped("worktree", "add", "-q", "wt-main", "main").returncode, 0)
+        r = self.land(new)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.main(), new)
+        self.assertEqual((self.ws / "wt-main" / "g").read_text(), "g\n", "the files moved with the ref")
+        self.assertEqual(self.owner_git("status", "--porcelain", cwd=self.ws / "wt-main").stdout, "")
+
+    def test_land_refuses_what_merge_branch_refuses(self):
+        before = self.main()
+        side = self.owner_git("rev-parse", "side").stdout.strip()
+        r = self.land(side)   # behind main: no fast-forward
+        self.assertIn("isn't a fast-forward", r.stderr.decode())
+        self.assertNotEqual(self.land("0" * 40).returncode, 0)
+        self.assertNotEqual(self.land("HEAD").returncode, 0, "a full id only")
+        bad = self.commit_on_work("h", "h\n", "not conventional")   # made before the rule: land checks it again
+        self.docs["pa"]["commits"] = "conventional"
+        r = self.land(bad)
+        self.assertIn("not Conventional Commits", r.stderr.decode())
+        self.assertEqual(self.main(), before)
 
 
 if __name__ == "__main__":
