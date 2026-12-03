@@ -4659,6 +4659,52 @@ and its review:
 The canary and the rendering stay on the branch, unmerged, until the fence passes: a failing safety check holds back
 every new Claude Code version (`update-runtimes`).
 
+### Step 4, Claude: the build list after M9–M10 (12-04)
+
+**The choice: (b), the platform folder leaves `.git` for a switched-on project.** (a) is a deny-list inside a security
+boundary. It is complete only until git reads a new name, which no canary can catch, and it would keep run 2's refusal
+of the platform folders, which M10 doesn't explain. Under (b) the session fence is whole-tree denies, the rule set M9
+showed holds. The writable `.git/<platform>/` was a design detail inside what the owner approved, not one of the owner's
+decisions, so the review decides.
+
+**Where its parts go** (a switched-on project only; nothing else moves, so no live rendering changes):
+- **The outbox, the inbox view and a session's own test store** go to `<workspace>/.brunna/`, the folder its test runs
+  and hook copies already use. `/.brunna/` goes into the repo's `info/exclude` at switch-on: unexcluded, `git add -A`
+  would stage its mail (the pre-commit review measured the same for a repo there).
+- **The tool caches** (`cache_env`) go to a per-project cache root outside the workspace,
+  `<instance>/project-caches/<project>/`, made by the platform. uv writes an empty `sdists-v<N>/.git` file there on
+  every run, and Claude's rules can't make exceptions. So in that root alone the sessions' fence denies `HEAD` files but
+  not `.git` names: no git-dir shape can be built there (S1), and a `.git` file is read only by a git run inside that
+  folder, as the fence doc reasoned for the marker. Services and jobs keep Seatbelt's exact marker exception there.
+- **The broker's P2 working folder** stays in `.git/<platform>/git-broker/`: P2 is a Seatbelt process, not a session.
+- **The Seatbelt fence follows**: `git_fence.repo_dirs` becomes empty for a switched-on project. Its marker rule moves
+  to the cache root, so a project has one place for each thing whatever wrote it.
+
+**The session fence** (`_fence_rules`):
+- every git-dir name, whole, at any depth under the workspace, the runtime folder, the registry's `allow_write` and the
+  temp area;
+- every `HEAD`, at any depth under every place the session writes, the cache root included;
+- in every spelling the volume folds to: `_folds`, and now the case spellings too. M10's `.GIT` is counted by the
+  canary.
+
+**Its gate.** A failed safety check, on any port, gates every sandboxed project's sessions of that version and holds
+back its promotion. The git-fence check gets its own port, `git_fence`:
+- `runtime_ports.gated` counts a failure on that port only for a switched-on project's sessions;
+- promotion counts it only while a project is switched on.
+
+**The canary** (`git-fence`, port `git_fence`):
+- refused at the git-dir names (top, nested, a worktree's `.git`, git's own names, `.GIT`), and at `HEAD` files;
+- written: the outbox in `.brunna/`, and the marker in the cache root;
+- `HEAD (bash)` gets a positive control that lands, written with `printf` rather than through the model's own choice;
+- the residual is printed whatever the verdict.
+
+**Tests:**
+- the rendering per project, switched on or not; the live check byte for byte;
+- `gated` and promotion with a `git_fence` failure, for a project switched on and one that isn't;
+- hubbus's outbox and inbox paths for a switched-on project;
+- `cache_env`'s root;
+- the Seatbelt rendering without `repo_dirs`, with the marker under the cache root.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
