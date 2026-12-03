@@ -20,7 +20,8 @@ SHELLS: dict = {}         # pane_id -> the pid pane_shell() gives
 
 
 def reset() -> None:
-    global UNAVAILABLE, BROKEN
+    global UNAVAILABLE, BROKEN, NOTIFY_OFF
+    NOTIFY_OFF = None
     PANES.clear()
     SHOWN.clear()
     SHELLS.clear()
@@ -49,12 +50,16 @@ def server_process(args) -> bool:
     return args == "fake-server"
 
 
-def annotate(target, key, text) -> None:
-    SHOWN.append(("annotate", (target, key, text)))
+def annotate(pane_ids, key, value) -> None:
+    SHOWN.append(("annotate", (tuple(pane_ids), key, value)))
 
 
-def notify(title, body) -> None:
+NOTIFY_OFF: str | None = None   # why notify() shows nothing (tests)
+
+
+def notify(title, body) -> str | None:
     SHOWN.append(("notify", (title, body)))
+    return NOTIFY_OFF
 
 
 def report(target, text) -> None:

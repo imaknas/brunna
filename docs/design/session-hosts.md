@@ -3,7 +3,8 @@
 Status (12-03): design, revised after two blind review rounds (architecture, safety, facts; then a re-review that found
 nothing blocking for steps 0 to 4), **step 0 measured** (see "Step 0 results") and **step 1 built** (the port, a fake, the config key, doctor's rows, the conformance form; no behaviour change) and
 **step 2 built** (herdr's panes, read only, counted per project) and **step 3 built** (agent panes matched to recorded
-sessions, verified from the operating system, shown as counts). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
+sessions, verified from the operating system, shown as counts) and **step 4 built** (open-letter counts and notices
+inside herdr, shown where the owner's herdr settings ask). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
 completely, as the two it is built and measured against; every other agent or workspace app (Codex, Paseo, Orca, T3
 Code, a future terminal manager) joins as an adapter. The aim is that **once the port exists, adding a host or a runtime
 edits no core file** (open for extension, closed for modification). Building the port itself does edit core, once, in
@@ -386,6 +387,20 @@ merge.
    (ambiguous by design), and a host other than herdr.
 4. **annotate and notify**: a project's open-letter count in herdr's sidebar and an owner item as herdr's notification,
    through `report-metadata` and `notification show`.
+   **Built 12-03.** `annotate(pane_ids, key, value)` and `notify(title, body)` in the port (an adapter may add `notes()`:
+   what the owner sets in the host itself, shown by doctor). Each status page tick, `session_host_ports.display` writes
+   each project's open-letter count by the panes of that project (`brunna_mail`, none when there are none), and when
+   items needing the owner appeared since the last tick, one notice with their number ("2 new things need you": never an
+   item's text or id); the first tick for a host only remembers what is there
+   (`<state>/session-hosts/notified.json`). Best effort: what fails is logged, never the page's failure. herdr: a token on
+   each workspace holding the project's panes (`workspace report-metadata <w> --source brunna --token brunna_mail=N
+   --ttl-ms`, 45 minutes so a count the platform stopped writing goes away; cleared with `--clear-token`), read from the
+   pane id's workspace part, which `snapshot-shape` now checks; a notice in every running session
+   (`notification show … --sound none`). What herdr shows is the owner's: per herdr's docs (0.9.5) a workspace token is
+   drawn in the sidebar only when `[ui.sidebar.spaces] rows` names it (`$brunna_mail`), and notices are off until `[ui.toast]
+   delivery` is set (measured: `shown: false, reason: disabled` by default); doctor says both, and the platform never
+   edits herdr's settings. Measured on the probe: the token set and cleared, the notice refused while off. Not seen:
+   the token drawn in the sidebar (that needs the owner's setting).
 5. **Wake through herdr: dropped** (step 0 results: no reliable check that the composer is empty, and typing into a
    draft is the one failure that costs the owner their words). Kept here with its prerequisites in case a way appears:
    rules 1 to 3 and 2b, opt-in per project, the `can_wake` and `wake_gap` decisions above.

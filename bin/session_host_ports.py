@@ -52,8 +52,13 @@ ALLOW_TEST_ONLY = False   # tests set it to use the fake
 #   panes     panes(machine=None) -> [HostPane]; raises HostUnknown when the look fails (never [] for "couldn't look")
 #   wake      can_wake(pane_id) -> bool, wake(pane_id, text) -> bool (not built: step 5 of the design is dropped)
 #   watch     events(since) -> iterator of HostEvent, bounded by the adapter
-#   annotate  annotate(target, key, text): display only, on a project's place in the host's sidebar
-#   notify    notify(title, body): the host's own notice
+#   annotate  annotate(pane_ids, key, value): display only, a short value (a count) by the place in the host's sidebar
+#             that holds these panes (one project's), under the name key; value None takes it away. It must not outlive
+#             the platform: the adapter gives it a lifetime of ANNOTATE_TTL_S where the host has one
+#   notify    notify(title, body) -> str | None: the host's own notice; None when shown, else why not in fixed words
+#             (the owner turned the host's notices off, say)
+#   An adapter may also have notes() -> [str]: what the owner can do in the host's own settings for these to show
+#             (fixed words), which doctor shows
 #   report    report(target, text): display-only text on a pane, through the host's metadata route
 #   join      pane_shell(pane_id) -> int | None: the pid of the shell the host started for the pane, whose terminal the
 #             platform then reads from the operating system (join(), below); None when the pane has none now.
@@ -192,7 +197,9 @@ def features() -> tuple:
     )
 
 
-BUILT: set[str] = {"panes", "join"}   # the capabilities a platform feature uses so far (each step of the design adds its own)
+BUILT: set[str] = {"panes", "join", "annotate", "notify"}
+ANNOTATE_TTL_S = 45 * 60   # three status page ticks: a count the platform stopped writing goes away by itself
+MAIL_KEY = "brunna_mail"   # the name the open-letter count is shown under   # the capabilities a platform feature uses so far (each step of the design adds its own)
 
 
 def feature_table(name: str) -> list[tuple[str, str, str]]:
@@ -535,3 +542,94 @@ def join(name: str, panes: list, sessions: dict, deadline: float | None = None) 
             seen_tty[tty] = seen_tty.get(tty, 0) + 1
     return [(p, "ambiguous", None) if state == "joined" and (seen_sid[sid] > 1 or seen_tty[tty] > 1) else (p, state, sid)
             for p, state, sid, tty in out]
+
+
+# ---------- what is shown inside the host (step 4): counts and fixed words only (rule 8) ----------
+
+def _seen_file():
+    import hubconf
+    return hubconf.STATE / "session-hosts" / "notified.json"
+
+
+def display(letters: dict, needs_ids: list, deadline: float | None = None) -> list[str]:
+    """For each host in use: each project's open-letter count by its place in the host's sidebar (annotate), and the
+    host's own notice when items needing the owner appeared since the last time (notify; counts only, never an item's
+    text). The first time for a host only remembers what is there. Best effort (rule 8): what went wrong comes back as
+    lines for a log, never raised. letters: {project: open letters}; needs_ids: the ids of what needs the owner now."""
+    import json
+    import gitdirs
+    import hubconf
+    problems = []
+    try:
+        seen = json.loads(_seen_file().read_text())
+        seen = seen if isinstance(seen, dict) else {}
+    except (OSError, ValueError):
+        seen = {}
+    changed = False
+    roots = {}
+    try:
+        names = list(hubconf.projects() or {})
+    except Exception:
+        names = []
+    for n in names:
+        try:
+            if ws := hubconf.workspace(n):
+                roots[n] = str(ws)
+        except Exception:
+            continue
+    for name in configured():
+        try:
+            have = capabilities(name)
+        except Exception as e:
+            problems.append(_why(name, e))
+            continue
+        if "annotate" in have and "panes" in have:
+            got, why = call(name, "panes", "panes", deadline=deadline)
+            if why:
+                problems.append(why)
+            else:
+                by_project = {}
+                for p in got or []:
+                    if isinstance(p, HostPane) and p.machine is None and p.cwd:
+                        try:
+                            proj = gitdirs.holder(p.cwd, roots)
+                        except Exception:
+                            proj = None
+                        if proj:
+                            by_project.setdefault(proj, []).append(p.pane_id)
+                for proj, ids in sorted(by_project.items()):
+                    n = letters.get(proj) or 0
+                    _r, why = call(name, "annotate", "annotate", ids, MAIL_KEY, str(n) if n else None, deadline=deadline)
+                    if why:
+                        problems.append(why)
+        if "notify" in have:
+            now_ids = sorted({str(i) for i in needs_ids})
+            before = seen.get(name)
+            new = [i for i in now_ids if before is not None and i not in set(before)]
+            if new:
+                why_not, why = call(name, "notify", "notify", "brunna",
+                                    _("{n} new {n:thing needs|things need} you", n=len(new)), deadline=deadline)
+                if why or why_not:
+                    problems.append(why or str(why_not))
+            if before != now_ids:
+                seen[name], changed = now_ids, True
+    if changed:
+        try:
+            f = _seen_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f".{f.name}.tmp")
+            tmp.write_text(json.dumps(seen))
+            tmp.replace(f)
+        except OSError as e:
+            problems.append(type(e).__name__)
+    return problems
+
+
+def notes(name: str) -> list[str]:
+    """What the owner can set in the host itself for what the platform shows there to appear (the adapter's notes())."""
+    try:
+        fn = getattr(module(name), "notes", None)
+        got = fn() if callable(fn) else []
+    except Exception:
+        return []
+    return [str(x) for x in got if isinstance(x, str)] if isinstance(got, list) else []

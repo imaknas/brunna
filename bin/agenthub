@@ -2541,6 +2541,8 @@ def doctor_session_hosts(add) -> None:
             add("info", _("session host {name}: no host route now ({why})", name=name, why=why))
             continue
         add("ok", _("session host {name}: in use", name=name))
+        for note in shp.notes(name):   # the host's own settings, the owner's to change
+            add("info", _("{host}: {note}", host=name, note=note))
         if counts is None:   # every host's panes once, only when one is in use
             import time
             try:

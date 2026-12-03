@@ -883,6 +883,16 @@ def main() -> None:
     tmp.write_text(page)
     tmp.replace(OUT)
     write_glance(now, alerts, (needs, needs_error), hosts)
+    if hosts:   # inside the session hosts in use: each project's open letters, and a notice for what newly needs you
+        try:
+            import session_host_ports
+            import time
+            for why in session_host_ports.display({p: v.get("open", 0) for p, v in mail_projects.items()},
+                                                  [x.get("id") for x in needs if x.get("id")],
+                                                  deadline=time.monotonic() + 15):
+                print(_("session hosts: {why}", why=why), file=sys.stderr)
+        except Exception as e:   # never the page's failure
+            print(_("session hosts: {why}", why=type(e).__name__), file=sys.stderr)
     write_reading_pages(now)
 
 

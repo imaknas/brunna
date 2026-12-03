@@ -5,7 +5,8 @@ command says so and records nothing).
 - version-floor (safety): the version measured or newer; an older one may lack the folder the operating system reports
   (foreground_cwd), and then the adapter would have only the folder a program in the pane printed.
 - snapshot-shape (safety): every running session's snapshot still names its panes with an id, the operating system's
-  folder and a state herdr's adapter knows, and herdr's own version in it is the one it says; with no pane anywhere
+  folder and a state herdr's adapter knows, an id that starts with its workspace's (annotate reads the workspace from
+  it), and herdr's own version in it is the one it says; with no pane anywhere
   there is nothing to check, which is an error (checked again later), never a pass.
 
 Whether a sandboxed project's session can reach herdr's socket is the runtime's check (conformance_claude's sockets
@@ -56,6 +57,9 @@ def _shape() -> Outcome:
             return Outcome("fail", _("a pane has no foreground_cwd"))
         if p.get("agent_status") not in herdr.STATES:
             return Outcome("fail", _("a pane's state is not one the adapter knows"))
+        # annotate finds a pane's workspace (its place in the sidebar) in the pane's own id
+        if not (isinstance(p.get("workspace_id"), str) and p["pane_id"].startswith(p["workspace_id"] + ":")):
+            return Outcome("fail", _("a pane's id doesn't start with its workspace's"))
     return Outcome("pass")
 
 

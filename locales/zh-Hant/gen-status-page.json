@@ -242,5 +242,6 @@
  "Matched to a session": "對上 session",
  "Ambiguous": "不明確",
  "Not verified": "沒驗證到",
- "Panes not matched to sessions: {why}": "窗格沒有對 session:{why}"
+ "Panes not matched to sessions: {why}": "窗格沒有對 session:{why}",
+ "session hosts: {why}": "session host:{why}"
 }

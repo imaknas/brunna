@@ -140,6 +140,54 @@ def pane_shell(pane_id: str) -> int | None:
     return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 else None
 
 
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,32}")
+
+
+def annotate(pane_ids, key: str, value: str | None) -> None:
+    """The value as the token `key` on each herdr workspace holding one of these panes (`workspace report-metadata
+    <workspace> --source brunna --token key=value --ttl-ms …`; None clears it). herdr draws a workspace's token in its
+    sidebar only where the owner's own sidebar rows name it ($key: notes())."""
+    from session_host_ports import ANNOTATE_TTL_S
+    if not isinstance(key, str) or not _TOKEN.fullmatch(key) or (value is not None and not _TOKEN.fullmatch(str(value))):
+        raise HostUnknown(_("herdr refused the read"))
+    places = set()
+    for pid in pane_ids or []:
+        session, sep, pane = pid.partition("/") if isinstance(pid, str) else ("", "", "")
+        if not sep or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session):
+            continue
+        workspace = pane.split(":", 1)[0]
+        if re.fullmatch(r"w[0-9]{1,6}", workspace):
+            places.add((session, workspace))
+    for session, workspace in sorted(places):
+        args = ["workspace", "report-metadata", workspace, "--source", "brunna"]
+        args += ["--clear-token", key] if value is None else ["--token", f"{key}={value}", "--ttl-ms",
+                                                              str(ANNOTATE_TTL_S * 1000)]
+        _run(args, session=session)
+
+
+def notify(title: str, body: str) -> str | None:
+    """herdr's own notice (`notification show`, no sound) in each running session; None when one showed it, else why
+    not: herdr shows none while its notices are off (ui.toast.delivery, the owner's setting)."""
+    shown, why = False, None
+    for session in running_sessions():
+        d = _json(_run(["notification", "show", str(title)[:60], "--body", str(body)[:200], "--sound", "none"],
+                       session=session))
+        res = d.get("result") if isinstance(d.get("result"), dict) else {}
+        if res.get("shown") is True:
+            shown = True
+        elif res.get("reason") == "disabled":
+            why = _("herdr's notices are off (ui.toast.delivery in herdr's settings)")
+    return None if shown else (why or _("herdr didn't show the notice"))
+
+
+def notes() -> list[str]:
+    """What the owner can set in herdr for what the platform puts there to show (herdr's settings are the owner's)."""
+    return [_("to see each project's open letters in herdr's sidebar, add \"$brunna_mail\" to [ui.sidebar.spaces] rows "
+              "in herdr's settings"),
+            _("to see herdr's own notice when something new needs you, set [ui.toast] delivery to \"herdr\" in herdr's "
+              "settings")]
+
+
 def server_process(args: str) -> bool:
     """Whether a command line is a herdr server (`herdr [--session <name>] server`), the parent of every pane's shell."""
     words = args.split() if isinstance(args, str) else []

@@ -5,5 +5,6 @@
  "a pane has no id": "有窗格沒有 id",
  "a pane has no foreground_cwd": "有窗格沒有 foreground_cwd",
  "a pane's state is not one the adapter knows": "有窗格的狀態是轉接器不認得的",
- "no pane is open to check": "沒有開著的窗格可以檢查"
+ "no pane is open to check": "沒有開著的窗格可以檢查",
+ "a pane's id doesn't start with its workspace's": "有窗格的 id 不是以它 workspace 的 id 開頭"
 }

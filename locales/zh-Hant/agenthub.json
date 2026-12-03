@@ -434,5 +434,6 @@
  "turn that setting off in the {runtime} settings, or keep sandboxed projects out of {host}": "把 {runtime} 設定裡的那個選項關掉，或不要在 {host} 裡開沙箱專案",
  "{host}: {agents} agent {agents:pane|panes}; {joined} matched to a session the platform recorded, {ambiguous} ambiguous, {unverified} not verified": "{host}:{agents} 個跑 agent 的窗格;{joined} 個對上平台記錄的 session,{ambiguous} 個不明確,{unverified} 個沒驗證到",
  "{host}: panes not matched to sessions now ({why})": "{host}:窗格現在沒有對 session({why})",
- "not verified: a pane the host says runs an agent, with no recorded session in the foreground of its terminal (a session the platform's hooks didn't record, or a claim); ambiguous: more than one": "沒驗證到:host 說在跑 agent 的窗格，它終端機的前景裡沒有平台記錄的 session(平台的 hook 沒記到的 session,或只是宣稱);不明確：不只一個"
+ "not verified: a pane the host says runs an agent, with no recorded session in the foreground of its terminal (a session the platform's hooks didn't record, or a claim); ambiguous: more than one": "沒驗證到:host 說在跑 agent 的窗格，它終端機的前景裡沒有平台記錄的 session(平台的 hook 沒記到的 session,或只是宣稱);不明確：不只一個",
+ "{host}: {note}": "{host}:{note}"
 }

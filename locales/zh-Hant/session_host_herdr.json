@@ -8,5 +8,9 @@
  "more herdr sessions are running than are read in one look": "在跑的 herdr session 比一次能讀的還多",
  "herdr didn't answer in time": "herdr 沒有及時回應",
  "herdr couldn't be started": "herdr 啟動不了",
- "herdr answered something that isn't JSON": "herdr 回的不是 JSON"
+ "herdr answered something that isn't JSON": "herdr 回的不是 JSON",
+ "to see each project's open letters in herdr's sidebar, add \"$brunna_mail\" to [ui.sidebar.spaces] rows in herdr's settings": "要在 herdr 的側欄看到每個專案還沒結案的信，在 herdr 設定的 [ui.sidebar.spaces] rows 加上 \"$brunna_mail\"",
+ "to see herdr's own notice when something new needs you, set [ui.toast] delivery to \"herdr\" in herdr's settings": "要在有新的事需要你時看到 herdr 自己的通知，把 herdr 設定的 [ui.toast] delivery 設成 \"herdr\"",
+ "herdr didn't show the notice": "herdr 沒有顯示通知",
+ "herdr's notices are off (ui.toast.delivery in herdr's settings)": "herdr 的通知是關的(herdr 設定裡的 ui.toast.delivery)"
 }
