@@ -195,7 +195,8 @@ class Doctor(unittest.TestCase):
         import isolation
         import upgrade
         patches = [
-            mock.patch.object(git_hooks, "toolchain", self.toolchain),   # the compiler's lookup: the machine's
+            # the compiler's lookup is the machine's (other test classes borrow this method: Doctor's answer is theirs too)
+            mock.patch.object(git_hooks, "toolchain", lambda: Doctor.toolchain(self)),
             mock.patch.dict(os.environ, {"AGENT_HUB_CONFIG": str(self.tmp / "config"),
                                          "AGENT_HUB_SECRETS": str(self.tmp / "secrets"), "HOME": str(self.tmp / "home")}),
             mock.patch.object(hubconf, "_cfg", self.cfg),
