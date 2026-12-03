@@ -4543,6 +4543,48 @@ and so does the Kelvin sign, or an NFD spelling. So:
   - the guard's compare-and-swap on a zero-old line;
   - a `!` in another `-c` value.
 
+### Step 3, the pre-commit framework's own repos (12-04)
+
+S7's second half: the framework's remote hook repos and `PRE_COMMIT_HOME`, a merge of its own after slice 3. Written
+before building; the blind design review comes next.
+
+**M8, what the framework's git does to install a remote hook repo** (pre-commit 4.7, the official pre-commit-hooks
+v5.0.0, fetched and run once with the owner's approval in the session, 12-04, no sandbox). In `PRE_COMMIT_HOME`, in
+order:
+1. `-c core.useBuiltinFSMonitor=false init --template= <PRE_COMMIT_HOME>/repo<random>`;
+2. `-c core.useBuiltinFSMonitor=false remote add origin <url>`;
+3. `-c protocol.version=2 fetch origin <rev> --depth=1`;
+4. `checkout FETCH_HEAD`;
+5. `-c protocol.version=2 submodule update --init --recursive --depth=1`.
+
+Then it runs the hook from that checkout. Its source (`store.py`) falls back to a whole clone when the shallow fetch
+fails: `fetch origin --tags`, `checkout <rev>`, and `submodule update --init --recursive`.
+
+**What the broker refuses today**, call by call (`git_allow.classify`):
+- the two `-c` keys aren't inert;
+- `init --template=` isn't a known option;
+- `fetch --depth` is refused by design: the platform's git never writes `shallow`. Refusing it sends the framework to
+  its whole-clone fallback;
+- `submodule update` is refused by name: submodules aren't served, the owner's decision.
+
+**The build:**
+- **`PRE_COMMIT_HOME`** is `<workspace>/.brunna/pre-commit/`, in a switched-on project's policy env only, so no live
+  rendering changes. It has to be outside every `.git`: the tool caches live in the repo's platform folder, and a
+  scratch repo there is refused as "inside a git dir". Its repos are scratch repos in the project's own folder, made
+  and served through the broker (`scratch_place`).
+- **Inert `-c` keys:** `core.useBuiltinFSMonitor=false` (the broker's git has no fsmonitor) and `protocol.version=2`
+  (git's default).
+- **`init --template=`** with an empty value only, which is what the broker's own `init` uses.
+- **The fallback's calls:** `fetch origin --tags` from an https remote goes through the network path (slice d), with
+  the host in the project's network list. `checkout <rev>` is today's composed checkout.
+- **`submodule update`** is answered as done, with nothing run, when the repo's HEAD tree holds no gitlink and no
+  `.gitmodules`: a no-op, not a submodule served. With either, it is refused as today.
+- **Tests:** a script hook replays M8's whole-clone sequence against the network tests' https server, into
+  `PRE_COMMIT_HOME`, through the broker:
+  - the checkout is made and nothing lands in the project's own repo;
+  - the shallow fetch is refused;
+  - `submodule update` is a no-op on a repo without submodules, and refused on one with a gitlink.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
