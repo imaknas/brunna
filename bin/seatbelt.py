@@ -187,6 +187,35 @@ def protect_denies(pol: dict) -> list[str]:
             "(deny file-write* " + " ".join(f"(regex {p})" for p in pats) + ")"]
 
 
+def refuse_link_roots(roots) -> None:
+    """A writable root that is a link the sandbox could have made itself (its entry inside one of the roots or the temp
+    area) is refused with OSError, and nothing is run: the allow would name what the link points to, so a process that
+    put a link where a root was would be given that target. A link the owner made elsewhere (a folder named through
+    an alias) is followed as before; folders above a root may be links (/var, /tmp)."""
+    import errno
+    import os
+    roots = [pathlib.Path(r) for r in roots]
+    areas = [pathlib.Path(os.path.realpath(a)) for a in [*roots, *TMP]]
+    for r in roots:
+        if not os.path.islink(r):
+            continue
+        where = pathlib.Path(os.path.realpath(r.parent))
+        if any(where == a or where.is_relative_to(a) for a in areas):
+            raise OSError(errno.ELOOP, f"a writable folder of the sandbox is a link it could have made itself: {r} "
+                                       f"-> {os.readlink(r)}; put the real folder back")
+
+
+def pin_roots(roots) -> list[str]:
+    """Each writable root's own entry: not removed, renamed or made again by the sandbox (subpath allows the entry
+    itself, so without this a process moves its root away and leaves a link that the next profile would resolve and
+    allow). What is inside stays writable."""
+    out = ["; each writable folder's own entry stays where it is: never removed, moved or replaced by a link"]
+    for r in sorted({str(pathlib.Path(r).resolve()) for r in roots}):
+        out += [f"(deny file-write-unlink (literal {q(r)}))",
+                f"(deny file-write-create (require-all (literal {q(r)}) (vnode-type SYMLINK)))"]
+    return out
+
+
 def root_denies(pol: dict) -> list[str]:
     """The runtime's own folder in the workspace (policy protect_roots): nothing created, changed, removed or renamed
     under it but in the entries it names writable (its worktrees), nor the folder itself moved (V-M9, measured 11-09:
@@ -334,7 +363,9 @@ def _isolation(pol: dict, writable: list[pathlib.Path], writable_extra: list[pat
     above both spellings (ancestors). temp=False: the temp area leaves the write allow (the git broker's writer, P1),
     the devices stay; the output for temp=True is unchanged."""
     configured = [*writable, *writable_extra, *readable]
-    own = [f"(subpath {q(pathlib.Path(w).resolve())})" for w in [*writable, *writable_extra]]
+    roots = [pathlib.Path(w) for w in [*writable, *writable_extra]]
+    refuse_link_roots(roots)
+    own = [f"(subpath {q(w.resolve())})" for w in roots]
     readable = [pathlib.Path(r).resolve() for r in readable]
     return [
         "; writes: only its own folders and the temp area (the allow after this wins)" if temp else
@@ -343,6 +374,7 @@ def _isolation(pol: dict, writable: list[pathlib.Path], writable_extra: list[pat
         "(allow file-write* " + " ".join([*own, *[f"(subpath {q(t)})" for t in (TMP if temp else [])],
                                           *[f"(literal {q(d)})" for d in DEVICES]]) + ")",
         *protect_denies(pol),
+        *pin_roots(roots),
         *root_denies(pol),
         *git_fence_rules(pol),
         "; reads: other projects, services, platform state, credentials, Keychain files; its own folders allowed again",

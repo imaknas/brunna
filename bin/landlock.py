@@ -210,8 +210,30 @@ def read_roots(deny: list[pathlib.Path], root: pathlib.Path = pathlib.Path("/"))
     return out
 
 
+def refuse_link_roots(roots) -> None:
+    """A writable root that is a link the sandbox could have made itself (its entry inside one of the roots or the temp
+    area) is refused with OSError, and nothing is run: the allow would name what the link points to, so a process that
+    put a link where a root was would be given that target. A link the owner made elsewhere (a folder named through
+    an alias) is followed as before; folders above a root may be links (/var, /tmp)."""
+    import errno
+    import os
+    roots = [pathlib.Path(r) for r in roots]
+    areas = [pathlib.Path(os.path.realpath(a)) for a in [*roots, *TMP]]
+    for r in roots:
+        if not os.path.islink(r):
+            continue
+        where = pathlib.Path(os.path.realpath(r.parent))
+        if any(where == a or where.is_relative_to(a) for a in areas):
+            raise OSError(errno.ELOOP, f"a writable folder of the sandbox is a link it could have made itself: {r} "
+                                       f"-> {os.readlink(r)}; put the real folder back")
+
+
 def plan(pol: dict, dirs: list, port: int | None = None) -> dict:
-    """{read: [Path] (read + execute), write: [Path] (everything), bind: [port]}: what exec_service turns into rules."""
+    """{read: [Path] (read + execute), write: [Path] (everything), bind: [port]}: what exec_service turns into rules.
+    A writable root that is itself a link is refused (OSError): the rule would grant what it points to, and a root
+    inside another writable folder (the workspace's runtime folders) can be moved and replaced by its own process."""
+    roots = [*map(pathlib.Path, dirs), *(pathlib.Path(hubconf.path(w)) for w in pol["write"])]
+    refuse_link_roots(roots)
     own = [pathlib.Path(os.path.realpath(d)) for d in dirs]
     extra = [pathlib.Path(os.path.realpath(hubconf.path(w))) for w in pol["write"]]
     write = [*own, *extra, *[pathlib.Path(t) for t in TMP]]
@@ -233,6 +255,7 @@ def plan_installed(pol: dict) -> dict:
     """The plan of an installed service (policy.service_policy): reads the system's folders above, its own folders and
     its tools; writes only its writable folders (no shared temp); binds nothing."""
     inst = pol["installed"]
+    refuse_link_roots(map(pathlib.Path, inst["write"]))
     write = [pathlib.Path(os.path.realpath(w)) for w in inst["write"]]
     read = [pathlib.Path(os.path.realpath(r)) for r in [*inst["read"], *inst["tool_files"], *inst["tool_dirs"]]]
     system = [pathlib.Path(s) for s in SERVICE_SYSTEM_READ if os.path.exists(s)]
