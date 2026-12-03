@@ -403,7 +403,7 @@ passing the same run, not by reading its docs. The table below is the prose form
 | inbound only through localhost | yes | **no**: a service can bind `0.0.0.0:<its port>`; Landlock can't see the address and the unit's `IPAddressDeny` is dropped in a user unit. A host firewall is the place for this |
 | outbound domain allowlist (`policy.network`) | no (Seatbelt can't filter by domain) | **no**: needs a network namespace + proxy, i.e. user namespaces, refused above; not cheap, not implemented |
 | signals to the owner's other processes | blocked | only with ABI ≥ 6 (kernel 6.12); on 6.8 a service can signal the owner's processes |
-| what its sessions load settings, hooks and tools from (`policy.protect`, any depth, worktrees included) can't be written | yes (11-01) | **no**: Landlock only allows, and a write right on a folder covers everything under it; the renderer removes hooks the platform didn't write every 15 minutes |
+| what its sessions load settings, hooks and tools from (`policy.protect`, any depth, worktrees included) can't be written | yes (11-01) | **no**: Landlock only allows, and a write right on a folder covers everything under it; the renderer removes hooks the platform didn't write every 15 minutes. An open gap, not accepted; capability jobs have it too ("12-04: the runner on Linux") |
 | programs that need unix sockets of their own (a local database socket, syslog) | allowed | refused (`EACCES`) |
 | nothing mounted, attached as a disk or unmounted (`no-mounts`, required; "11-15: no mounts") | yes (11-15) | yes (Landlock refuses every topology change) |
 
@@ -1040,10 +1040,11 @@ pins the `gpu` profile of a fixed policy, taken before the change). `capabilitie
 
 ### What Linux doesn't hold that macOS does (the adapter's limits, as for services)
 
-- `policy.protect`: a job can write the files the project's sessions load settings and hooks from, inside its own
-  folder. As for services, the renderer removes hooks the platform didn't write (every 15 minutes); a session could use a
-  job to write one in between. Refusing every job for it would refuse every sandboxed project, so the runner takes the
-  same line as services; the owner may decide otherwise.
+- **Open, undecided (the owner has been asked):** `policy.protect` isn't held. A job can write the settings and hook
+  files the project's sessions load, inside its own folder, and those hooks run outside the sandbox, as the owner. A
+  project's services on Linux have the same gap. Today it is mitigated only by `render-project-settings` rewriting the
+  settings every 15 minutes (removing hooks the platform didn't write); in between, a session could use a job to plant
+  one. This is not an accepted limit: refusing every job would refuse every sandboxed project, and the owner decides.
 - Signals: below ABI 6 (the 6.8 kernel measured) a job can signal the owner's other processes.
 - With `network: true`, outbound is to any address.
 
