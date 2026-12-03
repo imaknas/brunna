@@ -37,6 +37,13 @@ user and loads into every session). brunna's notes and that memory hold differen
   merge tests itself. The note is read by no one as a question: something for Alex to decide is asked on its own,
   before merging (`brunna rules owner-tasks`). While you work, run the tests that touch what you changed (one module,
   one file), not the whole suite. Check `git diff --cached` before each commit.
+- **Carry the task through to the end; stop only for what is Alex's alone to decide.** Once Alex has asked
+  for the work or approved a plan, its steps follow one another (build, test, fix, merge, the next step) without
+  asking in between. Stop and ask only for a choice the plan leaves open, a security field, or something outward or
+  irreversible. "Shall I start step N?", "done, what next?" and a report that ends the turn with work still left are
+  not such a choice. Waiting doesn't end a turn either: tests, a merge or a review that will finish within 10 minutes
+  is waited for in the foreground, and the session goes on from its result; only longer work goes into the
+  background.
 - **Pushing waits until Alex says so.** In a sandboxed project: push with `brunna push`, never `git push`; don't
   set another `user.email` or pass `--author`; ask brunna for tags and releases.
 - **A repo that is already public never has its history rewritten** (amend, rebase, squash, filter-repo, force push);
