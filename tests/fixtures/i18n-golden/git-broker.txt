@@ -238,6 +238,7 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <key>:<ref> 屬於預設分支
 <key> 不是專案可以改的設定
 <key>:不允許這個值
+平台的 <runtime> <version> 沒通過 <checks>:已開啟的專案,它的 session 會沒有圍欄
 讀不到 <project> 的 git driver,沒辦法跟平台的 git 會執行的比對(<why>)
 <project> 的 attributes 選了 <kind> driver <name>,你的 git 有定義它，但平台的 git 不會執行<named>:agent 對這些檔案的 stage 或 merge 會跟你的不一樣
 這個系統不支援經由平台的 git(<why>);什麼都沒執行

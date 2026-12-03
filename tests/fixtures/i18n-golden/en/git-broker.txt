@@ -238,6 +238,7 @@ submodules aren't served (the owner's decision)
 <key>: <ref> is the default branch's
 <key> isn't one of the settings a project changes
 <key>: that value isn't allowed
+the platform's <runtime> <version> failed <checks>: its sessions in a project switched on wouldn't be fenced
 <project>'s git drivers couldn't be read to compare with what the platform's git runs (<why>)
 <project>'s attributes select the <kind> driver <name>, which your git defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
 git through the platform isn't supported on this system (<why>); nothing was run
