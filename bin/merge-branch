@@ -226,7 +226,21 @@ def main() -> int:
 
     common = pathlib.Path(git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     with open(common / "merge-branch.lock", "w") as lock, contextlib.ExitStack() as cleanup:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(_("merge-branch: another merge of this project is running; waiting for it. Change nothing in this "
+                    "worktree meanwhile: the rebase works on it"), flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # the session may have gone on working while this waited: what is merged is what was checked above
+            if not a.dry_run:
+                if (dirty := git(wt, "status", "--porcelain").stdout.splitlines()):
+                    return fail("rebase", _("this worktree changed while the merge waited for another one: {files}; "
+                                            "commit them (or discard them) and run again, and change nothing here "
+                                            "until it has finished",
+                                            files=", ".join(l[3:] for l in dirty[:10])))
+                if git(wt, "rev-parse", "HEAD").stdout.strip() != head0:
+                    return fail("rebase", _("the branch moved while the merge waited for another one; run it again"))
         work = wt   # where the rebase happens
         # 1b. a sandboxed project's processes change nothing in its coding agent's folder but the worktrees (its
         # sessions' denies, its services' rule; docs/design/runtime-versions.md section 7): a rebase or fast-forward
@@ -260,9 +274,11 @@ def main() -> int:
         if r.returncode != 0:
             conflicts = git(work, "diff", "--name-only", "--diff-filter=U").stdout.split()
             git(work, "rebase", "--abort")
+            if not conflicts:   # git refused before any commit was applied: say what it said, not "conflicts"
+                return fail("rebase", _("git couldn't rebase onto {base}: {output}", base=base,
+                                        output=(r.stderr or r.stdout).strip()))
             return fail("rebase", _("conflicts with {base}: {conflicts} — resolve them in this worktree with "
-                                    "`git rebase {base}` and run again", base=base,
-                                    conflicts=", ".join(conflicts) or (r.stderr or r.stdout).strip()))
+                                    "`git rebase {base}` and run again", base=base, conflicts=", ".join(conflicts)))
         head = git(work, "rev-parse", "HEAD").stdout.strip()
         commits = [dict(zip(("sha", "subject"), l.split("\t", 1)))
                    for l in git(wt, "log", "--format=%h\t%s", f"{base}..{head}").stdout.splitlines()]
