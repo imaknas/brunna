@@ -187,7 +187,9 @@ class Rendering(Workspaces):
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(pol["write"]))
 
     def test_uv_runs_through_the_runner_only_for_a_switched_on_project(self):
-        env = rc.session_env(self.pol("on"))
+        import isolation
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):   # a machine whose runner can
+            env = rc.session_env(self.pol("on"))
         self.assertEqual(env["UV_CACHE_DIR"], str(self.uv("on")))
         self.assertNotIn("UV_NO_CACHE", env)
         self.assertEqual(env["PATH"].split(":")[0], str(BIN / "uv-wrapper"))

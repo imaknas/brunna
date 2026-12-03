@@ -287,6 +287,8 @@ def outbox_rels(ws, project: str | None) -> list[str]:
     """Every outbox dispatch takes letters from: the project's, and for a project whose git goes through the platform
     the one in its git dir too, which its sessions wrote before it was switched on (until the rebuild moves it)."""
     now = outbox_rel(ws, project)
+    if not policy.git_platform(hubconf.projects().get(project) if project else None):
+        return [now]
     old = f"{policy.platform_dir(ws, None).relative_to(ws).as_posix()}/outbox"
     return [now] if old == now else [now, old]
 

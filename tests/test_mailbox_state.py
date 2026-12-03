@@ -1010,7 +1010,7 @@ class HookCost(Harness):
         self.m.record_presence(self.c, "S2", "proj", self.ws)
         self.c.execute("UPDATE presence SET seen=? WHERE session='S2'", (ago(45),))
         files = {"1.json": json.dumps({"v": 1, "op": "told", "ids": ["m0", "m9"], "session": "S2"}).encode()}
-        with mock.patch.object(self.m, "outbox_rel", lambda ws: "box"), \
+        with mock.patch.object(self.m, "outbox_rel", lambda ws, project=None: "box"), \
                 mock.patch.object(self.m.nofollow, "entries", lambda ws, box: list(files)), \
                 mock.patch.object(self.m.nofollow, "read", lambda ws, rel, cap: files[rel.split("/")[-1]]), \
                 mock.patch.object(self.m.nofollow, "remove", lambda ws, rel: files.pop(rel.split("/")[-1])):
