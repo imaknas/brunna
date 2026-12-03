@@ -3673,12 +3673,37 @@ A run gets there in one of two ways:
    first wrapped run of each tree is a miss. A later project reusing the name would find records keyed by trees and
    run commands it never had.
 
+**After the blind code review (12-03).**
+- **Blocking: on Linux a tier could reopen the verdict pipe** through `/proc/<runner>/fd/N` (same uid, same Landlock
+  domain, and Yama doesn't restrict the read-mode check). It could then write a pass for a tree it commits later,
+  since `tiers.key`'s inputs are known in advance. Fixed: on Linux, an inner run handed a relay makes itself not
+  dumpable (`prctl(PR_SET_DUMPABLE, 0)`) before it starts anything, so its `/proc` entries are root's. A child execs
+  dumpable again. If the call fails, nothing runs.
+- **Should-fix taken:**
+  - A stream the outer can't take (no hello, or a hit it wasn't handed) records only its failures, whatever the exit
+    code.
+  - Outside every sandbox, a platform store that can't be written is a setup error (exit 2), never a fall back to the
+    repo's store.
+  - The verdict pipe is drained to EOF past the cap, so a writer is never left blocked.
+  - On TERM the outer ignores a second TERM, waits `GRACE` (inside the broker's `GATE_GRACE`), then kills, and records
+    what it got.
+  - **Tests:**
+    - the tier fails if it sees the relay's variable or any inherited pipe (a positive control showed the check
+      catches both);
+    - a forged stream's passes and a silent run's passes aren't recorded;
+    - an unreadable relay and an unwritable platform store run nothing.
+- **Nits taken:** `passing()` reads the file once.
+- **Left:**
+  - the relay's problem lines are English inside a translated sentence;
+  - on Linux, a `STATE` inside the temp area (only a test's throwaway platform puts it there) is in Landlock's reach,
+    as `isolation.reads_blocked` already says for that layout.
+
 **Residual, said here.** The verdict comes from the platform's runner inside the project's sandbox, which shares the
-sandbox with the tier's own processes. A tier that could reach into that process could still lie about its own
-result. The descriptors are never inherited; on macOS `task_for_pid` isn't allowed in the profile; on Linux a reopen
-through `/proc/<pid>/fd` isn't measured. This is the same trust the broker's commit gate already gives the inner
-runner's exit code. And a tier is the project's code anyway: `run: true` passes everything. The store's job is
-narrower: a tree passes only where its declared tier ran on it.
+sandbox with the tier's own processes. The descriptors are never inherited. On macOS `task_for_pid` isn't allowed in
+the profile. On Linux the runner is not dumpable. A tier that still found a way into that process could lie about a
+result. That is the same trust the broker's commit gate already gives the inner runner's exit code. And a tier is the
+project's code anyway: `run: true` passes everything. The store's job is narrower: a tree passes only where its
+declared tier ran on it.
 
 **Tests** (`tests/test_test_runner.py`, `tests/test_registry_v2.py`):
 - With real Seatbelt, a wrapped run records its pass in `<state>/test-results/demo.jsonl` (and in the repo's store
@@ -3687,7 +3712,8 @@ narrower: a tree passes only where its declared tier ran on it.
 - With real Seatbelt, a run inside the project's sandbox keeps the repo's store, takes its own earlier pass, and
   writes nothing to the platform's store.
 - The relay, with no sandbox needed (so `bin/linux-test` runs it):
-  - a run that says nothing passes nothing (exit 2);
+  - a run that says nothing passes nothing (exit 2), and one that never said hello records no pass;
+  - a relay that can't be read, or a platform store that can't be written, runs nothing;
   - results go into the platform's store;
   - a hit for a key not handed over is refused, while one handed over is taken;
   - another project's or another moment's result, or a bad key, is not taken;

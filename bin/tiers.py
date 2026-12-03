@@ -188,8 +188,9 @@ class Store:
 
     def passing(self, now: datetime.datetime | None = None) -> set[str]:
         """Every key that passed() now (what a wrapped run is handed as its hits)."""
-        keys = {r.get("key") for r in self.records() if r.get("ok") and isinstance(r.get("key"), str)}
-        return {k for k in keys if self.passed(k, now)}
+        recs = self.records()
+        keys = {r.get("key") for r in recs if r.get("ok") and isinstance(r.get("key"), str)}
+        return {k for k in keys if self.passed(k, now, recs)}
 
     def records(self) -> list[dict]:
         return read_jsonl(self.path)
@@ -201,8 +202,8 @@ class Store:
         append_jsonl(self.path, {"key": key_, "project": project, "tier": tier, "ok": ok, "moment": moment,
                                  "output": output, "at": now_iso()})
 
-    def passed(self, key_: str, now: datetime.datetime | None = None) -> bool:
-        mine = [r for r in self.records() if r.get("key") == key_]
+    def passed(self, key_: str, now: datetime.datetime | None = None, recs: list[dict] | None = None) -> bool:
+        mine = [r for r in (self.records() if recs is None else recs) if r.get("key") == key_]
         nightly = [r for r in mine if r.get("moment") == "nightly"]
         if nightly and not nightly[-1].get("ok"):
             return False
@@ -262,14 +263,16 @@ class RelayStore:
 
 
 def read_capped(fd: int, cap: int = RELAY_CAP) -> bytes:
-    """Everything up to EOF, or the first cap+1 bytes (past cap: the caller refuses it)."""
+    """Everything up to EOF, kept up to cap+1 bytes (past cap: the caller refuses it). Read to EOF whatever the size, so
+    the writer is never left blocked on a pipe nobody drains."""
     chunks, n = [], 0
-    while n <= cap:
-        b = os.read(fd, min(65536, cap + 1 - n))
+    while True:
+        b = os.read(fd, 65536)
         if not b:
             break
-        chunks.append(b)
-        n += len(b)
+        if n <= cap:
+            chunks.append(b[:cap + 1 - n])
+            n += len(chunks[-1])
     return b"".join(chunks)
 
 

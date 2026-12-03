@@ -114,7 +114,10 @@ class Runner(unittest.TestCase):
     def counted(self):
         """A sandboxed project whose one tier counts its runs (in its own git dir, which its sandbox writes)."""
         ran = self.ws / ".git" / "ran"
-        self.declare(v=2, enforce={"sandbox": True}, tests=[{"tier": "t", "when": ["merge"], "run": f'echo x >> "{ran}"'}])
+        # and fails if it was handed the relay: its variable, or any pipe beyond its own three descriptors
+        leak = 'env | grep -q TIER_RELAY_FDS && exit 7; for n in $(seq 3 64); do [ -p /dev/fd/$n ] && exit 8; done; '
+        self.declare(v=2, enforce={"sandbox": True},
+                     tests=[{"tier": "t", "when": ["merge"], "run": leak + f'echo x >> "{ran}"'}])
         return ran
 
     def runs(self, ran):
@@ -144,7 +147,8 @@ class Runner(unittest.TestCase):
         self.assertNotIn("already passed", r.stdout)
         self.assertEqual(self.runs(ran), 2, "the tier ran again")
 
-    @unittest.skipUnless(SANDBOX_HERE, "needs this machine's sandbox adapter, outside any sandbox")
+    @unittest.skipUnless(sys.platform == "darwin" and SANDBOX_HERE,
+                         "Seatbelt: an unmarked run in the sandbox is told confined (Landlock can't tell its own)")
     def test_a_run_inside_the_projects_sandbox_keeps_the_repos_store(self):
         """A session's own run (already confined): it can't reach the platform's store, and takes the project's own
         claims, as everything else it decides is the project's."""
@@ -568,9 +572,11 @@ sys.exit(int(sys.argv[2]))
         self.assertEqual(self.store.passing(), {self.K})
 
     def test_a_hit_it_wasnt_handed_is_a_refusal(self):
-        code, err = self.wrapped([{"relay": 1}, {"key": self.K, "project": "demo", "tier": "t", "result": "hit"}])
+        code, err = self.wrapped([{"relay": 1}, {"key": self.K, "project": "demo", "tier": "t", "result": "hit"},
+                                  {"key": "c" * 64, "project": "demo", "tier": "u", "result": "pass", "moment": "merge"}])
         self.assertEqual(code, 2)
         self.assertIn("wasn't handed over", err)
+        self.assertEqual(self.store.records(), [], "no pass of a run whose word can't be taken")
         code, _err = self.wrapped([{"relay": 1}, {"key": "SENT", "project": "demo", "tier": "t", "result": "hit"}],
                                   keys=["b" * 64])
         self.assertEqual(code, 0, "a key it was handed")
@@ -583,6 +589,25 @@ sys.exit(int(sys.argv[2]))
         self.assertEqual(code, 0)
         self.assertEqual(self.store.records(), [])
         self.assertEqual(err.count("not taken"), 3)
+
+    def test_a_run_that_never_said_hello_records_no_pass(self):
+        code, _err = self.wrapped([{"key": self.K, "project": "demo", "tier": "t", "result": "pass",
+                                    "moment": "merge"}], rc=1)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.store.records(), [])
+
+    def test_a_relay_that_cant_be_read_runs_nothing(self):
+        with unittest.mock.patch.object(self.m, "_RELAY", "999,998"):
+            with self.assertRaises(self.m.SetupError):
+                self.m.relay_in("demo")
+
+    def test_a_platform_store_that_cant_be_kept_runs_nothing(self):
+        """Outside every sandbox: never the repo's store instead, which is the project's word."""
+        (self.tmp / "file").write_text("")
+        with unittest.mock.patch.object(self.m.hubconf, "test_results", lambda p: self.tmp / "file" / "x" / f"{p}.jsonl"), \
+                unittest.mock.patch.object(self.m.isolation, "reads_blocked", lambda: False):
+            with self.assertRaises(self.m.SetupError):
+                self.m.platform_store("demo")
 
     def test_a_failed_run_still_records_its_failure(self):
         self.store.record(self.K, "demo", "t", True, "merge")

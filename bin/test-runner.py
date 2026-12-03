@@ -59,6 +59,13 @@ _RELAY = os.environ.pop("TIER_RELAY_FDS", None)
 for _fd in (_RELAY or "").split(","):
     with contextlib.suppress(ValueError, OSError):
         os.set_inheritable(int(_fd), False)
+if _RELAY and sys.platform.startswith("linux"):
+    # a tier shares this process's sandbox and uid: on Linux it could reopen the verdict pipe through /proc/<pid>/fd
+    # and write a pass for a tree it commits later. Not dumpable, this process's /proc entries are root's and ptrace's
+    # read checks refuse it (PR_SET_DUMPABLE = 4); a child execs dumpable again, so nothing else changes
+    import ctypes
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:
+        sys.exit("test-runner: the relay's pipes can't be kept from the tiers here (prctl); nothing was run")
 
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -259,10 +266,9 @@ def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = Non
         _out, err = p.communicate(input=stdin)
     except Stopped:   # TERM: the broker stops the whole group; the inner run stops its tiers itself, then this records
         stopped = True
-        with contextlib.suppress(OSError):
-            p.terminate()
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second one must not lose what the inner run said
         try:
-            p.wait(GRACE + 5)
+            p.wait(GRACE)
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
@@ -272,6 +278,8 @@ def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = Non
         for t in threads:
             t.join(30)
         hello, results, problems, forged = tiers.verdicts(raw[0], name, moment, set(keys))
+        if forged or not hello:   # a run whose word the outer can't take: only its failures count
+            results = [r for r in results if not r["ok"]]
         for r in results:
             try:
                 relay.record(r["key"], name, r["tier"], r["ok"], moment, r["output"])
@@ -305,16 +313,20 @@ def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = Non
 
 def platform_store(name: str) -> tiers.Store | None:
     """The platform's store for a sandboxed project, when this process keeps it: outside every sandbox (the platform's
-    state opens) and able to write it. None in a sandbox that wraps the run anyway (a session's on Linux, whose
-    adapter can't tell its own sandbox): that run is the project's own, as a confined one is."""
+    state opens). None in a sandbox that wraps the run anyway (a session's on Linux, whose adapter can't tell its own
+    sandbox): that run is the project's own, as a confined one is. Outside one, a store it can't write is a setup
+    error, never a fall back to the repo's."""
     if isolation.reads_blocked():
         return None
     path = hubconf.test_results(name)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return None
-    return tiers.Store(path=path) if os.access(path.parent, os.W_OK) else None
+        if not os.access(path.parent, os.W_OK):
+            raise PermissionError(f"{path.parent} isn't writable")
+    except OSError as e:   # never the repo's store instead: that would be the project's word again
+        raise SetupError(_("the platform's store of {project}'s test passes can't be kept ({error}); nothing was run",
+                           project=name, error=e))
+    return tiers.Store(path=path)
 
 
 def relay_in(name: str):

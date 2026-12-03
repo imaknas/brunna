@@ -26,5 +26,6 @@
  "{cli} test: {project}'s result for {tier} could not be kept: {error}": "{cli} test:{project} 的 {tier} 結果沒能記下:{error}",
  "{cli} test: {project}'s run: {problem}; not taken": "{cli} test:{project} 那次執行:{problem};不採用",
  "{cli} test: {project}'s run didn't report what it ran to the platform; nothing passed": "{cli} test:{project} 那次執行沒有向平台回報它跑了什麼;不算通過",
- "the platform's relay for {project}'s results can't be read ({error}); nothing was run": "平台交給 {project} 回報結果的管道讀不到({error});什麼都沒跑"
+ "the platform's relay for {project}'s results can't be read ({error}); nothing was run": "平台交給 {project} 回報結果的管道讀不到({error});什麼都沒跑",
+ "the platform's store of {project}'s test passes can't be kept ({error}); nothing was run": "平台存 {project} 測試通過紀錄的地方寫不進去({error});什麼都沒跑"
 }
