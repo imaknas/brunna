@@ -51,7 +51,7 @@ class Probe(Base):
         c.handshake(10)
         self.assertEqual((c.era, c.protocol, c.how), ("modern", "2026-07-28", "probed"))
         self.assertIn("io.modelcontextprotocol/tasks", c.caps["extensions"], "its capabilities kept on the child")
-        self.assertEqual([t["name"] for t in c.tools], ["echo", "state", "loop", "asks"])
+        self.assertEqual([t["name"] for t in c.tools][:4], ["echo", "state", "loop", "asks"])
         seen = self.seen()
         self.assertEqual([m["method"] for m in seen], ["server/discover", "tools/list"], "no initialize")
         for m in seen:

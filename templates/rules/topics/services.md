@@ -29,3 +29,9 @@ timeout the service's MCP server may have, so the choice decides cost and reliab
 {{owner}}, scripts, and a coding agent with no MCP. When a service consumed or allowed just now isn't in your tool list
 yet (the platform adds it within a minute, and tells your coding agent), reconnect `brunna mcp`, or ask {{owner}} to
 reopen the session; don't take the CLI instead.
+
+**A long service call goes on as a task.** A call still running after about five minutes (290 seconds) is answered with
+a short text naming a task id, and goes on (up to two hours): get its result with `task_result` (it waits a few
+minutes; call it again while it says the task is still working), its state with `task_status`, stop it with
+`task_cancel`. A coding agent that supports MCP tasks gets the task itself and is told when it ends. Tasks end with
+the session: a task id from before `brunna mcp` was reconnected answers that it was lost; call again.

@@ -1453,8 +1453,8 @@ note. Before the merge, a blind review (12-01) found no blocking issue; its five
 
 > r2, 12-01, after r1's blind review (three blocking, nine should-fix, all folded in below); r3 the same day after r2's
 > (two blocking, fourteen should-fix: "r3" at the end); r4 after r3's (one blocking, which the owner decided: tasks
-> end with their session; "r4"); r5 after r4's (one blocking, the signal; "r5", which holds over all); nothing
-> built. Asked by
+> end with their session; "r4"); r5 after r4's (one blocking, the signal; "r5", which holds over all). 13a and 13b
+> built 12-03 ("Built 12-03 (13a)", "Built 12-03 (13b)"). Asked by
 > the-crucible (m12011708-446b, corrected in m12011738-a919): its arena and debate calls take minutes to half an hour, and
 > an agent polling `job_status` is a poor way to wait. The owner (12-01): brunna supports MCP Tasks first, so that a client
 > gaining support later connects with no change on either side. the-crucible is building its server side to the
@@ -2000,6 +2000,60 @@ a `list_changed` after a swap, and the connect question by MRTR (both need a mod
    request it doesn't know breaks JSON-RPC (`-32601`), costs `START_S` at every start, and is its author's to fix. Built
    12-03 (`era_line`, `tests/test_mcp_eras.py`).
 
+#### Built 12-03 (13b)
+
+The table and its poller are `bin/service_tasks.py`, the process's own, in memory (r4). Task ids are
+`brunna-<marker>-<128 random bits>`, the marker 8 hex digits of a SHA-256 of the project's name; an id with this
+project's marker the process doesn't hold answers a `failed` task (`-32603`, `data.reason` `brunna_restarted`), an
+evicted or expired one the same with `expired`; any other id is `-32602` (12-03, 1). Admission is at the call's start
+(`Tasks.reserve`): `TASK_OPEN` 32 and `TASK_SLOTS` 8 counted at once, dropped on an inline answer.
+`bin/service_tools.py`'s `Services.call` returns a result or a `Task`: to a child that serves tasks
+(`Child.serves_tasks`: modern, the extension in its capabilities, and its version drains, r3 item 12) a call with room
+goes with the declaration, and a `CreateTaskResult` is adopted into the table before the client is answered; to any
+other child a call with a slot runs on a thread of its own, answered inline if it ends within `TASK_AFTER_S` (290 s),
+else as a held task that runs to `TASK_MAX_S` holding its `SERVICE_CALLS` slot. One poller per service polls at the
+service's `pollIntervalMs` (at least 2 s) on the current child, starts a dead one again (at most 3 in `TASK_MAX_S`,
+then `server_stopped`), and ends each task as the design says: the service's `failed` as it came, `lost_on_restart`
+on `-32602`, `no_tasks_in_new_version` on `-32601`, `time_limit` past its `ttlMs` or `TASK_MAX_S` (cancelled at the
+service), an `input_required` cancelled and ended `completed` with a tool error; a service stopped as removed,
+withdrawn or no longer consumed ends its tasks with that reason. Results are filtered as a call's are, kept
+`TASK_KEEP_S` (their `ttlMs` extended to cover it), the oldest evicted past `TASK_KEEP_MB`. Each task writes one call
+record at its end, with `ended` (`service_index.record_call`). `bin/mcp_server.py`: `server/discover` declares the
+extension; `tasks/get`, `tasks/cancel` (on a thread, no slot), `tasks/update` (`-32602`) and a listen for `taskIds`
+(`notifications/tasks` with the whole task) for a declaring request, `-32021` for a modern one that doesn't, `-32601`
+for a legacy session as before; a non-declaring call is answered inline up to `TASK_AFTER_S`, then with the text naming
+the task, and `task_status`, `task_result` (`TASK_WAITS` 8) and `task_cancel` are listed beside `services`. Once
+answered as a task, the request id leaves `inflight`, so its `notifications/cancelled` is ignored. Signals: SIGTERM,
+SIGHUP and SIGINT set a flag; every main-thread wait (the queue, `confirm`, `Services.start()`'s joins, `finish()`,
+hubbus's and connect's subprocesses) is in 0.1 s slices that raise `SystemExit` there; `stop()` writes every open
+record ("session"), sends the cancels (`STOP_GRACE_S` 0.3 s), kills every child and waits 0.1 s in all. `brunna
+service check` fails a service that declares tasks without drain. Each runtime adapter declares its client's measured
+call timeout (`MCP_CALL_TIMEOUT_S`: Claude Code 1800, Codex 300), read only by a test that holds `TASK_AFTER_S` to the
+owner's rule. Tests: `tests/test_mcp_tasks.py` (the table, the poller, held tasks, admission, eviction and `stop()`
+against the stand-in's tasks mode, modelled on M3; whole sessions through `brunna mcp`: the native path with its
+notification, the ids, `-32021`, the fallback path, and each of the three signals ending the process within 0.5 s with
+the record written and the cancel at the stand-in), and a legacy session with a consumed service pinned byte for byte
+before the build (`tests/fixtures/mcp-legacy-services-golden.json`; unchanged but for the three task tools beside
+`services`).
+
+Not measured on a real client: Claude Code's interactive path against `brunna mcp`'s own tasks (it needs a model turn),
+and the-crucible through the relay (calling its tools writes into its data; M3 measured its server directly).
+
+**Points for the owner, built with a default and not decided here:**
+1. **`TASK_WAIT_S` is 290 s**, as `TASK_AFTER_S` (the design gave it only "under every measured timeout").
+2. **`tasks/cancel` for a task this process doesn't hold** answers the acknowledgment the spec defines (`resultType:
+   "complete"`) with the `failed` task's fields beside it, so it is both the spec's empty result and 12-03's "the same
+   as tasks/get".
+3. **Two reasons beyond For the build's list**: `brunna_restarted` and `expired` (12-03 added both endings).
+4. **The signal's wakeup is a flag with 0.1 s slices**, not `signal.set_wakeup_fd`: a Python handler runs on the main
+   thread between bytecodes, and every main-thread wait is sliced, so it reaches the same point (measured: each signal
+   ends the process within 0.5 s).
+5. **Service tools carry `execution: {taskSupport: "optional"}`** in a modern `tools/list` (not legacy), since any of
+   them may go on as a task; the spec doesn't name the field, but M1b measured Claude Code's native path with it set,
+   and without it not at all.
+6. **The 290 s change** (a call between `TASK_AFTER_S` and `CALL_S` from a client without the extension now gets the
+   text and polls) is said in the rules topic `services` and the commit; it carries no `!`.
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -2038,7 +2092,7 @@ Each gets its own blind review before it is built.
 13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
     MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r4 12-01,
     after five blind reviews, the last with nothing blocking; a service's tasks end with their session (the owner). 13a
-    built 12-03.
+    built 12-03; 13b built 12-03.
 
 ## Decided by the owner (11-28), and open
 

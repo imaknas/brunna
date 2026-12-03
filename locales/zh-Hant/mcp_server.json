@@ -76,5 +76,14 @@
  "this run may declare the project's card only when it handles the platform's own request for it": "這次執行只有在處理平台自己發的名片請求時，才能宣告專案的名片",
  "too many service calls at once ({n}); try again when one has finished": "同時進行的服務呼叫太多({n} 個);等其中一個結束再試",
  "the question's state doesn't verify (another server's, changed, or expired); nothing was connected": "這個問題的狀態驗證不過(是別的伺服器的、被改過，或已過期)，所以什麼都沒接上",
- "the question wasn't answered; nothing was connected": "這個問題沒有得到回答，所以什麼都沒接上"
+ "the question wasn't answered; nothing was connected": "這個問題沒有得到回答，所以什麼都沒接上",
+ "no reason given": "沒有說原因",
+ "the task {id} is still working (since {at}){message}; call task_result again": "task {id} 還在進行(從 {at} 開始){message};請再呼叫一次 task_result",
+ "the task {id} is {status} (task_result gives what it ended with)": "task {id} 的狀態是 {status}(結果用 task_result 拿)",
+ "the task {id} failed: {why}": "task {id} 失敗了:{why}",
+ "the task {id} was cancelled": "task {id} 已取消",
+ "{service} is still working on this after {s} seconds; it goes on as the task {id}. Its result: task_result with task_id {id} (it waits up to {w} seconds); its state: task_status; to stop it: task_cancel.": "{service} 過了 {s} 秒還在處理，所以這個呼叫改成在背景繼續，成為 task {id}。要拿結果，用 task_result 並帶 task_id {id}(它最多等 {w} 秒);要看狀態用 task_status;要停掉用 task_cancel。",
+ "no task {id} in this project": "這個專案沒有 task {id}",
+ "the task {id} couldn't be cancelled": "task {id} 沒能取消",
+ "too many task_result calls waiting at once; try again when one has finished": "同時在等的 task_result 太多了;等其中一個結束後再試"
 }

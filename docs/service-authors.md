@@ -195,7 +195,20 @@ the same connection. A server that exits on it is started again in the legacy er
 20 seconds at every start. What it answered is remembered per version of your service. Requests your server makes to
 the client (sampling, elicitation; in the 2026-07-28 era an `input_required` with `inputRequests`) aren't supported:
 the call ends as an error saying so (an `input_required` with only `requestState` is sent again with it, three times
-at most); a call has 15 minutes. Projects call your CLI too (`brunna service run <service> -- <args>` from a session's shell), with every option it
+at most); a call has 15 minutes, or, once it goes on as a task, two hours.
+
+Long calls (step 13b of docs/design/service-ecosystem.md). A call still running after 290 seconds is answered to the
+client as a task, while your server goes on with it; so a long job needs nothing from you. To serve tasks yourself (the
+2026-07-28 MCP Tasks extension, `io.modelcontextprotocol/tasks`), declare it in your `DiscoverResult`'s
+`capabilities.extensions`, and declare `drain: true` in your manifest (`brunna service check` refuses tasks without
+it: a task must outlive a swap to your next version). The platform then declares the extension on each call while it
+has room for another task (32 open per session), and answers a `CreateTaskResult` to its client as its own task: it
+polls `tasks/get` itself at your `pollIntervalMs` (2 seconds at least), on your current server (a swap's new one, which
+must answer for tasks the old one made: keep them where both read them), and caps a task at your `ttlMs` or two hours,
+then sends `tasks/cancel`. A `-32602` for a task it holds ends the task as lost, a `-32601` as "the new version
+doesn't serve tasks"; your `failed` errors pass to the client as they came. An `input_required` is cancelled (the
+platform relays no question to the user). Tasks end with the session that made them: the platform sends
+`tasks/cancel` for each open one when it ends, and doesn't wait for your answers. Projects call your CLI too (`brunna service run <service> -- <args>` from a session's shell), with every option it
 has: keep options that read or run arbitrary files out of it, or behind a check. The platform writes one line of its own
 first on stderr (that what follows comes from your service), and cuts output at 16 MB and a call at 15 minutes. The user decides which projects may
 call it (`brunna service callers`); a project the user keeps in a sandbox is served only when named there. What your tools

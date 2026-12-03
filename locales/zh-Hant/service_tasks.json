@@ -1,0 +1,12 @@
+{
+ "(from the service {service}) {message}": "(來自服務 {service}){message}",
+ "its result expired after {s} seconds": "它的結果在 {s} 秒後過期了",
+ "lost when brunna mcp restarted: a task is kept only by the process that made it": "brunna mcp 重新啟動時遺失了:task 只由建立它的那個行程保存",
+ "{service}: its task failed": "{service}:它的 task 失敗了",
+ "{service}'s task ran past its time limit ({s} s) and was cancelled": "{service} 的 task 超過時間上限({s} 秒),所以被取消了",
+ "{service}'s server stopped": "{service} 的伺服器停了",
+ "the call failed": "這個呼叫失敗了",
+ "{service} asked for {what} from the user, which brunna doesn't relay; the task was cancelled": "{service} 要向使用者要 {what},而 brunna 不轉送這種要求，所以 task 被取消了",
+ "{service}: lost when the service restarted (its tasks aren't kept where a new server reads them)": "{service}:服務重新啟動時遺失了(它的 task 沒有存在新伺服器讀得到的地方)",
+ "{service}: its new version doesn't serve tasks": "{service}:它的新版本不提供 tasks"
+}

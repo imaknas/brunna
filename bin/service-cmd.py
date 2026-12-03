@@ -1146,6 +1146,13 @@ def cmd_scratch_check(args: list[str]) -> int:
         say("✓ " + _("its MCP server answers its first request and tools/list within {s} seconds ({n} {n:tool|tools})",
                      s=int(service_tools.START_S), n=len(child.tools)))
         say(("⚠️ " if child.how == "silent" else "✓ ") + era_line(child))
+        ext = child.caps.get("extensions") if isinstance(child.caps, dict) else None
+        if child.era == "modern" and isinstance(ext, dict) and mcp_relay.TASKS in ext:   # step 13b
+            ok = bool(s.drain)
+            say(("✓ " if ok else "✗ ") + (_("it serves tasks, and declares drain") if ok else _(
+                "it serves tasks but doesn't declare drain: a task must outlive a swap to a new version, so a service "
+                "that declares tasks declares drain (manifest v3)")))
+            failed |= not ok
         if child.too_many:
             say("✗ " + _("it lists more than {n} tools", n=mcp_relay.MAX_TOOLS))
             failed = True

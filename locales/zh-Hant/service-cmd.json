@@ -176,5 +176,7 @@
  "legacy (initialize)": "舊版(initialize)",
  "its MCP server is {era}: it exited on server/discover, so it was started again ({ms} ms)": "它的 MCP 伺服器是{era}:它收到 server/discover 就結束了，所以重新啟動({ms} 毫秒)",
  "its MCP server is {era}; it answered server/discover in {ms} ms": "它的 MCP 伺服器是{era}，在 {ms} 毫秒內回應了 server/discover",
- "its MCP server didn't answer server/discover within {s} seconds, so it was started again and served {era}. A server must answer a request it doesn't know (-32601, as JSON-RPC asks): one that stays silent costs {s} seconds at every start. Its author is the one to fix it": "它的 MCP 伺服器在 {s} 秒內沒有回應 server/discover，所以重新啟動，以{era}服務。伺服器收到不認得的請求必須回應(-32601，JSON-RPC 這樣要求)；一直不回應的話，每次啟動都要多等 {s} 秒。這要由它的作者修正"
+ "its MCP server didn't answer server/discover within {s} seconds, so it was started again and served {era}. A server must answer a request it doesn't know (-32601, as JSON-RPC asks): one that stays silent costs {s} seconds at every start. Its author is the one to fix it": "它的 MCP 伺服器在 {s} 秒內沒有回應 server/discover，所以重新啟動，以{era}服務。伺服器收到不認得的請求必須回應(-32601，JSON-RPC 這樣要求)；一直不回應的話，每次啟動都要多等 {s} 秒。這要由它的作者修正",
+ "it serves tasks, and declares drain": "它提供 tasks,也宣告了 drain",
+ "it serves tasks but doesn't declare drain: a task must outlive a swap to a new version, so a service that declares tasks declares drain (manifest v3)": "它提供 tasks,卻沒有宣告 drain:task 必須能撐過換到新版本，所以宣告 tasks 的服務也要宣告 drain(manifest v3)"
 }

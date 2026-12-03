@@ -30,6 +30,18 @@ protocol version in each request's `_meta`) gets the same rules and tools: `serv
 `connect_project` asks the user comes back as an `input_required` result. A request at a version the server doesn't
 serve gets `-32022`, naming the versions it does.
 
+A long call to a service goes on as a task (docs/design/service-ecosystem.md step 13b). `server/discover` declares the
+MCP Tasks extension (`io.modelcontextprotocol/tasks`): a 2026-07-28 request that declares it in its `_meta` client
+capabilities gets a service's task, and a call still running after 290 seconds, as a `CreateTaskResult`, and polls it
+with `tasks/get` (or listens for `notifications/tasks` with `subscriptions/listen` and `taskIds`); `tasks/cancel`
+stops it, `tasks/update` is refused (no task here asks for input). Any other request (2025-11-25 and before, or one that
+doesn't declare the extension: `claude -p` and Codex among them) is answered inline up to 290 seconds, then with a short
+text naming the task, and the tools `task_status`, `task_result` and `task_cancel` (listed beside `services`) reach the
+same task. Tasks are this server process's own and end with it: a task id this project's `brunna mcp` made before a
+reconnect answers `failed` ("lost when brunna mcp restarted"), never "not found", so a client that keeps polling it
+stops; an id of no task of this project's is `-32602`. On SIGTERM, SIGHUP or SIGINT the server writes each open task's
+call record, sends `tasks/cancel` to the services and exits within half a second.
+
 ## The platform holds a request while you use the mailbox
 
 A request or question to a project that no session takes is handled by the platform (`hubbus dispatch`,

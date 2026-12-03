@@ -68,6 +68,9 @@ NOT_FOUND = "claude not found"   # also what is_login_error looks for (with its 
 PROJECTS = pathlib.Path.home() / ".claude" / "projects"
 # a judgment point's model_group → model (runtime_ports.models)
 MODELS = {"fast": "haiku", "standard": "sonnet", "strong": "opus"}
+# how long its client waits on an MCP tool call (docs/design/service-ecosystem.md M2, read in 2.1.332): a stdio call
+# with no response and no progress for 30 minutes is aborted. Read only to bound brunna mcp's TASK_AFTER_S (step 13b)
+MCP_CALL_TIMEOUT_S = 1800
 _ID = re.compile(r"--(?:resume|session-id)[= ]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
 

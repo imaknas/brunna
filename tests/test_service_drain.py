@@ -39,14 +39,17 @@ class Fake:
     def alive(self):
         return not self.dead and not self.stopped
 
-    def stop(self):
+    def stop(self, wait=5):
         self.stopped = True
+
+    def serves_tasks(self):
+        return False
 
     def drain(self):
         self.drained = True
         self.drain_seen.set()
 
-    def request(self, method, params, timeout, while_waiting=None):
+    def request(self, method, params, timeout, while_waiting=None, tasks=False):
         if self.drained:
             raise mcp_relay.Draining("draining")
         self.calls.append(params["name"])

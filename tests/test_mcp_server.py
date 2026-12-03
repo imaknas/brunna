@@ -272,7 +272,7 @@ class Server(unittest.TestCase):
         import connect
         with mock.patch.object(connect, "hidden", lambda p: False), \
              mock.patch.object(m.hubconf, "project_roots", lambda: [code.resolve()]), \
-             mock.patch.object(m.subprocess, "run", return_value=done) as run, \
+             mock.patch.object(m, "run_sliced", return_value=done) as run, \
              mock.patch.dict(os.environ, {"HUBBUS_LEASE": "", "HUB_LLM_POINT": ""}):
             ok, text = m.outside("connect_project", {"path": str(code / "notes")}, m.Client())
             self.assertTrue(ok, text)
@@ -453,7 +453,8 @@ class Server(unittest.TestCase):
         d = by[1]["result"]
         self.assertEqual(d["supportedVersions"], ["2026-07-28"])
         self.assertEqual((d["ttlMs"], d["cacheScope"], d["resultType"]), (0, "private", "complete"))
-        self.assertEqual(d["capabilities"], {"tools": {"listChanged": True}})
+        self.assertEqual(d["capabilities"], {"tools": {"listChanged": True},
+                                             "extensions": {"io.modelcontextprotocol/tasks": {}}}, "13b: tasks")
         self.assertEqual(d["instructions"], by[7]["result"]["instructions"], "the instructions initialize gives")
         self.assertIn("demo", d["instructions"])
         self.assertEqual({t["name"] for t in by[2]["result"]["tools"]}, self.PROJECT_TOOLS)

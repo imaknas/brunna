@@ -19,5 +19,8 @@
  "{service}: {project} is no longer among its callers: stopped": "{service}:{project} 不再在它的 callers 裡，已停掉",
  "{service} answered with a result brunna doesn't serve ({kind})": "{service} 回了一個 brunna 不轉送的結果({kind})",
  "{service} asked for {what} from the user, which brunna doesn't relay; the call ended": "{service} 要向使用者要 {what}，而 brunna 不轉送這種請求，所以這次呼叫結束了",
- "{service} kept asking for the call again ({n} times); the call ended": "{service} 一直要求重新呼叫(已 {n} 次)，所以這次呼叫結束了"
+ "{service} kept asking for the call again ({n} times); the call ended": "{service} 一直要求重新呼叫(已 {n} 次)，所以這次呼叫結束了",
+ "the session is ending": "session 正在結束",
+ "{service} answered with a task that names no task id": "{service} 回了一個 task,卻沒有給 task id",
+ "the call failed": "這個呼叫失敗了"
 }

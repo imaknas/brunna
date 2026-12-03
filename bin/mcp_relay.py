@@ -41,6 +41,7 @@ M_VERSION = "io.modelcontextprotocol/protocolVersion"
 M_INFO = "io.modelcontextprotocol/clientInfo"
 M_CAPS = "io.modelcontextprotocol/clientCapabilities"
 UNSUPPORTED_VERSION = -32022
+TASKS = "io.modelcontextprotocol/tasks"   # the tasks extension (step 13b): declared on a call that may become a task
 AFTER_PROBE_S = 2.0   # what is left of the timeout after a late probe answer, at least, for the tool list
 DRAIN = "notifications/brunna/drain"   # its name and v1 are part of the service contract (docs/service-authors.md)
 
@@ -101,7 +102,9 @@ class Child:
     def alive(self) -> bool:
         return self.p is not None and self.p.poll() is None and not self.eof
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 5) -> None:
+        """Its process group killed, waited for up to wait seconds (0: not waited for: the session's end, which has
+        half a second in all)."""
         if self.p is None:
             return
         try:
@@ -109,7 +112,7 @@ class Child:
         except (ProcessLookupError, PermissionError):
             pass
         try:
-            self.p.wait(timeout=5)
+            self.p.wait(timeout=wait)
         except subprocess.TimeoutExpired:
             pass
 
@@ -167,12 +170,13 @@ class Child:
         except (OSError, ValueError) as e:
             raise Stopped(f"{self.name}: its server has stopped ({e})") from None
 
-    def request(self, method: str, params: dict, timeout: float, while_waiting=None) -> dict:
-        """Send a request; its result, or ChildError. while_waiting(child, our_id) is called about every 0.2 s (the
-        caller answers the client's pings and forwards a cancel there). A modern child's request carries the _meta."""
+    def request(self, method: str, params: dict, timeout: float, while_waiting=None, tasks: bool = False) -> dict:
+        """Send a request; its result, or ChildError. while_waiting(child, our_id) is called once it is sent (the
+        caller records where a cancel goes). A modern child's request carries the _meta; with tasks, its client
+        capabilities declare the tasks extension (a call that may become a task, tasks/get, tasks/cancel)."""
         q: queue.Queue = queue.Queue()
         if self.era == "modern":
-            params = {**params, "_meta": self.meta()}
+            params = {**params, "_meta": self.meta(tasks)}
         with self.order:   # drain() takes it too: the drain notice never overtakes a request
             if self.draining:
                 raise Draining(f"{self.name}: draining")
@@ -230,9 +234,17 @@ class Child:
             pass
 
     # ---------- MCP ----------
-    def meta(self) -> dict:
-        """The per-request _meta of the modern era: brunna declares no client capability to a service."""
-        return {M_VERSION: self.protocol or MODERN[-1], M_INFO: {"name": "brunna", "version": "1"}, M_CAPS: {}}
+    def meta(self, tasks: bool = False) -> dict:
+        """The per-request _meta of the modern era: brunna declares no client capability to a service but the tasks
+        extension, on the requests that may make or touch a task."""
+        return {M_VERSION: self.protocol or MODERN[-1], M_INFO: {"name": "brunna", "version": "1"},
+                M_CAPS: {"extensions": {TASKS: {}}} if tasks else {}}
+
+    def serves_tasks(self) -> bool:
+        """Whether a call to it may become a task: a modern child declaring the extension, whose version drains (r3
+        item 12: a task outlives a swap only on a service that drains; checked here, at run time)."""
+        ext = self.caps.get("extensions") if isinstance(self.caps, dict) else None
+        return self.era == "modern" and isinstance(ext, dict) and TASKS in ext and bool(getattr(self, "drains", False))
 
     def handshake(self, timeout: float) -> None:
         """The child's era settled (cached, or probed), then every page of tools/list, within timeout; a child that

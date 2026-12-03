@@ -189,13 +189,19 @@ def launch(s: Service, caller: str, words: list[str]) -> tuple[list[str], pathli
     return list(words), s.cwd, env
 
 
-def record_call(consumer: str, service: str, tool: str, seconds: float, ok: bool) -> None:
-    """One line in <state>/services/calls.jsonl (one write, O_APPEND)."""
+def record_call(consumer: str, service: str, tool: str, seconds: float, ok: bool, ended: str | None = None) -> None:
+    """One line in <state>/services/calls.jsonl (one write, O_APPEND): at, consumer, service, tool, ms, ok, and for a
+    call that became a task (step 13b) how it ended, written once at its end with its whole time: ended is completed
+    (ok true, a tool error included), failed, cancelled or session (its session ended first; ok false). A call answered
+    inline has no ended field; readers ignore it when absent."""
     import datetime
     import json
     import os
-    line = json.dumps({"at": datetime.datetime.now().isoformat(timespec="seconds"), "consumer": consumer,
-                       "service": service, "tool": tool, "ms": int(seconds * 1000), "ok": ok}, ensure_ascii=False) + "\n"
+    rec = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "consumer": consumer,
+           "service": service, "tool": tool, "ms": int(seconds * 1000), "ok": ok}
+    if ended:
+        rec["ended"] = ended
+    line = json.dumps(rec, ensure_ascii=False) + "\n"
     try:
         d = hubconf.STATE / "services"
         d.mkdir(parents=True, exist_ok=True)

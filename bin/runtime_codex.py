@@ -78,6 +78,9 @@ NAME = "codex"   # this runtime's name in runtime_ports.RUNTIMES: the hooks say 
 # the best the plan serves, not the frontier model; agent-models checks each against the account's catalog. Each is
 # code_mode_only, so its tools are seen before a run; sub-agents go with the run home's `[agents] enabled = false`
 MODELS = {"fast": "gpt-6-luna", "standard": "gpt-5.6-terra", "strong": "gpt-5.6-terra"}
+# how long its client waits on an MCP tool call (docs/design/service-ecosystem.md M2, measured in 0.172.0): its
+# tool_timeout_sec default. Read only to bound brunna mcp's TASK_AFTER_S (step 13b)
+MCP_CALL_TIMEOUT_S = 300
 # what its agent takes as rules from a folder it works in (one per directory, git root down to the cwd; the override
 # replaces the other): never on a memory branch (runtime_ports.rules_file_names, bin/memory_paths.py)
 RULES_FILE_NAMES = ("AGENTS.md", "AGENTS.override.md")
