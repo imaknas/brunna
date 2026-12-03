@@ -248,13 +248,9 @@ def memory_project(d) -> tuple[str, dict] | None:
 def project_at(d) -> tuple[str, dict] | None:
     """The registered project whose workspace holds this folder (its worktrees under it included); by path only, no
     git (a repo's config can hang even rev-parse)."""
-    real = pathlib.Path(d).resolve()
-    best = None
-    for name, doc in hubconf.projects().items():
-        ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
-        if ws and real.is_relative_to(ws.resolve()) and (best is None or len(ws.parts) > len(best[2].parts)):
-            best = (name, {**doc, "name": name}, ws)
-    return best[:2] if best else None
+    import policy
+    doc = policy.project_at(d)
+    return (doc["name"], doc) if doc else None
 
 
 def op_lock(folder, git_dir=None) -> pathlib.Path:

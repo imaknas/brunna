@@ -72,6 +72,36 @@ class Paths(Workspaces):
         self.assertEqual(policy.project_at(on / "sub")["name"], "on")
         self.assertIsNone(policy.project_at(self.tmp))
 
+    def test_one_spelling_never_chosen_by_what_the_project_made(self):
+        on = self.ws["on"]
+        (on / f".{names.other('product')}").mkdir()
+        self.assertEqual(policy.platform_dir(on, self.docs["on"]), on / TOP)
+        # the registry lookup compares resolved paths, the nearest workspace first
+        nested = on / "inner"
+        nested.mkdir()
+        self.docs["inner"] = {"v": 2, "name": "inner", "paths": {"workspace": str(nested)}}
+        self.assertEqual(policy.project_at(nested / "x")["name"], "inner")
+        import project_git
+        self.assertEqual(project_git.project_at(nested / "x")[0], "inner")
+
+    def test_the_owners_lock_refuses_a_link_at_the_platform_folder(self):
+        import memory_paths
+        import subprocess
+        on = self.ws["on"]
+        shutil.rmtree(on / ".git")
+        subprocess.run(["git", "init", "-q", str(on)], check=True, capture_output=True)
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        (on / TOP).symlink_to(elsewhere)
+        with self.assertRaises(memory_paths.Blocked):
+            with memory_paths._locked(on, on / TOP / names.REPO_LOCK):
+                pass
+        self.assertEqual(list(elsewhere.iterdir()), [], "nothing made through the link")
+        (on / TOP).unlink()
+        with memory_paths._locked(on, on / TOP / names.REPO_LOCK):
+            self.assertTrue((on / TOP / names.REPO_LOCK).is_dir())
+        self.assertFalse((on / TOP / names.REPO_LOCK).exists())
+
     def test_the_tool_caches(self):
         self.assertEqual(policy.cache_env(self.ws["on"], self.docs["on"])["UV_CACHE_DIR"], str(self.ws["on"] / TOP / "cache" / "uv"))
         self.assertEqual(policy.cache_env(self.ws["off"], self.docs["off"])["UV_CACHE_DIR"],

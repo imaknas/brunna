@@ -263,21 +263,38 @@ def _locked(folder, at=None):
     if not found:
         raise Blocked(f"{folder} is in no repo")
     lock = pathlib.Path(at) if at else found.git_dir / names.REPO_LOCK
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    for n in range(LOCK_WAIT_S + 1):
+    if at:
+        # <top>/.brunna/: a folder the project writes, so a link there would lead the owner's mkdir elsewhere. Its
+        # entry is made, and then opened, without following one, and the lock is made and removed through it
         try:
-            lock.mkdir()
-            break
+            os.mkdir(lock.parent, 0o755)
         except FileExistsError:
-            if n < LOCK_WAIT_S:
-                time.sleep(1)
+            pass
+        try:
+            pfd = os.open(lock.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except OSError as e:
+            raise Blocked(f"{lock.parent} isn't a folder of its own ({e.strerror}); nothing was run") from None
     else:
-        raise Blocked(f"{lock} is still held after {LOCK_WAIT_S}s. If no session or sync is at work there, one that was killed left it: "
-                      f"rmdir '{lock}'")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        pfd = None
     try:
-        yield
+        for n in range(LOCK_WAIT_S + 1):
+            try:
+                os.mkdir(lock.name if pfd is not None else lock, dir_fd=pfd)
+                break
+            except FileExistsError:
+                if n < LOCK_WAIT_S:
+                    time.sleep(1)
+        else:
+            raise Blocked(f"{lock} is still held after {LOCK_WAIT_S}s. If no session or sync is at work there, one that was "
+                          f"killed left it: rmdir '{lock}'")
+        try:
+            yield
+        finally:
+            os.rmdir(lock.name if pfd is not None else lock, dir_fd=pfd)
     finally:
-        lock.rmdir()
+        if pfd is not None:
+            os.close(pfd)
 
 
 @contextlib.contextmanager

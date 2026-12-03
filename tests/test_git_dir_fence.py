@@ -55,9 +55,9 @@ class Port(unittest.TestCase):
         self.addCleanup(shutil.rmtree, ws, ignore_errors=True)
         uv = policy.cache_env(ws, ON)["UV_CACHE_DIR"]
         self.assertEqual([uv], [m["root"] for m in policy.git_fence(ON, [ws])["markers"]])
-        # an install that still has the old spelling keeps it
+        # one spelling, never chosen by what the project made first (the other one, or a link)
         (ws / f".{names.other('product')}").mkdir()
-        self.assertEqual(policy.git_fence(ON, [ws])["platform_dir"], str(ws / f".{names.other('product')}"))
+        self.assertEqual(policy.git_fence(ON, [ws])["platform_dir"], str(ws / f".{names.current('product')}"))
 
     def test_the_policy_carries_it_only_when_switched_on(self):
         ws = pathlib.Path(tempfile.mkdtemp()).resolve()

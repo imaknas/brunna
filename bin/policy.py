@@ -275,13 +275,14 @@ def cache_env(ws: pathlib.Path | None, doc: dict | None = None) -> dict[str, str
 def platform_dir(top, doc: dict | None, git_dir=None) -> pathlib.Path:
     """The platform's own folder for the repo or worktree checked out at top: a sandboxed project's outbox and mail view,
     who's requests, its tool caches, the test runner's store, logs and output, merge-branch's dry run.
-    - For a project whose git goes through the platform (git_platform): <top>/.brunna/ (.agent-hub where that exists),
-      so none of its sandboxes writes a git dir (docs/design/git-broker.md, step 4; the place of step 5's op lock);
+    - For a project whose git goes through the platform (git_platform): <top>/.brunna/, the current spelling always,
+      never chosen by what exists (the folder is the project's to write: it could make the other spelling, or a link,
+      first), so none of its sandboxes writes a git dir (docs/design/git-broker.md, step 4; step 5's op lock);
     - for every other project, as before: <git_dir>/<platform>/ (.git/brunna/ or .git/agent-hub/), git_dir being
       <top>/.git when not given.
     doc: the project's registry entry (project_at finds it by a folder)."""
     if git_platform(doc):
-        return names.resolve(pathlib.Path(top), "product", ".{}")
+        return pathlib.Path(top) / f".{names.current('product')}"
     return names.repo_dir(pathlib.Path(git_dir) if git_dir is not None else pathlib.Path(top) / ".git")
 
 
@@ -292,7 +293,8 @@ def project_at(folder) -> dict | None:
     best = None
     for name, doc in hubconf.projects().items():
         ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
-        if ws and real.is_relative_to(ws.resolve()) and (best is None or len(ws.parts) > len(best[1].parts)):
+        ws = ws.resolve() if ws else None
+        if ws and real.is_relative_to(ws) and (best is None or len(ws.parts) > len(best[1].parts)):
             best = ({**doc, "name": name}, ws)
     return best[0] if best else None
 

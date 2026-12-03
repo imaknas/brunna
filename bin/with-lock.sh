@@ -22,6 +22,11 @@ GIT_DIR=$(git rev-parse --git-dir 2>/dev/null) || { hub_say "with-lock: not in a
 # When that can't be asked, the git dir's: right for every project not switched on, and for one that is, the fence
 # refuses the mkdir below loudly
 LOCK_DIR=$("$HUB_ROOT/bin/py" "$HUB_ROOT/bin/project_git.py" op-lock "$PWD" 2>/dev/null) || LOCK_DIR="$GIT_DIR/agent-hub-op.lock"
+# its folder may be one the project writes (<top>/.brunna/): a link there is refused, never followed
+if [ -L "$(dirname "$LOCK_DIR")" ]; then
+  hub_say "with-lock: {path} can't be made here; nothing was run" path="$LOCK_DIR" >&2
+  exit 1
+fi
 mkdir -p "$(dirname "$LOCK_DIR")" 2>/dev/null
 MAX_WAIT=30
 waited=0
