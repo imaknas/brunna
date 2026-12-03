@@ -75,5 +75,7 @@
  "memory-fetch runs only in the project's memory checkout; nothing was run": "memory-fetch 只在專案的記憶 checkout 裡執行;什麼都沒執行",
  "memory-fetch writes only the memory branch's tracking ref; nothing was run": "memory-fetch 只寫記憶分支的 tracking ref;什麼都沒執行",
  "{project}'s memory repo isn't there ({path}); nothing was run": "{project} 的記憶 repo 不在({path});什麼都沒執行",
- "{project}'s memory repo couldn't be read ({why}); nothing was run": "讀不到 {project} 的記憶 repo({why});什麼都沒執行"
+ "{project}'s memory repo couldn't be read ({why}); nothing was run": "讀不到 {project} 的記憶 repo({why});什麼都沒執行",
+ "the platform's ref guard isn't in place ({path}); nothing was run": "平台的 ref guard 不在({path});什麼都沒執行",
+ "git through the platform can't start: its ref guard doesn't hold here (refused {refused}, landed {landed})": "經由平台的 git 無法啟動：它的 ref guard 在這裡守不住(拒絕 {refused},land {landed})"
 }

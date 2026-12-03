@@ -97,10 +97,12 @@ class Fixture(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.docs = {
-            "pa": {"name": "pa", "paths": {"workspace": str(self.ws), "origin": "https://example.invalid/pa.git"},
+            # its default branch named: the tests work on main as a branch of their own; the ref guard's tests name main
+            "pa": {"name": "pa", "paths": {"workspace": str(self.ws), "origin": "https://example.invalid/pa.git",
+                                           "branch": "trunk"},
                    "enforce": dict(self.on)},
             "pb": {"name": "pb", "paths": {"workspace": str(self.wsb)}, "enforce": {"sandbox": True}},
-            "pc": {"name": "pc", "paths": {"workspace": str(self.wsc)}, "enforce": dict(self.on)},
+            "pc": {"name": "pc", "paths": {"workspace": str(self.wsc), "branch": "trunk"}, "enforce": dict(self.on)},
         }
         (self.wsb / "secret").write_text(SECRET + "\n")
         self.settings = {}
@@ -729,7 +731,7 @@ class ConfigOp(Fixture):
         refused = [("config", "core.fsmonitor", "touch x"), ("config", "core.bare", "true"),
                    ("config", "filter.x.clean", "cat"), ("config", "remote.origin.pushurl", "https://e.invalid/x"),
                    ("config", "remote.origin.url", "https://example.invalid/other.git"),
-                   ("config", "branch.main.merge", "refs/heads/main"), ("config", "submodule.s.url", "https://e/x"),
+                   ("config", "branch.trunk.merge", "refs/heads/trunk"), ("config", "submodule.s.url", "https://e/x"),
                    ("config", "--global", "user.name", "x"), ("remote", "add", "up", "https://e.invalid/up.git"),
                    ("config", "--unset", "core.repositoryformatversion")]
         for args in refused:

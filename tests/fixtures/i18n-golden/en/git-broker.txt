@@ -270,6 +270,7 @@ error: No such remote: '<name>'
 <path> isn't inside <project>'s own folders; nothing was run
 git init failed: <why>
 git through the platform can't start: its hooks don't run here (the check commit's hook and result: <seen>)
+git through the platform can't start: its ref guard doesn't hold here (refused <refused>, landed <landed>)
 git through the platform can't start: its hooks couldn't be checked (<why>)
 git through the platform can't start: <why>
 git <sub> runs in place, inside your own sandbox, not through the platform; nothing was run
@@ -280,6 +281,7 @@ a commit is under way in this worktree (its hooks are running): nothing else cha
 another git call is changing this worktree; the commit wasn't started, try it again when that one ends
 the working folder can't be resolved; nothing was run
 <project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
+the platform's ref guard isn't in place (<path>); nothing was run
 git: a hook's request is over its limit; the commit is refused
 a tracked path named HEAD can't be committed through the platform (<path>)
 this worktree's git dir isn't inside its repo's; nothing was run
@@ -493,6 +495,7 @@ none declared
 the Command Line Tools aren't installed (xcode-select -p names none)
 no C compiler or macOS SDK under <dev>
 the Command Line Tools aren't found (<why>)
+the hook forwarder didn't build: <why>
 git: the hook <hook> isn't one the platform serves; the commit is refused
 git: the index the commit is written from isn't in this repo's git dir; the commit is refused
 a tracked path named HEAD can't be committed through the platform (<path>): a file of that name is a git-dir shape; the commit is refused
@@ -501,7 +504,6 @@ This project has the merge gate on (gate: strict): no direct commits to <branch>
 git: the commit message isn't in this repo's git dir; the commit is refused
 git: a git call the project's pre-commit hook started was still running after it ended; the commit is refused
 git: the project's <hook> hook couldn't be run in its sandbox; the commit is refused
-the hook forwarder didn't build: <why>
 git: a hook's request couldn't be read; the commit is refused
 git: the index the commit is written from can't be checked; the commit is refused
 git: the project's post-commit hook couldn't be run in its sandbox (the commit is made)

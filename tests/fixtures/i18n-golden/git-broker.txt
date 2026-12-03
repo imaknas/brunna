@@ -270,6 +270,7 @@ error:沒有這個 remote:'<name>'
 <path> 不在 <project> 自己的資料夾裡;什麼都沒執行
 git init 失敗:<why>
 經由平台的 git 無法啟動:它的 hook 在這裡跑不起來(檢查用 commit 的 hook 與結果:<seen>)
+經由平台的 git 無法啟動：它的 ref guard 在這裡守不住(拒絕 <refused>,land <landed>)
 經由平台的 git 無法啟動:無法檢查它的 hook(<why>)
 經由平台的 git 無法啟動:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
@@ -280,6 +281,7 @@ git:<s> 秒後停止(平台對單次呼叫的上限)
 另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
+平台的 ref guard 不在(<path>);什麼都沒執行
 git:hook 送來的請求超過上限;這次 commit 被拒絕
 名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>)
 這個 worktree 的 git 目錄不在它的 repo 裡;什麼都沒執行
@@ -493,6 +495,7 @@ ssh 只服務登記的 remote(<origin>)
 沒有安裝 Command Line Tools(xcode-select -p 沒有指出任何資料夾)
 <dev> 底下沒有 C 編譯器或 macOS SDK
 找不到 Command Line Tools(<why>)
+hook 轉送器建不起來:<why>
 git:平台不處理 <hook> 這個 hook;這次 commit 被拒絕
 git:這次 commit 依據的 index 不在這個 repo 的 git dir 裡;這次 commit 被拒絕
 名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>):這個名字的檔案長得像 git dir;這次 commit 被拒絕
@@ -501,7 +504,6 @@ submodule 項目不能透過平台 commit(<path>):平台不處理 submodule(擁�
 git:commit 訊息不在這個 repo 的 git dir 裡;這次 commit 被拒絕
 git:專案的 pre-commit hook 啟動的 git 呼叫，在 hook 結束後還在跑;這個 commit 被拒絕
 git:專案的 <hook> hook 沒辦法在它的沙箱裡執行;這個 commit 被拒絕
-hook 轉送器建不起來:<why>
 git:讀不懂 hook 送來的請求;這次 commit 被拒絕
 git:這次 commit 依據的 index 無法檢查;這次 commit 被拒絕
 git:專案的 post-commit hook 沒辦法在它的沙箱裡執行(commit 已經做好了)

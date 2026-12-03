@@ -4453,6 +4453,42 @@ and so does the Kelvin sign, or an NFD spelling. So:
 - `branch -M` stays one atomic transaction;
 - the test runner's literal `main`/`master` base is noted for E's follow-up.
 
+**Slice 5d, the ref guard as built (12-04).** `land` comes next.
+- **`bin/git-ref-guard.c`,** built with the forwarder (`git_hooks.build`). Its copies are `hooks/reference-transaction`
+  (beside the forwarder's) and `guard/reference-transaction` (alone).
+- **Its settings travel as `-c` pairs,** not environment variables: `refguard.protected`, `refguard.land` and
+  `refguard.memory`, which git hands a hook in `GIT_CONFIG_PARAMETERS` (measured). The guard takes the last of each.
+  `Broker.hardened(hooks, ctx, land)` adds them after the request's own `-c`. A request's `refguard.*` is refused by the
+  allowlist, and its own `GIT_CONFIG_PARAMETERS` as a `GIT_*` variable.
+- **Which folder:**
+  - `hooks/` for a commit in the project's own repo;
+  - `guard/` for every other P1 git there (`p1_argv`, `Compose.git`'s P1);
+  - `no-hooks/` elsewhere: scratch repos, the network path's staging repo, the rebuild.
+
+  With either of the first two, the guard's copy is checked first (refused when missing or not executable), and an
+  empty list refuses everything.
+- **The protected list** (`guarded_refs`): the registry's branch when it names one (else the broker's default, `main`
+  and `master`), and `refs/heads/agent-memory`. `protected()` changed the same way: a named branch alone.
+- **The memory mark** is set when the call's worktree is the memory checkout (decided per request; for a commit,
+  inside its hold), so the commit and its put-back can move agent-memory there.
+- **What the guard refuses, in the prepared phase:**
+  - a protected ref, folded whole;
+  - a name with a byte ≥ 0x80;
+  - a name whose fold equals an existing ref spelled otherwise (listed once by `git for-each-ref`, run directly).
+- **Every git** gets `-c gc.packRefs=false`. `pack-refs` and `refs migrate` aren't served (not in the allowlist).
+- **The self-check** adds the guard: a protected ref refused, and its land line let through, under the exec guard.
+- **Tests:** `RefGuard` covers:
+  - `update-ref` of `MAIN`, `REFS/heads/main` and a long-s `master`;
+  - `update-ref -d`, `branch -f`, `checkout -B`, a fetch into main, `branch -m side MAIN`;
+  - a linked worktree pointed at main, then a commit;
+  - a case alias of another branch;
+  - the memory branch from the main checkout and from the memory checkout;
+  - a request's `refguard.*` and `GIT_CONFIG_PARAMETERS`;
+  - a missing guard.
+
+  The broker's other suites run with the guard in: their throwaway projects name `trunk` as the default branch, so
+  they keep working on `main` as an ordinary branch.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

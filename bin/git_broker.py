@@ -104,6 +104,7 @@ CONFIG_CAP = 1 << 20
 INDEX_CAP = 256 << 20
 MESSAGE_CAP = 1 << 20      # a message given on stdin (-F -), read whole before git starts
 MESSAGE_FILE = "COMMIT_EDITMSG"
+SELF_CHECK_REF = "refs/heads/kept-by-the-self-check"   # the ref guard's list where no project is concerned
 STDIN_CAP = 64 << 20       # what a composed call reads from stdin (a patch, update-index lines), read whole first
 LOG_MAX = 4 << 20          # log.jsonl beyond this moves to log.jsonl.1 (one kept)
 STOP_GRACE_S = 2           # at a timeout: SIGTERM to the group, then this long before SIGKILL
@@ -495,6 +496,22 @@ class Broker:
             if asked != [(["pre-commit"], 1), (list(git_hooks.SERVED), 0)]:
                 raise Answer(_("git through the platform can't start: its hooks don't run here (the check commit's "
                                "hook and result: {seen})", seen=asked))
+            # the ref guard (slice 5d): a protected ref refused under the exec guard, and its land line let through
+            repo = str(work / "r")
+            head = subprocess.run([self.git, "rev-parse", "HEAD"], cwd=repo, env=env, capture_output=True, text=True,
+                                  timeout=60).stdout.strip()
+            base = [SANDBOX_EXEC, "-p", prof, self.git]
+            refused = subprocess.run([*base, *self.hardened(), "-c", f"core.hooksPath={self.etc / 'guard'}", "-c",
+                                      f"refguard.protected={SELF_CHECK_REF}", "update-ref", SELF_CHECK_REF, head],
+                                     cwd=repo, env=env, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            landed = subprocess.run([*base, *self.hardened(), "-c", f"core.hooksPath={self.etc / 'guard'}", "-c",
+                                     f"refguard.protected={SELF_CHECK_REF}", "-c",
+                                     f"refguard.land={'0' * len(head)} {head} {SELF_CHECK_REF}", "update-ref",
+                                     SELF_CHECK_REF, head], cwd=repo, env=env, capture_output=True, timeout=60,
+                                    stdin=subprocess.DEVNULL)
+            if refused.returncode == 0 or landed.returncode != 0:
+                raise Answer(_("git through the platform can't start: its ref guard doesn't hold here (refused "
+                               "{refused}, landed {landed})", refused=refused.returncode, landed=landed.returncode))
         except (OSError, subprocess.SubprocessError) as e:
             raise Answer(_("git through the platform can't start: its hooks couldn't be checked ({why})", why=e)) from None
         finally:
@@ -719,6 +736,8 @@ class Broker:
             ctx = self.place(project, doc, projects, cwd, call)
         else:
             ctx = self.context(project, doc, projects, cwd, call)
+        if ctx.get("git_dir") is not None and call.op != "commit":   # the ref guard's memory mark (slice 5d)
+            ctx = {**ctx, "memory": self.memory_worktree(ctx)}
         if call.index_file is not None:
             if (why := window_refusal(call)):
                 raise _sub(Answer(why), call.sub)
@@ -1186,16 +1205,37 @@ class Broker:
                 "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": ":",
                 "GIT_SEQUENCE_EDITOR": ":", **git_allow.ENV_FORCED, **(extra or {})}
 
-    def hardened(self, hooks: bool = False) -> list[str]:
-        """hooks: the platform's (git_hooks), only for a commit in the project's own repo; every other git gets an
-        empty hooks folder."""
-        return ["-c", f"core.hooksPath={self.etc / ('hooks' if hooks else 'no-hooks')}", "-c", "core.fsmonitor=false",
-                "-c", "maintenance.auto=false", "-c", "transfer.fsckObjects=true"]
+    def hardened(self, hooks: bool = False, ctx: dict | None = None, land: str | None = None) -> list[str]:
+        """The hooks folder and the settings every git of the broker's runs with. hooks: the platform's (git_hooks), for a
+        commit in the project's own repo; any other git there (ctx names the project's own repo) gets the ref guard
+        alone (git-broker.md, slice 5d); everything else an empty folder. With the guard: its copy checked first (it
+        fails closed, never skipped), and its settings as -c pairs after the request's own: the protected refs, the
+        memory checkout's mark (ctx["memory"]), land's one line. Ref packing off: its one transaction lists every ref."""
+        guarded = hooks or (ctx is not None and ctx.get("git_dir") is not None and self.own_repo(ctx))
+        folder = self.etc / ("hooks" if hooks else "guard" if guarded else "no-hooks")
+        out = ["-c", f"core.hooksPath={folder}", "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false",
+               "-c", "transfer.fsckObjects=true", "-c", "gc.packRefs=false"]
+        if guarded:
+            guard = folder / git_hooks.GUARD_HOOK
+            if not (guard.is_file() and not guard.is_symlink() and os.access(guard, os.X_OK)):
+                raise Answer(_("the platform's ref guard isn't in place ({path}); nothing was run", path=guard))
+            prot = sorted(self.guarded_refs(ctx)) if ctx is not None else [SELF_CHECK_REF]
+            out += ["-c", "refguard.protected=" + ",".join(prot)]
+            if ctx is not None and ctx.get("memory"):
+                out += ["-c", "refguard.memory=1"]
+            if land:
+                out += ["-c", f"refguard.land={land}"]
+        return out
+
+    def guarded_refs(self, ctx: dict) -> set[str]:
+        """What the ref guard keeps to land and the memory checkout: the default branch's refs, and the memory branch."""
+        import memory_paths
+        return {r.lower() for r in self.protected(ctx)} | {f"refs/heads/{memory_paths.BRANCH}"}
 
     def p1_argv(self, ctx: dict, args: list[str], gopts=(), hooks: bool = False) -> list[str]:
         import seatbelt
         prof = seatbelt.git_writer_profile(ctx["pol"], [ctx["common"]], ctx["readable"], self.git_paths)
-        return [SANDBOX_EXEC, "-p", prof, self.git, *gopts, *self.hardened(hooks), *args]
+        return [SANDBOX_EXEC, "-p", prof, self.git, *gopts, *self.hardened(hooks, ctx), *args]
 
     def run(self, conn, argv: list[str], cwd, env: dict, timeout: float, stdin_from_conn: bool = True,
             capture: bool = False, stdin_data: bytes | None = None, gate=None) -> tuple[int, bytes]:
@@ -1366,6 +1406,7 @@ class Broker:
         # inside the hold: nothing moves its HEAD between the look and the commit (5a's code review, 1)
         with self.holding(ctx["git_dir"]) if own else contextlib.nullcontext():
             memory = own and self.memory_worktree(ctx)   # the platform's notes: no project hooks, only notes
+            ctx = {**ctx, "memory": memory}   # its writes (the commit, a put-back) carry the ref guard's memory mark
             hooks = own and not memory
             gate = git_hooks.Gate(self, conn, ctx, call) if hooks else None
             ref, before = self.head_of(ctx)
@@ -1685,11 +1726,11 @@ class Broker:
         return None
 
     def protected(self, ctx: dict) -> set[str]:
-        """The default branch's refs: an upstream naming one is refused (r2 S3)."""
-        branches = {getattr(self, "default_branch", "main"), "main", "master"}
+        """The default branch's refs: an upstream naming one is refused (r2 S3), and only land moves one (the ref guard,
+        slice 5d). The registry's branch when it names one; else the broker's default, main and master."""
         if (b := (ctx["doc"].get("paths") or {}).get("branch")):
-            branches.add(str(b))
-        return {f"refs/heads/{b}" for b in branches}
+            return {f"refs/heads/{b}"}
+        return {f"refs/heads/{b}" for b in {getattr(self, "default_branch", "main"), "main", "master"}}
 
     def config_lock(self, fd: int) -> int:
         """config.lock, created exclusively and not following a link: the owner's concurrent git waits or fails."""

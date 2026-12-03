@@ -185,7 +185,7 @@ class Hooks(HooksBase):
     def test_a_commit_whose_hook_didnt_run_is_put_back(self):
         before = self.head()
         real = git_broker.Broker.hardened
-        with mock.patch.object(git_broker.Broker, "hardened", lambda b, hooks=False: real(b, False)):
+        with mock.patch.object(git_broker.Broker, "hardened", lambda b, hooks=False, ctx=None, land=None: real(b, False, ctx, land)):
             r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
         self.assertEqual(r.returncode, 1)
         self.assertIn("hooks didn't run", r.stderr.decode())
@@ -198,7 +198,7 @@ class Hooks(HooksBase):
         self.owner_git("checkout", "-q", "--detach")
         before = self.head()
         real = git_broker.Broker.hardened
-        with mock.patch.object(git_broker.Broker, "hardened", lambda b, hooks=False: real(b, False)):
+        with mock.patch.object(git_broker.Broker, "hardened", lambda b, hooks=False, ctx=None, land=None: real(b, False, ctx, land)):
             r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
         self.assertEqual(r.returncode, 1)
         self.assertIn("taken back", r.stderr.decode())
@@ -917,7 +917,8 @@ class Build(unittest.TestCase):
             return real(argv, **kw)
         with mock.patch.dict(git_hooks._BUILT, clear=True), mock.patch.object(git_hooks.subprocess, "run", spy):
             paths = git_hooks.build(tmp / "etc", lambda: tmp / "priv")
-        self.assertEqual([pathlib.Path(p).name for p in paths], list(git_hooks.SERVED))
+        self.assertEqual([pathlib.Path(p).name for p in paths],
+                         [*git_hooks.SERVED, git_hooks.GUARD_HOOK, git_hooks.GUARD_HOOK])   # hooks/, then guard/
         self.assertTrue(calls)
         for argv, env in calls:
             self.assertNotIn("xcrun", " ".join(map(str, argv)))
@@ -1239,6 +1240,86 @@ class SessionWorktree(HooksBase):
         self.assertFalse((wt / "ctl" / "settings.json").exists(), "skip-worktree: never written")
         self.assertEqual(self.owner_git("status", "--porcelain", cwd=wt).stdout, "", "clean")
         self.assertEqual(self.owner_git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt).stdout.strip(), "one")
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class RefGuard(HooksBase):
+    """Slice 5d: the ref guard on every git the broker runs in a switched-on project's repo. The default branch (main
+    here: the registry names none) and the memory branch move only by land and from the memory checkout."""
+
+    def setUp(self):
+        super().setUp()
+        self.docs["pa"]["paths"].pop("branch")
+        self.owner_git("commit", "-q", "--allow-empty", "-m", "second")
+        self.owner_git("branch", "-q", "side", "HEAD~1")
+        self.owner_git("checkout", "-q", "-b", "work")
+
+    def main(self) -> str:
+        return self.owner_git("rev-parse", "main").stdout.strip()
+
+    def test_every_way_to_move_main_is_refused(self):
+        before = self.main()
+        for args in (("update-ref", "refs/heads/MAIN", "side"), ("update-ref", "REFS/heads/main", "side"),
+                     ("update-ref", "refs/heads/ma\u017fter", "side"), ("update-ref", "-d", "refs/heads/main"),
+                     ("branch", "-f", "main", "side"), ("checkout", "-q", "-B", "main", "side"),
+                     ("fetch", "-q", ".", "+side:refs/heads/main"), ("branch", "-m", "side", "MAIN")):
+            with self.subTest(args):
+                r = self.wrapped(*args)
+                self.assertNotEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.main(), before)
+        # through HEAD: a linked worktree pointed at main, then a commit
+        self.assertEqual(self.wrapped("worktree", "add", "-q", "--detach", "wt").returncode, 0)
+        self.wrapped("symbolic-ref", "HEAD", "refs/heads/main", cwd=self.ws / "wt")
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "onto main", cwd=self.ws / "wt")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.main(), before)
+        # the control: another branch moves
+        r = self.wrapped("update-ref", "refs/heads/other", "side")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_case_alias_of_another_branch_is_refused(self):
+        self.owner_git("branch", "-q", "Feature", "HEAD")
+        before = self.owner_git("rev-parse", "Feature").stdout.strip()
+        r = self.wrapped("update-ref", "refs/heads/FEATURE", "side")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("another ref has the same name in another case", r.stderr.decode())
+        self.assertEqual(self.owner_git("rev-parse", "Feature").stdout.strip(), before)
+        self.assertEqual(self.wrapped("update-ref", "refs/heads/Feature", "side").returncode, 0, "spelled as it is")
+
+    def test_the_memory_branch_moves_only_from_the_memory_checkout(self):
+        self.owner_git("worktree", "add", "-q", "--orphan", "-b", "agent-memory", ".agent-memory")
+        mem = self.ws / ".agent-memory"
+        (mem / "memory").mkdir()
+        (mem / "memory" / "a.md").write_text("a\n")
+        self.owner_git("add", "memory", cwd=mem)
+        self.owner_git("commit", "-q", "-m", "notes", cwd=mem)
+        before = self.owner_git("rev-parse", "agent-memory").stdout.strip()
+        r = self.wrapped("update-ref", "refs/heads/agent-memory", "side")
+        self.assertNotEqual(r.returncode, 0, "not from the main checkout")
+        self.assertEqual(self.owner_git("rev-parse", "agent-memory").stdout.strip(), before)
+        (mem / "memory" / "b.md").write_text("b\n")
+        self.assertEqual(self.wrapped("add", "memory", cwd=mem).returncode, 0)
+        r = self.wrapped("commit", "-q", "-m", "more notes", cwd=mem)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(self.owner_git("rev-parse", "agent-memory").stdout.strip(), before)
+
+    def test_a_request_cant_set_the_guards_settings(self):
+        c = git_allow.classify(["-c", "refguard.land=x", "update-ref", "refs/heads/main", "side"], {})
+        self.assertEqual(c.kind, "refused")
+        r = self.wrapped("-c", "refguard.protected=refs/heads/none", "update-ref", "refs/heads/main", "side")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.main(), self.owner_git("rev-parse", "main").stdout.strip())
+        r = self.as_project([str(WRAPPER), "update-ref", "refs/heads/main", "side"],
+                            env=self.project_env(extra={"GIT_CONFIG_PARAMETERS": "'refguard.land'='x'"}))
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_the_guard_fails_closed_when_its_copy_is_gone(self):
+        guard = self.broker.etc / "guard" / git_hooks.GUARD_HOOK
+        guard.chmod(0o644)
+        self.addCleanup(guard.chmod, 0o755)
+        r = self.wrapped("update-ref", "refs/heads/other", "side")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ref guard isn't in place", r.stderr.decode())
 
 
 if __name__ == "__main__":

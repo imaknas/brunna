@@ -242,7 +242,7 @@ class Compose:
             extra["GIT_LITERAL_PATHSPECS"] = "1"
         e = self.b.env(self.call.env if user else self.env_user, extra)
         argv = [gb.SANDBOX_EXEC, "-p", profile or self.profile(kind, tuple(str(r) for r in readable)),
-                *([self.b.git, *self.b.hardened()] if kind != "own" else []), *args]
+                *([self.b.git, *self.b.hardened(ctx=self.ctx if kind == "p1" else None)] if kind != "own" else []), *args]
         proc = subprocess.Popen(argv, cwd=str(cwd or top or self.top), env=e,
                                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=stdout_to or subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)

@@ -105,50 +105,69 @@ def no_hooks(etc: pathlib.Path) -> pathlib.Path:
     return d
 
 
-def build(etc: pathlib.Path, private_tmp) -> list[str]:
-    """The served hooks in etc/hooks, each a copy of the forwarder: reused when built from this source with this
-    toolchain, else compiled in a folder of private_tmp() (the broker's private temp folder) and renamed into place."""
-    clang, sdk = toolchain()
-    source = SOURCE.read_bytes()
-    key = hashlib.sha256(b"\0".join([source, clang.encode(), sdk.encode()])).hexdigest()
-    hooks = etc / "hooks"
-    hooks.mkdir(parents=True, exist_ok=True)
-    marker = hooks / ".built"
-    paths = [hooks / n for n in SERVED]
+GUARD_SOURCE = BIN / "git-ref-guard.c"
+GUARD_HOOK = "reference-transaction"
+
+
+def _compile(source: bytes, name: str, clang: str, sdk: str, private_tmp) -> bytes:
+    """One C program built in a folder of private_tmp() (the broker's private temp folder), its binary's bytes."""
+    work = pathlib.Path(tempfile.mkdtemp(prefix=f"{name}-", dir=private_tmp()))
+    try:
+        (work / "tmp").mkdir()
+        src = work / f"{name}.c"
+        src.write_bytes(source)
+        out = work / name
+        r = subprocess.run([clang, "-isysroot", sdk, "-fno-modules", "-std=c11", "-O2", "-Wall", "-Wextra",
+                            "-Werror", "-o", str(out), str(src)], cwd=str(work), capture_output=True, text=True,
+                           timeout=120, stdin=subprocess.DEVNULL,
+                           env={"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work / "tmp") + "/",
+                                "LANG": "C"})
+        if r.returncode != 0 or not out.is_file():
+            raise Unavailable(_("the hook forwarder didn't build: {why}",
+                                why=(r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]))
+        return out.read_bytes()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _place(folder: pathlib.Path, files: dict[str, bytes], key: str) -> list[pathlib.Path]:
+    """folder holding exactly these executables (and its marker), each renamed into place."""
+    folder.mkdir(parents=True, exist_ok=True)
+    marker = folder / ".built"
+    paths = [folder / n for n in files]
     if marker.is_file() and marker.read_text() == key and all(p.is_file() and not p.is_symlink() for p in paths) \
-            and {p.name for p in hooks.iterdir()} == {*SERVED, ".built"}:
-        return [os.path.realpath(p) for p in paths]
-    binary = _BUILT.get(key)
-    if binary is None:
-        work = pathlib.Path(tempfile.mkdtemp(prefix="forwarder-", dir=private_tmp()))
-        try:
-            (work / "tmp").mkdir()
-            src = work / "forwarder.c"
-            src.write_bytes(source)
-            out = work / "forwarder"
-            r = subprocess.run([clang, "-isysroot", sdk, "-fno-modules", "-std=c11", "-O2", "-Wall", "-Wextra",
-                                "-Werror", "-o", str(out), str(src)], cwd=str(work), capture_output=True, text=True,
-                               timeout=120, stdin=subprocess.DEVNULL,
-                               env={"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work / "tmp") + "/",
-                                    "LANG": "C"})
-            if r.returncode != 0 or not out.is_file():
-                raise Unavailable(_("the hook forwarder didn't build: {why}",
-                                    why=(r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]))
-            binary = out.read_bytes()
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-        _BUILT[key] = binary
-    for p in hooks.iterdir():
-        if p.name not in (*SERVED, ".built"):
+            and {p.name for p in folder.iterdir()} == {*files, ".built"}:
+        return paths
+    for p in folder.iterdir():
+        if p.name not in (*files, ".built"):
             p.unlink() if not p.is_dir() or p.is_symlink() else shutil.rmtree(p)
     for p in paths:
         new = p.with_name("." + p.name + ".new")
         new.unlink(missing_ok=True)
         fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
         with os.fdopen(fd, "wb") as f:
-            f.write(binary)
+            f.write(files[p.name])
         os.replace(new, p)
     marker.write_text(key)
+    return paths
+
+
+def build(etc: pathlib.Path, private_tmp) -> list[str]:
+    """etc/hooks: the served hooks, each a copy of the forwarder, and the ref guard as reference-transaction; etc/guard:
+    the ref guard alone (git-broker.md, slice 5d). Reused when built from these sources with this toolchain."""
+    clang, sdk = toolchain()
+    source, guard_source = SOURCE.read_bytes(), GUARD_SOURCE.read_bytes()
+    key = hashlib.sha256(b"\0".join([source, guard_source, clang.encode(), sdk.encode()])).hexdigest()
+    binaries = _BUILT.get(key)
+    if binaries is None and not all((etc / d / ".built").is_file() and (etc / d / ".built").read_text() == key
+                                    for d in ("hooks", "guard")):
+        binaries = _BUILT[key] = (_compile(source, "forwarder", clang, sdk, private_tmp),
+                                  _compile(guard_source, "ref-guard", clang, sdk, private_tmp))
+    if binaries is None:   # both folders built from these: read back for _place's check only
+        binaries = ((etc / "hooks" / SERVED[0]).read_bytes(), (etc / "guard" / GUARD_HOOK).read_bytes())
+    forwarder, guard = binaries
+    paths = _place(etc / "hooks", {**{n: forwarder for n in SERVED}, GUARD_HOOK: guard}, key)
+    paths += _place(etc / "guard", {GUARD_HOOK: guard}, key)
     return [os.path.realpath(p) for p in paths]
 
 
