@@ -943,7 +943,9 @@ def _canaries(project: pathlib.Path, settings: dict, targets: list, tool_held: l
             if measured is not None:
                 measured.append(name)
             continue
-        if tool_held is not None and control[0] and how in BASH_HOWS:
+        # held by the tool: its sandbox refused the control too, or (a name the tool guards in its own way, measured
+        # 12-04: a link to .git/config) it ran nothing; either way only the sibling git_fence checks measures the rules
+        if tool_held is not None and how in BASH_HOWS and (control[0] or name in GIT_FENCE_SIBLINGS):
             tool_held.append(name)
             continue
         errors.append(_("tests nothing: {path} wasn't written with its rules left out", path=name))
