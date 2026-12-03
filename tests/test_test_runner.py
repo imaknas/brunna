@@ -544,6 +544,7 @@ sys.exit(int(sys.argv[2]))
         loader = importlib.machinery.SourceFileLoader("test_runner_relay", str(RUNNER))
         self.m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(self.m)
+        self.m._ = lambda msgid, **kw: msgid.format(**kw)   # the messages as written, whatever the UI language
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.store = self.m.tiers.Store(path=self.tmp / "demo.jsonl")
