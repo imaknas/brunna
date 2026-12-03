@@ -21,5 +21,6 @@
  "{names}: env inputs aren't passed to a sandboxed project's tiers (the starter's environment stays out of its sandbox)": "{names}:沙盒專案的測試層不會收到 env 輸入(啟動者的環境不進它的沙盒)",
  "{cli} test: the run of {project}'s tests was stopped by signal {signal}; nothing passed": "{cli} test:{project} 的測試被訊號 {signal} 停掉了;沒有通過任何東西",
  "{project} isn't sandboxed, but this checkout ({path}) is inside {other}'s folders, which {other}'s sandbox writes: its tests would run on what {other} can put there; move the checkout out of them; nothing was run": "{project} 沒有沙箱,但這份 checkout({path})在 {other} 的資料夾裡,而 {other} 的沙箱寫得到那裡:它的測試會跑在 {other} 能放進去的東西上;把 checkout 移出去;什麼都沒跑",
- "the staged index is too big to test": "暫存區的 index 太大,無法測試"
+ "the staged index is too big to test": "暫存區的 index 太大,無法測試",
+ "this folder isn't {project}'s; nothing was run": "這個資料夾不是 {project} 的;什麼都沒跑"
 }

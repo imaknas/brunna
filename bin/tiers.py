@@ -85,18 +85,19 @@ def selected(doc: dict, changed: list[str] | None, moment: str) -> list[dict]:
     return [t for t in tiers if not t.get("paths") or any(match(p, g) for p in changed for g in t["paths"])]
 
 
-def changed_paths(repo: pathlib.Path, base: str, head: str) -> list[str]:
-    """Paths that differ between two commits or trees (the runner passes the merge base and the exported tree)."""
-    r = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", "--no-renames", base, head],
+def changed_paths(repo: pathlib.Path, base: str, head: str, git: str = "git") -> list[str]:
+    """Paths that differ between two commits or trees (the runner passes the merge base and the exported tree, and its
+    own git)."""
+    r = subprocess.run([git, "-C", str(repo), "diff", "--name-only", "--no-renames", base, head],
                        capture_output=True, text=True, check=True)
     return [line for line in r.stdout.splitlines() if line]
 
 
 def affected(repo: pathlib.Path, base: str | None, head: str, moment: str,
-             docs: dict[str, dict]) -> list[tuple[str, dict]]:
+             docs: dict[str, dict], git: str = "git") -> list[tuple[str, dict]]:
     """docs: the repo's projects (name → v2 document). Today a repo has one project, whose folder is the repo's root,
     so its paths are the repo's paths."""
-    changed = None if base is None else changed_paths(repo, base, head)
+    changed = None if base is None else changed_paths(repo, base, head, git)
     return [(name, t) for name, doc in sorted(docs.items()) for t in selected(doc, changed, moment)]
 
 

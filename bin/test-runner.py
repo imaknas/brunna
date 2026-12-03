@@ -86,8 +86,18 @@ class SetupError(Exception):
     pass
 
 
+def real_git() -> str:
+    """git as found on PATH, past the platform's wrapper: the runner's own git writes only its run folder and reads in
+    place, so it never goes through the git broker (a commit gate the broker runs would otherwise call back into it while
+    its commit holds the index's lock; git-broker.md, step 3)."""
+    import shutil
+    wrapper = os.path.realpath(BIN / "git-wrapper")
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.realpath(d) != wrapper)
+    return shutil.which("git", path=path or "/usr/bin:/bin") or "git"
+
+
 def git(cwd, *args, env=None) -> str:
-    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+    r = subprocess.run([real_git(), "-C", str(cwd), *args], capture_output=True, text=True,
                        env={**os.environ, **(env or {})})
     if r.returncode != 0:
         raise SetupError(_("git {args}: {output}", args=" ".join(args), output=(r.stderr or r.stdout).strip()))
@@ -249,7 +259,7 @@ def export(top: pathlib.Path, source: str, rev: str | None, run: pathlib.Path, s
     if skip:
         left = [p for p in git(top, "ls-files", "-z", env=idx).split("\0") if p and is_control(p, list(skip))]
         if left:
-            subprocess.run(["git", "-C", str(top), "rm", "--cached", "-q", "--pathspec-from-file=-",
+            subprocess.run([real_git(), "-C", str(top), "rm", "--cached", "-q", "--pathspec-from-file=-",
                             "--pathspec-file-nul"], input="\0".join(left), text=True, check=True,
                            env={**os.environ, **idx}, capture_output=True)
             print(_("{n} {n:file|files} the sandbox may not create left out of the tested copy ({names})", n=len(left),
@@ -592,6 +602,7 @@ def main(argv: list[str]) -> int:
     src.add_argument("--rev")
     src.add_argument("--index", action="store_true")
     src.add_argument("--index-stdin", action="store_true", help=argparse.SUPPRESS)   # the git broker's commit gate
+    ap.add_argument("--project", help=argparse.SUPPRESS)   # the project the caller (the git broker) means: no other
     a = ap.parse_args(argv)
     staged = sys.stdin.buffer.read(INDEX_CAP + 1) if a.index_stdin else None
     if staged is not None and len(staged) > INDEX_CAP:
@@ -608,6 +619,8 @@ def main(argv: list[str]) -> int:
         # is decided by the folder, before any git: the repo's own pointers are the project's to write (review F1)
         cwd = pathlib.Path.cwd()
         claimed = claimant(cwd)
+        if a.project and (claimed or (None,))[0] != a.project:
+            raise SetupError(_("this folder isn't {project}'s; nothing was run", project=a.project))
         if claimed:
             name = claimed[0]
             inner = isolation.run_as_project(*claimed, [*hubconf.launch(BIN / "test-runner.py"), *argv],
@@ -645,11 +658,11 @@ def main(argv: list[str]) -> int:
             base = None
             if a.when in ("commit", "merge"):
                 main_branch = next((b for b in ("main", "master")
-                                    if subprocess.run(["git", "-C", str(top), "rev-parse", "--verify", "-q", b],
+                                    if subprocess.run([real_git(), "-C", str(top), "rev-parse", "--verify", "-q", b],
                                                       capture_output=True).returncode == 0), None)
                 if main_branch:
                     base = git(top, "merge-base", main_branch, a.rev or "HEAD")
-            chosen = tiers.affected(top, base, tree_id, a.when, {name: decl})
+            chosen = tiers.affected(top, base, tree_id, a.when, {name: decl}, real_git())
         if not chosen:
             print(_("brunna test: nothing to run for {project} ({when}): no declared tier is affected",
                     project=name, when=a.when))

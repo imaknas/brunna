@@ -608,3 +608,20 @@ class ExportCharacterized(unittest.TestCase):
         run = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
         self.assertEqual(self.mod.export(self.repo, "index", None, run, index=staged), tree)
         self.assertEqual(self.exported(run), files)
+
+    def test_its_own_git_is_never_the_platforms_wrapper(self):
+        wrapper = ROOT / "bin" / "git-wrapper"
+        with unittest.mock.patch.dict(os.environ, {"PATH": os.pathsep.join([str(wrapper), "/usr/bin", "/bin"])}):
+            self.assertNotEqual(os.path.realpath(self.mod.real_git()), os.path.realpath(wrapper / "git"))
+            self.assertTrue(os.path.realpath(self.mod.real_git()).startswith(("/usr/", "/bin/", "/Applications/",
+                                                                                "/Library/", "/opt/")))
+
+
+class ProjectNamed(unittest.TestCase):
+    setUp, tearDown, git, declare, run_ = Runner.setUp, Runner.tearDown, Runner.git, Runner.declare, Runner.run_
+
+    def test_a_folder_claimed_by_no_project_or_another_runs_nothing(self):
+        self.declare(runtime={"test": "sh check.sh"})
+        r = self.run_("--project", "other", "--when", "nightly")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("isn't other's", r.stderr)
