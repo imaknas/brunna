@@ -129,6 +129,7 @@ class Task:
         self.next_poll = 0.0
         self.out = None                       # a held call: (child, our id there), for a cancel
         self.promoted = False                 # a held call: answered as a task (else answered inline)
+        self.abort = threading.Event()        # a held call: set when it is cancelled (its wait ends, its slots freed)
         self.inline = None                    # a held call that ended before TASK_AFTER_S: (result, error text)
 
     def cap_s(self) -> float:
@@ -176,8 +177,14 @@ class Tasks:
         t.remote, t.version = remote, getattr(child, "version", None)
         self._take(t, created)
         with self.lock:
-            self.tasks[t.id] = t
-            t.next_poll = time.monotonic() + t.poll_ms / 1000
+            stopped = self.stopped
+            if not stopped:
+                self.tasks[t.id] = t
+                t.next_poll = time.monotonic() + t.poll_ms / 1000
+        if stopped:   # made after stop() took its snapshot: its record and cancel now, as stop() does
+            self._write(t, "session")
+            threading.Thread(target=self._cancel_remote, args=(t, STOP_GRACE_S), daemon=True).start()
+            return t
         self._ensure_poller(service)
         return t
 
@@ -282,7 +289,12 @@ class Tasks:
 
     # ---------- the client's side ----------
     def detail(self, t: Task) -> dict:
-        """The task as tasks/get gives it (DetailedTask): the result inlined once completed, the error once failed."""
+        """The task as tasks/get gives it (DetailedTask): the result inlined once completed, the error once failed;
+        read under the table's lock, so an ending is seen whole."""
+        with self.lock:
+            return self._detail(t)
+
+    def _detail(self, t: Task) -> dict:
         d = {"taskId": t.id, "status": t.status, "createdAt": iso(t.created), "lastUpdatedAt": iso(t.updated),
              "ttlMs": t.ttl_ms, "pollIntervalMs": t.poll_ms}
         if t.message:
@@ -300,6 +312,7 @@ class Tasks:
         """The task held here; None for one of this project's no longer held; Unknown for any other id."""
         if not self.mine(tid):
             raise Unknown(tid)
+        self._evict()   # a result past TASK_KEEP_S is gone when asked for, not only when another task ends
         with self.lock:
             return self.tasks.get(tid)
 
@@ -331,8 +344,10 @@ class Tasks:
             return self.detail(t)
         if t.kind == "service":
             self._cancel_remote(t, ASK_S)
-        elif t.out is not None:
-            t.out[0].cancel(t.out[1], "cancelled by its client")
+        else:
+            if t.out is not None:
+                t.out[0].cancel(t.out[1], "cancelled by its client")
+            t.abort.set()   # the held call stops waiting: a server need not answer a cancelled request
         self.end(t, "cancelled")
         return self.detail(t)
 
@@ -465,9 +480,11 @@ class Tasks:
         for t in open_:
             if t.kind == "service":
                 sends.append(threading.Thread(target=self._cancel_remote, args=(t, STOP_GRACE_S), daemon=True))
-            elif t.out is not None:
-                sends.append(threading.Thread(target=t.out[0].cancel, args=(t.out[1], "its session ended"),
-                                              daemon=True))
+            else:
+                t.abort.set()
+                if t.out is not None:
+                    sends.append(threading.Thread(target=t.out[0].cancel, args=(t.out[1], "its session ended"),
+                                                  daemon=True))
         end = time.monotonic() + STOP_GRACE_S
         for th in sends:
             th.start()

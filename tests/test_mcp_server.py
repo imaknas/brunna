@@ -425,6 +425,35 @@ class Server(unittest.TestCase):
         self.assertFalse((code / "notes" / ".git").exists(), "declined: nothing was done")
 
 
+    def test_a_signal_while_the_connect_question_waits_ends_the_process(self):
+        """Step 13b: a signal reaches the main thread inside Client.confirm's wait for the user's answer."""
+        import signal
+        import time
+        code = self.tmp / "code"
+        (code / "notes").mkdir(parents=True)
+        cfg = json.loads((self.tmp / "config" / "hub.json").read_text())
+        cfg["connect"] = {"roots": [str(code)]}
+        (self.tmp / "config" / "hub.json").write_text(json.dumps(cfg))
+        p = subprocess.Popen([sys.executable, "-c", self.HIDDEN_OFF, str(BIN), str(BIN / "mcp_server.py")],
+                             env=self.env, cwd=self.tmp, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        for m in ({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                      "protocolVersion": "2025-11-25", "capabilities": {"elicitation": {}}}},
+                  {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                      "name": "connect_project", "arguments": {"path": str(code / "notes")}}}):
+            p.stdin.write(json.dumps(m) + "\n")
+        p.stdin.flush()
+        while (line := p.stdout.readline()):
+            if '"elicitation/create"' in line:
+                break
+        self.assertIn("elicitation/create", line, "the question is out: the main thread waits in confirm")
+        start = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        p.wait(5)
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertFalse((code / "notes" / ".git").exists())
+
     # ---- the modern era (docs/design/service-ecosystem.md step 13a) ----
     @staticmethod
     def meta(version="2026-07-28", caps=None, name="t"):

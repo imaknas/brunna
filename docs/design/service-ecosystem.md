@@ -2036,6 +2036,15 @@ the record written and the cancel at the stand-in), and a legacy session with a 
 before the build (`tests/fixtures/mcp-legacy-services-golden.json`; unchanged but for the three task tools beside
 `services`).
 
+The code's blind review (12-03) found one blocking point, taken: a client's `notifications/cancelled` for a request
+not yet answered, while brunna waited inline on a service's task, reached nothing (the service's job ran on, up to its
+ttl). Until a request is answered, its cancel now cancels its task (`tasks/cancel` at the service, or the held call),
+and the cancelled request gets no answer. Its should-fix items, taken: a cancelled held call stops waiting for its
+answer (`Child.request`'s `abort`), so its `TASK_SLOTS` and `SERVICE_CALLS` slots are freed at once, since a server
+needn't answer a cancelled request; `detail` reads under the table's lock; a result past `TASK_KEEP_S` is evicted when
+asked for; a task adopted after `stop()` gets its record and cancel; and the tests for a signal after stdin's end with a
+task open, during `Services.start()` and during the connect question, and for admission at the slot cap.
+
 Not measured on a real client: Claude Code's interactive path against `brunna mcp`'s own tasks (it needs a model turn),
 and the-crucible through the relay (calling its tools writes into its data; M3 measured its server directly).
 

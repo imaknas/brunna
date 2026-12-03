@@ -219,12 +219,40 @@ class HeldTasks(Base):
         self.assertEqual((s.tasks.slots_n, s.tasks.open_n), (0, 0))
         self.assertEqual([r[3:] for r in self.records], [(True,)], "inline: no ended")
 
-    def test_task_cancel_cancels_the_held_call(self):
-        s = self.services("legacy", NAP_S="5")
-        t = s.call("svc__nap", {})
+    def test_task_cancel_cancels_the_held_call_and_frees_its_slots(self):
+        s = self.services("legacy", NAP_S="30")
+        released = []
+        t = s.call("svc__nap", {}, release=lambda: released.append(1))
         self.assertEqual(s.tasks.cancel(t.id)["status"], "cancelled")
         self.assertIn("notifications/cancelled", [m["method"] for m in self.seen()])
+        self.assertTrue(until(lambda: released == [1], 3), "a server needn't answer a cancelled request: not waited for")
+        self.assertEqual((s.tasks.slots_n, s.tasks.open_n), (0, 0))
         self.assertEqual([r[3:] for r in self.records], [(False, "cancelled")])
+
+    def test_a_client_cancel_before_task_after_s_ends_the_held_call_inline(self):
+        s = self.services("legacy", NAP_S="30")
+        released = []
+
+        class Hook:   # as brunna mcp's: a cancel naming the request reaches the child and the held call's wait
+            def between(self, c, rid, abort=None):
+                threading.Timer(0.3, lambda: (c.cancel(rid, "x"), abort.set())).start()
+        res = s.call("svc__nap", {}, Hook(), release=lambda: released.append(1))
+        self.assertIsInstance(res, dict, "never promoted to a task")
+        self.assertTrue(res["isError"])
+        self.assertTrue(until(lambda: released == [1], 3))
+        self.assertEqual((s.tasks.slots_n, s.tasks.open_n), (0, 0))
+
+    def test_admission_at_the_slot_cap_with_parallel_calls(self):
+        s = self.services("legacy", NAP_S="2")
+        got = []
+        with mock.patch.object(service_tasks, "TASK_SLOTS", 1):
+            ths = [threading.Thread(target=lambda: got.append(s.call("svc__nap", {}))) for _ in range(2)]
+            for th in ths:
+                th.start()
+            for th in ths:
+                th.join(10)
+        self.assertEqual(sorted(isinstance(g, service_tasks.Task) for g in got), [False, True],
+                         "one held task; the other, with no slot, ran inline to its end")
 
     def test_a_held_call_runs_to_task_max_s(self):
         s = self.services("legacy", NAP_S="30")
@@ -337,8 +365,8 @@ class Sessions(unittest.TestCase):
         (self.tmp / "config" / "brunna.json").write_text(json.dumps(
             {"v": 1, "services_root": str(self.tmp / "services"), "registry_dir": "projects"}))
         self.logf = self.tmp / "child.log"
-        (self.tmp / "svc" / "run.sh").write_text(
-            f'CHILD_LOG="{self.logf}" JOB_S=1 POLL_MS=100 exec "{sys.executable}" "{CHILD}" tasks\n')
+        (self.tmp / "svc" / "run.sh").write_text(   # slow: a start that takes 3 s (a signal during Services.start)
+            f'[ -f slow ] && sleep 3\nCHILD_LOG="{self.logf}" JOB_S=1 POLL_MS=100 exec "{sys.executable}" "{CHILD}" tasks\n')
         (self.tmp / "svc" / "brunna-service.yaml").write_text(
             'v: 3\nname: svc\nwhat: "a stand-in"\ninterface: 1\ncli: {run: "/bin/sh run.sh"}\n'
             'mcp: {run: "/bin/sh run.sh"}\ndrain: true\n')
@@ -496,11 +524,53 @@ class Sessions(unittest.TestCase):
         self.ask(0, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
         self.ask(1, "tools/list")
         self.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "inbox", "arguments": {}}})
-        time.sleep(0.05)
+        time.sleep(0.1)
         start = time.monotonic()
         self.p.send_signal(signal.SIGTERM)
         self.p.wait(5)
         self.assertLess(time.monotonic() - start, 0.5)
+        self.assertFalse(any(m.get("id") == 2 for m in self.got) or any(
+            m and m.get("id") == 2 for m in iter(lambda: self.q.get(timeout=1), None)),
+            "it was still in hubbus's subprocess when the signal came")
+
+    def test_a_signal_during_the_services_start(self):
+        (self.tmp / "svc" / "slow").write_text("")
+        self.open()
+        self.ask(0, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
+        self.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        time.sleep(0.5)
+        start = time.monotonic()
+        self.p.send_signal(signal.SIGTERM)
+        self.p.wait(5)
+        self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_a_signal_after_stdin_s_end_with_a_task_open(self):
+        self.open()
+        m = meta()
+        self.ask(1, "tools/list", {"_meta": m})
+        self.ask(2, "tools/call", {"_meta": m, "name": "svc__forever", "arguments": {}})
+        self.p.stdin.close()
+        start = time.monotonic()
+        self.p.send_signal(signal.SIGTERM)
+        self.p.wait(5)
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertEqual([c.get("ended") for c in self.calls()], ["session"])
+
+    def test_a_cancel_before_the_answer_cancels_the_service_s_task(self):
+        """A client without the extension waits inline on a service's task: its notifications/cancelled reaches the
+        service's tasks/cancel, and the cancelled request gets no answer."""
+        self.open()
+        self.ask(0, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
+        self.ask(1, "tools/list")
+        self.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "svc__forever",
+                                                                                 "arguments": {}}})
+        self.assertTrue(until(lambda: self.logf.exists() and "tools/call" in self.logf.read_text()))
+        time.sleep(0.5)
+        self.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}})
+        self.assertTrue(until(lambda: "tasks/cancel" in self.logf.read_text(), 5), "the task cancelled at the service")
+        self.assertTrue(until(lambda: [c.get("ended") for c in self.calls()] == ["cancelled"], 5))
+        self.assertEqual(self.ask(3, "ping")["result"], {})
+        self.assertFalse(any(x.get("id") == 2 for x in self.got), "the cancelled request isn't answered")
 
 
 if __name__ == "__main__":

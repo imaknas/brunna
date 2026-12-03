@@ -732,7 +732,8 @@ class Client:
         self.elicitation, self.next_id = False, 0
         self.pending: list[str] = []   # what arrived while waiting for an answer, for serve() to handle next
         import threading as _t
-        self.inflight: dict = {}       # the client's id of a service call under way → (the service's child, our id there)
+        self.inflight: dict = {}       # the client's id of a service call under way → how to cancel it (reason)
+        self.cancelled: set = set()    # ids the client cancelled before their call was answered
         self.inflight_lock = _t.Lock()
         self.slots = _t.BoundedSemaphore(SERVICE_CALLS)
         self.threads: list = []
@@ -767,22 +768,31 @@ class Client:
         client = self
 
         class Hook:
-            def between(self, child, rid: str) -> None:
+            def between(self, child, rid: str, abort=None) -> None:
+                """abort: set too on a cancel (a held call stops waiting for its answer, its slots freed)."""
+                def stop(reason: str) -> None:
+                    child.cancel(rid, reason)
+                    if abort is not None:
+                        abort.set()
                 with client.inflight_lock:
-                    client.inflight[mid] = (child, rid)
+                    client.inflight[mid] = stop
         return Hook()
 
     def cancel(self, mid, reason: str) -> None:
+        """The client's notifications/cancelled for mid: whatever its call is now (out at a child, or a task not yet
+        answered: step 13b) is cancelled; one already answered is no longer here, so the cancel is ignored."""
         with self.inflight_lock:
-            out = self.inflight.get(mid)
-        if out:
-            out[0].cancel(out[1], reason)
+            stop = self.inflight.get(mid)
+            if stop:
+                self.cancelled.add(mid)
+        if stop:
+            stop(reason)
 
     def cancel_all(self, reason: str) -> None:
         with self.inflight_lock:
             out = list(self.inflight.values())
-        for child, rid in out:
-            child.cancel(rid, reason)
+        for stop in out:
+            stop(reason)
 
     def service_call(self, services, mid, tname: str, args: dict, req: "Req | None" = None) -> None:
         """One service's call on a thread of its own: the client may have several out at once (an MCP client sends
@@ -802,13 +812,23 @@ class Client:
                 result = services.call(tname, args, self.call_hook(mid), release=self.slots.release)
             except Exception as e:   # noqa: BLE001 — every call gets an answer
                 result = {"content": [{"type": "text", "text": _("platform error: {e!r}", e=e)}], "isError": True}
-            finally:
+            t = result if isinstance(result, service_tasks.Task) else None
+            if t is not None:
+                # until mid is answered, a cancel naming it cancels the task (at the service, or its held call)
+                def cancel(reason, t=t):
+                    threading.Thread(target=services.tasks.cancel, args=(t.id,), daemon=True).start()
                 with self.inflight_lock:
-                    self.inflight.pop(mid, None)   # answered, or detached: a later cancel naming mid is ignored
-            if isinstance(result, service_tasks.Task):
-                result = self.as_task(services.tasks, result, req, started)
-                if result is None:
-                    return
+                    early = mid in self.cancelled
+                    self.inflight[mid] = cancel
+                if early:
+                    cancel("")
+                result = self.as_task(services.tasks, t, req, started)
+            with self.inflight_lock:
+                self.inflight.pop(mid, None)   # answered, or detached: a later cancel naming mid is ignored
+                cancelled = mid in self.cancelled
+                self.cancelled.discard(mid)
+            if t is not None and cancelled:   # the client cancelled it: a task it no longer waits for isn't answered
+                return
             send({"jsonrpc": "2.0", "id": mid, "result": stamp(result)})
         t = threading.Thread(target=run, daemon=True)
         self.threads = [x for x in self.threads if x.is_alive()] + [t]
@@ -820,7 +840,8 @@ class Client:
         answered inline if it ends by TASK_AFTER_S, else with the text naming the task (step 13b)."""
         import service_tasks
         if req is not None and req.tasks:
-            return {**tasks.detail(t), "resultType": "task"}
+            created = {k: v for k, v in tasks.detail(t).items() if k not in ("result", "error")}
+            return {**created, "resultType": "task"}
         tasks.wait(t, max(0.0, started + service_tasks.TASK_AFTER_S - time.monotonic()))
         if t.status == "working":
             return {"content": [{"type": "text", "text": _(

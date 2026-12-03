@@ -746,22 +746,25 @@ class Services:
         t = self.tasks.held(res_, name, own, started)
 
         class Hook:   # where a cancel goes: the client's request id until it is answered as a task, then the task's
-            def between(self, c, rid):
+            def between(self, c, rid, abort=None):
                 t.out = (c, rid)
                 if client is not None and not t.promoted:
-                    client.between(c, rid)
+                    client.between(c, rid, t.abort)
 
         def run():
             result, why, reason = None, None, None
             try:
                 try:
-                    result = call_tool(child, name, own, args, Hook(), limit=service_tasks.TASK_MAX_S)
+                    result = call_tool(child, name, own, args, Hook(), limit=service_tasks.TASK_MAX_S, abort=t.abort)
                 except mcp_relay.Draining:
                     route, again = self._lookup(served)
                     if route is None or again is None:
                         raise mcp_relay.Stopped(_("{tool} is no longer served", tool=served)) from None
-                    result = call_tool(again, name, route[1], args, Hook(), limit=service_tasks.TASK_MAX_S)
+                    result = call_tool(again, name, route[1], args, Hook(), limit=service_tasks.TASK_MAX_S,
+                                       abort=t.abort)
                 result = self.filtered(name, result)
+            except mcp_relay.Cancelled:
+                why, reason = _("the call was cancelled"), "cancelled"
             except mcp_relay.NoAnswer as e:
                 why, reason = str(e), "time_limit"
                 if t.out is not None:
@@ -833,7 +836,7 @@ def asked_for(asks) -> str:
 
 
 def call_tool(child, service: str, own: str, args: dict, client=None, tasks: bool = False,
-              limit: float = CALL_S) -> dict:
+              limit: float = CALL_S, abort=None) -> dict:
     """One tools/call on child, within limit: a modern child's state-only input_required retried with its
     requestState (at most MRTR_TRIES), one asking for input ended as a tool error; the result as the child gave it.
     With tasks the call declares the tasks extension and a CreateTaskResult (resultType task) comes back as it is."""
@@ -841,7 +844,8 @@ def call_tool(child, service: str, own: str, args: dict, client=None, tasks: boo
     params = {"name": own, "arguments": args}
     for attempt in range(MRTR_TRIES + 1):
         res = child.request("tools/call", params, max(0.1, end - time.monotonic()),
-                            while_waiting=(lambda c, rid: client.between(c, rid)) if client else None, tasks=tasks)
+                            while_waiting=(lambda c, rid: client.between(c, rid)) if client else None, tasks=tasks,
+                            abort=abort)
         kind = res.get("resultType")
         if kind in (None, "complete") or (kind == "task" and tasks):
             return res

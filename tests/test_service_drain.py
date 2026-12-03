@@ -49,7 +49,7 @@ class Fake:
         self.drained = True
         self.drain_seen.set()
 
-    def request(self, method, params, timeout, while_waiting=None, tasks=False):
+    def request(self, method, params, timeout, while_waiting=None, tasks=False, abort=None):
         if self.drained:
             raise mcp_relay.Draining("draining")
         self.calls.append(params["name"])

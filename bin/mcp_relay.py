@@ -62,6 +62,10 @@ class Stopped(ChildError):
     """Its server has stopped (or its stdin can't be written)."""
 
 
+class Cancelled(ChildError):
+    """The caller stopped waiting (its call was cancelled; the child was told)."""
+
+
 class Draining(ChildError):
     """The child is draining (a newer version took its place): the call goes to the one that took it."""
 
@@ -170,10 +174,12 @@ class Child:
         except (OSError, ValueError) as e:
             raise Stopped(f"{self.name}: its server has stopped ({e})") from None
 
-    def request(self, method: str, params: dict, timeout: float, while_waiting=None, tasks: bool = False) -> dict:
+    def request(self, method: str, params: dict, timeout: float, while_waiting=None, tasks: bool = False,
+                abort=None) -> dict:
         """Send a request; its result, or ChildError. while_waiting(child, our_id) is called once it is sent (the
         caller records where a cancel goes). A modern child's request carries the _meta; with tasks, its client
-        capabilities declare the tasks extension (a call that may become a task, tasks/get, tasks/cancel)."""
+        capabilities declare the tasks extension (a call that may become a task, tasks/get, tasks/cancel). abort (an
+        Event): set, the wait ends with Cancelled (a held call cancelled: the child was told; nothing waits for it)."""
         q: queue.Queue = queue.Queue()
         if self.era == "modern":
             params = {**params, "_meta": self.meta(tasks)}
@@ -198,6 +204,8 @@ class Child:
                 while_waiting(self, rid)
             while True:
                 left = end - time.monotonic()
+                if abort is not None and abort.is_set():
+                    raise Cancelled(f"{self.name}: {method} cancelled")
                 if left <= 0:
                     raise NoAnswer(f"{self.name}: no answer to {method} in {int(timeout)} s")
                 try:
