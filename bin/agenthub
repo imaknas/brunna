@@ -2518,6 +2518,8 @@ def doctor_session_hosts(add) -> None:
             if offered else "")
         return
     counts = None
+    for why in shp.last_problems():   # what the last status page tick couldn't show inside the hosts, once
+        add("info", _("shown inside the session hosts at the last tick: {why}", why=why))
     for name in names:
         try:
             mod = shp.load(name)
@@ -2543,8 +2545,7 @@ def doctor_session_hosts(add) -> None:
         add("ok", _("session host {name}: in use", name=name))
         for note in shp.notes(name):   # the host's own settings, the owner's to change
             add("info", _("{host}: {note}", host=name, note=note))
-        for why in shp.last_problems():   # what the last status page tick couldn't show inside the hosts
-            add("info", _("shown inside the session hosts at the last tick: {why}", why=why))
+
         if counts is None:   # every host's panes once, only when one is in use
             import time
             try:

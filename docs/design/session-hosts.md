@@ -420,7 +420,12 @@ merge.
    (herdr: a pane token, `pane report-metadata <pane> --source brunna --token brunna_run=mail --ttl-ms`, never the
    agent-state route), taken away when the fork is done; only joined panes, so a claim alone never earns one. herdr
    draws it on the agent's row where the owner's `[ui.sidebar.agents] rows` name `$brunna_run` (doctor says so).
-   Measured on the probe: set and cleared. **Worktree events: not built.** herdr gives them only on its socket
+   Measured on the probe: set and cleared. It shows rarely: a reply to a session that is still open and idle is told
+   through the session's own wake first, so a fork with its context runs mostly for a closed session, which has no pane;
+   what reaches a live pane is a session the wake couldn't reach. A pane gone since (closed, or moved: its id changes)
+   is never written to, its word left to its lifetime; a workspace token likewise, and each place is written on its own
+   (herdr answers `workspace_not_found` / `pane_not_found` for one that is gone, measured), so one gone place never stops
+   the rest. **Worktree events: not built.** herdr gives them only on its socket
    (`events.subscribe`, no command), so a notice sooner than the status page's tick needs a long-running client of
    herdr's socket protocol as a platform service; the status page already finds a sandboxed project's worktrees outside
    its folder, herdr's included, every tick (`worktrees.outside_its_folder`, 12-03). The gain is minutes, the cost a

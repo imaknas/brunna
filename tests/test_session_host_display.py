@@ -124,6 +124,30 @@ class Display(unittest.TestCase):
             self.assertTrue(self.show(letters={"a": 1}, needs=["n1"]))
         self.assertEqual(fake.SHOWN, [])
 
+    def test_a_pane_gone_since_is_never_written_to(self):
+        self.show(resuming={"s1": 1})
+        self.looked["fake"]["projects"].pop("p1")   # closed, or moved (its id changed)
+        self.looked["fake"]["joined"].pop("p1")
+        self.show(resuming={})
+        self.assertEqual(self.shown("report"), [("p1", shp.RUN_KEY, shp.RUN_MAIL)], "no clear to a pane that's gone")
+        state = json.loads((self.tmp / "state" / "session-hosts" / "shown.json").read_text())
+        self.assertEqual(state["fake"]["reported"], [])
+
+    def test_a_corrupt_state_file_is_never_trusted(self):
+        (self.tmp / "state" / "session-hosts").mkdir(parents=True)
+        (self.tmp / "state" / "session-hosts" / "shown.json").write_text(json.dumps(
+            {"fake": {"needs": "x1", "reported": "p1", "annotated": [3, "p1"]}}))
+        self.assertEqual(self.show(letters={"a": 1}, needs=["x1"], resuming={}), [])
+        self.assertEqual(self.shown("report"), [], "a string is not a list of panes")
+        self.assertEqual(self.shown("annotate")[0][2], ("p1",), "only the strings of what was stored")
+        self.assertEqual(self.shown("notify"), [], "unreadable needs: a first look")
+
+    def test_what_broke_is_kept_for_doctor(self):
+        with mock.patch.object(shp, "configured", side_effect=[["fake"], RuntimeError("x")]):
+            problems = self.show(needs=["x1"])
+        self.assertTrue(any("broke" in p for p in problems))
+        self.assertEqual(shp.last_problems(), problems)
+
     def test_one_run_at_a_time(self):
         import fcntl
         (self.tmp / "state" / "session-hosts").mkdir(parents=True)
@@ -162,13 +186,25 @@ class HerdrDisplay(unittest.TestCase):
         placed = herdr.annotate([(["work/w3:p1", "work/w4:p1"], 3), (["work/w3:p2"], 0), (["work/w3:p9"], 2)],
                                 "brunna_mail", [])
         self.assertEqual(self.calls, [self.token("w3", 5), self.token("w4", 3)])
-        self.assertEqual(placed, ["work/w3", "work/w4"])
+        self.assertEqual(placed, {"placed": ["work/w3", "work/w4"], "failed": 0})
 
     def test_a_place_set_before_and_now_at_zero_is_cleared_once(self):
-        placed = herdr.annotate([(["work/w3:p1"], 0)], "brunna_mail", ["work/w3", "--evil/w9", "work/x"])
+        placed = herdr.annotate([(["work/w3:p1"], 0)], "brunna_mail", ["work/w3", "--evil/w9", "work/x", "work/w8"])
         self.assertEqual(self.calls, [["--session", "work", "workspace", "report-metadata", "w3", "--source", "brunna",
-                                       "--clear-token", "brunna_mail"]])
-        self.assertEqual(placed, [])
+                                       "--clear-token", "brunna_mail"]],
+                         "a place holding no pane now (closed: w8) is left to its lifetime, never written to")
+        self.assertEqual(placed, {"placed": [], "failed": 0})
+
+    def test_a_place_that_cant_be_written_doesnt_stop_the_others(self):
+        def run(argv, **kw):
+            self.calls.append(argv[1:])
+            rc = 1 if "w3" in argv else 0   # herdr: workspace_not_found
+            return subprocess.CompletedProcess(argv, rc, "{}", "")
+        with mock.patch.object(herdr.subprocess, "run", run):
+            got = herdr.annotate([(["work/w3:p1"], 2), (["work/w4:p1"], 1), (["work/w5:p1"], 0)], "brunna_mail",
+                                 ["work/w5"])
+        self.assertEqual(got, {"placed": ["work/w4"], "failed": 1})
+        self.assertEqual(len(self.calls), 3, "w3 failed, w4 set, w5 cleared")
 
     def test_nothing_odd_reaches_the_command_line(self):
         herdr.annotate([(["--x/w3:p1", "work/--y", "w3:p1", None], 3), (None, 1)], "brunna_mail", None)
@@ -206,3 +242,43 @@ class HerdrDisplay(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_mailbox_wake as tmw  # noqa: E402
+
+
+class Resuming(tmw.Harness):
+    """hubbus resuming(): the sessions the platform answers mail for in a background fork now."""
+
+    def resume(self, mid, sid, minutes_ago=0):
+        import datetime
+        r = self.m.get_message(self.c, mid)
+        self.c.execute("BEGIN IMMEDIATE")
+        self.m.claim(self.c, [r], "resume", session=sid, run="r1")
+        self.c.execute("COMMIT")
+        if minutes_ago:
+            ts = self.m.iso(self.m.now() - datetime.timedelta(minutes=minutes_ago))
+            self.c.execute("UPDATE events SET ts=? WHERE id=?", (ts, f"{mid}:delivered:resume"))
+            self.c.commit()
+
+    def test_a_fork_running_counts_until_its_letter_is_answered(self):
+        self.send("m1", "proj", "question", to_session="S1")
+        self.send("m2", "proj", "question", to_session="S1")
+        self.resume("m1", "S1")
+        self.resume("m2", "S1")
+        self.assertEqual(self.m.resuming(self.c), {"S1": 2})
+        self.c.execute("BEGIN IMMEDIATE")
+        self.m.publish(self.c, "m1:done", "message.done", "proj", "proj", "m1", {"note": "x"})
+        self.c.execute("COMMIT")
+        self.assertEqual(self.m.resuming(self.c), {"S1": 1})
+
+    def test_one_past_its_time_or_handed_to_a_handler_doesnt(self):
+        self.send("m1", "proj", "question", to_session="S1")
+        self.resume("m1", "S1", minutes_ago=self.m.RESUME_TIMEOUT_MIN + 1)
+        self.send("m2", "proj", "question", to_session="S2")
+        self.resume("m2", "S2")
+        self.c.execute("BEGIN IMMEDIATE")
+        self.m.claim(self.c, [self.m.get_message(self.c, "m2")], "handler")   # the fork couldn't start
+        self.c.execute("COMMIT")
+        self.assertEqual(self.m.resuming(self.c), {})

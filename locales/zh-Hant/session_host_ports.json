@@ -26,5 +26,8 @@
  "the platform's session records can't be read now": "平台的 session 紀錄現在讀不到",
  "matching panes to sessions didn't finish in time": "窗格對 session 沒有在時間內做完",
  "matching panes to sessions broke: {error}": "窗格對 session 出錯:{error}",
- "{n} new {n:thing needs|things need} you": "有 {n} 件新的事需要你"
+ "{n} new {n:thing needs|things need} you": "有 {n} 件新的事需要你",
+ "the session hosts' state can't be written: {error}": "session host 的狀態寫不進去:{error}",
+ "showing inside the session hosts broke: {error}": "在 session host 裡顯示時出錯:{error}",
+ "{name}: {n} {n:place|places} in its sidebar couldn't be written": "{name}:側欄有 {n} 個位置寫不進去"
 }

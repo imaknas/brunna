@@ -461,7 +461,7 @@ class Dispatch(unittest.TestCase):
         self.assertEqual([s["id"] for s in st["stuck"]], ["q1"])
         # A3 (step 1): held letters are listed apart (none here: no MCP server is running)
         self.assertEqual(sorted(st), ["corrupt", "held", "job_failed_24h", "letters", "no_wake", "projects",
-                                    "record_conflicts", "stuck", "to_muninn", "waiting"])
+                                    "record_conflicts", "resuming", "stuck", "to_muninn", "waiting"])
         self.assertEqual(st["held"], [])
 
     # --- hook ---

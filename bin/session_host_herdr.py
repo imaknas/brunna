@@ -156,33 +156,44 @@ def _place(pane_id) -> str | None:
     return None
 
 
-def annotate(groups, key: str, previous) -> list[str]:
+def annotate(groups, key: str, previous, deadline: float | None = None) -> dict:
     """Each workspace holding a group's panes gets the sum of those groups' counts as its token `key`
-    (`workspace report-metadata <workspace> --source brunna --token key=N --ttl-ms …`); one in previous now at 0 is
-    cleared (`--clear-token`). Returns the "<session>/<workspace>" places set. herdr draws a workspace's token in its
-    sidebar only where the owner's own sidebar rows name it ($key: notes())."""
+    (`workspace report-metadata <workspace> --source brunna --token key=N --ttl-ms …`); one in previous that still holds a
+    pane and is now at 0 is cleared (`--clear-token`); one that holds none (closed: herdr answers workspace_not_found) is
+    left to its lifetime. Each workspace on its own: {"placed": ["<session>/<workspace>" holding the token now],
+    "failed": n}. herdr draws a workspace's token in its sidebar only where the owner's own sidebar rows name it ($key:
+    notes())."""
     import time
     from session_host_ports import ANNOTATE_TTL_S
     if not isinstance(key, str) or not _TOKEN.fullmatch(key):
         raise HostUnknown(_("herdr refused the read"))
-    deadline = time.monotonic() + CALL_BUDGET_S
+    deadline = min(deadline, time.monotonic() + CALL_BUDGET_S) if deadline else time.monotonic() + CALL_BUDGET_S
     sums = {}
     for pane_ids, count in groups or []:
         n = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
         for place in {pl for pid in pane_ids or [] if (pl := _place(pid))}:
             sums[place] = sums.get(place, 0) + n
     now = {pl for pl, n in sums.items() if n > 0}
-    clear = {pl for pl in previous or [] if isinstance(pl, str) and PLACE.fullmatch(pl) and pl not in now}
+    clear = {pl for pl in previous or [] if isinstance(pl, str) and pl in sums and pl not in now}
+    placed, failed = set(), 0
     for place in sorted(now | clear):
         session, _sl, workspace = place.partition("/")
         args = ["workspace", "report-metadata", workspace, "--source", "brunna"]
         args += ["--token", f"{key}={sums[place]}", "--ttl-ms", str(ANNOTATE_TTL_S * 1000)] if place in now \
             else ["--clear-token", key]
-        _run(args, session=session, deadline=deadline)
-    return sorted(now)
+        try:
+            _run(args, session=session, deadline=deadline)
+        except HostUnknown:
+            failed += 1
+            if place in clear:
+                placed.add(place)   # still holds the old count: cleared next time
+            continue
+        if place in now:
+            placed.add(place)
+    return {"placed": sorted(placed), "failed": failed}
 
 
-def report(pane_id: str, key: str, value: str | None) -> None:
+def report(pane_id: str, key: str, value: str | None, deadline: float | None = None) -> None:
     """The value as the token `key` on one pane (`pane report-metadata <pane> --source brunna --token key=value
     --ttl-ms …`; None clears it): display only, never the agent-state route. herdr draws a pane's token in its sidebar's
     agent rows only where the owner's own rows name it ($key: notes())."""
@@ -196,14 +207,16 @@ def report(pane_id: str, key: str, value: str | None) -> None:
     import time
     args = ["pane", "report-metadata", pane, "--source", "brunna"]
     args += ["--clear-token", key] if value is None else ["--token", f"{key}={value}", "--ttl-ms", str(ANNOTATE_TTL_S * 1000)]
-    _run(args, session=session, deadline=time.monotonic() + CALL_BUDGET_S)
+    own = time.monotonic() + CALL_BUDGET_S
+    _run(args, session=session, deadline=min(deadline, own) if deadline else own)
 
 
-def notify(title: str, body: str) -> str | None:
+def notify(title: str, body: str, deadline: float | None = None) -> str | None:
     """herdr's own notice (`notification show`, no sound) in each running session; None when one showed it, else why
     not: herdr shows none while its notices are off (ui.toast.delivery, the owner's setting)."""
     import time
-    deadline = time.monotonic() + CALL_BUDGET_S
+    own = time.monotonic() + CALL_BUDGET_S
+    deadline = min(deadline, own) if deadline else own
     shown, why = False, None
     for session in running_sessions(deadline):
         d = _json(_run(["notification", "show", str(title)[:60], "--body", str(body)[:200], "--sound", "none"],

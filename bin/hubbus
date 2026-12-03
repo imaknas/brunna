@@ -4082,14 +4082,25 @@ def resuming(c) -> dict:
     RESUME_TIMEOUT_MIN, its letter not yet replied to or closed): what a session host shows on that session's pane
     (docs/design/session-hosts.md step 6)."""
     out = {}
-    for e in c.execute("SELECT ref, payload FROM events WHERE type='message.delivered' AND"
-                       " json_extract(payload,'$.via')='resume' AND ts >= ?",
+    for e in c.execute("SELECT ref, payload FROM events WHERE type='message.delivered' AND ts >= ? AND"
+                       " json_extract(payload,'$.via')='resume'",
                        (iso(now() - datetime.timedelta(minutes=RESUME_TIMEOUT_MIN)),)).fetchall():
         sid = payload(e).get("session")
         r = get_message(c, e["ref"])
-        if isinstance(sid, str) and sid and r is not None and not answered(c, r):
+        # a fork that couldn't start was handed to a handler instead (resume()): not this session's
+        if isinstance(sid, str) and sid and r is not None and not answered(c, r) \
+                and not has_via(c, r["id"], "handler") and not has_via(c, r["id"], "triage"):
             out[sid] = out.get(sid, 0) + 1
     return out
+
+
+def _resuming_or_none(c):
+    """resuming(), or None when it can't be read (a status reader leaves what it shows from it as it was)."""
+    try:
+        return resuming(c)
+    except Exception as e:
+        log_once("resuming", _("cannot tell which sessions are being answered in the background: {e!r}", e=e))
+        return None
 
 
 def cmd_status(as_json: bool) -> None:
@@ -4138,7 +4149,7 @@ def cmd_status(as_json: bool) -> None:
     out = {"projects": per, "stuck": stuck, "held": held, "waiting": waiting, "letters": delivery_paths(c),
            "to_muninn": {"n": len(items), "oldest": items[0]["ts"] if items else None},
            "job_failed_24h": failed, "corrupt": corrupt, "record_conflicts": conflicts, "no_wake": wake_gaps(),
-           "resuming": resuming(c)}
+           "resuming": _resuming_or_none(c)}
     if as_json:
         print(json.dumps(out, ensure_ascii=False))
         return

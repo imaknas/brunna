@@ -52,11 +52,13 @@ ALLOW_TEST_ONLY = False   # tests set it to use the fake
 #   panes     panes(machine=None) -> [HostPane]; raises HostUnknown when the look fails (never [] for "couldn't look")
 #   wake      can_wake(pane_id) -> bool, wake(pane_id, text) -> bool (not built: step 5 of the design is dropped)
 #   watch     events(since) -> iterator of HostEvent, bounded by the adapter
-#   annotate  annotate(groups, key, previous) -> [place]: display only. groups: [(pane_ids, count)], one per project;
-#             by each place in the host's sidebar holding any of a group's panes, the counts of the groups there added
-#             up, under the name key; a place in previous (what the last call returned) now at 0 is cleared. Returns the
-#             places now set (opaque to the platform). It must not outlive the platform: a lifetime of ANNOTATE_TTL_S
-#             where the host has one
+#   annotate  annotate(groups, key, previous) -> {"placed": [place], "failed": n}: display only. groups:
+#             [(pane_ids, count)], one per project, every pane of this tick's look; by each place in the host's sidebar
+#             holding any of a group's panes, the counts of the groups there added up, under the name key; a place in
+#             previous (what the last call placed) that holds a pane now and is at 0 is cleared, one that holds none is
+#             left to its lifetime (it may be gone). Each place on its own: "placed" is what holds the token now,
+#             "failed" how many places couldn't be written. A lifetime of ANNOTATE_TTL_S where the host has one
+#   Functions with a `deadline` parameter get the caller's (time.monotonic()), and start nothing past it
 #   notify    notify(title, body) -> str | None: the host's own notice; None when shown, else why not in fixed words
 #             (the owner turned the host's notices off, say)
 #   An adapter may also have notes() -> [str]: what the owner can do in the host's own settings for these to show
@@ -352,7 +354,14 @@ def call(name: str, capability: str, fn: str, *args, deadline: float | None = No
     # an adapter whose one call makes several of the host's own (one per session) declares its whole budget,
     # CALL_BUDGET_S, and keeps its commands inside it, so none is left running past it
     budget = getattr(mod, "CALL_BUDGET_S", CALL_TIMEOUT_S)
-    got, e = _bounded(lambda: getattr(mod, fn)(*args, **kwargs), _timeout(deadline, budget + 1))
+    target = getattr(mod, fn)
+    try:
+        import inspect
+        if deadline is not None and "deadline" in inspect.signature(target).parameters:
+            kwargs = {**kwargs, "deadline": deadline}   # its own commands stop where the caller's budget does
+    except (TypeError, ValueError):
+        pass
+    got, e = _bounded(lambda: target(*args, **kwargs), _timeout(deadline, budget + 1))
     return (None, _why(name, e)) if e is not None else (got, None)
 
 
@@ -589,6 +598,11 @@ def last_problems() -> list[str]:
     return [str(x) for x in got][:10] if isinstance(got, list) else []
 
 
+def _strings(x) -> list[str]:
+    """A stored list of strings, or [] (a state file written by hand, or by an older version, is never trusted)."""
+    return [s for s in x if isinstance(s, str)] if isinstance(x, list) else []
+
+
 def display(looked: dict, letters: dict | None, needs_ids: list | None, resuming: dict | None = None,
             deadline: float | None = None) -> list[str]:
     """What the platform shows inside each host in use, from this tick's look (looked: pane_counts' second argument):
@@ -607,12 +621,16 @@ def display(looked: dict, letters: dict | None, needs_ids: list | None, resuming
     try:
         state.mkdir(parents=True, exist_ok=True)
         lock = open(state / ".lock", "w")
+    except OSError as e:
+        return [_("the session hosts' state can't be written: {error}", error=type(e).__name__)]
+    try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except OSError:   # another run is showing them now
+        lock.close()
         return []
+    problems = []
     try:
         seen = _read_json(state / "shown.json")
-        problems = []
         for name in configured():
             mine = seen.get(name) if isinstance(seen.get(name), dict) else {}
             try:
@@ -623,7 +641,7 @@ def display(looked: dict, letters: dict | None, needs_ids: list | None, resuming
             look = looked.get(name)
             if "notify" in have and needs_ids is not None:
                 now_ids = sorted({str(i) for i in needs_ids})
-                before = mine.get("needs")
+                before = _strings(mine.get("needs")) if isinstance(mine.get("needs"), list) else None
                 new = [i for i in now_ids if isinstance(before, list) and i not in set(before)]
                 moved_on = True
                 if new:
@@ -637,7 +655,8 @@ def display(looked: dict, letters: dict | None, needs_ids: list | None, resuming
                 if moved_on:
                     mine["needs"] = now_ids
             if "report" in have and look and look.get("joined") is not None and resuming is not None:
-                before = set(mine.get("reported") or [])
+                # a pane gone since (closed, moved: its id changes) is left to its lifetime, never written to
+                before = set(_strings(mine.get("reported"))) & set(look["projects"])
                 now = {pid for pid, (state_, sid) in look["joined"].items() if state_ == "joined" and resuming.get(sid)}
                 done = set(before)
                 for pid in sorted(now - before):
@@ -659,21 +678,27 @@ def display(looked: dict, letters: dict | None, needs_ids: list | None, resuming
                     if proj:
                         groups.setdefault(proj, []).append(pid)
                 pairs = [(ids, int(letters.get(proj) or 0)) for proj, ids in sorted(groups.items())]
-                placed, why = call(name, "annotate", "annotate", pairs, MAIL_KEY, list(mine.get("annotated") or []),
-                                   deadline=deadline)
+                got, why = call(name, "annotate", "annotate", pairs, MAIL_KEY, _strings(mine.get("annotated")),
+                                deadline=deadline)
                 if why:
                     problems.append(why)
-                elif isinstance(placed, list):
-                    mine["annotated"] = sorted(str(x) for x in placed)
+                elif isinstance(got, dict):
+                    mine["annotated"] = sorted(_strings(got.get("placed")))
+                    if got.get("failed"):
+                        problems.append(_("{name}: {n} {n:place|places} in its sidebar couldn't be written", name=name,
+                                          n=int(got["failed"])))
             seen[name] = mine
         seen = {k: v for k, v in seen.items() if k in configured()}   # a host no longer in use is forgotten
         _write_json(state / "shown.json", seen)
-        _write_json(state / "problems.json", {"problems": problems})
-        return problems
     except Exception as e:   # never the page's failure
-        return [type(e).__name__]
+        problems.append(_("showing inside the session hosts broke: {error}", error=type(e).__name__))
     finally:
+        try:
+            _write_json(state / "problems.json", {"problems": problems})
+        except OSError:
+            pass
         lock.close()
+    return problems
 
 
 def notes(name: str) -> list[str]:

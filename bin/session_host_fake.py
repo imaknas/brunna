@@ -50,9 +50,9 @@ def server_process(args) -> bool:
     return args == "fake-server"
 
 
-def annotate(groups, key, previous) -> list:
+def annotate(groups, key, previous) -> dict:
     SHOWN.append(("annotate", (tuple((tuple(ids), n) for ids, n in groups), key, tuple(previous))))
-    return sorted({ids[0] for ids, n in groups if n and ids})
+    return {"placed": sorted({ids[0] for ids, n in groups if n and ids}), "failed": 0}
 
 
 NOTIFY_OFF: str | None = None   # why notify() shows nothing (tests)
