@@ -1138,6 +1138,13 @@ except Exception:   # advisory: never the reason a platform process (the watchdo
     LOADED_REV = None
 
 
+def test_results(project: str) -> pathlib.Path:
+    """A sandboxed project's test passes as the platform saw them (bin/tiers.py, docs/design/git-broker.md "Open point
+    E"): in the platform's state, which no sandbox of a project reads or writes. Only a run started outside the
+    project's sandbox writes and reads it; the repo's own store stays the project's claims. Taken at call time."""
+    return STATE / "test-results" / f"{project}.jsonl"
+
+
 def landed_file() -> pathlib.Path:
     return STATE / "code-landed"
 

@@ -111,6 +111,54 @@ class Runner(unittest.TestCase):
         r = self.run_("--tier", "t", "--force", **(env or {}))
         return r, pathlib.Path(out.read_text().strip()) if out.exists() else None
 
+    def counted(self):
+        """A sandboxed project whose one tier counts its runs (in its own git dir, which its sandbox writes)."""
+        ran = self.ws / ".git" / "ran"
+        self.declare(v=2, enforce={"sandbox": True}, tests=[{"tier": "t", "when": ["merge"], "run": f'echo x >> "{ran}"'}])
+        return ran
+
+    def runs(self, ran):
+        return len(ran.read_text().splitlines()) if ran.exists() else 0
+
+    @unittest.skipUnless(SANDBOX_HERE, "needs this machine's sandbox adapter, outside any sandbox")
+    def test_a_pass_in_the_projects_own_git_dir_is_no_hit_for_a_run_started_outside_its_sandbox(self):
+        """Open point E (docs/design/git-broker.md): the repo's store is the project's to write; a run the platform
+        starts takes hits only from the platform's own."""
+        ran = self.counted()
+        platform = self.tmp / "state" / "test-results" / "demo.jsonl"
+        repo = names.repo_dir(self.ws / ".git") / "test-results.jsonl"
+        r = self.run_("--tier", "t")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.runs(ran), 1)
+        kept = [json.loads(x) for x in platform.read_text().splitlines()]
+        self.assertEqual([(x["project"], x["tier"], x["ok"], x["moment"]) for x in kept], [("demo", "t", True, "merge")])
+        # the inner run also left its word in the repo's store, for the project's own runs inside its sandbox
+        self.assertIn(kept[0]["key"], repo.read_text())
+        r = self.run_("--tier", "t")
+        self.assertIn("already passed", r.stdout, "the platform's own pass is a hit")
+        self.assertEqual(self.runs(ran), 1)
+        # what the project can write: a pass for this very key in its git dir. Without the platform's, no hit
+        platform.unlink()
+        r = self.run_("--tier", "t")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("already passed", r.stdout)
+        self.assertEqual(self.runs(ran), 2, "the tier ran again")
+
+    @unittest.skipUnless(SANDBOX_HERE, "needs this machine's sandbox adapter, outside any sandbox")
+    def test_a_run_inside_the_projects_sandbox_keeps_the_repos_store(self):
+        """A session's own run (already confined): it can't reach the platform's store, and takes the project's own
+        claims, as everything else it decides is the project's."""
+        ran = self.counted()
+        platform = self.tmp / "state" / "test-results" / "demo.jsonl"
+        argv = isolation.wrap("demo", self.ws, [PY, str(RUNNER), "--tier", "t"])
+        env = {**self.env, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+        for n in (1, 1):
+            r = subprocess.run(argv, cwd=self.ws, env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(self.runs(ran), n)
+        self.assertIn("already passed", r.stdout, "its own earlier pass")
+        self.assertFalse(platform.exists(), "nothing written where only the platform writes")
+
     def test_a_tiers_temp_folder_is_private_and_goes_with_the_run(self):
         """Tests execute what they write there: in the system's temp folder a sandboxed project's process ran its code as the user."""
         r, tmp = self.tier_tmpdir()
@@ -470,6 +518,78 @@ class Wrapped(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("15", err.getvalue())
         self.assertNotIn("can't be done here", err.getvalue())
+
+
+class Relay(unittest.TestCase):
+    """The pipes between a run started outside a sandboxed project's sandbox and the run inside it (git-broker.md,
+    "Open point E"): the outer believes only what the inner says on them, and nothing when it says nothing."""
+
+    INNER = r"""
+import json, os, sys
+k, v = (int(x) for x in os.environ["TIER_RELAY_FDS"].split(","))
+keys = json.loads(os.read(k, 1 << 20) or b"[]")
+out = os.fdopen(v, "w")
+for line in json.loads(sys.argv[1]):
+    out.write(json.dumps(line).replace("SENT", keys[0] if keys else "") + "\n")
+sys.exit(int(sys.argv[2]))
+"""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("test_runner_relay", str(RUNNER))
+        self.m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(self.m)
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.store = self.m.tiers.Store(path=self.tmp / "demo.jsonl")
+
+    def wrapped(self, lines, rc=0, keys=()):
+        import io
+        from contextlib import redirect_stderr
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = self.m.run_wrapped("demo", [sys.executable, "-c", self.INNER, json.dumps(lines), str(rc)],
+                                      {"PATH": "/usr/bin:/bin"}, relay=self.store, keys=set(keys), moment="merge")
+        return code, err.getvalue()
+
+    K = "a" * 64
+
+    def test_a_run_that_says_nothing_passes_nothing(self):
+        code, err = self.wrapped([])
+        self.assertEqual(code, 2)
+        self.assertIn("didn't report", err)
+
+    def test_its_results_go_into_the_platforms_store(self):
+        code, _err = self.wrapped([{"relay": 1}, {"key": self.K, "project": "demo", "tier": "t", "result": "pass",
+                                                  "moment": "merge", "output": "/x.log"}])
+        self.assertEqual(code, 0)
+        self.assertTrue(self.store.passed(self.K))
+        self.assertEqual(self.store.passing(), {self.K})
+
+    def test_a_hit_it_wasnt_handed_is_a_refusal(self):
+        code, err = self.wrapped([{"relay": 1}, {"key": self.K, "project": "demo", "tier": "t", "result": "hit"}])
+        self.assertEqual(code, 2)
+        self.assertIn("wasn't handed over", err)
+        code, _err = self.wrapped([{"relay": 1}, {"key": "SENT", "project": "demo", "tier": "t", "result": "hit"}],
+                                  keys=["b" * 64])
+        self.assertEqual(code, 0, "a key it was handed")
+
+    def test_another_projects_or_moments_result_isnt_taken(self):
+        code, err = self.wrapped([{"relay": 1},
+                                  {"key": self.K, "project": "other", "tier": "t", "result": "pass", "moment": "merge"},
+                                  {"key": self.K, "project": "demo", "tier": "t", "result": "pass", "moment": "nightly"},
+                                  {"key": "zz", "project": "demo", "tier": "t", "result": "pass", "moment": "merge"}])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.store.records(), [])
+        self.assertEqual(err.count("not taken"), 3)
+
+    def test_a_failed_run_still_records_its_failure(self):
+        self.store.record(self.K, "demo", "t", True, "merge")
+        code, _err = self.wrapped([{"relay": 1}, {"key": self.K, "project": "demo", "tier": "t", "result": "fail",
+                                                  "moment": "merge"}], rc=1)
+        self.assertEqual(code, 1)
+        self.assertFalse(self.store.passed(self.K))
 
 
 if __name__ == "__main__":

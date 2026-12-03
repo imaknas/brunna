@@ -22,5 +22,9 @@
  "{cli} test: the run of {project}'s tests was stopped by signal {signal}; nothing passed": "{cli} test:{project} 的測試被訊號 {signal} 停掉了;沒有通過任何東西",
  "{project} isn't sandboxed, but this checkout ({path}) is inside {other}'s folders, which {other}'s sandbox writes: its tests would run on what {other} can put there; move the checkout out of them; nothing was run": "{project} 沒有沙箱,但這份 checkout({path})在 {other} 的資料夾裡,而 {other} 的沙箱寫得到那裡:它的測試會跑在 {other} 能放進去的東西上;把 checkout 移出去;什麼都沒跑",
  "the staged index is too big to test": "暫存區的 index 太大,無法測試",
- "this folder isn't {project}'s; nothing was run": "這個資料夾不是 {project} 的;什麼都沒跑"
+ "this folder isn't {project}'s; nothing was run": "這個資料夾不是 {project} 的;什麼都沒跑",
+ "{cli} test: {project}'s result for {tier} could not be kept: {error}": "{cli} test:{project} 的 {tier} 結果沒能記下:{error}",
+ "{cli} test: {project}'s run: {problem}; not taken": "{cli} test:{project} 那次執行:{problem};不採用",
+ "{cli} test: {project}'s run didn't report what it ran to the platform; nothing passed": "{cli} test:{project} 那次執行沒有向平台回報它跑了什麼;不算通過",
+ "the platform's relay for {project}'s results can't be read ({error}); nothing was run": "平台交給 {project} 回報結果的管道讀不到({error});什麼都沒跑"
 }

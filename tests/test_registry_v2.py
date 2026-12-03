@@ -7,6 +7,7 @@ validator reads v2 and upgrades v1 as it reads it.
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import sys
 import tempfile
@@ -180,6 +181,13 @@ class NightlyJobs(unittest.TestCase):
             jobs = registry.nightly_test_jobs(idx, set())
             self.assertEqual([j["name"] for j in jobs], ["a/nightly-tests"])
             self.assertIn("--when nightly --force --rev HEAD", jobs[0]["command"])
+            # even a sandboxed project's: the runner wraps its own run, so its results reach the platform's store
+            # (docs/design/git-broker.md, "Open point E")
+            idx["projects"]["a"]["enforce"] = {"sandbox": True}
+            cmd = registry.nightly_test_jobs(idx, set())[0]["command"]
+            self.assertTrue(cmd.startswith(f"cd {shlex.quote(str(ws))} && "), cmd)
+            self.assertIn(" -I -B ", cmd)
+            self.assertNotIn("sandboxed-run", cmd)
             self.assertTrue(jobs[0]["background"])
             self.assertEqual(registry.nightly_test_jobs(idx, {"a/nightly-tests"}), [], "a job of that name wins")
         finally:

@@ -18,9 +18,11 @@ tests are, which of them a change needs, and whether a run already happened. Sta
   key(tree, tier, inputs, env) → str     what a result depends on: the tested tree, the declared run and jobs.max (not
                                          the worker count), the inputs' values, the tier environment, KEY_FORMAT
   Store(common_dir)                      one store per repo, in its git common dir (brunna/test-results.jsonl):
+  Store(path=…)                          or the platform's for a sandboxed project (hubconf.test_results, below)
     .record(key, project, tier, ok, moment, output)
     .passed(key) → bool                  a pass not older than MAX_AGE_DAYS, unless the latest nightly run of the key
                                          failed (a flaky pass does not stay green for merges and deploys)
+    .passing() → {key}                   every key that passed() now
   RunLog(common_dir)                     the waiting report's measurements (test-waiting.md B7), beside the store
                                          (brunna/test-runs.jsonl): one line per tier per invocation, hits included,
                                          with how long it took. Measurement only: what counts as a pass is the store's
@@ -28,8 +30,14 @@ tests are, which of them a change needs, and whether a run already happened. Sta
     .record(**fields)                    {at, run, project, tier, moment, caller, source, result: hit|pass|fail,
                                          secs (the tier), total (from the invocation's start to this result), tree}
 
-The store is read and written by whoever runs the tests, as itself: a session's runner, or a project's own job. The
-platform never opens it directly (test-waiting B4); it reads results through a project_git job.
+Which store (docs/design/git-broker.md, "Open point E"): an unsandboxed project's runs, and brunna's, keep the repo's,
+read and written by whoever runs the tests, as itself (no boundary: every process of theirs is the owner's). A
+sandboxed project's repo store is the project's to write, so it holds only the project's own claims: a run inside its
+sandbox (a session's) keeps it, and nothing else believes it. A run started outside the sandbox (the owner's commit
+hook or terminal, the git broker's gate, the nightly run) keeps the platform's store, <state>/test-results/<project>.jsonl,
+which no sandbox reads or writes: it hands the run inside the keys that pass (its only hits) and records what that run
+says on the relay (RelayStore, verdicts), never what the repo's git dir holds. The run log and the flaky log stay in the
+repo's git dir: measurements, never a reason to skip a tier.
 """
 from __future__ import annotations
 
@@ -175,11 +183,19 @@ def flaky_records(common_dir: pathlib.Path) -> list[dict]:
 
 
 class Store:
-    def __init__(self, common_dir: pathlib.Path):
-        self.path = names.repo_dir(common_dir) / "test-results.jsonl"
+    def __init__(self, common_dir: pathlib.Path | None = None, path: pathlib.Path | None = None):
+        self.path = path if path is not None else names.repo_dir(common_dir) / "test-results.jsonl"
+
+    def passing(self, now: datetime.datetime | None = None) -> set[str]:
+        """Every key that passed() now (what a wrapped run is handed as its hits)."""
+        keys = {r.get("key") for r in self.records() if r.get("ok") and isinstance(r.get("key"), str)}
+        return {k for k in keys if self.passed(k, now)}
 
     def records(self) -> list[dict]:
         return read_jsonl(self.path)
+
+    def hit(self, key_: str, project: str, tier: str) -> None:
+        """A hit is the run log's to note (RelayStore says it to the outer runner)."""
 
     def record(self, key_: str, project: str, tier: str, ok: bool, moment: str, output: str = "") -> None:
         append_jsonl(self.path, {"key": key_, "project": project, "tier": tier, "ok": ok, "moment": moment,
@@ -199,3 +215,93 @@ class Store:
             return False
         now = now or datetime.datetime.now().astimezone()
         return (now - at).days < MAX_AGE_DAYS and mine[-1].get("ok", False)
+
+
+# ---------- the relay between a wrapped run and the runner that started it (git-broker.md, "Open point E") ----------
+# A sandboxed project's run started outside its sandbox re-runs itself inside it (isolation.run_as_project). The outer
+# runner, the platform's process, keeps the platform's store; the inner one, in the sandbox, is handed the keys that
+# pass on one inherited pipe and says what it did on another, one JSON line per event. The outer believes nothing the
+# repo's git dir holds.
+
+RELAY_VAR = "TIER_RELAY_FDS"        # "<keys>,<verdicts>": no platform prefix, so isolation.kept_env never carries a stale one
+RELAY_CAP = 4 << 20                 # bytes read from either pipe
+HELLO = {"relay": 1}
+
+
+def _key_ok(k) -> bool:
+    return isinstance(k, str) and len(k) == 64 and all(c in "0123456789abcdef" for c in k)
+
+
+class RelayStore:
+    """The inner run's store: hits only from the keys the outer runner handed over; every result written to the
+    verdict pipe, and to the repo's store too (local: the project's own claims, which only runs inside its sandbox
+    read, so they keep their hits; test-waiting B3)."""
+
+    def __init__(self, keys: set[str], out, local: Store | None):
+        self.keys, self.out, self.local = keys, out, local
+        self._say(HELLO)
+
+    def _say(self, entry: dict) -> None:
+        self.out.write(json.dumps(entry) + "\n")
+        self.out.flush()
+
+    def passed(self, key_: str, now=None) -> bool:
+        return key_ in self.keys
+
+    def hit(self, key_: str, project: str, tier: str) -> None:
+        self._say({"key": key_, "project": project, "tier": tier, "result": "hit"})
+
+    def record(self, key_: str, project: str, tier: str, ok: bool, moment: str, output: str = "") -> None:
+        self._say({"key": key_, "project": project, "tier": tier, "result": "pass" if ok else "fail",
+                   "moment": moment, "output": output})
+        if self.local is not None:
+            try:
+                self.local.record(key_, project, tier, ok, moment, output)
+            except OSError:
+                pass
+
+
+def read_capped(fd: int, cap: int = RELAY_CAP) -> bytes:
+    """Everything up to EOF, or the first cap+1 bytes (past cap: the caller refuses it)."""
+    chunks, n = [], 0
+    while n <= cap:
+        b = os.read(fd, min(65536, cap + 1 - n))
+        if not b:
+            break
+        chunks.append(b)
+        n += len(b)
+    return b"".join(chunks)
+
+
+def verdicts(raw: bytes, project: str, moment: str, sent: set[str]) -> tuple[bool, list[dict], list[str], bool]:
+    """The inner run's lines, as the outer runner takes them: (said hello, results to record, problems, forged: a hit
+    the outer never handed over, so the run's exit says nothing the outer can believe). A result is
+    kept only for this project and moment with a well-formed key; a hit must be a key that was handed over. Lines are
+    the project's process's words: types coerced, the output kept as an opaque short string no reader opens."""
+    hello, out, problems, forged = False, [], [], False
+    if len(raw) > RELAY_CAP:
+        return False, [], ["the run said more than the relay takes"], True
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        try:
+            o = json.loads(line)
+        except ValueError:
+            problems.append("a line that isn't JSON")
+            continue
+        if o == HELLO:
+            hello = True
+            continue
+        if not isinstance(o, dict) or not _key_ok(o.get("key")) or o.get("project") != project \
+                or not isinstance(o.get("tier"), str) or o.get("result") not in ("hit", "pass", "fail"):
+            problems.append("a line that isn't a result of this project's")
+            continue
+        if o["result"] == "hit":
+            if o["key"] not in sent:
+                forged = True
+                problems.append(f"a hit for a key that wasn't handed over ({o['tier'][:40]})")
+            continue
+        if o.get("moment") != moment:
+            problems.append(f"a result for another moment ({o['tier'][:40]})")
+            continue
+        out.append({"key": o["key"], "tier": o["tier"][:100], "ok": o["result"] == "pass",
+                    "output": str(o.get("output") or "")[:300]})
+    return hello, out, problems, forged

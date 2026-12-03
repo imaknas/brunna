@@ -1774,8 +1774,11 @@ NIGHTLY_AT = "04:00"
 def nightly_test_jobs(index: dict, taken: set[str]) -> list[dict]:
     """The nightly run of every project that declares a tier for it (docs/design/test-waiting.md B4): synthesized here,
     not written into the project's file, so a manifest.update cannot remove the run that overrides flaky passes.
-    `agenthub test --when nightly --force --rev HEAD` in the project's main checkout, as one of its command jobs
-    (sandboxed like the others when the project is)."""
+    `agenthub test --when nightly --force --rev HEAD` in the project's main checkout. Started outside the project's
+    sandbox, even a sandboxed project's: the runner wraps its own run (isolation.run_as_project), so the tiers still
+    run in the sandbox, while their results, a failure that overrides a pass above all, reach the platform's store,
+    which only a runner outside the sandbox keeps (docs/design/git-broker.md, "Open point E"). The platform's Python
+    isolated (-I -B), as every wrap starts it."""
     out = []
     # the platform tests itself only where its owner said so (tests.platform_nightly): its suite takes every core for
     # minutes and, on macOS, makes and attaches disk images. Never inferred: a checkout on main is not a developer's (11-25)
@@ -1789,9 +1792,9 @@ def nightly_test_jobs(index: dict, taken: set[str]) -> list[dict]:
         cwd = dirs(doc)["workspace"]
         if full in taken or not cwd:
             continue
-        argv = [*hubconf.launch(hubconf.ROOT / "bin" / "test-runner.py"), "--when", "nightly", "--force", "--rev", "HEAD"]
-        cmd = (shlex.join(isolation.wrap(name, cwd, argv)) if isolation.sandboxed(doc)
-               else f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}")
+        py, script = hubconf.launch(hubconf.ROOT / "bin" / "test-runner.py")
+        argv = [py, "-I", "-B", script, "--when", "nightly", "--force", "--rev", "HEAD"]
+        cmd = f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}"
         out.append({"name": full, "command": cmd, "project": name, "time": NIGHTLY_AT, "background": True,
                     "timeout_minutes": 180, "max_attempts_per_day": 1})
     return out

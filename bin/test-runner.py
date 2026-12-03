@@ -49,7 +49,16 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+
+# the relay's pipes from the runner that started this one outside the project's sandbox (tiers.RELAY_VAR,
+# docs/design/git-broker.md "Open point E") are this process's alone: taken out of the environment and made
+# uninheritable before anything else runs, so no tier, install or input command gets them
+_RELAY = os.environ.pop("TIER_RELAY_FDS", None)
+for _fd in (_RELAY or "").split(","):
+    with contextlib.suppress(ValueError, OSError):
+        os.set_inheritable(int(_fd), False)
 
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -202,25 +211,129 @@ def refused(name, why) -> str:
              "be done here ({why}); nothing was run", cli=names.current("cli"), project=name, why=why)
 
 
-def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = None) -> int:
+def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = None,
+                relay: tiers.Store | None = None, keys: set[str] = frozenset(), moment: str = "merge") -> int:
     """The same run through sandboxed-run, in the fixed environment run_as_project gave: its output as it comes, its
     exit code. The runner itself exits 0, 1 or 2; anything else is the sandbox not starting (sandboxed-run's refusal,
     78; sandbox-exec unable to apply a profile inside another sandbox, 71, measured), reported as the runner's own
-    refusal with exit 2, not as a service's."""
+    refusal with exit 2, not as a service's.
+    relay: the platform's store for this project, when this process can keep it (platform_store): the inner run is
+    handed keys (its only hits) on one pipe and says what it did on another (tiers.RELAY_VAR); its results go into
+    relay here, however the run ends. A pass is believed only from a run that said hello and claimed no hit it wasn't
+    handed (git-broker.md, "Open point E")."""
     sys.stdout.flush()
-    r = subprocess.run(argv, env=env, stderr=subprocess.PIPE, input=stdin)
-    r.stderr = r.stderr.decode("utf-8", errors="replace")
-    if r.returncode < 0:   # killed by a signal: the run stopped, the sandbox had started (review 2 nit)
-        sys.stderr.write(r.stderr)
-        print(_("{cli} test: the run of {project}'s tests was stopped by signal {signal}; nothing passed",
-                cli=names.current("cli"), project=name, signal=-r.returncode), file=sys.stderr)
+    pass_fds, raw, threads = (), [b""], []
+    if relay is not None:
+        kr, kw = os.pipe()
+        vr, vw = os.pipe()
+        env = {**env, tiers.RELAY_VAR: f"{kr},{vw}"}
+        pass_fds = (kr, vw)
+    stopped = False
+    try:
+        p = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE if stdin is not None else None,
+                             stderr=subprocess.PIPE, pass_fds=pass_fds)
+    except OSError:
+        if relay is not None:
+            for fd in (kr, kw, vr, vw):
+                os.close(fd)
+        raise
+    if relay is not None:
+        os.close(kr)
+        os.close(vw)
+
+        def give():
+            with contextlib.suppress(OSError):
+                data = json.dumps(sorted(keys)).encode()
+                while data:
+                    data = data[os.write(kw, data):]
+            os.close(kw)
+
+        def take():
+            with contextlib.suppress(OSError):
+                raw[0] = tiers.read_capped(vr)
+            os.close(vr)
+        threads = [threading.Thread(target=f, daemon=True) for f in (give, take)]
+        for t in threads:
+            t.start()
+    try:
+        _out, err = p.communicate(input=stdin)
+    except Stopped:   # TERM: the broker stops the whole group; the inner run stops its tiers itself, then this records
+        stopped = True
+        with contextlib.suppress(OSError):
+            p.terminate()
+        try:
+            p.wait(GRACE + 5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        err = b""
+    rc = p.returncode
+    if relay is not None:
+        for t in threads:
+            t.join(30)
+        hello, results, problems, forged = tiers.verdicts(raw[0], name, moment, set(keys))
+        for r in results:
+            try:
+                relay.record(r["key"], name, r["tier"], r["ok"], moment, r["output"])
+            except OSError as e:
+                print(_("{cli} test: {project}'s result for {tier} could not be kept: {error}", cli=names.current("cli"),
+                        project=name, tier=r["tier"], error=e), file=sys.stderr)
+        for why in problems:
+            print(_("{cli} test: {project}'s run: {problem}; not taken", cli=names.current("cli"), project=name,
+                    problem=why), file=sys.stderr)
+        if rc == 0 and (forged or not hello):
+            sys.stderr.write(err.decode("utf-8", errors="replace"))
+            print(_("{cli} test: {project}'s run didn't report what it ran to the platform; nothing passed",
+                    cli=names.current("cli"), project=name), file=sys.stderr)
+            return 2
+    err = err.decode("utf-8", errors="replace")
+    if stopped:
+        sys.stderr.write(err)
         return 1
-    if r.returncode not in (0, 1, 2):
-        why = r.stderr.strip().splitlines()[-1:] or [f"exit {r.returncode}"]
+    if rc < 0:   # killed by a signal: the run stopped, the sandbox had started (review 2 nit)
+        sys.stderr.write(err)
+        print(_("{cli} test: the run of {project}'s tests was stopped by signal {signal}; nothing passed",
+                cli=names.current("cli"), project=name, signal=-rc), file=sys.stderr)
+        return 1
+    if rc not in (0, 1, 2):
+        why = err.strip().splitlines()[-1:] or [f"exit {rc}"]
         print(refused(name, why[0].removeprefix("sandboxed-run: ").split("; not run")[0]), file=sys.stderr)
         return 2
-    sys.stderr.write(r.stderr)
-    return r.returncode
+    sys.stderr.write(err)
+    return rc
+
+
+def platform_store(name: str) -> tiers.Store | None:
+    """The platform's store for a sandboxed project, when this process keeps it: outside every sandbox (the platform's
+    state opens) and able to write it. None in a sandbox that wraps the run anyway (a session's on Linux, whose
+    adapter can't tell its own sandbox): that run is the project's own, as a confined one is."""
+    if isolation.reads_blocked():
+        return None
+    path = hubconf.test_results(name)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return tiers.Store(path=path) if os.access(path.parent, os.W_OK) else None
+
+
+def relay_in(name: str):
+    """In a run inside the project's sandbox that a runner outside it started: the pipes it handed over, read and
+    opened (tiers.RelayStore, its local store set later). None when there are none. A relay that can't be read is a
+    setup error: never a run that falls back to the repo's store while the outer runner waits for its word."""
+    if not _RELAY:
+        return None
+    try:
+        kfd, vfd = (int(x) for x in _RELAY.split(","))
+        raw = tiers.read_capped(kfd)
+        os.close(kfd)
+        keys = json.loads(raw) if len(raw) <= tiers.RELAY_CAP else None
+        if not isinstance(keys, list):
+            raise ValueError("keys")
+        return tiers.RelayStore({k for k in keys if isinstance(k, str)}, os.fdopen(vfd, "w", encoding="utf-8"), None)
+    except (ValueError, OSError) as e:
+        raise SetupError(_("the platform's relay for {project}'s results can't be read ({error}); nothing was run",
+                           project=name, error=e))
 
 
 is_control = policy.is_control   # a tracked path at or under one of the control names, at any depth
@@ -617,6 +730,7 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGTERM, _on_term)
     started = time.monotonic()
     name = None
+    relay = None
     try:
         # a sandboxed project's tiers, inputs and installs are its own code: they run in its sandbox whoever starts
         # this (the owner's commit through the commit gate's hook, the owner's terminal), never as the starter; the
@@ -631,7 +745,10 @@ def main(argv: list[str]) -> int:
             inner = isolation.run_as_project(*claimed, [*hubconf.launch(BIN / "test-runner.py"), *argv],
                                              names.env_names("TEST_WRAPPED")[1])
             if inner:
-                return run_wrapped(name, *inner, stdin=staged)
+                store = platform_store(name)
+                return run_wrapped(name, *inner, stdin=staged, relay=store, moment=a.when,
+                                   keys=set() if a.force or store is None else store.passing())
+            relay = relay_in(name)
         top, git_dir, common = repo_dirs(cwd)
         main_dir = common.parent if common.name == ".git" else top
         name, doc = same_project(claimed, project_of(main_dir), top, common)
@@ -674,7 +791,11 @@ def main(argv: list[str]) -> int:
             return 0
         env, identity = base_env(main_dir, run, name == hubconf.hub_project(), {**doc, "name": name})
         values, extra = inputs(decl, tree, env, isolation.sandboxed({**doc, "name": name}))
+        # a sandboxed project's run inside its sandbox keeps the repo's store, the project's own claims; one a runner
+        # outside it started takes hits only from that runner (relay) and leaves the repo's store to its runs inside
         store = tiers.Store(common)
+        if relay is not None:
+            relay.local, store = store, relay
         runlog = tiers.RunLog(common)
         measured = {"run": f"{stamp}-{os.getpid()}", "moment": a.when, "caller": caller(a),
                     "source": "rev" if a.rev else "index" if a.index else "worktree", "tree": tree_id[:12]}
@@ -685,6 +806,7 @@ def main(argv: list[str]) -> int:
             label = f"{project}/{tier['tier']}"
             if not a.force and store.passed(k):
                 print(_("✓ {tier}: this tree already passed ({key})", tier=label, key=k[:12]))
+                store.hit(k, project, tier["tier"])
                 note(runlog, measured, project, tier["tier"], "hit", 0.0, started)
                 continue
             out = outdir / f"{stamp}-{project}-{tier['tier']}.log"
