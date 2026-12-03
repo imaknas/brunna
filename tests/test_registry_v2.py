@@ -202,6 +202,21 @@ class NightlyJobs(unittest.TestCase):
         finally:
             shutil.rmtree(ws, ignore_errors=True)
 
+    def test_the_nightly_runs_go_one_after_another(self):
+        """every project's suite started at the same minute took the machine to a load of 50 and timed out (12-04)"""
+        ws = pathlib.Path(tempfile.mkdtemp())
+        try:
+            idx = {"projects": {name: {"v": 2, "name": name, "paths": {"workspace": str(ws)},
+                                       "tests": [{"tier": "full", "run": "x", "when": ["nightly"]}]}
+                                for name in ("a", "b", "c")}}
+            jobs = registry.nightly_test_jobs(idx, set())
+            self.assertEqual([j.get("after") for j in jobs], [None, ["a/nightly-tests"], ["b/nightly-tests"]])
+            self.assertEqual({j["max_attempts_per_day"] for j in jobs}, {1}, "a failed one stops being waited for")
+            jobs = registry.nightly_test_jobs(idx, {"b/nightly-tests"})
+            self.assertEqual(jobs[1]["after"], ["a/nightly-tests"], "the chain skips one of that name taken elsewhere")
+        finally:
+            shutil.rmtree(ws, ignore_errors=True)
+
     def test_the_platform_tests_itself_only_where_its_owner_said_so(self):
         """No install runs the platform's own suite at night unless its settings say so (found on a clean macOS, 11-03, at a
         release tag; 11-25: a user's checkout on main ran it too, disk images included)."""

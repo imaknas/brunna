@@ -1805,7 +1805,9 @@ def nightly_test_jobs(index: dict, taken: set[str]) -> list[dict]:
     sandbox, even a sandboxed project's: the runner wraps its own run (isolation.run_as_project), so the tiers still
     run in the sandbox, while their results, a failure that overrides a pass above all, reach the platform's store,
     which only a runner outside the sandbox keeps (docs/design/git-broker.md, "Open point E"). The platform's Python
-    isolated (-I -B), as every wrap starts it."""
+    isolated (-I -B), as every wrap starts it. One after another (after: the one before): started together at the
+    same minute, every project's suite at once took a machine to a load of 50 and their own time limits failed them
+    (12-04); after: stops waiting for one that failed, as each is tried once a day."""
     out = []
     # the platform tests itself only where its owner said so (tests.platform_nightly): its suite takes every core for
     # minutes and, on macOS, makes and attaches disk images. Never inferred: a checkout on main is not a developer's (11-25)
@@ -1823,7 +1825,7 @@ def nightly_test_jobs(index: dict, taken: set[str]) -> list[dict]:
         argv = [py, "-I", "-B", script, "--when", "nightly", "--force", "--rev", "HEAD"]
         cmd = f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}"
         out.append({"name": full, "command": cmd, "project": name, "time": NIGHTLY_AT, "background": True,
-                    "timeout_minutes": 180, "max_attempts_per_day": 1})
+                    "timeout_minutes": 180, "max_attempts_per_day": 1, **({"after": [out[-1]["name"]]} if out else {})})
     return out
 
 
