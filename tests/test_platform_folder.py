@@ -9,6 +9,7 @@ the platform's checked copy failed the session git fence.
 import importlib.machinery
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -51,9 +52,11 @@ class Workspaces(unittest.TestCase):
             (ws / ".git").mkdir(parents=True)
         self.docs = {n: {"v": 2, "name": n, "paths": {"workspace": str(ws)}, **(ON if n == "on" else OFF)}
                      for n, ws in self.ws.items()}
-        p = mock.patch.object(hubconf, "projects", lambda: self.docs)
-        p.start()
-        self.addCleanup(p.stop)
+        self.uv = lambda name: self.tmp / "cache" / "uv" / name
+        for name, fn in (("projects", lambda: self.docs), ("uv_cache_root", self.uv)):
+            p = mock.patch.object(hubconf, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
 
     def pol(self, name: str) -> dict:
         return policy.policy(name, self.docs[name], {"projects": self.docs})
@@ -103,7 +106,9 @@ class Paths(Workspaces):
         self.assertFalse((on / TOP / names.REPO_LOCK).exists())
 
     def test_the_tool_caches(self):
-        self.assertEqual(policy.cache_env(self.ws["on"], self.docs["on"])["UV_CACHE_DIR"], str(self.ws["on"] / TOP / "cache" / "uv"))
+        on = policy.cache_env(self.ws["on"], self.docs["on"])
+        self.assertEqual(on["UV_CACHE_DIR"], str(self.uv("on")), "its own uv root, outside the workspace")
+        self.assertEqual(on["PIP_CACHE_DIR"], str(self.ws["on"] / TOP / "cache" / "pip"))
         self.assertEqual(policy.cache_env(self.ws["off"], self.docs["off"])["UV_CACHE_DIR"],
                          str(self.ws["off"] / OLD / "cache" / "uv"))
         self.assertEqual(policy.cache_env(self.ws["off"]), policy.cache_env(self.ws["off"], self.docs["off"]))
@@ -134,14 +139,14 @@ class Paths(Workspaces):
     def test_the_test_runners_environment(self):
         tr = load(BIN / "test-runner.py", "test_runner_platform_folder")
         for name, where in (("on", TOP), ("off", OLD)):
-            with self.subTest(name), mock.patch.dict("os.environ", {"UV_NO_CACHE": "1"}):
+            with self.subTest(name):
                 run = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
                 with mock.patch.object(tr, "tier_tmp", lambda run, doc: str(run)):
                     env, _identity = tr.base_env(self.ws[name], run, False, self.docs[name])
-                self.assertEqual(env["UV_CACHE_DIR"], str(self.ws[name] / where / "cache" / "uv"))
+                self.assertEqual(env["UV_CACHE_DIR"], str(self.uv("on")) if name == "on"
+                                 else str(self.ws[name] / where / "cache" / "uv"))
                 self.assertEqual(env["PLAYWRIGHT_BROWSERS_PATH"], str(self.ws[name] / where / "cache" / "playwright"))
-                # a session's uv choice reaches its tiers only for a switched-on project
-                self.assertEqual(env.get("UV_NO_CACHE"), "1" if name == "on" else None)
+                self.assertNotIn("UV_NO_CACHE", env)
 
 
 class Rendering(Workspaces):
@@ -157,9 +162,14 @@ class Rendering(Workspaces):
         for root in rc.temp_roots():
             self.assertIn(f"Edit(/{root}/**/.git)", deny)
             self.assertIn(f"Edit(/{root}/**/HEAD)", deny)
-        # no exception anywhere: nothing under a .git is in allowWrite
+        # nothing under a .git is in allowWrite; its uv root is, and there only HEAD is denied
         self.assertFalse([w for w in sandbox["filesystem"]["allowWrite"] if "/.git" in str(w)])
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(self.pol("on")["write"]))
+        root = str(self.uv("on"))
+        self.assertIn(root, [os.path.expanduser(w) for w in self.pol("on")["write"]])
+        self.assertIn(f"Edit(/{root}/**/HEAD)", deny)
+        self.assertIn(f"Edit(/{root}/**/head)", deny)
+        self.assertFalse([r for r in deny if r.startswith(f"Edit(/{root}/") and ".git" in r.lower()])
 
     def test_case_spellings_stay_out_of_the_shared_folds(self):
         self.assertEqual(len(rc._case_folds(".git")), 8)
@@ -174,9 +184,25 @@ class Rendering(Workspaces):
         self.assertFalse([r for r in deny if ".git)" in r or r.endswith("/HEAD)")])
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(pol["write"]))
 
-    def test_uv_runs_without_a_cache_only_in_a_switched_on_projects_sessions(self):
-        self.assertEqual(rc.session_env(self.pol("on")).get("UV_NO_CACHE"), "1")
-        self.assertNotIn("UV_NO_CACHE", rc.session_env(self.pol("off")))
+    def test_uv_caches_in_its_own_root_only_for_a_switched_on_project(self):
+        self.assertEqual(rc.session_env(self.pol("on"))["UV_CACHE_DIR"], str(self.uv("on")))
+        self.assertNotIn("UV_NO_CACHE", rc.session_env(self.pol("on")))
+        self.assertEqual(rc.session_env(self.pol("off"))["UV_CACHE_DIR"], str(self.ws["off"] / OLD / "cache" / "uv"))
+        self.assertNotIn(str(self.uv("off")), [os.path.expanduser(w) for w in self.pol("off")["write"]])
+
+    def test_another_project_never_reaches_its_uv_root(self):
+        self.assertIn(self.uv("on"), self.pol("off")["other_projects"])
+        self.assertNotIn(self.uv("on"), self.pol("on")["other_projects"])
+        _sandbox, deny, _allow = rc.settings(self.pol("off"))
+        self.assertIn(f"Edit(/{self.uv('on')}/**)", deny)
+
+    def test_the_root_lies_outside_every_other_place_the_session_writes(self):
+        """A deny under another root can't be narrowed (M9): the real root is under none of them."""
+        root = hubconf.user_cache_dir() / names.current("product") / "uv" / "on"
+        # the instance's folders, unless this run put the home inside them (a throwaway test platform)
+        inst = [d for d in policy.instance_dirs() if not pathlib.Path.home().is_relative_to(d)]
+        for other in [*rc.temp_roots(), *inst, *self.ws.values()]:
+            self.assertFalse(root.is_relative_to(pathlib.Path(other)), other)
 
 
 class SwitchOn(unittest.TestCase):

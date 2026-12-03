@@ -448,18 +448,20 @@ def _fence_rules(pol: dict) -> list[str]:
     - every file name git takes as one (HEAD), the entry only (a folder named head or Head is refused too: said);
     - in every spelling the volume opens as them: each ASCII case and _folds' (_case_folds, kept out of the shared
       _folds, which other renderings use).
-    No exception anywhere: its platform folder is <top>/.brunna/, outside every .git (policy.platform_dir), so the
-    session writes no .git at all (M9: an allowWrite loses to an Edit deny). None for a project that isn't switched on:
-    its rules are as before."""
+    One exception: its uv root (the fence's free), where uv writes a .git marker, gets the HEAD denies only (the owner's
+    "allow-uv-root"). It lies outside every other root, since a deny under one can't be narrowed (M9). Its platform
+    folder is <top>/.brunna/, outside every .git (policy.platform_dir). None for a project that isn't switched on: its
+    rules are as before."""
     fence = pol.get("git_fence")
     ws = pol.get("workspace")
     if not fence or not ws:
         return []
     roots = list(dict.fromkeys([str(ws), *(os.path.expanduser(str(w)) for w in pol.get("write") or []),
                                 *temp_roots()]))
+    free = {os.path.expanduser(str(f)) for f in fence.get("free") or []}
     out = []
     for root in roots:
-        for name in fence.get("names") or []:
+        for name in [] if root in free else fence.get("names") or []:
             for f in _case_folds(name):
                 out += [f"Edit(/{root}/**/{f})", f"Edit(/{root}/**/{f}/**)"]
         for name in fence.get("files") or []:
@@ -494,10 +496,9 @@ def _other_controls(pol: dict) -> list[pathlib.Path]:
 def session_env(pol: dict) -> dict[str, str]:
     """The settings file's env for a sandboxed project's sessions: its own tool caches (policy.py env), and no git of the CLI's own
     in the folder. A session a person opens has the tool's own protection; this is reinforcement. A project whose git goes
-    through the platform runs uv with no cache: uv's cache writes a .git marker, which its fence refuses everywhere (the
-    owner's decision 12-04, docs/design/git-broker.md step 4: no exception for it in sessions)."""
-    return {**(pol.get("env") or {}), **({"UV_NO_CACHE": "1"} if pol.get("git_fence") else {}), **NO_FOLDER_GIT,
-            **neutral_env()}
+    through the platform has its uv cache in its own root (UV_CACHE_DIR, policy.uv_roots), the one place its fence
+    leaves .git names alone (the owner's "allow-uv-root", docs/design/git-broker.md step 4)."""
+    return {**(pol.get("env") or {}), **NO_FOLDER_GIT, **neutral_env()}
 
 
 # What a settings file's env could set that makes the shells of the session or of its hooks run something else, or tells

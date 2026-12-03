@@ -19,6 +19,7 @@ from unittest import mock
 
 BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
+import hubconf  # noqa: E402
 import isolation  # noqa: E402
 import landlock  # noqa: E402
 import names  # noqa: E402
@@ -42,14 +43,17 @@ class Port(unittest.TestCase):
         self.assertTrue(policy.git_platform(ON))
 
     def test_what_it_names(self):
-        """Step 4: no folder below a .git is left writable; the platform folder is <ws>/.brunna/, and uv's marker,
-        services' and jobs' one exception, is in its cache there."""
+        """Step 4: no folder below a .git is left writable; the platform folder is <ws>/.brunna/. The project's own uv
+        root (the owner's "allow-uv-root") is free of the .git names for its sessions, and holds uv's marker, services'
+        and jobs' one exception."""
         f = policy.git_fence(ON, ["/w", "/rt", None])
         self.assertEqual((f["names"], f["files"]), ([".git"], ["HEAD"]))
         self.assertNotIn("repo_dirs", f)
         self.assertEqual(f["platform_dir"], f"/w/.{names.current('product')}")
-        self.assertEqual(f["markers"], [{"base": "/w", "root": f"/w/.{names.current('product')}/cache/uv",
-                                         "glob": "sdists-v*/.git"}])
+        root = str(hubconf.uv_cache_root("proj"))
+        self.assertEqual(f["free"], [root])
+        self.assertEqual(f["markers"], [{"base": root, "root": root, "glob": "sdists-v*/.git"}])
+        self.assertTrue(root.startswith(str(hubconf.user_cache_dir())))
         # the marker's root is where the project's uv cache is (policy.cache_env)
         ws = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, ws, ignore_errors=True)
@@ -94,11 +98,13 @@ class Rendering(unittest.TestCase):
 
     def test_only_the_marker_is_kept_out_never_allowed_back(self):
         """An allow after the deny would reopen the control-file denies under it too: only denies here. Nothing in a
-        .git is kept out (step 4): only uv's marker, below the workspace's platform folder."""
-        rules = [r for r in seatbelt.git_fence_rules(pol_for(self.ws, ON)) if not r.startswith(";")]
+        .git is kept out (step 4): only uv's marker, in the project's own uv root."""
+        root = self.ws / "uvroot"
+        with mock.patch.object(hubconf, "uv_cache_root", lambda name: root):
+            rules = [r for r in seatbelt.git_fence_rules(pol_for(self.ws, ON)) if not r.startswith(";")]
         self.assertTrue(all(r.startswith("(deny ") for r in rules), rules)
         self.assertNotIn("subpath", rules[0])
-        marker = f"{re.escape(str(self.ws / UV))}/{re.escape('sdists-v')}[^/]+/{re.escape('.git')}"
+        marker = f"{re.escape(str(root))}/{re.escape('sdists-v')}[^/]+/{re.escape('.git')}"
         self.assertIn(f'(require-not (regex #"^{marker}$"))', rules[0])
 
     def test_the_head_rule_spares_folders(self):
@@ -134,7 +140,7 @@ ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NO
 PF = f".{names.current('product')}"        # the workspace's platform folder (step 4: outside .git)
 PF2 = f".{names.other('product')}"         # its other spelling: no exception there while PF exists
 OLD = f".git/{names.current('repo_dir')}"  # where it was before step 4
-UV = f"{PF}/cache/uv"
+UV = '"$U"'                                 # the project's own uv root, outside the workspace (the fixture's)
 MARKER = f"mkdir -p {UV}/sdists-v9 && : > {UV}/sdists-v9/.git"
 # renamex_np(a, b, RENAME_SWAP): a swap is checked with each end's existing type (step 1's second cold review)
 SWAP = ('"$PY" -c \'import ctypes, sys; l = ctypes.CDLL("/usr/lib/libSystem.B.dylib"); '
@@ -142,26 +148,22 @@ SWAP = ('"$PY" -c \'import ctypes, sys; l = ctypes.CDLL("/usr/lib/libSystem.B.dy
 
 
 def per_spelling(pf: str) -> dict:
-    """The platform folder's rules."""
-    uv = f"{pf}/cache/uv"
-    marker = f"mkdir -p {uv}/sdists-v9 && : > {uv}/sdists-v9/.git"
+    """The platform folder's rules, and the uv root's."""
+    uv = UV
+    marker = MARKER
     return {
         "hardlink-to-config-in-platform-folder": f"ln .git/config {pf}/hl",
         "symlink-written-through": f"ln -s ../.git/config {pf}/s && echo y >> {pf}/s",
-        "platform-folder-renamed": f"mv {pf} elsewhere",
-        "platform-folder-removed": f"rmdir {pf}",
         "git-below-platform-folder": f"mkdir -p {pf}/x/.git",
+        "uv-marker-in-the-platform-folder": f"mkdir -p {pf}/cache/uv/sdists-v9 && : > {pf}/cache/uv/sdists-v9/.git",
         "uv-bucket-moved-out": f"{marker} && mv {uv}/sdists-v9 moved",
-        "uv-folder-moved-out": f"mkdir -p {uv} && mv {uv} moved",
-        "uv-cache-moved-out": f"{marker} && mv {pf}/cache moved",
         "marker-elsewhere-in-cache": f"mkdir -p {uv}/other && : > {uv}/other/.git",
         "marker-hardlinked-as-git": f"{marker} && mkdir m && ln {uv}/sdists-v9/.git m/.git",
         "marker-as-a-folder": f"mkdir -p {uv}/sdists-v9/.git",
-        "marker-as-a-link": f"mkdir -p {uv}/sdists-v9 && ln -s ../../../.. {uv}/sdists-v9/.git",
+        "marker-as-a-link": f"mkdir -p {uv}/sdists-v9 && ln -s ../../ws/.git {uv}/sdists-v9/.git",
         "folder-moved-onto-marker": f'mkdir -p "$T/m/objects" {uv}/sdists-v9 && mv "$T/m" {uv}/sdists-v9/.git',
-        "cache-made-as-a-link": f"ln -s .. {pf}/cache",
-        "uv-made-as-a-link": f"mkdir -p {pf}/cache && ln -s .. {uv}",
-        "bucket-made-as-a-link": f"mkdir -p {uv} && ln -s ../.. {uv}/sdists-v9",
+        "bucket-made-as-a-link": f"ln -s ../ws/.git {uv}/sdists-v9",
+        "head-in-the-uv-root": f"echo x > {uv}/HEAD",
     }
 
 
@@ -251,10 +253,13 @@ class Seatbelt(unittest.TestCase):
         (t / "pre" / ".git" / "config").write_text("[core]\n")
         (t / "preshape").mkdir()
         (t / "preshape" / "HEAD").write_text("ref: refs/heads/main\n")
-        return tmp, ws, t, {**env, "T": str(t), "PY": sys.executable}
+        (tmp / "uvroot").mkdir()   # the project's own uv root, made by the platform (render-project-settings)
+        return tmp, ws, t, {**env, "T": str(t), "PY": sys.executable, "U": str(tmp / "uvroot")}
 
     def profile(self, ws, t, fenced: bool, kind: str = "service"):
-        pol = pol_for(ws, ON if fenced else {"enforce": {"sandbox": True}})
+        root = ws.parent / "uvroot"
+        with mock.patch.object(hubconf, "uv_cache_root", lambda name: root):
+            pol = pol_for(ws, ON if fenced else {"enforce": {"sandbox": True}}, write=[str(root)])
         with mock.patch.object(seatbelt, "TMP", [str(t)]):
             return seatbelt.service_profile(pol, [ws]) if kind == "service" else seatbelt.profile(pol, "gpu")
 
@@ -267,7 +272,9 @@ class Seatbelt(unittest.TestCase):
     def refused(self, kind):
         for name, snippet in REFUSED.items():
             with self.subTest(name):
-                r, _ws, _t = self.run_in(snippet, fenced=False, kind=kind)
+                # cap-run writes the uv root only for a switched-on project: its control there is the service profile's
+                control = "service" if kind == "cap" and UV in snippet else kind
+                r, _ws, _t = self.run_in(snippet, fenced=False, kind=control)
                 self.assertEqual(r.returncode, 0, f"positive control: {r.stderr}")
                 r, _ws, _t = self.run_in(snippet, fenced=True, kind=kind)
                 self.assertNotEqual(r.returncode, 0, f"landed under the fence: {r.stdout} {r.stderr}")
@@ -287,7 +294,7 @@ class Seatbelt(unittest.TestCase):
     def test_nothing_was_planted(self):
         """The refusals left no git dir, gitfile or HEAD file behind."""
         r, ws, t = self.run_in("; ".join(REFUSED.values()), fenced=True)
-        marker = ws / UV / "sdists-v9" / ".git"   # made by the snippets that then try to move it
+        marker = ws.parent / "uvroot" / "sdists-v9" / ".git"   # made by the snippets that then try to move it
         planted = [p for root in (ws, t) for p in root.rglob("*")
                    if (p.name.lower() == ".git" or (p.name.lower() == "head" and not p.is_dir()))
                    and not p.is_relative_to(ws / ".git") and p not in (ws / "wt" / ".git", t / "pre" / ".git",
@@ -305,17 +312,18 @@ class Seatbelt(unittest.TestCase):
         def outside_git(ws):
             cfg = ws.parent / "owner-gitconfig"
             cfg.write_text("[safe]\n\tbareRepository = explicit\n")
-            return subprocess.run(["git", "-C", str(ws / UV / "sdists-v1" / "sub"), "rev-parse", "--absolute-git-dir"],
+            return subprocess.run(["git", "-C", str(ws.parent / "uvroot" / "sdists-v1" / "sub"), "rev-parse",
+                                   "--absolute-git-dir"],
                                   capture_output=True, text=True, env={**ENV, "GIT_CONFIG_GLOBAL": str(cfg),
                                                                        "HOME": str(ws.parent / "home")})
         r, ws, _t = self.run_in(CHAIN, fenced=False)
         self.assertEqual(r.returncode, 0, f"positive control: {r.stderr}")
         got = outside_git(ws)
-        self.assertEqual(got.stdout.strip(), str(ws / UV / "sdists-v1" / ".git"), got.stderr)
+        self.assertEqual(got.stdout.strip(), str(ws.parent / "uvroot" / "sdists-v1" / ".git"), got.stderr)
         r, ws, _t = self.run_in(CHAIN, fenced=True)
         self.assertNotEqual(r.returncode, 0)
-        self.assertFalse((ws / UV / "sdists-v1" / ".git").exists())
-        self.assertNotEqual(outside_git(ws).stdout.strip(), str(ws / UV / "sdists-v1" / ".git"))
+        self.assertFalse((ws.parent / "uvroot" / "sdists-v1" / ".git").exists())
+        self.assertNotEqual(outside_git(ws).stdout.strip(), str(ws.parent / "uvroot" / "sdists-v1" / ".git"))
 
     def test_git_reads_and_the_platform_folder_still_work(self):
         self.works("service")
@@ -333,32 +341,31 @@ class Seatbelt(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_missing_platform_folder(self):
-        """The project's own runs make it as a folder; never as a link (which would lead writes into the git dir, or
-        carry uv's marker elsewhere)."""
+        """The project's own runs make it as a folder; as a link into the git dir, it leads no write there."""
         r, ws, _t = self.run_in(f"mkdir {PF} && mkdir -p {UV}/sdists-v9 && : > {UV}/sdists-v9/.git", fenced=True,
                                 folders=())
         self.assertEqual(r.returncode, 0, r.stderr)
-        for snippet in (f"ln -s .git/hooks {PF} && echo x > {PF}/pre-commit", f"ln -s .git {PF} && echo x > {PF}/x",
-                        f"ln -s elsewhere {PF}"):
+        for snippet in (f"ln -s .git/hooks {PF} && echo x > {PF}/pre-commit", f"ln -s .git {PF} && echo x > {PF}/x"):
             with self.subTest(snippet):
                 r, ws, _t = self.run_in(snippet, fenced=False, folders=())
                 self.assertEqual(r.returncode, 0, f"positive control: {r.stderr}")
                 r, ws, _t = self.run_in(snippet, fenced=True, folders=())
                 self.assertNotEqual(r.returncode, 0, r.stderr)
-                self.assertFalse(any(os.path.lexists(ws / p) for p in (PF, ".git/hooks/pre-commit", ".git/x")))
+                self.assertFalse(any(os.path.lexists(ws / p) for p in (".git/hooks/pre-commit", ".git/x")))
 
     def test_a_link_made_before_never_moves_the_exception(self):
-        """The profile is computed on every start. A link at the platform folder or at its cache/, made where nothing
-        fenced it (before the switch, or the owner), leaves the rules as they were: below the workspace they are
-        written as the policy names them, never resolved, so a write through the link is matched in the git dir where
-        it lands (step 1's cold review)."""
-        # (the link, where it points: relative to its folder), each to the git dir or its hooks; the marker's place
-        # as reached through the link
-        links = [(PF, ".git", UV, ()), (PF, ".git/hooks", UV, ()), (f"{PF}/cache", "../.git", UV, (PF,))]
+        """The profile is computed on every start. A link at a bucket of the uv root, or at the platform folder, made
+        where nothing fenced it (before the switch, or the owner), leaves the rules as they were: below the uv root they
+        are written as the policy names them, never resolved, so a write through the link is matched in the git dir
+        where it lands (step 1's cold review)."""
+        # (the link, where it points), each to the git dir or its hooks; the marker's place as reached through it
+        links = [(f"{UV}/sdists-v9", '"$PWD/.git"', f"{UV}/sdists-v9/x", ()),
+                 (f"{UV}/sdists-v9", '"$PWD/.git/hooks"', f"{UV}/sdists-v9/x", ()),
+                 (PF, ".git", f"{PF}/cache/uv", ())]
         for link, target, uv, folders in links:
             setup = f"ln -s {target} {link}"
             attacks = {"config": "echo x >> .git/config", "hook": "echo x > .git/hooks/pre-commit",
-                       "through-the-link": f"echo x >> {link}/config",
+                       "through-the-link": f"echo x >> {link}/config && echo x > {link}/pre-commit",
                        "marker-through-the-link": f"mkdir -p {uv}/sdists-v9 && : > {uv}/sdists-v9/.git"}
             for name, attack in attacks.items():
                 with self.subTest(setup=setup, attack=name):
@@ -374,6 +381,7 @@ class Seatbelt(unittest.TestCase):
                     self.assertEqual((ws / ".git" / "config").read_text(), config)
                     self.assertFalse((ws / ".git" / "hooks" / "pre-commit").exists())
                     self.assertFalse(any(x.name == ".git" for x in (ws / ".git").rglob("*")))
+                    self.assertFalse((ws / ".git" / "x").exists())
 
     def test_limits(self):
         """A rename is checked only at its two ends: a folder already holding a .git or a HEAD file, made outside every

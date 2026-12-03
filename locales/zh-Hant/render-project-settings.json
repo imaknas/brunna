@@ -81,5 +81,6 @@
  "{project}: {runtime}'s {file} changed since the platform wrote it; left for you to remove": "{project}:{runtime} 的 {file} 在平台寫完之後被改過;留給你移除",
  "{project}: {file} could not be removed ({why})": "{project}:{file} 移除不了({why})",
  "{project}: {hook} couldn't be written ({why})": "{project}:{hook} 寫不進去({why})",
- "{project}: {hook} couldn't be removed ({why})": "{project}:{hook} 刪不掉({why})"
+ "{project}: {hook} couldn't be removed ({why})": "{project}:{hook} 刪不掉({why})",
+ "{project}: its uv cache folder could not be made ({why})": "{project}:做不出它的 uv 快取資料夾({why})"
 }

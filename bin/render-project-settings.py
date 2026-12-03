@@ -572,6 +572,7 @@ def write_project(name: str, doc: dict, index: dict, report: bool) -> list[str]:
     ws, unseen, bare, hidden = registry.dirs(doc)["workspace"], [], [], []
     if not report:
         push_folder(name)
+        uv_folder(name, doc)
         unseen, bare, hidden = look(name, doc)
     for _try in range(TRIES):
         c = compose(name, doc, index)
@@ -1021,6 +1022,19 @@ def push_folder(name: str) -> None:
         push_queue.ensure_folder(name, log=lambda m: print(m, file=sys.stderr))
     except Exception as e:   # noqa: BLE001 (its sessions push less; the sandbox is written all the same)
         print(_("{project}: its push request folder could not be made ({why})", project=name, why=e), file=sys.stderr)
+
+
+def uv_folder(name: str, doc: dict) -> None:
+    """A switched-on project's uv root (policy.uv_roots), made by the platform before its settings name it: its parent is
+    the platform's, so no sandbox of it can make or swap it; a link in its place is replaced by a folder."""
+    for d in policy.uv_roots(name, doc):
+        try:
+            if d.is_symlink():
+                d.unlink()
+            d.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            d.mkdir(exist_ok=True, mode=0o700)
+        except OSError as e:   # its sessions' uv fails; the sandbox is written all the same
+            print(_("{project}: its uv cache folder could not be made ({why})", project=name, why=e), file=sys.stderr)
 
 
 def unapply(name: str, doc: dict) -> None:

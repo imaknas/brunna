@@ -238,6 +238,23 @@ def _private_tmp_path() -> pathlib.Path:
     return secrets_dir() / "tmp"
 
 
+def user_cache_dir() -> pathlib.Path:
+    """The user's own cache folder, outside the instance: ~/Library/Caches on macOS, $XDG_CACHE_HOME or ~/.cache
+    elsewhere."""
+    if sys.platform == "darwin":
+        return pathlib.Path.home() / "Library" / "Caches"
+    x = os.environ.get("XDG_CACHE_HOME")
+    return pathlib.Path(x) if x and os.path.isabs(x) else pathlib.Path.home() / ".cache"
+
+
+def uv_cache_root(project: str) -> pathlib.Path:
+    """A project's own uv cache, for a project whose git goes through the platform (docs/design/git-broker.md, step 4, the
+    owner's "allow-uv-root"): <user cache>/<product>/uv/<project>, outside the instance, every workspace and the temp
+    area, so its sessions' fence can leave .git names alone there and nowhere else. Made by the platform; never backed
+    up (downloads uv makes again)."""
+    return user_cache_dir() / names.current("product") / "uv" / project
+
+
 def private_tmp() -> pathlib.Path:
     """A temp folder for what the platform runs, loads or trusts as the user. The system's isn't one: every sandboxed project's own
     processes can write it (the same uid, whatever its mode). This is under the secrets directory, which every sandbox is denied

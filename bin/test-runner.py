@@ -470,10 +470,6 @@ def base_env(main: pathlib.Path, run: pathlib.Path, hub: bool, doc: dict) -> tup
     path = ":".join([*([str(pathlib.Path(uv).parent)] if uv else []), hubconf.LAUNCHD_PATH, "/usr/sbin", "/sbin"])
     caches = policy.cache_env(main, doc)
     caches["PLAYWRIGHT_BROWSERS_PATH"] = str(policy.platform_dir(main, doc) / "cache" / "playwright")
-    # a switched-on project's session runs uv with no cache (runtime_claude.session_env: its cache would write a .git
-    # marker, which the session's fence refuses); its tiers, run in that session's sandbox, keep the choice
-    if policy.git_platform(doc) and os.environ.get("UV_NO_CACHE"):
-        caches["UV_NO_CACHE"] = "1"
     (run / "home").mkdir()
     tmp = tier_tmp(run, doc)
     env = {"PATH": path, "LANG": os.environ.get("LANG") or "en_US.UTF-8", "HOME": str(run / "home"),
