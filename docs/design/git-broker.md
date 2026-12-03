@@ -4718,8 +4718,9 @@ the owner on the trade-off the blocking ones leave.
     new git dir can be made. A moved-in gitfile can only point at a git dir that already exists (the project's own
     repos, whose config and hooks the platform controls), and the owner's git entering that folder works on that
     repo.
-  - **(2)** Deny `.git` names there too, so uv can't use a cache in a switched-on project's sessions: uv runs, slower,
-    or fails. Not yet measured with `UV_NO_CACHE`.
+  - **(2)** Deny `.git` names there too, so uv can't use a cache in a switched-on project's sessions. Measured 12-04:
+    with `UV_NO_CACHE=1` uv runs and writes no `.git` marker anywhere; with a cache it writes `sdists-v9/.git`. So
+    under (2) the sessions run uv without a cache: slower, and it downloads again each run.
 - **Should-fix, taken when it is built:**
   - more users of the old folder to move: `who`'s requests, `PLAYWRIGHT_BROWSERS_PATH`, the test runner's output and
     tier cache, `tiers`' runs and flaky logs and its store, `merge-branch`'s dry-run worktree, Codex's `session_tmp`;
