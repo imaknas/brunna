@@ -21,6 +21,7 @@ from test_git_broker import FENCED, PY, WRAPPER, Fixture, plain_env  # noqa: E40
 
 BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
+import git_allow  # noqa: E402
 import git_broker  # noqa: E402
 import git_hooks  # noqa: E402
 
@@ -332,10 +333,12 @@ class ProjectHooks(ProjectHooksBase):
         r = self.wrapped("commit", "-q", "-m", "only g", "--", "g")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.out_of("staged").split("--\n"), ["g\n", "g\n", "f\n", "g\n", ""])
-        # the copies are in the project's own folder, never the temp area every sandboxed project shares
+        # its TMPDIR is in the project's own folder, never the temp area every sandboxed project shares; its index is
+        # git's own in-flight one (step 3 slice 3), read in place
         tmpdir, index = self.out_of("where").split()
         hooks_dir = str(self.ws / ".brunna" / "hook")
-        self.assertTrue(tmpdir.startswith(hooks_dir + "/") and index.startswith(tmpdir + "/"), (tmpdir, index))
+        self.assertTrue(tmpdir.startswith(hooks_dir + "/"), tmpdir)
+        self.assertRegex(index, "^" + str(self.ws / ".git") + r"/next-index-[0-9]+\.lock$")
         self.assertEqual(list((self.ws / ".brunna" / "hook").iterdir()), [], "each run's folder is removed")
 
     def test_message_hooks_edit_the_message_and_the_title_is_checked_after(self):
@@ -466,7 +469,7 @@ class ProjectHooksReview(ProjectHooksBase):
 
     def test_the_hold_and_the_count_exclude_each_other(self):
         gd = self.ws / ".git"
-        call = mock.Mock(op="add", sub="add")
+        call = mock.Mock(op="add", sub="add", index_file=None)
         with self.broker.holding(gd):
             with self.assertRaises(git_broker.Answer):
                 with self.broker.writing({"git_dir": gd}, call):
@@ -555,6 +558,147 @@ class ProjectHooksReview(ProjectHooksBase):
         self.assertLess(time.monotonic() - t, 30)
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.head(), before)
+
+
+# lint-staged 16's writes in a pre-commit hook, as M6 recorded them (git-broker.md step 3 slice 3), with
+# --no-hide-partially-staged (its patch inside the git dir is refused): its backup stash, the fixer, its add (and a
+# pathspec commit's second add, into the real index's lock), the backup dropped
+LINT_STAGED = r"""
+G="git -c submodule.recurse=false"
+top=$($G rev-parse --show-toplevel)
+$G diff --diff-filter=ACMR --staged --raw -z > /dev/null || exit 9
+files=$($G diff --diff-filter=ACMR --staged --name-only | grep '\.js$')
+h=$($G stash create) || exit 10
+[ -z "$h" ] || $G stash store --quiet --message "lint-staged automatic backup" "$h" || exit 11
+for f in $files; do sed -e 's/  */ /g' "$f" > "$TMPDIR/x" && cat "$TMPDIR/x" > "$f"; done
+abs=""; for f in $files; do abs="$abs $top/$f"; done
+[ -z "$abs" ] || $G add -- $abs || exit 12
+case "$GIT_INDEX_FILE" in */next-index-*.lock)
+  [ -z "$abs" ] || GIT_INDEX_FILE="$(dirname "$GIT_INDEX_FILE")/index.lock" $G add -- $abs || exit 13;;
+esac
+$G diff --diff-filter=ACMR --staged --name-only -z > /dev/null || exit 14
+[ -z "$h" ] || $G stash drop --quiet 0 || exit 15
+"""
+
+# pre-commit 4.7's staged-files-only dance (M6): its tree, its patch of the unstaged changes, checkout -- ., the
+# checks, the patch applied back
+PRE_COMMIT = r"""
+tree=$(git write-tree) || exit 20
+git diff-index --ignore-submodules --binary --exit-code --no-color --no-ext-diff "$tree" -- > "$TMPDIR/patch"
+if [ $? = 1 ]; then
+  git -c submodule.recurse=0 checkout -- . || exit 21
+  grep -q unstaged a.js && exit 22   # the checks see only what is staged
+  git apply --whitespace=nowarn "$TMPDIR/patch" || exit 23
+fi
+"""
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class HookTools(ProjectHooksBase):
+    """Step 3 slice 3: the writes hook tools make to the in-flight index, served in pre-commit's window."""
+
+    def spaced(self, *names):
+        for n in names:
+            (self.ws / n).write_text(f"{n[0]}  =  1\n")
+
+    def test_lint_staged_fixes_reach_the_commit_in_every_form(self):
+        self.docs["pa"]["commit_gate"] = True
+        self.hook("pre-commit", LINT_STAGED)
+        self.spaced("a.js", "b.js")
+        self.owner_git("add", "a.js", "b.js")
+        r = self.wrapped("commit", "-q", "-m", "plain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("show", "HEAD:a.js").stdout, "a = 1\n")
+        # the platform's checks read what the window left: the commit gate's tree is the commit's
+        self.assertEqual(self.ran()[-1].split()[-1], self.owner_git("rev-parse", "HEAD^{tree}").stdout.strip())
+        self.assertEqual(self.owner_git("stash", "list").stdout, "", "the backup is dropped")
+        # -a
+        self.spaced("a.js")
+        r = self.wrapped("commit", "-q", "-a", "-m", "all")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("show", "HEAD:a.js").stdout, "a = 1\n")
+        # a pathspec commit: the commit and the real index both get the fix (lint-staged's second add)
+        self.spaced("a.js", "b.js")
+        self.owner_git("add", "b.js")
+        r = self.wrapped("commit", "-q", "-m", "path", "--", "a.js")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("show", "HEAD:a.js").stdout, "a = 1\n")
+        self.assertEqual(self.owner_git("show", ":a.js").stdout, "a = 1\n")
+        self.assertEqual(self.owner_git("show", ":b.js").stdout, "b  =  1\n", "b stays staged as it was")
+        # a linked worktree's window
+        r = self.wrapped("worktree", "add", "-q", "-b", "side", "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.ws / "wt" / "hooks").mkdir()
+        (self.ws / "wt" / "hooks" / "pre-commit").write_text("#!/bin/sh\n" + LINT_STAGED)
+        (self.ws / "wt" / "hooks" / "pre-commit").chmod(0o755)
+        (self.ws / "wt" / "c.js").write_text("c  =  1\n")
+        self.assertEqual(self.wrapped("add", "c.js", cwd=self.ws / "wt").returncode, 0)
+        r = self.wrapped("commit", "-q", "-m", "wt", cwd=self.ws / "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("show", "side:c.js").stdout, "c = 1\n")
+
+    def test_pre_commit_frameworks_staged_files_only(self):
+        self.hook("pre-commit", PRE_COMMIT)
+        # a tracked control file the sandbox may not write: checkout -- . leaves it alone, since it didn't change
+        (self.ws / ".claude").mkdir()
+        (self.ws / ".claude" / "settings.json").write_text("{}\n")
+        self.owner_git("add", "-f", ".claude/settings.json")
+        self.owner_git("commit", "-q", "-m", "control")
+        (self.ws / "a.js").write_text("staged\n")
+        self.owner_git("add", "a.js")
+        (self.ws / "a.js").write_text("staged\nunstaged\n")
+        r = self.wrapped("commit", "-q", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("show", "HEAD:a.js").stdout, "staged\n")
+        self.assertEqual((self.ws / "a.js").read_text(), "staged\nunstaged\n", "the unstaged part survives")
+
+    def test_the_window_serves_only_its_forms(self):
+        self.hook("pre-commit", """\
+            for c in "reset --hard HEAD" "switch -q -c other" "symbolic-ref HEAD refs/heads/main" \\
+                     "update-ref refs/heads/work HEAD~1" "commit -q --allow-empty -m nested" "checkout HEAD -- f" \\
+                     "stash apply" "branch other" "apply --index $TMPDIR/none"; do
+              git $c 2>>"$OUT/err"; echo "$? $c" >> "$OUT/r"
+            done
+            GIT_INDEX_FILE="$(dirname "$GIT_INDEX_FILE")/index" git add g 2>>"$OUT/err"; echo "$? other-index" >> "$OUT/r"
+            GIT_INDEX_FILE=.git/index.lock git add g 2>>"$OUT/err"; echo "$? relative" >> "$OUT/r"
+            GIT_INDEX_FILE="$TMPDIR/own" git read-tree HEAD 2>>"$OUT/err"; echo "$? temp-index" >> "$OUT/r"
+            """)
+        self.hook("commit-msg", """\
+            git add g 2>>"$OUT/err"; echo "$? commit-msg-add" >> "$OUT/r"
+            """)
+        (self.ws / "g").write_text("g\n")
+        (self.ws / "f").write_text("changed\n")
+        before = self.head()
+        r = self.wrapped("commit", "-q", "-a", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = {line.split(" ", 1)[1]: line.split(" ", 1)[0] for line in self.out_of("r").splitlines()}
+        self.assertEqual(got.pop("temp-index"), "0", "a temp index outside every git dir still works in place")
+        for c, code in got.items():
+            self.assertNotEqual(code, "0", c)
+        err = self.out_of("err")
+        self.assertIn("isn't one of the writes a commit's pre-commit hook may make", err)
+        self.assertIn("only a commit's own pre-commit hook writes its in-flight index", err)
+        self.assertEqual(self.owner_git("rev-parse", "HEAD~1").stdout.strip(), before)
+        self.assertEqual(self.owner_git("symbolic-ref", "HEAD").stdout.strip(), "refs/heads/work")
+        self.assertEqual(self.owner_git("ls-tree", "--name-only", "HEAD").stdout.split(), [".gitignore", "f"])
+        self.assertEqual((self.ws / "f").read_text(), "changed\n", "nothing was reset")
+
+    def test_the_window_closes_and_drains(self):
+        gd = self.ws / ".git"
+        call = git_allow.classify(["add", "g"], {"GIT_INDEX_FILE": str(gd / "index.lock")})
+        ctx = {"git_dir": gd}
+        self.broker.open_window(gd, {"index.lock"})
+        with self.broker.writing(ctx, call):
+            self.assertFalse(self.broker.close_window(gd, 0.2), "a call still running: not drained")
+        with self.assertRaises(git_broker.Answer):   # closed: a call that arrives after isn't admitted
+            with self.broker.writing(ctx, call):
+                pass
+        self.assertTrue(self.broker.close_window(gd, 0.2))
+        self.broker.open_window(gd, {"index.lock"})
+        with self.assertRaises(git_broker.Answer):   # another name
+            with self.broker.writing(ctx, git_allow.classify(["add", "g"], {"GIT_INDEX_FILE": str(gd / "index")})):
+                pass
+        self.assertTrue(self.broker.close_window(gd, 0.2))
 
 
 class Sandboxed(unittest.TestCase):

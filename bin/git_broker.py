@@ -394,6 +394,8 @@ class Broker:
         self.hook_paths: list[str] = []                    # the served hooks (git_hooks.build), on the exec guard
         self.committing: set[str] = set()                  # worktree git dirs a commit with hooks runs in
         self.writers: dict[str, int] = {}                  # other calls running, per worktree git dir
+        self.windows: dict[str, dict] = {}                 # a commit's pre-commit window, per worktree git dir
+        self.window_done = threading.Condition(self.lock)
 
     # ---------- start ----------
 
@@ -682,7 +684,11 @@ class Broker:
             ctx = self.place(project, doc, projects, cwd, call)
         else:
             ctx = self.context(project, doc, projects, cwd, call)
-        if ctx.get("git_dir") is not None and self.in_commit(ctx["git_dir"]):
+        if call.index_file is not None:
+            if (why := window_refusal(call)):
+                raise _sub(Answer(why), call.sub)
+            ctx = {**ctx, "index_name": os.path.basename(call.index_file)}
+        elif ctx.get("git_dir") is not None and self.in_commit(ctx["git_dir"]):
             raise _sub(Answer(_("a commit is under way in this worktree (its hooks are running): nothing else changes "
                                 "its index or HEAD until it ends; nothing was run")), call.sub)
         conn.settimeout(None)
@@ -746,6 +752,31 @@ class Broker:
         with self.lock:
             return os.path.realpath(git_dir) in self.committing
 
+    def open_window(self, git_dir, names_: set[str]) -> None:
+        """The commit's pre-commit window (git-broker.md step 3 slice 3): while the project's own pre-commit runs, a
+        call naming one of these index files of this worktree (its in-flight index; a pathspec commit's index.lock too,
+        lint-staged's second add) is served, of the window's forms only."""
+        with self.lock:
+            self.windows[os.path.realpath(git_dir)] = {"names": set(names_), "open": True, "count": 0}
+
+    def close_window(self, git_dir, timeout: float) -> bool:
+        """Closed at once (no call is admitted after), then drained: True when every call of the window has ended
+        within timeout. A call still running after it would write the in-flight index under the platform's checks, or
+        after git rolled it back (a stale lock): the commit is refused."""
+        key = os.path.realpath(git_dir)
+        deadline = time.monotonic() + timeout
+        with self.lock:
+            w = self.windows.get(key)
+            if w is None:
+                return True
+            w["open"] = False
+            while w["count"] and (left := deadline - time.monotonic()) > 0:
+                self.window_done.wait(left)
+            drained = not w["count"]
+            if drained:
+                del self.windows[key]
+            return drained
+
     @contextlib.contextmanager
     def writing(self, ctx: dict, call):
         """Every call but a commit, as it starts running (after its stdin and its slot, which can both be long): refused
@@ -753,6 +784,10 @@ class Broker:
         check and the count are one step under the lock, as holding's are (slice 2's code review, 1: a call accepted
         before the commit began and still waiting for its stdin or its slot ran in the middle of it)."""
         key = os.path.realpath(ctx["git_dir"]) if ctx.get("git_dir") is not None and call.op != "commit" else None
+        if call.index_file is not None:
+            with self.window_call(ctx, call):
+                yield
+            return
         if key is None:
             yield
             return
@@ -768,6 +803,26 @@ class Broker:
                 self.writers[key] -= 1
                 if not self.writers[key]:
                     del self.writers[key]
+
+    @contextlib.contextmanager
+    def window_call(self, ctx: dict, call):
+        """A call naming an in-flight index: served only inside that worktree's open window, counted while it runs (the
+        window's close waits for it)."""
+        key = os.path.realpath(ctx["git_dir"]) if ctx.get("git_dir") is not None else None
+        name = os.path.basename(call.index_file)
+        with self.lock:
+            w = self.windows.get(key) if key else None
+            if not (w and w["open"] and name in w["names"]
+                    and os.path.realpath(os.path.dirname(call.index_file)) == key):
+                raise _sub(Answer(_("only a commit's own pre-commit hook writes its in-flight index, while that hook "
+                                    "runs ({path}); nothing was run", path=call.index_file)), call.sub)
+            w["count"] += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                w["count"] -= 1
+                self.window_done.notify_all()
 
     @contextlib.contextmanager
     def holding(self, git_dir):
@@ -1122,7 +1177,8 @@ class Broker:
 
     def p1_op(self, conn, ctx: dict, call, stdin: bytes | None = None) -> int:
         timeout = setting("long_timeout_s", 1800) if call.op == "gc" else setting("timeout_s", 600)
-        env = self.env(call.env, {"GIT_DIR": str(ctx["git_dir"]), "GIT_WORK_TREE": str(ctx["top"])})
+        pinned = {"GIT_INDEX_FILE": str(pathlib.Path(ctx["git_dir"]) / ctx["index_name"])} if ctx.get("index_name") else {}
+        env = self.env(call.env, {"GIT_DIR": str(ctx["git_dir"]), "GIT_WORK_TREE": str(ctx["top"]), **pinned})
         if call.op == "commit":
             self.check_index(ctx)
             return self.finish(conn, self.commit(conn, ctx, call, env, timeout, stdin))
@@ -1625,6 +1681,28 @@ class Broker:
             recs = [r for r in recs if r.get("git") != str(git)]
             recs.append({"git": str(git), "dev": st.st_dev, "ino": st.st_ino, "workspace": workspace, "at": now()})
             hubconf.write_atomic(f, json.dumps({"repos": recs}, indent=1) + "\n")
+
+
+WINDOW_OPS = {"add", "rm-cached", "write-tree", "stash create", "stash store", "stash drop", "checkout-paths", "apply"}
+
+
+def window_refusal(call) -> str | None:
+    """Why a call naming an in-flight index isn't of the window's forms (git-broker.md step 3 slice 3: what lint-staged
+    and pre-commit write, M6), else None. Nothing that moves HEAD or a branch; checkout of paths from the index only;
+    apply to the worktree only."""
+    op = call.op
+    names_ = {o for o, _v in call.opts}
+    ok = op in WINDOW_OPS
+    if op == "checkout-paths":
+        before = call.args[:call.args.index("--")] if "--" in call.args else call.args
+        ok = "--" in call.args and not [a for a in before if not a.startswith("-")]
+    elif op == "apply":
+        ok = not names_ & {"--index", "--cached", "-3", "--3way", "--intent-to-add", "-N"}
+    if ok:
+        return None
+    return _("git {sub} isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, "
+             "the stash's create, store and drop, checking paths out of the index, applying to the worktree); nothing "
+             "was run", sub=call.sub)
 
 
 def git_network_url(arg: str) -> bool:

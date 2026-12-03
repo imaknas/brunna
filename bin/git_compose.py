@@ -174,6 +174,10 @@ class Compose:
         self.top = pathlib.Path(os.path.realpath(ctx["top"])) if ctx.get("top") else None
         self.ws = pathlib.Path(os.path.realpath(gb.registry_ws(ctx["doc"])))
         self.env_user = {k: v for k, v in call.env.items() if k not in PATHSPEC_ENV}
+        # the index this call works on: the repo's, or (a commit's own pre-commit hook, git-broker.md step 3 slice 3)
+        # the commit's in-flight index, which git holds the lock of; every read and write here is pinned to it
+        self.idx = ctx.get("index_name") or "index"
+        self.lock_name = self.idx + ".lock"
         self.profiles: dict = {}
         self.sub = call.sub
 
@@ -231,6 +235,8 @@ class Compose:
         extra.update(env or {})
         if index is not None:
             extra["GIT_INDEX_FILE"] = str(index)
+        elif pin and kind == "p1" and self.idx != "index" and self.git_dir is not None and git_dir is None:
+            extra["GIT_INDEX_FILE"] = str(self.git_dir / self.idx)
         if not user:
             extra["GIT_LITERAL_PATHSPECS"] = "1"
         e = self.b.env(self.call.env if user else self.env_user, extra)
@@ -359,14 +365,14 @@ class Compose:
         fd = self.b.git_dir_fd(self.ctx)
         try:
             try:
-                lk = os.open("index.lock", LOCKF, 0o644, dir_fd=fd)
+                lk = os.open(self.lock_name, LOCKF, 0o644, dir_fd=fd)
             except FileExistsError:
                 raise gb.Answer(_("fatal: Unable to create '{path}': File exists (another git process seems to be "
                                   "running in this repository); nothing was run",
-                                  path=self.git_dir / "index.lock"), 128) from None
+                                  path=self.git_dir / self.lock_name), 128) from None
             state = Locked(fd, None)
             try:
-                state.current = gb.read_at(fd, "index", gb.INDEX_CAP)
+                state.current = gb.read_at(fd, self.idx, gb.INDEX_CAP)
                 gb.write_fd(lk, state.current if state.current is not None else self.empty_index())
             finally:
                 os.close(lk)
@@ -374,8 +380,8 @@ class Compose:
                 yield state
             finally:
                 if not state.installed:
-                    gb.unlink_at(fd, "index.lock")
-                gb.unlink_at(fd, "index.lock.lock")
+                    gb.unlink_at(fd, self.lock_name)
+                gb.unlink_at(fd, self.lock_name + ".lock")
         finally:
             os.close(fd)
 
@@ -388,7 +394,7 @@ class Compose:
         return head + h(head).digest()
 
     def read_lock(self, lk: Locked) -> bytes:
-        data = gb.read_at(lk.fd, "index.lock", gb.INDEX_CAP)
+        data = gb.read_at(lk.fd, self.lock_name, gb.INDEX_CAP)
         if data is None:
             raise Fail(_("the next index went missing; nothing moved"))
         return data
@@ -399,7 +405,7 @@ class Compose:
         if heads or links:
             raise Fail(_("the next index holds {path}, which the platform doesn't write; nothing moved",
                          path=(heads or links)[0]), gb.NOT_RUN)
-        os.replace("index.lock", "index", src_dir_fd=lk.fd, dst_dir_fd=lk.fd)
+        os.replace(self.lock_name, self.idx, src_dir_fd=lk.fd, dst_dir_fd=lk.fd)
         lk.installed = True
 
     @contextlib.contextmanager
@@ -464,7 +470,7 @@ class Compose:
             before = self.ls_tree(old)
         self.precheck(before, after, changed | conflicts)
         with self.b.worktree_lock(self.git_dir), self.locked() as lk, self.workdir() as wd:
-            nxt = self.git_dir / "index.lock"
+            nxt = self.git_dir / self.lock_name
             # 2: P1 computes the next index into the lock
             if mode == "twoway":
                 r = self.p1("read-tree", "-m", old, work, index=nxt)
@@ -1008,6 +1014,11 @@ class Ops(git_network.Network, Compose):
                 force[p] = src[p]
             elif not overlay and (p in stage0 or p in unmerged):
                 force[p] = None
+        if source is None and not index_too:
+            # from the index: only what differs from it in the worktree is written (git's own checkout leaves the rest;
+            # forcing every match would refuse a protected path that didn't change: pre-commit's checkout -- .)
+            dirty = set(self.ok(self.p1("diff-files", "--name-only", "-z"), "diff-files").lines())
+            force = {p: v for p, v in force.items() if p in dirty}
         if not force:
             return 0
         if index_too:
@@ -1029,7 +1040,7 @@ class Ops(git_network.Network, Compose):
         self.precheck(stage0, after, set(force))
         self.check_entries({p: v for p, v in force.items() if v})
         with self.b.worktree_lock(self.git_dir), self.gitdir_fd() as fd, self.workdir() as wd:
-            current = gb.read_at(fd, "index", gb.INDEX_CAP) or b""
+            current = gb.read_at(fd, self.idx, gb.INDEX_CAP) or b""
             cur = wd.put("index", current)
             r = self.force_paths(cur, force)
             why = (r.err.decode("utf-8", errors="replace").strip() or _("exit {code}", code=r.code)) if r.code else None
@@ -1767,7 +1778,7 @@ class Ops(git_network.Network, Compose):
         else:
             self.precheck(set(), set(), gone | top_named)
         with self.b.worktree_lock(self.git_dir), self.locked() as lk, self.workdir() as wd:
-            nxt = self.git_dir / "index.lock"
+            nxt = self.git_dir / self.lock_name
             cur = wd.put("index", lk.current or b"")
             i = self.ls_index(cur)
             r = self.git("p2", [sub, *self.call.args], index=cur, user=True, cwd=self.ctx["cwd"])
@@ -2354,7 +2365,7 @@ class Ops(git_network.Network, Compose):
         """update-index and read-tree without -u: under P1 on the lock (a copy of the index), checked (B2, no gitlink),
         and only then renamed into place."""
         with self.locked() as lk:
-            nxt = self.git_dir / "index.lock"
+            nxt = self.git_dir / self.lock_name
             r = self.git("p1", [self.call.sub, *self.call.args], index=nxt, user=True, cwd=self.ctx["cwd"],
                          stdin=self.stdin if user_stdin else None)
             self.echo(r.out)

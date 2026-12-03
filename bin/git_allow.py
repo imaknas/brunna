@@ -72,7 +72,10 @@ GLOBAL_SELECT = ("--git-dir", "--work-tree", "--bare", "--namespace", "--exec-pa
 # -c: only keys that change no file git writes and run nothing (r3 S-f's list); with a fixed value where one is given
 INERT_KEYS = {"user.name": None, "user.email": None, "core.quotepath": None, "init.defaultbranch": None,
               "rebase.updaterefs": None, "merge.conflictstyle": None, "diff.renames": None,
-              "commit.gpgsign": "false", "log.showsignature": "false"}
+              "commit.gpgsign": "false", "log.showsignature": "false",
+              # what hook tools put on their calls (git-broker.md step 3 slice 3, M6): lint-staged's and pre-commit's
+              # no submodules (the platform serves none), pre-commit's patch applied without line-ending conversion
+              "submodule.recurse": ("false", "0"), "core.autocrlf": "false"}
 INERT_PREFIXES = ("color.", "advice.")
 
 # ---------- subcommands by class ----------
@@ -159,6 +162,7 @@ class Call:
     reason: str | None = None
     opts: list = dataclasses.field(default_factory=list)     # (spelling, value) parsed against the table
     pos: list = dataclasses.field(default_factory=list)      # positionals, in order
+    index_file: str | None = None   # GIT_INDEX_FILE naming an index in a git dir, for a write (a commit's hook tools)
 
 
 class Refused(Exception):
@@ -275,7 +279,9 @@ def _inert(pair: str) -> str | None:
         return _("-c {key}: the value isn't plain", key=key)
     if low in INERT_KEYS:
         want = INERT_KEYS[low]
-        return None if want is None or val.lower() == want else _("-c {key} only as {key}={value}", key=key, value=want)
+        wants = want if isinstance(want, tuple) else (want,)
+        return None if want is None or val.lower() in wants else _("-c {key} only as {key}={value}", key=key,
+                                                                    value=wants[0])
     if low.startswith(INERT_PREFIXES):
         return None
     return _("-c {key} isn't one of the settings passed on", key=key)
@@ -310,10 +316,27 @@ def split_globals(argv: list[str]) -> tuple[list[str], list[str], list[str], boo
     return cdirs, gopts, pairs, selects, None, []
 
 
+IN_GIT_DIR_INDEX = re.compile(r"/(?:[^/]+/)*\.git/(?:worktrees/[^/]+/)?(?:index|index\.lock|next-index-[0-9]{1,10}\.lock)")
+
+
+def index_file(env: dict) -> str | None:
+    """GIT_INDEX_FILE when it is the only selector and names an index file in a git dir by an absolute path (what git
+    hands a commit's hook under the broker, M4): such a write is forwarded with it, and the broker serves it only in a
+    commit's pre-commit window (git-broker.md step 3 slice 3). Any other value keeps selecting "in place" (a temp index
+    outside every git dir works there as before)."""
+    v = env.get("GIT_INDEX_FILE") or ""
+    others = any(env.get(k) for k in ENV_SELECT if k != "GIT_INDEX_FILE")
+    return v if v and not others and IN_GIT_DIR_INDEX.fullmatch(v) else None
+
+
 def env_check(env: dict) -> tuple[dict, bool, str | None, bool]:
-    """(passed on, the caller has an editor, why refused, selects a repo)."""
+    """(passed on, the caller has an editor, why refused, selects a repo). GIT_INDEX_FILE as index_file() takes it is
+    neither passed on nor selecting: classify carries it apart."""
     passed, editor, why, selects = {}, False, None, False
+    own_index = index_file(env) is not None
     for k, v in sorted(env.items()):
+        if k == "GIT_INDEX_FILE" and own_index:
+            continue
         if k in ENV_SELECT:
             selects = selects or bool(v)
         elif k in ENV_PASS or k.startswith("LC_"):
@@ -335,7 +358,7 @@ def env_check(env: dict) -> tuple[dict, bool, str | None, bool]:
 def classify(argv: list[str], env: dict) -> Call:
     cdirs, gopts, pairs, gselect, sub, args = split_globals(list(argv))
     passed, editor, env_why, eselect = env_check(env)
-    base = {"sub": sub, "args": args, "cdirs": cdirs, "env": passed, "editor": editor}
+    base = {"sub": sub, "args": args, "cdirs": cdirs, "env": passed, "editor": editor, "index_file": index_file(env)}
     if gselect or eselect or sub is None:
         return Call(IN_PLACE, **base)
     head = _before_dashdash(args)

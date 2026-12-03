@@ -225,6 +225,7 @@ git <sub> <action> isn't in the allowlist
 <var> isn't passed through the platform's git
 <var> names a file git would write
 --- git_broker.py
+git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store and drop, checking paths out of the index, applying to the worktree); nothing was run
 <project> is in service_sandbox_exempt: its services and jobs run with no sandbox
 <project>'s services and jobs aren't fenced here (<why>)
 safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
@@ -265,8 +266,8 @@ git through the platform can't start: its hooks couldn't be checked (<why>)
 git through the platform can't start: <why>
 git <sub> runs in place, inside your own sandbox, not through the platform; nothing was run
 git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
-a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run
 git: stopped after <s> seconds (the platform's limit for one call)
+a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run
 another git call is changing this worktree; the commit wasn't started, try it again when that one ends
 the working folder can't be resolved; nothing was run
 <project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
@@ -282,6 +283,7 @@ error: could not lock config file: config.lock exists (another git is changing i
 <path> already holds a .git; nothing was run
 the message on stdin is over <n> bytes; nothing was run
 the input on stdin is over <n> bytes; nothing was run
+only a commit's own pre-commit hook writes its in-flight index, while that hook runs (<path>); nothing was run
 <n> calls of <project>'s already wait for their turn; nothing was run
 fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository)
 the config couldn't be written: <why>
@@ -482,6 +484,7 @@ a tracked path named HEAD can't be committed through the platform (<path>): a fi
 a submodule entry can't be committed through the platform (<path>): submodules aren't served (the owner's decision); the commit is refused
 This project has the merge gate on (gate: strict): no direct commits to <branch>. Work in your own worktree/branch and finish with <cli> merge-branch.
 git: the commit message isn't in this repo's git dir; the commit is refused
+git: a git call the project's pre-commit hook started was still running after it ended; the commit is refused
 git: the project's <hook> hook couldn't be run in its sandbox; the commit is refused
 the hook forwarder didn't build: <why>
 git: a hook's request couldn't be read; the commit is refused

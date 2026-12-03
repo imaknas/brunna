@@ -4,12 +4,14 @@
 it serves in a project whose registry entry names `git_hooks`; it never runs, opens or looks at anything of the
 project's folder itself.
 
-  project-hook.py --hook <name> --folder <git_hooks> --workspace <ws> --top <worktree top> --message-at <i|-1> -- <args>
+  project-hook.py --hook <name> --folder <git_hooks> --workspace <ws> --top <worktree top> --message-at <i|-1>
+                  [--index-file <GIT_DIR>/<name>] -- <args>
 
-stdin: two framed byte strings, the in-flight index and the message, each one byte (1 present, 0 not), a 4-byte
-big-endian length, the bytes. They are written into a fresh folder under <ws>/.brunna/hook/ (only this project's
-sandbox writes it; never the temp area every sandboxed project shares), given to the hook as TMPDIR; GIT_INDEX_FILE
-names the index copy, the argument at --message-at is replaced by the message copy's path.
+stdin: the message (prepare-commit-msg, commit-msg), framed: one byte (1 present, 0 not), a 4-byte big-endian length,
+the bytes. It is written into a fresh folder under <ws>/.brunna/hook/ (only this project's sandbox writes it; never the
+temp area every sandboxed project shares), which is the hook's TMPDIR; the argument at --message-at is replaced by the
+copy's path. GIT_INDEX_FILE is git's own in-flight index (--index-file), which the hook reads in place; its tools'
+writes to it reach the broker, which serves them only while a pre-commit hook runs (step 3 slice 3).
 
 The hook is <top>/<folder>/<name>; missing or not executable, it passes (git skips such a hook). It runs with git's
 arguments, cwd the worktree's top, stdin empty, its stdout and stderr relayed to this program's stderr, in a session of
@@ -90,11 +92,11 @@ def main(argv: list[str]) -> int:
     for opt in ("--hook", "--folder", "--workspace", "--top"):
         ap.add_argument(opt, required=True)
     ap.add_argument("--message-at", type=int, default=-1)
+    ap.add_argument("--index-file")
     ap.add_argument("args", nargs="*")
     a = ap.parse_args(argv)
     data = sys.stdin.buffer.read()
-    index, at = read_frame(data, 0)
-    message, at = read_frame(data, at)
+    message, at = read_frame(data, 0)
     if at != len(data) or (message is None) != (a.message_at < 0):
         raise ValueError("input and arguments disagree")
     base = names.resolve(pathlib.Path(a.workspace), "product", ".{}") / "hook"
@@ -104,9 +106,8 @@ def main(argv: list[str]) -> int:
     try:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env["TMPDIR"] = str(work)
-        if index is not None:
-            (work / "index").write_bytes(index)
-            env["GIT_INDEX_FILE"] = str(work / "index")
+        if a.index_file:   # git's own in-flight index: read in place, its writes served in pre-commit's window
+            env["GIT_INDEX_FILE"] = a.index_file
         args = list(a.args)
         if message is not None:
             if not 0 <= a.message_at < len(args):

@@ -225,6 +225,7 @@ git <sub> <action> 不在允許清單裡
 <var> 不會傳進平台的 git
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
+git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store 和 drop、從 index checkout 路徑、apply 到 worktree);什麼都沒執行
 <project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
 <project> 的服務和 job 在這台沒有圍起來(<why>)
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
@@ -265,8 +266,8 @@ git init 失敗:<why>
 經由平台的 git 無法啟動:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
-這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 git:<s> 秒後停止(平台對單次呼叫的上限)
+這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
@@ -282,6 +283,7 @@ error:無法鎖定設定檔:config.lock 已存在(另一個 git 正在改它);�
 <path> 裡已經有 .git;什麼都沒執行
 stdin 上的訊息超過 <n> 位元組;什麼都沒執行
 stdin 的輸入超過 <n> bytes;什麼都沒執行
+只有 commit 自己的 pre-commit hook 在執行時，才能寫它進行中的 index(<path>);什麼都沒執行
 <project> 已經有 <n> 個呼叫在排隊;什麼都沒執行
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 設定寫不進去:<why>
@@ -482,6 +484,7 @@ git:這次 commit 依據的 index 不在這個 repo 的 git dir 裡;這次 commi
 submodule 項目不能透過平台 commit(<path>):平台不處理 submodule(擁有者的決定);這次 commit 被拒絕
 這個專案開了 merge gate(gate: strict):不能直接 commit 到 <branch>。請在自己的 worktree/branch 工作，最後用 <cli> merge-branch 收尾。
 git:commit 訊息不在這個 repo 的 git dir 裡;這次 commit 被拒絕
+git:專案的 pre-commit hook 啟動的 git 呼叫，在 hook 結束後還在跑;這個 commit 被拒絕
 git:專案的 <hook> hook 沒辦法在它的沙箱裡執行;這個 commit 被拒絕
 hook 轉送器建不起來:<why>
 git:讀不懂 hook 送來的請求;這次 commit 被拒絕

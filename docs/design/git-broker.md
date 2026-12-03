@@ -3969,6 +3969,55 @@ each real tool is recorded here when built):
 - set only for `enforce.git: platform` projects, so no live rendering changes;
 - the framework's clone of a remote hook repo measured under the broker before it is designed.
 
+**Slice 3, after the blind design review (12-03).** Two blocking findings, four should-fix and five nits. What changed
+from the list above:
+- **The window closes, then drains, on every way out** (blocking 1). Before, the drain came only before the platform's
+  checks, so a hook that failed or timed out let its calls run on. Git then rolled `index.lock` back and a late `add`
+  left a stale one that the project can't remove.
+  - `Broker.close_window` closes at once, then waits for the window's calls.
+  - A call is admitted only by `window_call`, under the lock, while the window is open; the early check in `_serve` no
+    longer decides.
+  - A drain that doesn't finish refuses the commit.
+- **The tools' real calls** (blocking 2):
+  - `-c submodule.recurse=false|0` and `-c core.autocrlf=false` are inert, so they are accepted;
+  - a pathspec commit's window also takes `index.lock`, for lint-staged's second `add` into the real index;
+  - `rm --cached` and `add --intent-to-add` are in the window, for pre-commit's intent-to-add case;
+  - `checkout -- <paths>` from the index now writes only the paths that differ in the worktree, as git's does. Before, it
+    forced every match, and a tracked control file (`.claude/…`) refused pre-commit's `checkout -- .`.
+- **Every read and write of `Compose` is pinned to the call's index** (should-fix 1): `Compose.idx` and `lock_name`; P1's
+  calls without an index get `GIT_INDEX_FILE=<GIT_DIR>/<idx>`. The review measured git's own `checkout -- .` in a
+  pathspec commit restoring from next-index.
+- **`GIT_INDEX_FILE` never enters the call's environment** (should-fix 2). `git_allow` carries it apart
+  (`Call.index_file`), and the broker sets the absolute `<GIT_DIR>/<name>` itself.
+- **Only an absolute name in a git dir** (should-fix 3, 4). `git_allow.index_file` takes `GIT_INDEX_FILE` only as
+  `…/.git/[worktrees/<n>/]<index name>`. A relative name or a temp index elsewhere still runs in place as before, so a
+  `read-tree` into `$TMPDIR/x` works.
+- **The token is dropped,** as the list says; the review agreed.
+- **Nits:** the op names; `checkout <rev> -- p` is outside the window; `<name>.lock.lock` is unlinked by name. A plain
+  commit's hook that unsets `GIT_INDEX_FILE` before writing is refused, unlike local git. A pathspec commit leaves the
+  real index holding what lint-staged's second `add` put there, as locally.
+
+**Slice 3, measured with the real lint-staged 16 under the broker (12-03),** in a one-off test, not committed:
+- plain, `-a` and pathspec commits: the fixed content is committed, and the backup stash is dropped;
+- a partially staged file with `--no-hide-partially-staged`: it passes, and the unstaged part is committed with the
+  fix. That is that option's own behaviour;
+- a partially staged file with the default: the patch write into `.git` is refused, so lint-staged fails and the commit
+  is refused. Its revert (`reset --hard HEAD`, `stash apply --index`) is refused too, so the unstaged line was gone from
+  the worktree and only in the backup stash.
+
+  So the owner's question was asked again with these facts (m12032257-b881, replacing m12032234-87c8). Whichever the
+  answer, lint-staged's revert path is built next in this slice: `reset --hard HEAD` and `stash apply --index` in the
+  window.
+
+**Slice 3, built so far:** `Broker.open_window`, `close_window`, `window_call` and `window_refusal` (`WINDOW_OPS`);
+`git_allow.index_file`; `Compose.idx`; the launcher's `--index-file`. Tests (`HookTools`, real Seatbelt):
+- lint-staged's sequence in plain, `-a`, pathspec and linked-worktree commits; the commit gate's tree is the fixed one;
+- pre-commit's staged-files-only dance, with a tracked `.claude/` file;
+- the window's refusals: `reset`, `switch`, `symbolic-ref`, `update-ref`, `commit`, `checkout <rev> --`, `stash apply`,
+  `branch`, `apply --index`, another index name, a relative name, an add from `commit-msg`; and the control, a temp
+  index in place;
+- the close and the drain.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

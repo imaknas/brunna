@@ -318,7 +318,10 @@ class Gate:
         if not folder:
             return PASS
         after_commit = name == "post-commit"
-        idx = self.read(index, lambda n: INDEX_NAME.fullmatch(n) is not None, git_broker.INDEX_CAP) if index else None
+        # git's own in-flight index, as git names it (<GIT_DIR>/<name>, M4): read in place by the hook (M7a); its tools'
+        # writes to it are served in pre-commit's window (git-broker.md step 3 slice 3)
+        idx = index if index and os.path.dirname(index) == self.gd and INDEX_NAME.fullmatch(os.path.basename(index)) \
+            else None
         message = None
         if name in ("prepare-commit-msg", "commit-msg"):
             message = self.read(args[0], lambda n: n == MESSAGE_NAME, git_broker.MESSAGE_CAP)
@@ -327,19 +330,32 @@ class Gate:
         import registry
         ws = str(registry.dirs(self.doc).get("workspace") or "")
         argv = [*hubconf.launch(BIN / "project-hook.py"), "--hook", name, "--folder", folder, "--workspace", ws,
-                "--top", str(self.ctx["top"]), "--message-at", "0" if message is not None else "-1", "--", *args]
+                "--top", str(self.ctx["top"]), "--message-at", "0" if message is not None else "-1",
+                *(["--index-file", idx] if idx else []), "--", *args]
         status = bytearray()
         try:
             wrapped, env = self.sandboxed(argv)
         except Exception as e:   # noqa: BLE001 - whatever stops the wrapping, the hook isn't run (and nothing passes)
             wrapped = None
             self.say(str(e))
-        if wrapped is not None:
-            try:
-                self.child(wrapped, self.ctx["top"], frame(idx) + frame(message), GATE_TIMEOUT, env=env, status=status)
-            except OSError as e:
-                status = bytearray()
-                self.say(str(e))
+        window = name == "pre-commit" and idx is not None and wrapped is not None
+        if window:
+            base = os.path.basename(idx)
+            self.b.open_window(self.gd, {base, *(["index.lock"] if base.startswith("next-index-") else [])})
+        drained = True
+        try:
+            if wrapped is not None:
+                try:
+                    self.child(wrapped, self.ctx["top"], frame(message), GATE_TIMEOUT, env=env, status=status)
+                except OSError as e:
+                    status = bytearray()
+                    self.say(str(e))
+        finally:
+            if window:   # on every way out: no call of the window runs on after it (a stale lock, the checks' read)
+                drained = self.b.close_window(self.gd, git_broker.setting("timeout_s", 600) + 30)
+        if not drained:
+            return self.refuse(_("git: a git call the project's pre-commit hook started was still running after it "
+                                 "ended; the commit is refused"))
         got = parse_status(bytes(status))
         if got is None:
             if after_commit:
