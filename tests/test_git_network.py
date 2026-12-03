@@ -303,6 +303,45 @@ class Fetch(Base):
         self.owner_git("--git-dir", str(ctl), "fetch", "-q", str(self.remote), "evil:evil", cwd=self.tmp)
         self.assertEqual(self.owner_git("--git-dir", str(ctl), "rev-parse", "evil", cwd=self.tmp).stdout.strip(), bad)
 
+    def test_a_local_upstream(self):
+        """branch.<name>.remote = . (what the broker's own branch --track writes): fetch has nothing to do, pull takes
+        the local branch, as git does."""
+        self.repo()
+        self.owner_git("checkout", "-q", "-b", "work", "HEAD")
+        self.owner_git("checkout", "-q", "main")
+        (self.ws / "m").write_text("m\n")
+        self.owner_git("add", "m")
+        self.owner_git("commit", "-q", "-m", "m")
+        tip = self.rev("HEAD")
+        self.owner_git("checkout", "-q", "work")
+        self.owner_git("config", "branch.work.remote", ".")
+        self.owner_git("config", "branch.work.merge", "refs/heads/main")
+        r = self.ok("fetch")
+        self.assertEqual(r.stderr.decode(), "")
+        self.ok("pull", "--ff-only")
+        self.assertEqual(self.rev("HEAD"), tip)
+        self.assertEqual(self.calls, [])
+
+    def test_a_branch_written_by_a_fetch_gets_b2(self):
+        """A fetch into refs/heads/ checks the commit's tree as a branch written by name does: a tree holding x/HEAD
+        is refused. The control: plain git fetches it into a branch; the tracking ref (not checked out) lands."""
+        self.repo()
+        blob = self.owner_git("hash-object", "-w", "--stdin", cwd=self.seed, inp="h\n").stdout.strip()
+        sub = self.owner_git("mktree", cwd=self.seed, inp=f"100644 blob {blob}\tHEAD\n").stdout.strip()
+        tree = self.owner_git("mktree", cwd=self.seed, inp=f"040000 tree {sub}\tx\n").stdout.strip()
+        bad = self.owner_git("commit-tree", tree, "-m", "head", cwd=self.seed).stdout.strip()
+        self.owner_git("update-ref", "refs/heads/headish", bad, cwd=self.seed)
+        self.publish("headish")
+        r = self.wrapped("fetch", "origin", "headish:refs/heads/y")
+        self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.rev("refs/heads/y"), "")
+        self.ok("fetch", "origin")
+        self.assertEqual(self.rev("refs/remotes/origin/headish"), bad)
+        ctl = self.tmp / "ctl.git"
+        self.owner_git("init", "-q", "--bare", str(ctl), cwd=self.tmp)
+        self.owner_git("--git-dir", str(ctl), "fetch", "-q", str(self.remote), "headish:refs/heads/y", cwd=self.tmp)
+        self.assertEqual(self.owner_git("--git-dir", str(ctl), "rev-parse", "y", cwd=self.tmp).stdout.strip(), bad)
+
     def test_the_owned_repo_under_the_precondition(self):
         """safe.bareRepository=explicit in the owner's temp global config: every owner-side step worked above; the
         control: entering the owned repo with -C is refused by git."""
@@ -465,6 +504,11 @@ class Https(Base):
         self.pub = f"{self.server.base}/pub.git"
         self.docs["pa"]["paths"]["origin"] = self.origin
 
+    def pol(self, name, doc, projects=None):
+        p = super().pol(name, doc, projects)
+        p["network"] = ["127.0.0.1"]   # the registry's network for pa: the test server
+        return p
+
     def helper_calls(self) -> list[str]:
         return self.helper_log.read_text().splitlines() if self.helper_log.exists() else []
 
@@ -528,8 +572,36 @@ class Https(Base):
         self.assertEqual(self.owner_git("for-each-ref", "refs/tags/", cwd=self.ws / "c2").stdout, "")
         r = self.wrapped("clone", self.origin, "c1")
         self.assertEqual(r.returncode, 128)
+        r = self.wrapped("clone", "-b", "nosuch", self.origin, "c3")   # refused before any repo is made
+        self.assertEqual(r.returncode, 128, r.stderr)
+        self.assertFalse((self.ws / "c3").exists())
         self.assertEqual(self.leftovers(), [])
         self.assert_owner_git_only_in_platform_repos()
+
+    def test_a_host_outside_the_network_list_is_refused(self):
+        """The fetch profile reaches only the project's own network list. The control: the listed host above."""
+        self.repo(with_remote=False)
+        for url in ("https://example.invalid/x.git", "https://127.0.0.2:1/x.git", f"https://localhost:{self.server.httpd.server_port}/pub.git"):
+            r = self.wrapped("ls-remote", url)
+            self.assertEqual(r.returncode, 2, (url, r.stderr))
+            self.assertIn("network list", r.stderr.decode(), url)
+        self.ok("ls-remote", self.pub)
+
+    def test_the_owners_insteadof_is_followed(self):
+        """The owner's url.<base>.insteadOf rewrites the registry's https URL to another protocol (file here): the
+        owner's git may use it. The control: with only the written URL's protocol allowed, git refuses the rewrite."""
+        self.repo(with_remote=False)
+        target = f"file://{self.web / 'private' / 'pa.git'}"
+        with self.owner_cfg.open("a") as fh:
+            fh.write(f'[url "{target}"]\n\tinsteadOf = {self.origin}\n')
+        self.owner_git("remote", "add", "origin", self.origin)
+        self.ok("fetch", "origin")
+        self.assertEqual(self.rev("refs/remotes/origin/main"), self.r1)
+        self.assertEqual(self.helper_calls(), [])   # the file side asked nothing
+        ctl = self.owner_git("-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "ls-remote",
+                             self.origin, check=False)
+        self.assertNotEqual(ctl.returncode, 0)
+        self.assertIn("transport 'file' not allowed", ctl.stderr)
 
     def test_the_canary_header_never_reaches_the_server(self):
         """http.extraHeader in the broker's own environment (GIT_CONFIG_COUNT): neither the owner's side nor the fetch

@@ -427,6 +427,7 @@ fatal: not a git repository (a remote's name needs a repo; give a URL)
 fatal: '<name>' does not appear to be a git repository (no remote of that name); nothing was run
 file:// isn't served: name the path itself (git fetch <path>), which is read under your own sandbox
 fetch into <ref> isn't served: only refs/heads/ (not the checked-out branch), refs/tags/ and refs/remotes/; nothing was run
+--prune with a refspec isn't served: prune with git fetch --prune <remote>; nothing was run
 fatal: destination path '<name>' already exists and is not an empty directory; nothing was run
 Cloning into '<name>'...
 warning: You appear to have cloned an empty repository.
@@ -438,17 +439,24 @@ the fetched objects weren't taken in (<why>); nothing was changed
 fetch <spec>: deleting through a fetch isn't served; nothing was run
 fatal: couldn't find remote ref <ref>; nothing was run
 There is no tracking information for the current branch: name the remote and the branch (git pull <remote> <branch>); nothing was run
-fatal: Remote branch <name> not found; the repo was made at <path> without a checkout
+fatal: Remote branch <name> not found in upstream origin; nothing was run
+<why>
+the repo was made at <path> without a checkout
+the upstream is a branch of this repo: list its refs with git show-ref; nothing was run
 plain http isn't served: https only
 fetch <spec>: a pattern is served only as refs/heads/…/* or refs/tags/…/* to a destination ending in /*; nothing was run
 fetch <ref>: only the remote's branches and tags are fetched; nothing was run
+fetch from . isn't served: move a branch with git branch -f or git update-ref; nothing was run
 --prune needs a remote's name (a URL has no tracking refs); nothing was run
 pull takes a branch of the remote's; nothing was run
 You asked to pull from the remote '<remote>', but did not specify a branch: name it (git pull <remote> <branch>); nothing was run
+<why>
+the repo was made at <path> and left without the remote's history: remove it, then clone again
 <name> isn't a remote's name
 git:// isn't served: https only
 the platform's own repo for <project>'s remote can't be set up; nothing was run
 fatal: the remote's HEAD names no branch: name one; nothing was run
+<host> isn't in <project>'s network list (the registry's network, which the owner sets)
 ssh is served only to the registry's remote (<origin>)
 <url> isn't a remote the platform's git fetches from
 the registry's remote isn't one the platform's git reaches (<why>)

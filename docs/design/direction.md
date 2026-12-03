@@ -167,8 +167,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      denies every write, wrote nothing. Slice d built 12-03 ("Slice d as built", without its push half: platform push
      does that): a session's or service's `fetch`, `pull`, `clone <URL>` and `ls-remote` go through the broker. The
      registry's remote is fetched by the owner's git in the platform-owned bare repo `brunna push` uses (its own
-     namespace and lock, heads and tags only, fsck on); any other https URL by a new fetch profile (P1's rules with
-     outbound IP and the name resolver) into a staging repo; the project gets what it lacks as a bundle P1 fetches, and
+     namespace and lock, heads and tags only, fsck on); any other https URL whose host is in the project's network list
+     by a new fetch profile (P1's rules with outbound IP and the name resolver) into a staging repo; the project gets what it lacks as a bundle P1 fetches, and
      the broker writes its refs and `FETCH_HEAD`. Every other transport, and `push`, is refused with the way. With it,
      step 2 is done. Still no project switched on, no service declared, and every live rendering unchanged. **Left
      before the owner switches a first project on:** steps 3–6 (the hook forwarder, the runtimes' session renderings,

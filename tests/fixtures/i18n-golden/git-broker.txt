@@ -427,6 +427,7 @@ fatal:這裡不是 git repo(用 remote 的名字需要在 repo 裡;請給 URL)
 fatal:'<name>' 看起來不是 git repo(沒有這個名字的 remote);什麼都沒執行
 不服務 file://:直接寫路徑(git fetch <path>),它會在你自己的沙盒裡讀
 不服務 fetch 到 <ref>:只能寫 refs/heads/(不含目前 checkout 的分支)、refs/tags/ 和 refs/remotes/;什麼都沒執行
+不服務 --prune 加上 refspec:改用 git fetch --prune <remote>;什麼都沒執行
 fatal:目的路徑 '<name>' 已存在而且不是空資料夾;什麼都沒執行
 正在 clone 到 '<name>'...
 warning:看起來你 clone 了一個空的 repo。
@@ -438,17 +439,24 @@ fetch 來的物件沒被收進來(<why>);什麼都沒改
 fetch <spec>:不服務用 fetch 刪 ref;什麼都沒執行
 fatal:找不到遠端 ref <ref>;什麼都沒執行
 目前的分支沒有追蹤資訊:請指名 remote 和分支(git pull <remote> <branch>);什麼都沒執行
-fatal:找不到遠端分支 <name>;repo 已建在 <path>,但沒有 checkout
+fatal:在上游 origin 找不到遠端分支 <name>;什麼都沒執行
+<why>
+repo 已建在 <path>,但沒有 checkout
+上游是這個 repo 自己的分支:用 git show-ref 列出它的 ref;什麼都沒執行
 不服務純 http:只接受 https
 fetch <spec>:萬用字元只服務 refs/heads/…/* 或 refs/tags/…/*,而且目的地要以 /* 結尾;什麼都沒執行
 fetch <ref>:只會 fetch 遠端的分支和 tag;什麼都沒執行
+不服務從 . fetch:要移動分支請用 git branch -f 或 git update-ref;什麼都沒執行
 --prune 需要 remote 的名字(URL 沒有追蹤 ref);什麼都沒執行
 pull 只接受遠端的一個分支;什麼都沒執行
 你要從 remote '<remote>' pull,但沒有指定分支:請指名(git pull <remote> <branch>);什麼都沒執行
+<why>
+repo 已建在 <path>,但沒有遠端的歷史:把它刪掉再重新 clone
 <name> 不是 remote 的名字
 不服務 git://:只接受 https
 平台替 <project> 的 remote 準備的 repo 設不起來;什麼都沒執行
 fatal:遠端的 HEAD 沒有指向分支:請指名一個;什麼都沒執行
+<host> 不在 <project> 的網路清單裡(登記的 network,由擁有者設定)
 ssh 只服務登記的 remote(<origin>)
 <url> 不是平台的 git 會去 fetch 的 remote
 登記的 remote 不是平台的 git 會去連的地方(<why>)

@@ -54,7 +54,7 @@ _ = i18n.domain(__file__)
 HEX = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 REF_TAIL = re.compile(r"[A-Za-z0-9._/-]{1,200}")
-HTTPS = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?")
+HTTPS = re.compile(r"(?i:https)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[^\s@]*)?")
 NO_ORIGIN = ("(native)",)
 
 
@@ -70,6 +70,10 @@ def ref_ok(ref: str) -> bool:
     tail = ref.split("/", 2)[-1] if ref.startswith("refs/") else ref
     return bool(REF_TAIL.fullmatch(ref)) and ".." not in ref and "//" not in ref and not ref.endswith(("/", ".lock")) \
         and not any(p.startswith(".") for p in ref.split("/")) and bool(tail)
+
+
+class LocalUpstream(Exception):
+    """The branch's upstream is in this repo (branch.<name>.remote = .)."""
 
 
 @dataclasses.dataclass
@@ -113,6 +117,7 @@ class Side:
         helper or ssh said), git's own for the fetch profile's (nothing of the owner's is in it)."""
         raw = r.err.decode("utf-8", errors="replace")
         if self.kind != "origin":
+            raw = raw.replace(str(self.repo), "<staging>")
             return gb.Answer(raw.strip()[-2000:] or _("git {what} failed (exit {code})", what=what, code=r.code), 128)
         import git_remote
         if re.search(r"fsck|hasDotgit|bad object|invalid object", raw, re.I):
@@ -160,6 +165,8 @@ class Network:
         name = arg
         if name is None:
             name = self.upstream()[0] or "origin"
+        if name == ".":
+            raise LocalUpstream()
         if not REMOTE_NAME.fullmatch(name) or ".." in name or name.endswith(".lock"):
             raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
                 "{name} isn't a remote's name", name=name))))
@@ -167,7 +174,7 @@ class Network:
         if not urls:
             raise gb.Answer(_("fatal: '{name}' does not appear to be a git repository (no remote of that name); nothing "
                               "was run", name=name), 128)
-        return self.route(urls[-1], name)
+        return self.route(urls[0], name)   # git fetches from a remote's first url
 
     def route(self, url: str, remote: str | None) -> Source:
         import git_remote
@@ -184,7 +191,12 @@ class Network:
                     "the registry's remote isn't one the platform's git reaches ({why})", why=str(e))))) from None
             return Source("origin", checked, origin, remote)
         low = url.lower()
-        if low.startswith("https://") and HTTPS.fullmatch(url):
+        if (m := HTTPS.fullmatch(url)):
+            host = m.group(1).lower().rstrip(".")
+            if not self.host_allowed(host):
+                raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                    "{host} isn't in {project}'s network list (the registry's network, which the owner sets)",
+                    host=host, project=self.ctx["project"]))))
             return Source("https", url, url, remote)
         if low.startswith("https://"):
             why = _("{url}: an https URL with credentials or spaces in it isn't fetched", url=url)
@@ -202,6 +214,36 @@ class Network:
             why = _("{url} isn't a remote the platform's git fetches from", url=url)
         raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=why)))
 
+    def host_allowed(self, host: str) -> bool:
+        """The fetch profile reaches only what the project's sessions may: its policy's network list (the platform's
+        domains and the registry's network), a name or its subdomain; "*.x" as x's subdomains."""
+        for entry in self.ctx["pol"].get("network") or []:
+            e = str(entry).lower().strip().rstrip(".")
+            if e.startswith("*."):
+                if host.endswith(e[1:]):
+                    return True
+            elif e and (host == e or host.endswith("." + e)):
+                return True
+        return False
+
+    def owner_schemes(self, src: Source, env: dict, repo: pathlib.Path) -> list[str]:
+        """The protocols the owner's git may use for the registry's remote: the URL's own, and the one the owner's own
+        url.<base>.insteadOf rewrites it to (ls-remote --get-url, no network)."""
+        import git_remote
+
+        def scheme(u: str) -> str:
+            return "file" if git_remote.local_origin(u) else (u.split("://", 1)[0].lower() if "://" in u else "ssh")
+        out = [scheme(src.url)]
+        try:
+            r = git_remote.run_owned(["git", "--git-dir", str(repo), "ls-remote", "--get-url", "--", src.url],
+                                     repo.parent, env, timeout=max(1.0, min(30.0, self.deadline - time.monotonic())))
+            got = (r.stdout or b"").decode("utf-8", errors="replace").strip()
+            if r.returncode == 0 and got and "\n" not in got:
+                out.append(scheme(got))
+        except subprocess.TimeoutExpired:
+            pass
+        return [x for x in dict.fromkeys(out) if re.fullmatch(r"[a-z][a-z0-9+.-]{0,20}", x) and x not in ("ext", "fd")]
+
     @contextlib.contextmanager
     def network(self, src: Source):
         """The side the network git runs on, for this call."""
@@ -212,8 +254,6 @@ class Network:
         d.mkdir(parents=True, exist_ok=True)
         os.chmod(d, 0o700)
         if src.kind == "origin":
-            scheme = "file" if git_remote.local_origin(src.url) else \
-                ("https" if src.url.lower().startswith("https://") else "ssh")
             env = git_remote.owner_env()
             fd = os.open(d / "fetch.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
             try:
@@ -231,8 +271,10 @@ class Network:
                 except git_remote.Refused:
                     raise gb.Answer(_("the platform's own repo for {project}'s remote can't be set up; nothing was run",
                                       project=proj)) from None
+                # only the protocol of the URL the registry declares, and the one the owner's insteadOf makes of it
+                allow = [x for sc in self.owner_schemes(src, env, owned.repo) for x in ("-c", f"protocol.{sc}.allow=always")]
                 yield Side(self, "origin", owned.repo, env, ["git"],
-                           [*git_remote.SAFE, "-c", "protocol.allow=never", "-c", f"protocol.{scheme}.allow=always"])
+                           [*git_remote.SAFE, "-c", "protocol.allow=never", *allow])
             finally:
                 os.close(fd)
             return
@@ -355,6 +397,7 @@ class Network:
                     rejected.append(("non-ff", u, old))
                     continue
             if u.dst.startswith("refs/heads/"):
+                self.commit_ok(u.new)   # B2, as a branch written by name (update-ref, branch)
                 used = self.used_branches() if used is None else used
                 if u.dst in used:
                     rejected.append(("checked-out", u, old))
@@ -427,7 +470,7 @@ class Network:
                 continue
             if not s:
                 raise gb.Answer(_("fetch {spec}: deleting through a fetch isn't served; nothing was run", spec=spec))
-            cands = [s] if s.startswith("refs/") else [f"refs/heads/{s}", f"refs/tags/{s}"]
+            cands = [s] if s.startswith("refs/") else [f"refs/tags/{s}", f"refs/heads/{s}"]   # git's order
             ref = next((c for c in cands if c in tips), None)
             if ref is None:
                 if s.startswith("refs/") and not s.startswith(("refs/heads/", "refs/tags/")):
@@ -452,7 +495,7 @@ class Network:
 
     def tracking(self, src: Source, tips: dict[str, str]) -> list[Update]:
         return [Update(f"refs/remotes/{src.remote}/{ref[len('refs/heads/'):]}", oid, True, ref)
-                for ref, oid in sorted(tips.items()) if ref.startswith("refs/heads/")]
+                for ref, oid in sorted(tips.items()) if ref.startswith("refs/heads/") and ref != "refs/heads/HEAD"]
 
     @staticmethod
     def tags(tips: dict[str, str]) -> list[Update]:
@@ -463,7 +506,16 @@ class Network:
     def op_fetch_net(self) -> int:
         self.net_deadline()
         pos = list(self.call.pos)
-        src = self.source(pos[0] if pos else None)
+        try:
+            src = self.source(pos[0] if pos else None)
+        except LocalUpstream:
+            if pos:
+                raise gb.Answer(_("fetch from . isn't served: move a branch with git branch -f or git update-ref; "
+                                  "nothing was run")) from None
+            return 0   # the upstream is a branch of this repo: nothing to fetch (git says nothing either)
+        if self.has("-p", "--prune") and len(pos) > 1:
+            raise gb.Answer(_("--prune with a refspec isn't served: prune with git fetch --prune <remote>; nothing was "
+                              "run"))
         if not src.remote:
             for o in ("-p", "--prune"):
                 if self.has(o):
@@ -510,8 +562,14 @@ class Network:
             if not rem or not merge:
                 raise gb.Answer(_("There is no tracking information for the current branch: name the remote and the "
                                   "branch (git pull <remote> <branch>); nothing was run"), 1)
+            if rem == ".":   # a local upstream: no network, git merges or rebases onto the branch
+                _r, cur = self.head()
+                return self.pull_into(self.must(merge), merge[len("refs/heads/"):], ".", cur)
             src, ref = self.source(rem), merge
         else:
+            if pos[0] == "." and len(pos) > 1:   # git pull . <branch>: a branch of this repo, no network
+                b = pos[1] if pos[1].startswith("refs/") else f"refs/heads/{pos[1]}"
+                return self.pull_into(self.must(b), b.removeprefix("refs/heads/"), ".")
             src = self.source(pos[0])
             if len(pos) > 1:
                 b = pos[1]
@@ -548,28 +606,34 @@ class Network:
         self.scratch_place(target)
         if not self.has("-q", "--quiet"):
             self.say(_("Cloning into '{name}'...", name=name))
+        from git_compose import Fail
         with self.network(src) as side:
             tips = self.remote_tips(side, src)
             head = self.remote_head(side, src) if tips else None
-            self.made_repo(target)
-            updates = [Update(f"refs/remotes/origin/{r[len('refs/heads/'):]}", o, True, r)
-                       for r, o in sorted(tips.items()) if r.startswith("refs/heads/")]
-            if not self.has("--no-tags"):
-                updates += self.tags(tips)
-            self.bring(side, tips, {u.src for u in updates}, {})
-        self.apply(updates, {}, f"clone: from {src.label}")
-        if src.kind == "origin":
-            self.config([["remote.origin.url", src.label], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]])
-        branches = {r[len("refs/heads/"):]: o for r, o in tips.items() if r.startswith("refs/heads/")}
-        want = self.opt("-b", "--branch")
-        if want:
-            if want not in branches:
-                from git_compose import Fail
-                raise Fail(_("fatal: Remote branch {name} not found; the repo was made at {path} without a checkout",
-                             name=want, path=target), 128)
-            branch = want
-        else:
-            branch = head if head in branches else next(iter(sorted(branches)), None)
+            branches = {r[len("refs/heads/"):]: o for r, o in tips.items() if r.startswith("refs/heads/")}
+            want = self.opt("-b", "--branch")
+            if want and want not in branches:
+                raise gb.Answer(_("fatal: Remote branch {name} not found in upstream origin; nothing was run",
+                                  name=want), 128)
+            real = self.made_repo(target)
+            try:
+                updates = [Update(f"refs/remotes/origin/{r[len('refs/heads/'):]}", o, True, r)
+                           for r, o in sorted(tips.items()) if r.startswith("refs/heads/") and r != "refs/heads/HEAD"]
+                if not self.has("--no-tags"):
+                    updates += self.tags(tips)
+                self.bring(side, tips, {u.src for u in updates}, {})
+            except gb.Answer as a:
+                raise Fail(_("{why}\nthe repo was made at {path} and left without the remote's history: remove it, then "
+                             "clone again", why=str(a), path=real), a.code) from None
+        try:
+            self.apply(updates, {}, f"clone: from {src.label}")
+            if src.kind == "origin":
+                self.config([["remote.origin.url", src.label],
+                             ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]])
+        except gb.Answer as a:
+            raise Fail(_("{why}\nthe repo was made at {path} without a checkout", why=str(a), path=real),
+                       a.code) from None
+        branch = want or (head if head in branches else next(iter(sorted(branches)), None))
         if branch is None:
             self.say(_("warning: You appear to have cloned an empty repository."))
             return 0
@@ -579,7 +643,11 @@ class Network:
     def op_ls_remote(self) -> int:
         self.net_deadline()
         pos = list(self.call.pos)
-        src = self.source(pos[0] if pos else None)
+        try:
+            src = self.source(pos[0] if pos else None)
+        except LocalUpstream:
+            raise gb.Answer(_("the upstream is a branch of this repo: list its refs with git show-ref; nothing was "
+                              "run")) from None
         if self.has("--get-url"):
             self.echo((src.label + "\n").encode())
             return 0

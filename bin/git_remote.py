@@ -220,7 +220,10 @@ def run_owned(argv: list[str], cwd: pathlib.Path, env: dict[str, str], *, timeou
                 break
             except subprocess.TimeoutExpired:
                 continue
-        proc.communicate()
+        try:
+            proc.communicate(timeout=5)   # a child outside the group (an ssh master) may still hold the pipes
+        except subprocess.TimeoutExpired:
+            pass
         raise
     return subprocess.CompletedProcess(argv, proc.returncode, out or b"", err or b"")
 
