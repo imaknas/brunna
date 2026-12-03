@@ -4585,6 +4585,29 @@ fails: `fetch origin --tags`, `checkout <rev>`, and `submodule update --init --r
   - the shallow fetch is refused;
   - `submodule update` is a no-op on a repo without submodules, and refused on one with a gitlink.
 
+**After the blind design review (12-04).** One blocking finding, four should-fix and four nits. This part waits for the
+owner's decision on the blocking one; nothing of it is built yet.
+- **Blocking: `remote add origin <hook repo>` is refused** (B4: a remote's URL is only the registry's `paths.origin`).
+  The framework's clone fails at that call, before its fallback. Asked of the owner (m12040023-b0ab), recommending: in
+  the project's scratch repos only (not its workspace repo), an https URL whose host passes the network list, fetch
+  only, no push URL. Default meanwhile: B4 kept, and a switched-on project's framework uses `repo: local` hooks only.
+- **Should-fix, taken into the list when it is built:**
+  - **`.brunna/` kept out of the project's status.** Switch-on writes `/.brunna/` into `info/exclude`. Measured by
+    the review: unexcluded, `git add -A` stages a hook repo as a gitlink. Or use the runtime folder where there is one.
+  - **Removal.** The framework's `rmtree` (a failed clone, `gc`, `clean`) can't remove anything below a `.git` under the
+    fence. A broker op, or a platform sweep of repos its `db.db` doesn't name, removes them.
+  - **`submodule update`'s check reads the index (recursively) and the worktree's `.gitmodules`,** not HEAD, with an
+    exact option table (`--init`, `--recursive`, `--depth=N`, no paths) and its own kind in `classify`; every other
+    `submodule` action stays refused. The gitlink case is tested by building such a repo another way, since a checkout
+    of a gitlink is refused first.
+  - **`PRE_COMMIT_HOME` in `policy()`'s env only,** behind `git_platform`, resolved with `names.resolve`. It stays out of
+    `cache_env`, which the test runner and installed services share. Checked byte for byte.
+- **Nits:**
+  - the inert keys are stored lowercase, pinned to `false` and `2`;
+  - `--template` takes only an empty value, and bare `--template` or a path is refused;
+  - the whole-clone fallback downloads every head and tag;
+  - the repos file grows by one record per clone.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
