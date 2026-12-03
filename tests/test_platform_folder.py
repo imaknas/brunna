@@ -162,14 +162,12 @@ class Rendering(Workspaces):
         for root in rc.temp_roots():
             self.assertIn(f"Edit(/{root}/**/.git)", deny)
             self.assertIn(f"Edit(/{root}/**/HEAD)", deny)
-        # nothing under a .git is in allowWrite; its uv root is, and there only HEAD is denied
+        # nothing under a .git is in allowWrite, nor its uv root (the owner's "uv-via-runner": uv runs in the runner)
         self.assertFalse([w for w in sandbox["filesystem"]["allowWrite"] if "/.git" in str(w)])
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(self.pol("on")["write"]))
         root = str(self.uv("on"))
-        self.assertIn(root, [os.path.expanduser(w) for w in self.pol("on")["write"]])
-        self.assertIn(f"Edit(/{root}/**/HEAD)", deny)
-        self.assertIn(f"Edit(/{root}/**/head)", deny)
-        self.assertFalse([r for r in deny if r.startswith(f"Edit(/{root}/") and ".git" in r.lower()])
+        self.assertNotIn(root, [os.path.expanduser(w) for w in self.pol("on")["write"]])
+        self.assertFalse([r for r in deny if r.startswith(f"Edit(/{root}/")])
 
     def test_case_spellings_stay_out_of_the_shared_folds(self):
         self.assertEqual(len(rc._case_folds(".git")), 8)
@@ -184,9 +182,20 @@ class Rendering(Workspaces):
         self.assertFalse([r for r in deny if ".git)" in r or r.endswith("/HEAD)")])
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(pol["write"]))
 
-    def test_uv_caches_in_its_own_root_only_for_a_switched_on_project(self):
-        self.assertEqual(rc.session_env(self.pol("on"))["UV_CACHE_DIR"], str(self.uv("on")))
-        self.assertNotIn("UV_NO_CACHE", rc.session_env(self.pol("on")))
+    def test_uv_runs_through_the_runner_only_for_a_switched_on_project(self):
+        env = rc.session_env(self.pol("on"))
+        self.assertEqual(env["UV_CACHE_DIR"], str(self.uv("on")))
+        self.assertNotIn("UV_NO_CACHE", env)
+        self.assertEqual(env["PATH"].split(":")[0], str(BIN / "uv-wrapper"))
+        self.assertEqual(sorted(p.name for p in (BIN / "uv-wrapper").iterdir()), ["uv"])
+        self.assertIn("--cap uv -- uv", (BIN / "uv-wrapper" / "uv").read_text())
+        self.assertNotIn("PATH", rc.session_env(self.pol("off")))
+        run = self.pol("on")["runner_caps"]["uv"]
+        self.assertEqual((run["write"], run["env"], run["network"]),
+                         ([str(self.uv("on"))], {"UV_CACHE_DIR": str(self.uv("on"))}, "outbound"))
+        self.assertNotIn("runner_caps", self.pol("off"))
+        self.assertEqual(policy.implied_capabilities(self.docs["on"]), ["uv"])
+        self.assertEqual(policy.implied_capabilities(self.docs["off"]), [])
         self.assertEqual(rc.session_env(self.pol("off"))["UV_CACHE_DIR"], str(self.ws["off"] / OLD / "cache" / "uv"))
         self.assertNotIn(str(self.uv("off")), [os.path.expanduser(w) for w in self.pol("off")["write"]])
 
@@ -249,3 +258,41 @@ class SwitchOn(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UvRootLife(unittest.TestCase):
+    """The uv root goes with its project: renamed with it, removed by uninstall --purge; one fixed place."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        p = mock.patch.object(hubconf, "uv_cache_base", lambda: self.tmp / "uv")
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(hubconf, "uv_cache_root", lambda name: self.tmp / "uv" / name)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_renamed_with_the_project(self):
+        rps = load(BIN / "render-project-settings.py", "rps_uv_root")
+        (self.tmp / "uv" / "old").mkdir(parents=True)
+        (self.tmp / "uv" / "old" / "f").write_text("x")
+        rps.uv_renamed("old", "new")
+        self.assertTrue((self.tmp / "uv" / "new" / "f").is_file())
+        self.assertFalse((self.tmp / "uv" / "old").exists())
+        (self.tmp / "uv" / "gone").symlink_to(self.tmp)
+        rps.uv_renamed("gone", "other")
+        self.assertFalse(os.path.lexists(self.tmp / "uv" / "gone"))
+        self.assertFalse(os.path.lexists(self.tmp / "uv" / "other"), "a link is removed, never followed")
+
+    def test_purged_with_the_projects(self):
+        un = load(BIN / "uninstall.py", "uninstall_uv_root")
+        (self.tmp / "uv" / "p").mkdir(parents=True)
+        with mock.patch.object(hubconf, "projects", lambda: {}), mock.patch.object(hubconf, "instance_home", lambda: None):
+            self.assertIn(self.tmp / "uv", un.purge_paths())
+            self.assertEqual(un.purge_one(self.tmp / "uv"), ([], []))
+        self.assertFalse((self.tmp / "uv").exists())
+
+    def test_one_fixed_place_whatever_a_process_says(self):
+        with mock.patch.dict("os.environ", {"XDG_CACHE_HOME": str(self.tmp / "elsewhere")}):
+            self.assertFalse(str(hubconf.__dict__["user_cache_dir"]()).startswith(str(self.tmp)))

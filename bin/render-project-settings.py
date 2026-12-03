@@ -1024,6 +1024,22 @@ def push_folder(name: str) -> None:
         print(_("{project}: its push request folder could not be made ({why})", project=name, why=e), file=sys.stderr)
 
 
+def uv_renamed(old: str, new: str) -> None:
+    """A renamed project's uv root goes with it (hubconf.uv_cache_root); one the new name already has is a cache, so the
+    old one is removed instead. A link there is removed, never followed."""
+    src, dst = hubconf.uv_cache_root(old), hubconf.uv_cache_root(new)
+    try:
+        if src.is_symlink():
+            src.unlink()
+        elif src.is_dir():
+            if os.path.lexists(dst):
+                shutil.rmtree(src)
+            else:
+                os.rename(src, dst)
+    except OSError as e:
+        print(_("{project}: its uv cache folder could not be moved ({why})", project=new, why=e), file=sys.stderr)
+
+
 def uv_folder(name: str, doc: dict) -> None:
     """A switched-on project's uv root (policy.uv_roots), made by the platform before its settings name it: its parent is
     the platform's, so no sandbox of it can make or swap it; a link in its place is replaced by a folder."""
@@ -1140,6 +1156,7 @@ def renamed(old: str, new: str, ws: str) -> None:
         if saved_dir(new).exists():
             os.rename(saved_dir(new), saved_dir(new).with_name(f"{new}.earlier-{secrets.token_hex(4)}"))
         os.rename(saved_dir(old), saved_dir(new))
+    uv_renamed(old, new)
     moved = str(pathlib.Path(ws).expanduser())
     for f, to in ((RENDERED / f"{old}.json", RENDERED / f"{new}.json"), (saved_dir(new) / BEFORE, saved_dir(new) / BEFORE),
                   (known_dir() / f"{old}.json", known_dir() / f"{new}.json"),

@@ -126,7 +126,9 @@ def eligible() -> dict[str, dict]:
     out = {}
     for name, doc in hubconf.projects().items():
         enf = doc.get("enforce") or {}
+        import policy
         caps = list(enf.get("capabilities") or []) if enf.get("sandbox") is True else []
+        caps += [c for c in policy.implied_capabilities({**doc, "name": name}) if c not in caps]
         models = doc.get("models") or {}
         agents = {k: v for k, v in (doc.get("agents") or {}).items() if isinstance(v, dict)}
         if not caps and not models and not agents and enf.get("sandbox") is not True:   # a sandbox's questions are checked here
@@ -303,6 +305,12 @@ def check(req, stem: str, ws: pathlib.Path, caps: list[str], models: dict | None
     t = req.get("timeout_s", conf("timeout_s", 600))
     if not isinstance(t, int) or isinstance(t, bool) or not 0 < t <= conf("max_timeout_s", 1800):
         return _("timeout_s must be an integer from 1 to {max}", max=conf("max_timeout_s", 1800)), {}
+    import policy
+    run = policy.runner_capability(project or "", hubconf.projects().get(project or ""), cap) if project else None
+    if run:   # an implied capability runs its one program, named by its bare name (policy.runner_capability)
+        if argv[0] != pathlib.Path(run["program"]).name:
+            return _("The capability {cap} runs only {program}", cap=cap, program=pathlib.Path(run["program"]).name), {}
+        argv = [run["program"], *argv[1:]]
     return "", {"cap": cap, "argv": argv, "cwd": real, "timeout_s": t}
 
 
@@ -799,10 +807,13 @@ class Runner:
                         *pdf_renderer.argv(exe, job.scratch, r["html"], r["pdf"])]
                 env, cwd = pdf_renderer.env(job.scratch), job.scratch
             else:
+                import policy
                 profile = make_profile(job.project, r["cap"], job.id)
                 import isolation
                 argv, cwd = isolation.cap_argv(profile, r["argv"]), r["cwd"]
                 env["TMPDIR"] = isolation.job_tmpdir()
+                run = policy.runner_capability(job.project, hubconf.projects().get(job.project), r["cap"])
+                env.update((run or {}).get("env") or {})
             try:
                 job.proc = subprocess.Popen(argv, cwd=cwd,
                                             env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,

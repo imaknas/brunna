@@ -239,20 +239,26 @@ def _private_tmp_path() -> pathlib.Path:
 
 
 def user_cache_dir() -> pathlib.Path:
-    """The user's own cache folder, outside the instance: ~/Library/Caches on macOS, $XDG_CACHE_HOME or ~/.cache
-    elsewhere."""
+    """The user's own cache folder, outside the instance: ~/Library/Caches on macOS, ~/.cache elsewhere. One fixed
+    answer, never a process's XDG_CACHE_HOME: every process that names a project's uv root (the renderer, the runner,
+    a rename) must name the same one."""
     if sys.platform == "darwin":
         return pathlib.Path.home() / "Library" / "Caches"
-    x = os.environ.get("XDG_CACHE_HOME")
-    return pathlib.Path(x) if x and os.path.isabs(x) else pathlib.Path.home() / ".cache"
+    return pathlib.Path.home() / ".cache"
+
+
+def uv_cache_base() -> pathlib.Path:
+    """<user cache>/<product>/uv: the platform's folder holding each switched-on project's uv root."""
+    return user_cache_dir() / names.current("product") / "uv"
 
 
 def uv_cache_root(project: str) -> pathlib.Path:
     """A project's own uv cache, for a project whose git goes through the platform (docs/design/git-broker.md, step 4, the
-    owner's "allow-uv-root"): <user cache>/<product>/uv/<project>, outside the instance, every workspace and the temp
-    area, so its sessions' fence can leave .git names alone there and nowhere else. Made by the platform; never backed
-    up (downloads uv makes again)."""
-    return user_cache_dir() / names.current("product") / "uv" / project
+    owner's "uv-via-runner"): <user cache>/<product>/uv/<project>, outside the instance, every workspace and the temp
+    area. No session of the project writes it: its sessions' uv runs through the platform's runner (the uv capability),
+    and its services and jobs write it under Seatbelt's exact marker rule. Made by the platform; renamed and purged with
+    the project; never backed up (downloads uv makes again)."""
+    return uv_cache_base() / project
 
 
 def private_tmp() -> pathlib.Path:

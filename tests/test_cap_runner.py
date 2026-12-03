@@ -338,3 +338,31 @@ class SwappedJobs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(CAN_SANDBOX, "needs a mac (sandbox-exec)")
+class ImpliedCapability(unittest.TestCase):
+    """The uv capability a switched-on project has by what it is (policy.runner_capability; git-broker.md step 4): it
+    runs its one program, named by its bare name, with its own environment; nothing else under that name."""
+    request, state, run_until = CapRunner.request, CapRunner.state, CapRunner.run_until
+
+    def setUp(self):
+        CapRunner.setUp(self)
+        self.projects["p-a"]["caps"] = ["uv"]
+        run = {"program": "/usr/bin/env", "write": [], "env": {"UV_CACHE_DIR": "/the/root"}, "network": "outbound"}
+        import policy
+        p = mock.patch.object(policy, "runner_capability", lambda name, doc, cap: run if cap == "uv" else None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_its_program_runs_with_its_environment(self):
+        self.request(self.a, cap="uv", argv=["env"])
+        self.assertEqual(self.run_until(self.a)["state"], "done")
+        out = (self.a / ".hub-run" / "jobs" / "j1" / "stdout").read_text()
+        self.assertIn("UV_CACHE_DIR=/the/root", out.splitlines())
+
+    def test_nothing_else_runs_under_its_name(self):
+        for i, argv in enumerate((["/bin/sh", "-c", "echo hi"], ["/usr/bin/env"], ["sh"])):
+            with self.subTest(argv=argv):
+                self.request(self.a, f"x{i}", cap="uv", argv=argv)
+                self.assertEqual(self.run_until(self.a, f"x{i}")["state"], "rejected")

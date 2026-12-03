@@ -55,7 +55,7 @@ policy(name, doc, index) → {
   capabilities:       the registry's enforce.capabilities
   git_fence:          None, or for a project whose git goes through the platform (enforce.git: platform, with
                       enforce.sandbox; docs/design/git-broker.md, "The fence") what every sandbox of it denies, wherever
-                      it may write (git_fence below): {names, files, platform_dir, free, markers}
+                      it may write (git_fence below): {names, files, platform_dir, uv_root, markers}
   git_broker:         None, or for the same projects where they reach the platform's git broker (git_broker below):
                       {root, dir, session, service, nonce_dir, wrapper_dir}
   session_write:      what only its sessions may write (Path; empty for an unsandboxed project): its push request folder
@@ -318,9 +318,9 @@ def project_at(folder) -> dict | None:
 # checked only at the rename's two ends, so it must be refused where it was built.
 GIT_FENCE_NAMES = (".git",)      # the entry and everything below it
 GIT_FENCE_FILES = ("HEAD",)      # any entry but a folder (r2 B2: a folder named HEAD is ordinary)
-# the one exception, in the project's own uv root, for services and jobs (the fence doc measured it): the folders on the
-# way stay pinned so the bucket holding it can't be moved out. Its sessions may write any .git name there (the owner's
-# "allow-uv-root", 12-04)
+# the one exception, in the project's own uv root, for services, jobs and the uv capability's runs (the fence doc
+# measured it): the folders on the way stay pinned so the bucket holding it can't be moved out. Sessions never write the
+# root (the owner's "uv-via-runner", 12-04)
 GIT_FENCE_MARKERS = (("UV_CACHE_DIR", "sdists-v*/.git"),)
 
 
@@ -337,11 +337,11 @@ def git_fence(doc: dict, roots) -> dict | None:
     files      every entry of these names that isn't a folder, wherever it is
     platform_dir  <workspace>/.brunna/ (platform_dir): its outbox, tool caches, the test runner's store; an ordinary
                folder of the workspace. Nothing below a .git is writable (step 4 moved the platform's folder out of it)
-    free       the project's uv root (uv_roots), the one place its sessions may write .git names: outside every other
-               place they write, so a session renderer can leave it out of the .git denies (HEAD stays denied there)
-    markers    [{base, root, glob}]: services' and jobs' exact exception in that root: uv's .git marker. Each a single
-               file (glob's * = one name's part); base: the folder the renderer resolves (the root), every folder from
-               there down to the file's own folder pinned as an entry (not removed, renamed or made a link)
+    uv_root    the project's uv root (uv_roots): written by its services, jobs and the uv capability's runs, never by its
+               sessions; pinned as an entry (not made, removed, renamed or replaced from inside) and refused as a link
+    markers    [{base, root, glob}]: the exact exception in that root: uv's .git marker. Each a single file (glob's * =
+               one name's part); base: the folder the renderer resolves (the root), every folder from there down to the
+               file's own folder pinned as an entry (not removed, renamed or made a link)
     The paths are as configured; a renderer resolves them as it matches them."""
     if not git_platform(doc):
         return None
@@ -350,7 +350,30 @@ def git_fence(doc: dict, roots) -> dict | None:
     uv = uv_roots(doc.get("name") or "", doc) if doc.get("name") else []
     markers = [{"base": str(u), "root": str(u), "glob": glob} for u in uv for _var, glob in GIT_FENCE_MARKERS]
     return {"names": list(GIT_FENCE_NAMES), "files": list(GIT_FENCE_FILES), "platform_dir": str(own) if own else None,
-            "free": [str(u) for u in uv], "markers": markers}
+            "uv_root": str(uv[0]) if uv else None, "markers": markers}
+
+
+# capabilities a project has by what it is, not by enforce.capabilities: a switched-on project's uv runs through the
+# runner (docs/design/git-broker.md step 4, the owner's "uv-via-runner"), since no session of it may write the uv root
+UV_CAPABILITY = "uv"
+
+
+def implied_capabilities(doc: dict | None) -> list[str]:
+    return [UV_CAPABILITY] if git_platform(doc) else []
+
+
+def runner_capability(name: str, doc: dict | None, cap: str) -> dict | None:
+    """What an implied capability's runs get (neutral; each isolation adapter renders it, or says Unsupported):
+    program   the one program it runs (argv[0] must name it by its bare name; the runner execs this path)
+    write     folders it writes beyond the project folder and its temp (each the platform's, never a link; pinned)
+    env       variables its runs get, beside the runner's own
+    network   "outbound": it reaches the network (uv downloads packages); none otherwise
+    None for anything else."""
+    if cap != UV_CAPABILITY or cap not in implied_capabilities(doc):
+        return None
+    root = hubconf.uv_cache_root(name)
+    return {"program": str(uv_files()[0]), "write": [str(root)], "env": {"UV_CACHE_DIR": str(root)},
+            "network": "outbound"}
 
 
 def git_broker_dir(name: str, state: pathlib.Path | None = None) -> pathlib.Path:
@@ -571,7 +594,7 @@ def policy(name: str, doc: dict, index: dict) -> dict:
     return {
         "workspace": d["workspace"],
         "write": ([tilde(d["runtime"])] if d["runtime"] else []) + ([] if outbox else [tilde(hubconf.BUS_DIR)])
-                 + list(doc.get("allow_write") or []) + [tilde(p) for p in uv_roots(name, doc)],
+                 + list(doc.get("allow_write") or []),
         "env": cache_env(d["workspace"], {**doc, "name": name}),
         "protect": protect(),
         "protect_roots": protect_roots(),
@@ -596,6 +619,9 @@ def policy(name: str, doc: dict, index: dict) -> dict:
         "capabilities": list((doc.get("enforce") or {}).get("capabilities") or []),
         "git_fence": git_fence({**doc, "name": name}, [d["workspace"], d["runtime"]]),
         "git_broker": git_broker(doc, name),
+        # only a project that has one (docs/design/git-broker.md step 4: a switched-on project's uv)
+        **({"runner_caps": {c: runner_capability(name, doc, c) for c in implied_capabilities(doc)}}
+           if implied_capabilities(doc) else {}),
         "session_write": session_write(name, doc),
     }
 

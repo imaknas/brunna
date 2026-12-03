@@ -28,6 +28,7 @@ import os
 import pathlib
 import plistlib
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -249,6 +250,9 @@ def purge_paths() -> list[pathlib.Path]:
                   hubconf.p("memory_copies", "~/.memory-copies") / name):
             if p.is_dir() and p not in out:
                 out.append(p)
+    uv = hubconf.uv_cache_base()   # each switched-on project's uv root (a cache the platform made)
+    if uv.is_dir() and not uv.is_symlink():
+        out.append(uv)
     home = hubconf.instance_home()
     if hubconf.BUS_DIR.is_dir() and not goes_with(home, hubconf.BUS_DIR):
         out.append(hubconf.BUS_DIR)
@@ -276,6 +280,12 @@ def purge_one(p: pathlib.Path) -> tuple[list[str], list[str]]:
         return instance_dir.purge(p)
     if p == hubconf.BUS_DIR:
         return instance_dir.purge_bus(p)
+    if p == hubconf.uv_cache_base():
+        try:
+            shutil.rmtree(p)   # never follows a link inside it
+            return [], []
+        except OSError as e:
+            return [f"{p}: {e.strerror or e}"], []
     if p.parent == hubconf.p("memory_copies", "~/.memory-copies"):
         if not instance_dir.is_memory_copy(p):
             return [], [str(p)]

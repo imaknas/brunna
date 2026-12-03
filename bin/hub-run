@@ -213,6 +213,7 @@ def main() -> int:
     ap.add_argument("--pdf", nargs=2, metavar=("PAGE", "OUT"),
                     help=_("print a page in this project to a PDF in it (registry enforce.capabilities: pdf)"))
     ap.add_argument("--schema", metavar="FILE", help=_("with --complete or --agent: JSON schema the answer must match"))
+    ap.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)   # a wrapper's: no job line of its own
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
     cmd = a.cmd[1:] if a.cmd[:1] == ["--"] else a.cmd
@@ -244,8 +245,9 @@ def main() -> int:
         say(_("usage: hub-run --cap <capability> [--timeout seconds] -- <command…>, or hub-run --wait <id>"))
         return 2
     job_id = submit(ws, a.cap, cmd, a.timeout)
-    say(_("job {job_id} (capability {cap}); if this call is interrupted, the job keeps running: reattach with `hub-run "
-          "--wait {job_id}`", job_id=job_id, cap=a.cap))
+    if not a.quiet:
+        say(_("job {job_id} (capability {cap}); if this call is interrupted, the job keeps running: reattach with "
+              "`hub-run --wait {job_id}`", job_id=job_id, cap=a.cap))
     return follow(ws, job_id, pickup=True)
 
 

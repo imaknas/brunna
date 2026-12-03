@@ -1,0 +1,6 @@
+#!/bin/sh
+# The platform's uv for a session of a project whose git goes through the platform: this folder holds only this file
+# and is put first on its PATH (runtime_claude.session_env). uv's cache holds a .git marker, which no session of such a
+# project may write, so uv runs in the platform's runner (the uv capability; docs/design/git-broker.md, step 4).
+# Its output and exit code come back unchanged.
+exec "${0%/*}/../py" "${0%/*}/../hub-run" --quiet --cap uv -- uv "$@"

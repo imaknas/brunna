@@ -44,14 +44,13 @@ class Port(unittest.TestCase):
 
     def test_what_it_names(self):
         """Step 4: no folder below a .git is left writable; the platform folder is <ws>/.brunna/. The project's own uv
-        root (the owner's "allow-uv-root") is free of the .git names for its sessions, and holds uv's marker, services'
-        and jobs' one exception."""
+        root (the owner's "uv-via-runner") holds uv's marker, the one exception of its services, jobs and uv runs."""
         f = policy.git_fence(ON, ["/w", "/rt", None])
         self.assertEqual((f["names"], f["files"]), ([".git"], ["HEAD"]))
         self.assertNotIn("repo_dirs", f)
         self.assertEqual(f["platform_dir"], f"/w/.{names.current('product')}")
         root = str(hubconf.uv_cache_root("proj"))
-        self.assertEqual(f["free"], [root])
+        self.assertEqual(f["uv_root"], root)
         self.assertEqual(f["markers"], [{"base": root, "root": root, "glob": "sdists-v*/.git"}])
         self.assertTrue(root.startswith(str(hubconf.user_cache_dir())))
         # the marker's root is where the project's uv cache is (policy.cache_env)
@@ -259,9 +258,11 @@ class Seatbelt(unittest.TestCase):
     def profile(self, ws, t, fenced: bool, kind: str = "service"):
         root = ws.parent / "uvroot"
         with mock.patch.object(hubconf, "uv_cache_root", lambda name: root):
-            pol = pol_for(ws, ON if fenced else {"enforce": {"sandbox": True}}, write=[str(root)])
+            pol = pol_for(ws, ON if fenced else {"enforce": {"sandbox": True}}, write=[] if fenced else [str(root)])
+        # the cap-run profile is the uv capability's (policy.runner_capability), which writes the uv root
+        pol["runner_caps"] = {"uv": {"write": [str(root)], "env": {}, "network": "outbound"}}
         with mock.patch.object(seatbelt, "TMP", [str(t)]):
-            return seatbelt.service_profile(pol, [ws]) if kind == "service" else seatbelt.profile(pol, "gpu")
+            return seatbelt.service_profile(pol, [ws]) if kind == "service" else seatbelt.profile(pol, "uv")
 
     def run_in(self, snippet: str, fenced: bool, folders=(PF,), kind="service"):
         tmp, ws, t, env = self.fixture(folders)
@@ -382,6 +383,38 @@ class Seatbelt(unittest.TestCase):
                     self.assertFalse((ws / ".git" / "hooks" / "pre-commit").exists())
                     self.assertFalse(any(x.name == ".git" for x in (ws / ".git").rglob("*")))
                     self.assertFalse((ws / ".git" / "x").exists())
+
+    def test_a_link_at_the_uv_root_is_refused_when_the_profile_is_built(self):
+        """The review's B2: the writable roots are allowed as they resolve, so a link there would be an allow elsewhere."""
+        tmp, ws, t, _env = self.fixture()
+        (tmp / "uvroot").rmdir()
+        (tmp / "uvroot").symlink_to(ws)
+        for kind in ("service", "cap"):
+            with self.subTest(kind), self.assertRaises(ValueError):
+                self.profile(ws, t, True, kind)
+
+    def test_the_uv_root_itself_is_pinned(self):
+        """It can't be moved whole into the workspace, removed, or made again (as a link) from inside."""
+        for snippet in ('mv "$U" moved', 'rmdir "$U"', 'mv "$U" "$T/x" && ln -s "$PWD/.git" "$U"'):
+            with self.subTest(snippet):
+                r, ws, _t = self.run_in(snippet, fenced=True)
+                self.assertNotEqual(r.returncode, 0, r.stderr)
+                self.assertTrue((ws.parent / "uvroot").is_dir() and not (ws.parent / "uvroot").is_symlink())
+
+    def test_a_repo_moved_into_the_uv_root_gets_no_writable_config(self):
+        """The review's attack, as a service or job may try it (it writes the uv root): a repo of the project moved in,
+        its .git/config edited there to be moved back. Lands without the fence; under it the edit is refused, since
+        only uv's exact marker is a .git the fence lets be written."""
+        snippet = 'mv r "$U"/r && echo "[core] fsmonitor = x" >> "$U"/r/.git/config'
+        for fenced in (False, True):
+            with self.subTest(fenced=fenced):
+                tmp, ws, t, env = self.fixture()
+                subprocess.run(["git", "init", "-q", str(ws / "r")], check=True, capture_output=True, env=env)
+                r = subprocess.run(["/usr/bin/sandbox-exec", "-p", self.profile(ws, t, fenced), "/bin/sh", "-c",
+                                    snippet], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+                landed = "fsmonitor" in (tmp / "uvroot" / "r" / ".git" / "config").read_text() \
+                    if (tmp / "uvroot" / "r").is_dir() else False
+                self.assertEqual(landed, not fenced, r.stderr)
 
     def test_limits(self):
         """A rename is checked only at its two ends: a folder already holding a .git or a HEAD file, made outside every
