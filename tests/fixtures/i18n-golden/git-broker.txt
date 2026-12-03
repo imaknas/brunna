@@ -237,6 +237,8 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <key>:<ref> 屬於預設分支
 <key> 不是專案可以改的設定
 <key>:不允許這個值
+讀不到 <project> 的 git attributes,沒辦法跟你的 git 設定裡的 driver 比對(<why>)
+<project> 的 attributes 選了 <kind> driver <name>,你的 git 設定有定義它，但平台的 git 不會執行<named>:agent 對這些檔案的 stage 或 merge 會跟你的不一樣
 這個系統不支援經由平台的 git(<why>);什麼都沒執行
 平台的 git broker 正忙(太多連線還在證明自己是哪個專案);什麼都沒執行
 <project> 沒有開啟經由平台的 git;什麼都沒執行
@@ -287,6 +289,7 @@ stdin 的輸入超過 <n> bytes;什麼都沒執行
 <project> 已經有 <n> 個呼叫在排隊;什麼都沒執行
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 設定寫不進去:<why>
+(enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)
 git:<why>;commit <oid> 已撤回,<ref> 回到原來的位置
 git:<why>;commit <oid> 撤不回來(<ref> 在這段時間又動了)
 <key> 決定 repo 的儲存方式

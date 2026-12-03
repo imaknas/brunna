@@ -160,6 +160,10 @@ class MemoryBranches(unittest.TestCase):
         self.assertEqual(self.rows({}), [], "one that can")
 
 
+import git_broker as _git_broker  # noqa: E402
+GIT_BROKER_DRIVER_GAPS = _git_broker.driver_gaps
+
+
 class Doctor(unittest.TestCase):
     PORTS = "the runtime {runtime} has no {missing}: routing a letter takes its sessions as idle, and reads nothing they said"
 
@@ -191,12 +195,17 @@ class Doctor(unittest.TestCase):
     def doctor(self, no_sandbox=None) -> list[tuple[str, str, str]]:
         rows = []
         import appliers
+        import git_broker
         import git_hooks
         import isolation
         import upgrade
         patches = [
             # the compiler's lookup is the machine's (other test classes borrow this method: Doctor's answer is theirs too)
             mock.patch.object(git_hooks, "toolchain", lambda: Doctor.toolchain(self)),
+            # the owner's global drivers (git-broker.md step 3 slice 4): none unless a test sets them
+            mock.patch.object(git_broker, "owner_drivers",
+                              lambda: getattr(self, "drivers", None) or {"filter": set(), "merge": set()}),
+            mock.patch.object(git_broker, "driver_gaps", lambda project, doc, owner=None: Doctor.gaps(self, project, owner)),
             mock.patch.dict(os.environ, {"AGENT_HUB_CONFIG": str(self.tmp / "config"),
                                          "AGENT_HUB_SECRETS": str(self.tmp / "secrets"), "HOME": str(self.tmp / "home")}),
             mock.patch.object(hubconf, "_cfg", self.cfg),
@@ -403,6 +412,27 @@ class Doctor(unittest.TestCase):
             import git_hooks
             raise git_hooks.Unavailable(self.no_compiler)
         return "/dev/clang", "/dev/sdk"
+
+    def gaps(self, project, owner):
+        """driver_gaps with the project's attributes as the test sets them (project_git reads them as the project)."""
+        import project_git
+        picked = (getattr(self, "picked", None) or {}).get(project, {"filter": [], "merge": []})
+        with mock.patch.object(project_git, "data", lambda *a, **k: picked):
+            return GIT_BROKER_DRIVER_GAPS(project, {**self.projects[project], "name": project}, owner)
+
+    def test_a_switched_on_project_selecting_an_owner_driver_is_red(self):
+        self.projects = {"boxed": {"name": "boxed", "paths": {"workspace": "/w"},
+                                   "enforce": {"sandbox": True, "git": "platform"}}}
+        self.guarantees = [*self.guarantees, "git-dirs-fenced"]
+        gap = ("{project}'s attributes select the {kind} driver {name}, which your git config defines and the "
+               "platform's git doesn't run{named}: an agent's staging or merge of those files would differ from yours")
+        self.assertFalse([r for r in self.doctor() if "driver" in r[1]], "the owner's config defines none")
+        self.drivers = {"filter": {"lfs"}, "merge": set()}
+        self.picked = {"boxed": {"filter": ["lfs", "other"], "merge": []}}
+        rows = [r for r in self.doctor() if "driver" in r[1]]
+        self.assertEqual([r[:2] for r in rows], [("bad", T(gap, project="boxed", kind="filter", name="lfs", named=""))])
+        self.picked = {"boxed": {"filter": ["other"], "merge": []}}
+        self.assertFalse([r for r in self.doctor() if "driver" in r[1]], "a driver the owner's config lacks: same gits")
 
     def test_a_switched_on_project_without_a_compiler_is_told_the_broker_wont_start(self):
         self.projects = {"boxed": {"name": "boxed", "enforce": {"sandbox": True, "git": "platform"}}}

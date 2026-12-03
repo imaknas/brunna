@@ -34,7 +34,7 @@ schema v1 (contracts/project.v1.md has the full description):
                                   registry whatever their case, and never one of the platform's own. A sandboxed project
                                   chooses no label (always local.<project>.<name>), and its unit carries none of its
                                   environment or log: those apply inside its sandbox only (bin/sandboxed-run)
-  enforce: {sandbox: false, capabilities: [], work: false, git: platform?, git_ci: false, git_push?}
+  enforce: {sandbox: false, capabilities: [], work: false, git: platform?, git_ci: false, git_push?, git_drivers?}
                                   phase two: sandbox true = render-project-settings.py writes the sandbox +
                                   permission rules; capabilities = platform capabilities ({settings} capabilities,
                                   e.g. gpu), needs sandbox: true; inside the sandbox, hub-run --cap <capability> runs
@@ -45,6 +45,10 @@ schema v1 (contracts/project.v1.md has the full description):
                                   sandbox of it writes a git dir (policy git_fence: no .git, no HEAD file anywhere it
                                   writes), needs sandbox: true. Rendered so far into its services', jobs' and cap-run's
                                   Seatbelt profile only; refused on an OS whose sandbox can't fence (Linux).
+                                  git_drivers: [names] = filter or merge drivers of the owner's global git config this
+                                  project uses, for the broker to run (needs git: platform). Running them isn't built
+                                  yet: switching on refuses a project whose attributes select one of the owner's
+                                  drivers, named or not (git-broker.md, "Step 3 slice 4").
                                   git_ci: true = brunna push (bin/git_remote.py) may push a commit whose .github/
                                   differs from the remote default branch's (CI runs with the repo's secrets); needs
                                   sandbox: true.
@@ -491,10 +495,11 @@ def validate_enforce(doc: dict) -> list[str]:
     enf = doc.get("enforce")
     if enf is None:
         return []
-    if not isinstance(enf, dict) or set(enf) - {"sandbox", "capabilities", "work", "git", "git_ci", "git_push"} \
+    if not isinstance(enf, dict) or set(enf) - {"sandbox", "capabilities", "work", "git", "git_ci", "git_push",
+                                                "git_drivers"} \
             or not isinstance(enf.get("sandbox", False), bool):
         return [_("enforce can only be {{sandbox: true|false, capabilities: [{cap}], work: true|false, git: platform, "
-                  "git_ci: true|false, git_push: {{…}}}}", cap=_("capability"))]
+                  "git_ci: true|false, git_push: {{…}}, git_drivers: [{name}]}}", cap=_("capability"), name=_("name"))]
     # git through the platform (docs/design/git-broker.md, "Rollout per project"): no sandbox of it writes a git dir.
     # Owner-only like the rest of enforce; a sandbox is what the fence is rendered into
     if "git" in enf and enf["git"] != "platform":
@@ -506,6 +511,11 @@ def validate_enforce(doc: dict) -> list[str]:
         return [_("enforce.git can't be on for a project in service_sandbox_exempt: its services and jobs run with no "
                   "sandbox")]
     # brunna push of a commit that changes .github/ (bin/git_remote.py): the owner's allowance, owner-only like the rest
+    drivers = enf.get("git_drivers", [])
+    if not (isinstance(drivers, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", x) for x in drivers)):
+        return [_("enforce.git_drivers must be a list of driver names")]
+    if drivers and enf.get("git") != "platform":
+        return [_("enforce.git_drivers needs enforce.git: platform")]
     if not isinstance(enf.get("git_ci", False), bool):
         return [_("enforce.git_ci must be true or false")]
     if enf.get("git_ci") and not enf.get("sandbox"):

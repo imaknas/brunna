@@ -237,6 +237,8 @@ submodules aren't served (the owner's decision)
 <key>: <ref> is the default branch's
 <key> isn't one of the settings a project changes
 <key>: that value isn't allowed
+<project>'s git attributes couldn't be read to compare its drivers with your git config's (<why>)
+<project>'s attributes select the <kind> driver <name>, which your git config defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
 git through the platform isn't supported on this system (<why>); nothing was run
 the platform's git broker is busy (too many connections are still proving their project); nothing was run
 git through the platform isn't on for <project>; nothing was run
@@ -287,6 +289,7 @@ only a commit's own pre-commit hook writes its in-flight index, while that hook 
 <n> calls of <project>'s already wait for their turn; nothing was run
 fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository)
 the config couldn't be written: <why>
+ (named in enforce.git_drivers, but running a named driver isn't built yet)
 git: <why>; the commit <oid> was taken back, <ref> is where it was
 git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
 <key> says how the repo is stored

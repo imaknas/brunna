@@ -4064,6 +4064,54 @@ from the list above:
     workspace is now forwarded and refused. Before, a write there ran in place. A scratch repo's writes already go
     through the broker by its record (slice b), so nothing that worked through the platform is lost.
 
+### Step 3 slice 4: drivers (12-03)
+
+Owner point B, decided: an owner-only key, `enforce.git_drivers: [<name>]`.
+
+**What is here.** Checked 12-03, by script, without naming projects:
+- none of the 31 registered workspaces' `.gitattributes` selects a filter;
+- the owner's global git config defines no filter or merge driver;
+- git-lfs isn't installed.
+
+So nothing on this machine needs a driver run, and none can be measured.
+
+**What running a driver needs** (the design's two places disagreed: "under P1" and "through the forwarder in the
+plain sandbox"). Neither fits git-lfs, the driver that matters:
+- its clean filter writes `.git/lfs/objects`, a git-dir write the plain sandbox refuses;
+- its smudge downloads from the LFS server, which P1 can't reach;
+- it also installs hooks the broker doesn't serve (`post-checkout`, `post-merge`, `pre-push`).
+
+Running named drivers is therefore designed when a project needs one, measured with its tool installed (installing
+git-lfs is the owner's). Until then the key is accepted and validated, and says so.
+
+**Built now: the two gits never differ silently.**
+- **What can differ.** The owner's git runs the drivers its global config defines on the files the attributes select;
+  the broker's git, with no drivers in its config, doesn't. Its staging (a whole file where the owner's git stores an
+  LFS pointer, say) and its merges would then differ from the owner's.
+- **What a project selects:** `project-git-job.py attr-drivers` reads, as the project, the filter and merge drivers
+  that every tracked `.gitattributes` (as staged) and the git dir's `info/attributes` select.
+- **The gap:** `git_broker.driver_gaps(project, doc)` is what the project selects that the owner's global config also
+  defines (`owner_drivers`: `filter.<n>.clean|smudge|process`, `merge.<n>.driver`). A `diff` driver changes only what a
+  read shows, and reads run in place, so it isn't counted.
+- **Where it is said:**
+  - `not_ready` lists each gap, so the rebuild refuses to switch such a project on;
+  - doctor has a red row for each gap of a switched-on project (one added after switch-on, say).
+
+  Named in `git_drivers` or not, the gap stays, with the note that running a named driver isn't built yet.
+- **When the owner's config defines no driver**, nothing is read from a project.
+- **The key:** `enforce.git_drivers`, a list of names; it needs `git: platform`.
+
+**Tests:** `tests/test_git_hooks.py` `Drivers` and `tests/test_doctor_rows.py`:
+- the op: staged attributes count and the worktree's unstaged copy doesn't; `info/attributes` counts; a comment
+  doesn't; an untracked folder's file doesn't;
+- `owner_drivers` from a global config, with a `diff` driver and a filter with no command left out;
+- the gaps, and `not_ready` carrying them; a named driver; an unreadable project;
+- the key's validation;
+- doctor's row, with none when the owner's config defines nothing.
+
+**The live check:** `enforce` gains a key and no project sets it. Every project's rendering and policy are compared
+byte for byte.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

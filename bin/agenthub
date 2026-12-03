@@ -1975,6 +1975,13 @@ def doctor_git_platform(add) -> None:
                          "fail; its sessions aren't fenced either", project=project,
                          rebuilt=_("rebuilt {time}", time=at) if at else _("not rebuilt")),
                 _("switch enforce.git off until the broker is finished (docs/design/git-broker.md)"))
+    if on:   # drivers of the owner's git a switched-on project's attributes select, which the broker doesn't run
+        import git_broker
+        owner = git_broker.owner_drivers()
+        docs = hubconf.projects()
+        for project in on:
+            for gap in git_broker.driver_gaps(project, {**docs[project], "name": project}, owner):
+                add("bad", gap, _("docs/design/git-broker.md, \"Step 3 slice 4\""))
 
 
 def doctor_checkout_race(add, why_no_sandbox, installed) -> None:

@@ -571,6 +571,36 @@ def op_tracked(repo: str, *names: str) -> int:
     return emit(out)
 
 
+ATTR_DRIVER = re.compile(r"(?:^|\s)(filter|merge)=([A-Za-z0-9_.-]+)")
+
+
+def op_attr_drivers(repo: str) -> int:
+    """JSON {"filter": [names], "merge": [names]}: the drivers the repo's attributes select (git-broker.md step 3 slice
+    4): every tracked .gitattributes as staged, and the git dir's info/attributes. The names only, at most 100 each."""
+    found: dict[str, set[str]] = {"filter": set(), "merge": set()}
+    texts = []
+    for p in _z(git(repo, "ls-files", "-z", check=True, text=False)):
+        if p == ".gitattributes" or p.endswith("/.gitattributes"):
+            r = git(repo, "cat-file", "blob", f":{p}", text=False)
+            if r.returncode == 0:
+                texts.append(r.stdout[:1 << 20].decode("utf-8", errors="replace"))
+    info = out(repo, "rev-parse", "--git-path", "info/attributes").strip()
+    if info:
+        try:
+            with open(pathlib.Path(repo) / info if not os.path.isabs(info) else info, "rb") as f:
+                texts.append(f.read(1 << 20).decode("utf-8", errors="replace"))
+        except OSError:
+            pass
+    for text in texts:
+        for line in text.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            for kind, name in ATTR_DRIVER.findall(line):
+                if len(found[kind]) < 100:
+                    found[kind].add(name)
+    return emit({k: sorted(v) for k, v in found.items()})
+
+
 def op_copy_back(src: str, dst: str, base: str, *rels: str) -> int:
     wrote = json.loads(sys.stdin.read())
     tree = _tree(src, base)[0]
@@ -965,7 +995,7 @@ OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "flaky"
        "hook-write": op_hook_write, "hook-remove": op_hook_remove, "bundle-unpushed": op_bundle_unpushed, "diff-head": op_diff_head,
        "memory-sync": op_memory_sync, "memory-remotes": op_memory_remotes, "exclude": op_exclude, "save": op_save, "head": op_head, "rev": op_rev, "first-look": op_first_look,
        "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "tracked": op_tracked,
-       "set-identity": op_set_identity}
+       "set-identity": op_set_identity, "attr-drivers": op_attr_drivers}
 
 
 if __name__ == "__main__":

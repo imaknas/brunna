@@ -935,3 +935,72 @@ class Build(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Drivers(unittest.TestCase):
+    """Step 3 slice 4: the owner's global drivers a project's attributes select, which the broker's git doesn't run."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="drv")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+        p = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})   # the English texts
+        p.start()
+        self.addCleanup(p.stop)
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=str(cwd or self.tmp / "r"), capture_output=True, text=True,
+                              check=True, env={**plain_env(self.tmp, self.tmp / "gc")})
+
+    def test_the_op_reads_tracked_attributes_as_staged_and_info_attributes(self):
+        (self.tmp / "gc").write_text("[user]\n\tname = t\n\temail = t@x\n")
+        self.git("init", "-q", str(self.tmp / "r"), cwd=self.tmp)
+        r = self.tmp / "r"
+        (r / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n# *.x filter=commented\n")
+        (r / "sub").mkdir()
+        (r / "sub" / ".gitattributes").write_text("*.db merge=ours\n")
+        (r / "untracked").mkdir()
+        (r / "untracked" / ".gitattributes").write_text("* filter=untracked\n")
+        self.git("add", ".gitattributes", "sub/.gitattributes")
+        (r / ".gitattributes").write_text("* filter=unstaged\n")   # the staged copy is what counts
+        (r / ".git" / "info").mkdir(exist_ok=True)
+        (r / ".git" / "info" / "attributes").write_text("*.y filter=local\n")
+        out = subprocess.run([PY, str(BIN / "project-git-job.py"), "attr-drivers", str(r)], capture_output=True,
+                             text=True, check=True, env=plain_env(self.tmp, self.tmp / "gc")).stdout
+        self.assertEqual(__import__("json").loads(out), {"filter": ["lfs", "local"], "merge": ["lfs", "ours"]})
+
+    def test_owner_drivers_are_read_from_the_global_config(self):
+        cfg = self.tmp / "global"
+        cfg.write_text('[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n'
+                       '\tprocess = git-lfs filter-process\n[filter "half"]\n\trequired = true\n'
+                       '[merge "ours"]\n\tdriver = true\n[diff "lfs"]\n\ttextconv = cat\n')
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(cfg)}):
+            self.assertEqual(git_broker.owner_drivers(), {"filter": {"lfs"}, "merge": {"ours"}})
+
+    def test_gaps_name_what_differs_and_refuse_switching_on(self):
+        import project_git
+        doc = {"name": "pa", "paths": {"workspace": str(self.tmp)}, "enforce": {"sandbox": True, "git": "platform"}}
+        none = {"filter": set(), "merge": set()}
+        with mock.patch.object(project_git, "data", side_effect=AssertionError("not read when the owner has none")):
+            self.assertEqual(git_broker.driver_gaps("pa", doc, none), [])
+        owner = {"filter": {"lfs"}, "merge": {"ours"}}
+        with mock.patch.object(project_git, "data", lambda *a, **k: {"filter": ["lfs"], "merge": ["ours", "x"]}):
+            gaps = git_broker.driver_gaps("pa", doc, owner)
+            self.assertEqual(len(gaps), 2)
+            self.assertIn("the filter driver lfs", gaps[0])
+            self.assertIn("the merge driver ours", gaps[1])
+            named = git_broker.driver_gaps("pa", {**doc, "enforce": {**doc["enforce"], "git_drivers": ["lfs"]}}, owner)
+            self.assertIn("named in enforce.git_drivers, but running a named driver isn't built yet", named[0])
+            with mock.patch.object(git_broker, "owner_drivers", lambda: owner):
+                self.assertTrue(any("filter driver lfs" in w for w in git_broker.not_ready("pa", doc)))
+        with mock.patch.object(project_git, "data", side_effect=project_git.Unavailable("sandbox refused")):
+            [why] = git_broker.driver_gaps("pa", doc, owner)
+            self.assertIn("couldn't be read", why)
+
+    def test_the_registry_key_is_owner_only_and_needs_the_platform_git(self):
+        import registry
+        base = {"name": "pa", "enforce": {"sandbox": True, "git": "platform", "git_drivers": ["lfs"]}}
+        self.assertEqual(registry.validate_enforce(base), [])
+        self.assertIn("git_drivers", registry.validate_enforce({**base, "enforce": {"sandbox": True,
+                                                                                    "git_drivers": ["lfs"]}})[0])
+        self.assertTrue(registry.validate_enforce({**base, "enforce": {**base["enforce"], "git_drivers": ["a b"]}}))
+        self.assertIn("enforce", registry.PLATFORM_OWNED)
