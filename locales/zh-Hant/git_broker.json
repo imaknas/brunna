@@ -103,5 +103,10 @@
  "{path} isn't a scratch repo the platform made for {project} (its workspace's repo is never removed); nothing was removed": "{path} 不是平台替 {project} 建的暫用 repo(工作區本身的 repo 從不移除);什麼都沒移除",
  "{path}'s git dir was replaced since the platform recorded it; nothing was removed": "平台記錄之後,{path} 的 git dir 被換掉了;什麼都沒移除",
  "{url}: a scratch repo's remote is an https URL without credentials (the registry's own URL is the only other)": "{url}:暫用 repo 的 remote 只能是不含帳密的 https URL(另外只接受登記的那個 URL)",
- "only a hook repo of the pre-commit framework's ({home}/<repo>) is removed this way; nothing was removed": "這樣只能移除 pre-commit 框架的 hook repo({home}/<repo>);什麼都沒移除"
+ "only a hook repo of the pre-commit framework's ({home}/<repo>) is removed this way; nothing was removed": "這樣只能移除 pre-commit 框架的 hook repo({home}/<repo>);什麼都沒移除",
+ "the worktree can't be read without following a link ({why})": "不跟隨連結就讀不到這個 worktree({why})",
+ "{path} holds another repo or worktree ({inside}): it isn't removed with it; nothing was removed": "{path} 裡面還有另一個 repo 或 worktree({inside}):不會跟著它一起移除;什麼都沒移除",
+ "{url}: an https URL with credentials or spaces in it isn't taken": "{url}:含帳密或空白的 https URL 不接受",
+ "{url}: plain http isn't taken: https only": "{url}:不接受純 http,只接受 https",
+ "{url}: write the scheme as https:// (git looks for a helper by the scheme as written)": "{url}:scheme 請寫成 https://(git 會照寫法去找對應的 helper)"
 }

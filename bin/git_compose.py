@@ -103,6 +103,11 @@ class Locked:
 
 def run(broker, conn, ctx: dict, call, stdin: bytes | None = None) -> int:
     c = Ops(broker, conn, ctx, call, stdin)
+    with c.held:
+        return _run(c, broker, ctx, call)
+
+
+def _run(c, broker, ctx: dict, call) -> int:
     try:
         return c.dispatch()
     except Fail as f:
@@ -181,6 +186,7 @@ class Compose:
         self.lock_name = self.idx + ".lock"
         self.profiles: dict = {}
         self.sub = call.sub
+        self.held = contextlib.ExitStack()   # what this call holds until it ends (made_repo's count)
 
     # ---------- talking ----------
 
@@ -1979,6 +1985,10 @@ class Ops(git_network.Network, Compose):
         return r.code
 
     def made_repo(self, target: pathlib.Path) -> pathlib.Path:
+        """The repo made at target and this call retargeted to it; the new repo counted in the broker's running (by its
+        place, before it is made) for the rest of the call, so scratch-remove waits for an init or a clone into it."""
+        key = os.path.join(os.path.realpath(target.parent), target.name, ".git")
+        self.held.enter_context(self.b.counting([key], self.sub))
         real = self.b.make_repo(self.ctx["project"], target, check=self.place_ok)
         rec = self.b.recorded(self.ctx["project"], real / ".git")
         if rec is None:

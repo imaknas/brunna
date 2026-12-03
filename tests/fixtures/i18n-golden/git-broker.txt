@@ -247,6 +247,7 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <key> 不是專案可以改的設定
 <key>:不允許這個值
 <url>:暫用 repo 的 remote 只能是不含帳密的 https URL(另外只接受登記的那個 URL)
+<url>:scheme 請寫成 https://(git 會照寫法去找對應的 helper)
 <host> 不在 <project> 的網路清單裡(登記的 network,由擁有者設定)
 平台的 <runtime> <version> 沒通過 <checks>:已開啟的專案,它的 session 會沒有圍欄
 讀不到 <project> 的 git driver,沒辦法跟平台的 git 會執行的比對(<why>)
@@ -286,6 +287,8 @@ fatal:不是 git repository:<path>
 名為 HEAD 的追蹤路徑不能經由平台 commit(<path>):這個名字的檔案是 git dir 的形狀;什麼都沒執行
 submodule 條目不能經由平台 commit(<path>):不支援 submodule(擁有者的決定);什麼都沒執行
 error:沒有這個 remote:'<name>'
+<url>:含帳密或空白的 https URL 不接受
+<url>:不接受純 http,只接受 https
 <path> 不在 <project> 自己的資料夾裡;什麼都沒執行
 scratch-remove 要給 repo 的資料夾;什麼都沒移除
 這樣只能移除 pre-commit 框架的 hook repo(<home>/<repo>);什麼都沒移除
@@ -329,6 +332,7 @@ submodule 項目不能透過平台 commit(<path>)
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 <path> 裡還有 git 呼叫在跑;什麼都沒移除
 <path> 沒辦法整個移除(<why>);它的紀錄保留著
+<path> 裡面還有另一個 repo 或 worktree(<inside>):不會跟著它一起移除;什麼都沒移除
 設定寫不進去:<why>
 (enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)
 <ref> 已經在 <commit>
@@ -339,6 +343,7 @@ git:<why>;commit <oid> 撤不回來(<ref> 在這段時間又動了)
 平台記錄之後,<path> 的 git dir 被換掉了;什麼都沒移除
 <path> 還有連結的 worktree:請先移除它們(git worktree remove);什麼都沒移除
 <key> 決定 repo 的儲存方式
+不跟隨連結就讀不到這個 worktree(<why>)
 --- git_compose.py
 這裡的沙盒不能刪除或改名叫 HEAD 的資料夾(<path>);這一步請在沙盒外、專案沒有任何行程在跑的時候做;什麼都沒執行
 git:跑了 <s> 秒後停下(平台對單次呼叫的上限)

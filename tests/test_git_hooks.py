@@ -1464,10 +1464,12 @@ class PreCommitRepos(ProjectHooksBase):
         self.broker.https_ca = str(tls / "ca.pem")
         self.url = f"{self.server.base}/hooks.git"
         self.home_ = pathlib.Path(policy.pre_commit_env(self.ws, {**self.docs["pa"], "name": "pa"})["PRE_COMMIT_HOME"])
+        # the hook's environment as sandboxed-run gives it (policy()'s env, PolicyEnv below checks that wiring), plus
+        # the test's own
+        pol_env = policy.policy("pa", self.docs["pa"], {"projects": self.docs})["env"]
         p = mock.patch.object(git_hooks.Gate, "sandboxed", lambda g, argv: (
             ["/usr/bin/sandbox-exec", "-p", self.service_profile("pa"), *argv],
-            self.project_env("pa", extra={"OUT": str(self.out), "PRE_COMMIT_HOME": str(self.home_),
-                                          "HOOKS_URL": self.url})))
+            self.project_env("pa", extra={**pol_env, "OUT": str(self.out), "HOOKS_URL": self.url})))
         p.start()
         self.addCleanup(p.stop)
         # what the rebuild writes at switch-on (git_rebuild_write.copy_files): the platform folder out of the status
@@ -1549,8 +1551,8 @@ class PreCommitRepos(ProjectHooksBase):
 
     def test_a_scratch_repos_remote_is_https_on_the_network_list_only(self):
         d = self.scratch("r")
-        for url, why in ((f"http://127.0.0.1:{self.server.httpd.server_port}/hooks.git", "https URL without"),
-                         ("https://u:p@127.0.0.1/hooks.git", "https URL without"),
+        for url, why in ((f"http://127.0.0.1:{self.server.httpd.server_port}/hooks.git", "plain http"),
+                         ("https://u:p@127.0.0.1/hooks.git", "credentials or spaces"),
                          ("https://example.org/hooks.git", "example.org isn't in pa's network list"),
                          ("git@127.0.0.1:hooks.git", "https URL without"), (str(self.tmp / "web" / "hooks.git"),
                                                                              "https URL without")):
@@ -1558,7 +1560,20 @@ class PreCommitRepos(ProjectHooksBase):
                 r = self.wrapped("remote", "add", "origin", url, cwd=d)
                 self.assertEqual(r.returncode, 2, r.stderr)
                 self.assertIn(why, r.stderr.decode())
+        port = self.server.httpd.server_port
+        for url, why in ((f"https://127.0.0.1@evil.invalid:{port}/hooks.git", "credentials or spaces"),
+                         (f"https://127.0.0.1.evil.invalid:{port}/hooks.git", "isn't in pa's network list"),
+                         (f"http://127.0.0.1:{port}/hooks.git", "plain http"),
+                         (f"HTTPS://127.0.0.1:{port}/hooks.git", "write the scheme as https://")):
+            with self.subTest(url):
+                r = self.wrapped("remote", "add", "x", url, cwd=d)
+                self.assertIn(why, r.stderr.decode())
         self.assertEqual(self.owner_git("config", "--get-regexp", "remote", cwd=d, check=False).stdout, "")
+        for i, url in enumerate((f"https://127.0.0.1:{port}/x.git", f"https://127.0.0.1.:{port}/hooks.git",
+                                 "https://127.0.0.1/hooks.git")):
+            with self.subTest(url):
+                r = self.wrapped("remote", "add", f"ok{i}", url, cwd=d)
+                self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.wrapped("remote", "add", "origin", self.url, cwd=d).returncode, 0)
         # only remote add: set-url, a config set and a push URL stay the registry's
         for args in (("remote", "set-url", "origin", self.url + "x"), ("config", "remote.up.url", self.url),
@@ -1646,6 +1661,115 @@ class PreCommitRepos(ProjectHooksBase):
         self.assertEqual(op("scratch-remove", str(d)).returncode, 0)
         self.assertFalse(os.path.lexists(d))
 
+    def op(self, *a):
+        return self.as_project([PY, str(BIN / "broker_op.py"), *a])
+
+    def test_a_link_at_pre_commit_home_leads_nowhere(self):
+        """A project-made link .brunna/pre-commit -> its own clones: a clone there is never removed through it."""
+        clones = self.ws / "clones"
+        clones.mkdir()
+        mine = clones / "c"
+        mine.mkdir()
+        self.assertEqual(self.wrapped("init", "-q", str(mine)).returncode, 0)
+        self.home_.parent.mkdir(parents=True, exist_ok=True)
+        self.home_.symlink_to(clones)
+        for path in (str(self.home_ / "c"), ".brunna/pre-commit/c"):
+            with self.subTest(path):
+                r = self.op("scratch-remove", path)
+                self.assertIn("only a hook repo of the pre-commit framework's", r.stderr.decode())
+        self.assertTrue((mine / ".git" / "HEAD").exists())
+
+    def test_what_a_hook_repo_holds_of_git_keeps_it(self):
+        outer = self.scratch("outer")
+        inner = outer / "inner"
+        inner.mkdir()
+        self.assertEqual(self.wrapped("init", "-q", str(inner)).returncode, 0)
+        r = self.op("scratch-remove", str(outer))
+        self.assertIn("holds another repo or worktree (inner/.git)", r.stderr.decode())
+        self.assertTrue((inner / ".git" / "HEAD").exists())
+        # a linked worktree of the workspace's repo inside it
+        other = self.scratch("other")
+        r = self.wrapped("worktree", "add", "-q", "-b", "inwt", str(other / "wt"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.op("scratch-remove", str(other))
+        self.assertIn("holds another repo or worktree", r.stderr.decode())
+        self.assertTrue((other / "wt" / ".git").is_file())
+        self.assertEqual(self.owner_git("worktree", "list").stdout.count("\n"), 2)
+        # a gitdir file pointing there with its .git gone: still held (the admin dir says so)
+        (other / "wt" / ".git").unlink()
+        r = self.op("scratch-remove", str(other))
+        self.assertIn("holds another repo or worktree", r.stderr.decode())
+        # a .git in another case, anywhere below
+        cased = self.scratch("cased")
+        (cased / "a" / "b").mkdir(parents=True)
+        (cased / "a" / "b" / ".Git").write_text("gitdir: /nowhere\n")
+        self.assertIn("(a/b/.Git)", self.op("scratch-remove", str(cased)).stderr.decode())
+
+    def test_a_replaced_git_dir_and_the_depth_cap(self):
+        import shutil
+        d = self.scratch("rep")
+        shutil.rmtree(d / ".git")
+        self.owner_git("init", "-q", str(d), cwd=self.tmp)   # another .git at the recorded path
+        r = self.op("scratch-remove", str(d))
+        self.assertIn("git dir was replaced since the platform recorded it", r.stderr.decode())
+        self.assertTrue((d / ".git" / "HEAD").exists())
+        deep = self.scratch("deep")
+        (deep / "1" / "2" / "3" / "4" / "5").mkdir(parents=True)
+        (deep / "1" / "2" / "3" / "4" / "5" / "x").write_text("x")
+        with mock.patch.object(git_broker, "REMOVE_DEPTH", 3):
+            r = self.op("scratch-remove", str(deep))
+        self.assertIn("couldn't be removed whole (too deep)", r.stderr.decode())
+        self.assertTrue((deep / "1" / "2" / "3" / "4" / "5" / "x").exists(), "nothing removed: checked first")
+        self.assertIn(str(deep.resolve() / ".git"), [x["git"] for x in self.records()])
+
+    def test_the_record_dropped_is_exactly_the_removed_repos(self):
+        import json
+        d = self.scratch("exact")
+        f = self.state / "git-broker" / "pa" / "repos.json"
+        recs = json.loads(f.read_text())["repos"]
+        mine = next(r for r in recs if r["git"] == str(d.resolve() / ".git"))
+        f.write_text(json.dumps({"repos": [*recs, {**mine, "ino": mine["ino"] + 1}]}))   # a stale twin
+        self.assertEqual(self.op("scratch-remove", str(d)).returncode, 0)
+        left = [r for r in self.records() if r["git"] == str(d.resolve() / ".git")]
+        self.assertEqual([r["ino"] for r in left], [mine["ino"] + 1])
+
+    def test_real_calls_are_counted_while_they_run(self):
+        import threading
+        d = self.scratch("busy")
+        key = os.path.realpath(d / ".git")
+        started, release, seen = threading.Event(), threading.Event(), []
+        real = git_broker.Broker.config_op
+
+        def held(b, conn, ctx, call):
+            seen.append(dict(b.running))
+            started.set()
+            release.wait(30)
+            return real(b, conn, ctx, call)
+        out = {}
+        with mock.patch.object(git_broker.Broker, "config_op", held):
+            th = threading.Thread(target=lambda: out.update(r=self.wrapped("config", "user.name", "x", cwd=d)))
+            th.start()
+            self.assertTrue(started.wait(30))
+            r = self.op("scratch-remove", str(d))
+            release.set()
+            th.join(60)
+        self.assertEqual(seen[0].get(key), 1)
+        self.assertIn("a git call is running", r.stderr.decode())
+        self.assertEqual(out["r"].returncode, 0)
+        self.assertNotIn(key, self.broker.running)
+        # init is counted by the place of the repo it makes, before it is made
+        made = []
+        real_make = git_broker.Broker.make_repo
+
+        def make(b, project, path, check=None):
+            made.append(dict(b.running))
+            return real_make(b, project, path, check)
+        target = self.home_ / "fresh"
+        with mock.patch.object(git_broker.Broker, "make_repo", make):
+            self.assertEqual(self.wrapped("init", "-q", str(target)).returncode, 0)
+        self.assertEqual(made[0].get(os.path.realpath(self.home_) + "/fresh/.git"), 1)
+        self.assertEqual(self.broker.running, {})
+
     def test_a_gone_scratch_repos_record_is_dropped_when_the_next_is_made(self):
         import shutil
         gone = self.scratch("gone")
@@ -1656,6 +1780,35 @@ class PreCommitRepos(ProjectHooksBase):
         self.assertNotIn(str(gone.resolve() / ".git"), gits)
         self.assertIn(str((self.home_ / "next").resolve() / ".git"), gits)
         self.assertIn(str(self.ws.resolve() / ".git"), gits, "the workspace's record stays")
+
+
+
+class PolicyEnv(unittest.TestCase):
+    """PRE_COMMIT_HOME reaches a switched-on project's hooks, services and jobs from policy()'s env through
+    sandboxed-run (in process: the adapter's exec replaced by a probe of the environment it would hand on)."""
+
+    def test_sandboxed_run_hands_on_pre_commit_home(self):
+        import importlib.machinery
+        import importlib.util
+        import isolation
+        loader = importlib.machinery.SourceFileLoader("sandboxed_run_pc", str(BIN / "sandboxed-run"))
+        spec = importlib.util.spec_from_loader("sandboxed_run_pc", loader)
+        sr = importlib.util.module_from_spec(spec)
+        loader.exec_module(sr)
+        tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        got = {}
+        for name, enforce in (("on", {"sandbox": True, "git": "platform"}), ("off", {"sandbox": True})):
+            (tmp / name).mkdir()
+            doc = {"name": name, "paths": {"workspace": str(tmp / name)}, "enforce": enforce}
+            with mock.patch.dict(os.environ, {}), mock.patch.object(isolation, "can_sandbox", lambda: None), \
+                    mock.patch.object(isolation, "unmet", lambda pol: None), \
+                    mock.patch.object(sr.hubconf, "projects", lambda: {name: doc}), \
+                    mock.patch.object(isolation, "exec_service",
+                                      lambda *a, **k: got.__setitem__(name, dict(os.environ))):
+                sr.main(["--project", name, "--cwd", str(tmp / name), "--", "true"])
+        self.assertEqual(got["on"].get("PRE_COMMIT_HOME"), str(tmp / "on" / ".brunna" / "pre-commit"))
+        self.assertNotIn("PRE_COMMIT_HOME", got["off"])
 
 
 if __name__ == "__main__":

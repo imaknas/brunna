@@ -802,7 +802,8 @@ class Broker:
                        file, the new content (the old bytes as they were, and the line) renamed over it from a lock
                        made exclusively under a lock of the broker's per repo
           scratch-remove {path}: a hook repo of the pre-commit framework's (a recorded scratch repo directly in the
-                       project's PRE_COMMIT_HOME, no linked worktree, no call running in it) removed whole, its record
+                       project's PRE_COMMIT_HOME, the workspace resolved and no link below it; no linked worktree, no
+                       other repo or worktree inside it, no call running in it) removed whole, the record of exactly it
                        dropped: what the pre-commit framework's own removal (a failed clone,
                        gc, clean) can't do under the fence (git-broker.md, "Step 3, the pre-commit framework's own
                        repos")"""
@@ -823,7 +824,7 @@ class Broker:
         ctx = self.context(project, doc, projects, cwd, git_allow.Call(git_allow.CONFIG, sub="exclude-add"))
         with self.lock:   # one exclude-add per repo at a time, here: a lock file found then is one a stopped call left
             mine = self.exclude_locks.setdefault(os.path.realpath(ctx["common"]), threading.Lock())
-        with self.queued(project), mine:
+        with self.queued(project), mine, self.counting(repo_keys(ctx), "exclude-add"):
             fd = self.common_fd(ctx)
             try:
                 try:
@@ -907,7 +908,7 @@ class Broker:
                                why=r.stderr.strip()[-200:]))
             rctx = {**ctx, "readable": [*ctx["readable"], bundle]}
             env = self.env({}, {"GIT_DIR": str(ctx["git_dir"]), "GIT_WORK_TREE": str(ctx["top"])})
-            with self.queued(project):
+            with self.queued(project), self.counting(repo_keys(ctx), "memory-fetch"):
                 code, _o = self.run(conn, self.p1_argv(rctx, ["fetch", "-q", "--no-tags", str(bundle),
                                                              f"+refs/heads/{memory_paths.BRANCH}:{track}"]),
                                     ctx["cwd"], env, setting("timeout_s", 600), stdin_from_conn=False)
@@ -1089,25 +1090,30 @@ class Broker:
 
     @contextlib.contextmanager
     def writing(self, ctx: dict, call):
-        """Every call with a git dir counted in running while it runs (commits included), and refused while
-        scratch-remove removes its repo; then _writing."""
-        key = os.path.realpath(ctx["git_dir"]) if ctx.get("git_dir") is not None else None
-        if key is None:
-            with self._writing(ctx, call):
-                yield
-            return
+        """Every call with a git dir counted in running while it runs (commits included), by its git dir and its
+        repo's common dir, and refused while scratch-remove removes that repo; then _writing. (init and clone, which
+        make their repo, are counted by Compose.made_repo once the repo's place is known.)"""
+        with self.counting(repo_keys(ctx), call.sub), self._writing(ctx, call):
+            yield
+
+    @contextlib.contextmanager
+    def counting(self, keys, sub=None):
+        """keys (real paths of git dirs) counted in running while the block runs; refused when scratch-remove is
+        removing one of them."""
+        keys = sorted(set(keys))
         with self.lock:
-            if key in self.removing:
-                raise _sub(Answer(_("this repo is being removed; nothing was run")), call.sub)
-            self.running[key] = self.running.get(key, 0) + 1
+            if any(k in self.removing for k in keys):
+                raise _sub(Answer(_("this repo is being removed; nothing was run")), sub)
+            for k in keys:
+                self.running[k] = self.running.get(k, 0) + 1
         try:
-            with self._writing(ctx, call):
-                yield
+            yield
         finally:
             with self.lock:
-                self.running[key] -= 1
-                if not self.running[key]:
-                    del self.running[key]
+                for k in keys:
+                    self.running[k] -= 1
+                    if not self.running[k]:
+                        del self.running[k]
 
     @contextlib.contextmanager
     def _writing(self, ctx: dict, call):
@@ -1894,8 +1900,15 @@ class Broker:
         import git_network
         m = git_network.HTTPS.fullmatch(value)
         if not m:
+            low = value.lower()
+            if low.startswith("https://"):
+                return _("{url}: an https URL with credentials or spaces in it isn't taken", url=value)
+            if low.startswith("http://"):
+                return _("{url}: plain http isn't taken: https only", url=value)
             return _("{url}: a scratch repo's remote is an https URL without credentials (the registry's own URL is "
                      "the only other)", url=value)
+        if not value.startswith("https://"):
+            return _("{url}: write the scheme as https:// (git looks for a helper by the scheme as written)", url=value)
         host = m.group(1).lower().rstrip(".")
         if not git_network.host_allowed(host, ctx["pol"].get("network") or []):
             return _("{host} isn't in {project}'s network list (the registry's network, which the owner sets)",
@@ -1980,7 +1993,11 @@ class Broker:
         found = links[0] if links else next((p.decode("utf-8", errors="replace") for p, _m in entries
                                              if p.lower() == b".gitmodules"), None)
         if found is None and ctx.get("top") is not None:
-            tfd = self.top_fd(ctx)
+            try:
+                tfd = self.top_fd(ctx)
+            except OSError as e:   # a link on the way to the worktree, or a folder gone: not a place to answer for
+                raise Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                    "the worktree can't be read without following a link ({why})", why=e.strerror or e)))) from None
             try:
                 os.stat(".gitmodules", dir_fd=tfd, follow_symlinks=False)
                 found = ".gitmodules"
@@ -2003,9 +2020,10 @@ class Broker:
         return open_below(root, top.relative_to(root).parts)
 
     def scratch_remove(self, conn, project: str, projects: dict, cwd: str, path) -> int:
-        """scratch-remove {path}: a hook repo of the pre-commit framework's (a recorded scratch repo directly in the
-        project's PRE_COMMIT_HOME, policy.pre_commit_env) removed whole (see platform_op). Any other repo is refused: a
-        session's own clone keeps history only it has."""
+        """scratch-remove {path}: a hook repo of the pre-commit framework's removed whole (see platform_op): a recorded
+        scratch repo directly in <workspace>/.brunna/pre-commit/, the workspace resolved and nothing below it (a link
+        there, made by the project, would point the removal at its own clone elsewhere), walked without following a
+        link. Any other repo is refused: a session's own clone keeps history only it has."""
         if not isinstance(path, str) or not path or "\0" in path:
             raise Answer(_("scratch-remove takes the repo's folder; nothing was removed"))
         here = pathlib.Path(cwd)
@@ -2013,20 +2031,26 @@ class Broker:
             raise Answer(_("the working folder isn't an absolute path; nothing was run"))
         import policy
         doc = {**projects[project], "name": project}
-        home = policy.pre_commit_env(registry_ws(doc), doc).get("PRE_COMMIT_HOME")
-        want = pathlib.Path(os.path.abspath(here / path))
-        real = pathlib.Path(os.path.realpath(want.parent)) / want.name
-        if not home or real.parent != pathlib.Path(os.path.realpath(home)):
+        ws = registry_ws(doc)
+        if not ws or not policy.git_platform(doc):
             raise Answer(_("only a hook repo of the pre-commit framework's ({home}/<repo>) is removed this way; "
-                           "nothing was removed", home=home or "PRE_COMMIT_HOME"))
-        if self.claimant(real, projects) != project:
-            raise Answer(_("{path} isn't inside {project}'s own folders; nothing was run", path=real, project=project))
+                           "nothing was removed", home="PRE_COMMIT_HOME"))
+        ws_real = pathlib.Path(os.path.realpath(ws))
+        home = policy.platform_dir(ws_real, doc) / "pre-commit"
+        want = pathlib.Path(os.path.abspath(here / path))
+        try:
+            parent_real = pathlib.Path(os.path.realpath(want.parent))
+        except OSError:
+            parent_real = None
+        if parent_real != home or want.name in ("", ".", "..") or "/" in want.name:
+            raise Answer(_("only a hook repo of the pre-commit framework's ({home}/<repo>) is removed this way; "
+                           "nothing was removed", home=home))
+        real = home / want.name
         git = real / ".git"
         rec = next((r for r in self.records(project) if r.get("git") == str(git)), None)
         if rec is None or rec.get("workspace") is not False:
             raise Answer(_("{path} isn't a scratch repo the platform made for {project} (its workspace's repo is never "
                            "removed); nothing was removed", path=real, project=project))
-        root = max((r for r in project_roots(doc) if within(real, r)), key=lambda r: len(r.parts))
         key = os.path.realpath(git)
         with self.queued(project):
             with self.lock:
@@ -2034,8 +2058,8 @@ class Broker:
                     raise Answer(_("a git call is running in {path}; nothing was removed", path=real))
                 self.removing.add(key)
             try:
-                self._remove(real, root, rec)
-                self.drop_record(project, git)
+                st = self._remove(project, ws_real, real, rec)
+                self.drop_record(project, git, st)
             except OSError as e:
                 raise Answer(_("{path} couldn't be removed whole ({why}); its record was kept", path=real,
                                why=e.strerror or e)) from None
@@ -2044,10 +2068,12 @@ class Broker:
                     self.removing.discard(key)
         return self.finish(conn, 0)
 
-    def _remove(self, real: pathlib.Path, root: pathlib.Path, rec: dict) -> None:
-        """The repo's folder, walked from root without following a link, its .git checked against the record and for
-        linked worktrees, then everything in it removed (remove_below) and the folder itself."""
-        parent = open_below(root, real.relative_to(root).parts[:-1])
+    def _remove(self, project: str, ws: pathlib.Path, real: pathlib.Path, rec: dict) -> os.stat_result:
+        """The repo's folder, walked from the workspace without following a link; its .git checked against the record;
+        nothing else of git's inside it (another .git at any depth, any case: a nested repo or a linked worktree, nor
+        a recorded repo or a worktree's gitdir pointing there); then everything in it removed and the folder itself.
+        Returns its .git's stat, to drop the record it matches."""
+        parent = open_below(ws, real.relative_to(ws).parts[:-1])
         try:
             wfd = os.open(real.name, DIRF, dir_fd=parent)
             try:
@@ -2071,22 +2097,68 @@ class Broker:
                                        "was removed", path=real))
                 finally:
                     os.close(gfd)
+                inside = nested_git(wfd)
+                if inside is None:
+                    inside = self.held_inside(project, real)
+                if inside is not None:
+                    raise Answer(_("{path} holds another repo or worktree ({inside}): it isn't removed with it; nothing "
+                                   "was removed", path=real, inside=inside))
                 remove_below(wfd)
             finally:
                 os.close(wfd)
             os.rmdir(real.name, dir_fd=parent)
         finally:
             os.close(parent)
+        return st
 
-    def drop_record(self, project: str, git: pathlib.Path) -> None:
+    def held_inside(self, project: str, real: pathlib.Path) -> str | None:
+        """A recorded repo of the project's, or a linked worktree of one (its admin dir's gitdir), that lies inside
+        real (other than real's own .git): the path, else None."""
+        own = str(real / ".git")
+        for r in self.records(project):
+            g = pathlib.Path(r.get("git") or "")
+            if str(g) != own and within(g, real):
+                return str(g)
+            try:
+                gfd = os.open(g, DIRF)
+            except OSError:
+                continue
+            try:
+                try:
+                    wfd = os.open("worktrees", DIRF, dir_fd=gfd)
+                except OSError:
+                    continue
+                try:
+                    for name in os.listdir(wfd):
+                        try:
+                            afd = os.open(name, DIRF, dir_fd=wfd)
+                        except OSError:
+                            continue
+                        try:
+                            data = read_at(afd, "gitdir", 4096) or b""
+                        except OSError:
+                            return str(g / "worktrees" / name)   # can't be read: held, to be safe
+                        finally:
+                            os.close(afd)
+                        p = os.fsdecode(data.strip())
+                        if p and within(pathlib.Path(os.path.realpath(p)), real):
+                            return p
+                finally:
+                    os.close(wfd)
+            finally:
+                os.close(gfd)
+        return None
+
+    def drop_record(self, project: str, git: pathlib.Path, st: os.stat_result) -> None:
+        """The record of exactly this repo (its path, device and inode) dropped."""
         f = repos_file(self.state, project)
         with self.lock:
             try:
                 recs = json.loads(f.read_text()).get("repos") or []
             except (OSError, ValueError):
                 return
-            hubconf.write_atomic(f, json.dumps({"repos": [r for r in recs if r.get("git") != str(git)]}, indent=1)
-                                 + "\n")
+            keep = [r for r in recs if (r.get("git"), r.get("dev"), r.get("ino")) != (str(git), st.st_dev, st.st_ino)]
+            hubconf.write_atomic(f, json.dumps({"repos": keep}, indent=1) + "\n")
 
     # ---------- making a repo ----------
 
@@ -2201,14 +2273,52 @@ class Broker:
             hubconf.write_atomic(f, json.dumps({"repos": recs}, indent=1) + "\n")
 
 
+def repo_keys(ctx: dict) -> list[str]:
+    """What a call is counted under in Broker.running: its git dir and its repo's common dir (real paths)."""
+    return [os.path.realpath(ctx[k]) for k in ("git_dir", "common") if ctx.get(k) is not None]
+
+
 def present(rec: dict) -> bool:
     """A recorded repo's .git is still the one recorded (its device and inode); a scratch repo's record that isn't is
     dropped when the next repo is recorded (the repos file doesn't grow by one record per hook repo cloned)."""
     try:
         st = os.lstat(rec.get("git") or "")
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
         return False
+    except (OSError, ValueError):
+        return True   # can't be told (a permission, a bad value): the record stays
     return stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (rec.get("dev"), rec.get("ino"))
+
+
+def usable(dfd: int) -> None:
+    """An open folder made readable, writable and searchable by its owner when it isn't (git and tools make some
+    read-only); through its descriptor, never a path."""
+    mode = os.fstat(dfd).st_mode
+    want = stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
+    if mode & want != want:
+        os.fchmod(dfd, (mode & 0o7777) | want)
+
+
+def nested_git(dfd: int, depth: int = 0, top: bool = True) -> str | None:
+    """The first entry below an open folder named .git (any case), other than the folder's own top .git (whose
+    inside isn't walked), as a relative path; None when there is none. Links are never followed."""
+    if depth > REMOVE_DEPTH:
+        raise OSError(errno.ELOOP, "too deep")
+    usable(dfd)
+    for name in sorted(os.listdir(dfd)):
+        if name.casefold() == ".git":
+            if top and name == ".git":
+                continue
+            return name
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = os.open(name, DIRF, dir_fd=dfd)
+            try:
+                if (found := nested_git(sub, depth + 1, top=False)) is not None:
+                    return f"{name}/{found}"
+            finally:
+                os.close(sub)
+    return None
 
 
 def remove_below(dfd: int, depth: int = 0) -> None:
@@ -2216,13 +2326,12 @@ def remove_below(dfd: int, depth: int = 0) -> None:
     writable first. Raises OSError for what can't be removed (never silent)."""
     if depth > REMOVE_DEPTH:
         raise OSError(errno.ELOOP, "too deep")
+    usable(dfd)
     for name in os.listdir(dfd):
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         if stat.S_ISDIR(st.st_mode):
             sub = os.open(name, DIRF, dir_fd=dfd)
             try:
-                if not st.st_mode & stat.S_IWUSR or not st.st_mode & stat.S_IXUSR:
-                    os.fchmod(sub, 0o700)
                 remove_below(sub, depth + 1)
             finally:
                 os.close(sub)
