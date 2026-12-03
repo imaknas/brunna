@@ -121,8 +121,7 @@ not kept.
 | Remote use (the hub is another computer) | not applicable | the mod's `machine` prop; presence and wake for remote panes are **not offered** (below) |
 
 Claude Code's one open item is not a missing feature: doctor warns that 4 letters in 7 days woke a session that did not
-take them (the newest 12-03). It is looked at first (step 0): it may be the gap the host route would fill, or a bug that
-the host route would only hide.
+take them (the newest 12-03). Step 0 explains it: not a broken wake (see Step 0 results).
 
 ## The extension point
 
@@ -223,15 +222,28 @@ adapter never caches it across calls).
 
 ## Step 0 results (measured 12-03, herdr 0.9.5 and Claude Code 2.1.334, one named herdr session, removed after)
 
-**The Claude Code open item (4 letters woken in 7 days, not taken).** From the bus: in all four the wake was handed over
-about 50 seconds after the letter, and the letter was delivered by the session's own hook 5 to 8 minutes later and closed
-a few seconds after that. The pickup window is 5 minutes (`conversation_wait_min`), so each counts as missed. In the
-newest (12-03 11:43, to a project's session) the hook log shows the session running tools until 11:42, then nothing, then a
-`prompt` event at 11:48 where the letter was delivered: the wake did not start a turn, and a later prompt picked the letter
-up. Runtime conformance passes on 2.1.334 (26 pass, 10 not checkable). Cause not determined from the logs: it fits a
-session that the waiter cannot wake (idle in a state the waiter does not cover) as much as a changed handling of the
-wake. It needs a live reproduction (an idle session, a letter, the waiter's end in `hub-event.log`), and it is the Claude
-Code side's first open item whatever the host does.
+**The Claude Code open item (4 letters woken in 7 days, not taken): explained, from the bus and the code (not a live
+reproduction).** The waiter works: in all four, `hub-event.log` shows it ended `woke` (exit 2 with the notice) one second
+after the wake was written. What differs is the letters: **all four are `info` letters** (a notice answering a session),
+and over the last 7 days' 238 wakes the split is sharp:
+
+| letter type | woken | delivered within 10 s (the wake started a turn) | slower, delivered by the session's next tool hook |
+|---|---|---|---|
+| request, question | 89 | 89 | 0 |
+| info | 118 | 93 | 25 (4 over 5 minutes: the "misses") |
+| done | 28 | 24 | 4 |
+
+The notice-wake path in `hubbus` (the `not in ACTIONABLE` branch of dispatch) wakes the session that asked, and its
+condition excludes a session that is `waiting` but **not one that is `busy`**; the paths for requests and questions do
+not wake a busy session. A busy session receives the notice in its running turn, and the letter reaches it at its next
+tool call (`via: post-tool`), which is minutes later when the turn is a long reply (the newest case: the session ran no
+tool for 6 minutes). Each such wake also spends one of the project's 12 daily wakes, and the doctor's "woke a session
+that did not take it" warning counts any wake whose letter was not told within 5 minutes, so it reports these. So it is
+neither a broken waiter nor a changed Claude Code: it is the doctor's definition meeting a wake that was harmless and
+unneeded. Two ways to close it, a choice for the owner (neither is built): skip busy sessions in the notice path (the
+letter still arrives at the next tool hook, and no wake is spent), or let the check ignore a non-actionable letter that
+was delivered by a hook. A live reproduction (a busy session, an `info` letter, the waiter's end) would confirm the busy
+state at the time; the bus does not record it.
 
 **Links and claims in herdr** (the join and rules 1, 5):
 - `pane process-info` returns `shell_pid`, `foreground_process_group_id` and every foreground process (pid, argv, cwd).
@@ -330,7 +342,8 @@ host before the port has run with one.
 ## Open
 
 - **Step 5 is dropped; the owner may reopen it.** Reopening needs a way to know the composer is empty.
-- **The Claude Code wake misses** need a live reproduction (see Step 0 results), on the Claude Code side.
+- **The Claude Code wake misses** are explained (the notice path wakes busy sessions; see Step 0 results); closing the
+  warning is a choice for the owner, on the Claude Code side.
 - The name `session_hosts` and the adapter file names are proposals; settle at step 1.
 - Whether the join needs herdr's integration hook (owner-installed) or the process route is enough: step 0.
 - What the `pane_id` to session binding does when a pane is moved or the agent restarts in it (the session id changes on
