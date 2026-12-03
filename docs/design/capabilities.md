@@ -34,8 +34,11 @@ the platform (`policy.implied_capabilities`; design and measurements in docs/des
 - network only through the platform's allowlisting proxy (the installed services' `bin/service-proxy.py`), on a socket
   keyed `uv.<project>` with the project's session domains; with no socket, none. Every other capability still has no
   network at all.
-What it runs is arbitrary code of the project's (`uv run`, build backends), within that boundary. The Linux adapter
-renders the same fields or says the capability is unsupported.
+What it runs is arbitrary code of the project's (`uv run`, build backends), within that boundary. Its neutral
+definition is `capabilities/uv.yaml` (adapters `seatbelt` and `landlock`, `network: false`, `write: []`); the uv root
+comes from the policy's `runner_caps` through `isolation.capability`, and the proxy network from the policy too. On
+Linux every job of such a project is refused (the git fence, `isolation.unmet`), so its sessions there get no wrapper
+(`runtime_claude.uv_path` raises `runtime_ports.Unsupported`).
 
 ## 10-25 live tests (the "testing" session; all in temporary directories or test sandboxes, deleted afterwards)
 

@@ -382,6 +382,14 @@ def runner_capability(name: str, doc: dict | None, cap: str) -> dict | None:
             "network": {"proxy": runner_proxy_key(name, cap)}}
 
 
+def runner_proxy(pol: dict, cap: str) -> dict:
+    """{port, token} of the proxy socket for this capability's runs (runner_capability network), or {} when the proxy
+    has none for it: then no network at all."""
+    import installed_services
+    key = (((pol.get("runner_caps") or {}).get(cap) or {}).get("network") or {}).get("proxy")
+    return (installed_services.proxy_endpoint(key, "run") or {}) if key else {}
+
+
 def runner_proxy_key(name: str, cap: str) -> str:
     """The service proxy's socket for a project's capability runs: <cap>.<project>, a name no installed service can
     have (theirs have no dot)."""

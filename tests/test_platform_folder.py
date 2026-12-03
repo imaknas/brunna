@@ -327,5 +327,29 @@ class UvNetwork(Workspaces):
         self.assertEqual(got[("uv.on", "run")], sorted({*policy.DOMAINS, "files.example.com"}))
 
 
+
+class UvWhereTheRunnerCant(Workspaces):
+    """Where the runner can't give the uv capability (Linux: every job of a switched-on project is refused), its
+    sessions get no wrapper, and uv_path says why (runtime_ports.Unsupported); other projects are as before."""
+
+    def test_no_wrapper_and_said(self):
+        import isolation
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "the git fence needs git-dirs-fenced"):
+            self.assertNotIn("PATH", rc.session_env(self.pol("on")))
+            with self.assertRaises(runtime_ports.Unsupported) as got:
+                rc.uv_path(self.pol("on"))
+            self.assertIn("git-dirs-fenced", str(got.exception))
+            self.assertNotIn("PATH", rc.session_env(self.pol("off")))
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):
+            self.assertEqual(rc.session_env(self.pol("on"))["PATH"].split(":")[0], str(BIN / "uv-wrapper"))
+
+    def test_the_neutral_definition_takes_the_root_from_the_policy(self):
+        import isolation
+        spec = isolation.capability("uv", "on", self.pol("on"))
+        self.assertEqual((spec["adapters"], spec["network"]), (["seatbelt", "landlock"], False))
+        self.assertEqual(spec["write"], [self.uv("on")])
+        self.assertEqual(isolation.capability("uv", "off", self.pol("off"))["write"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

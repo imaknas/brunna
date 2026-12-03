@@ -807,16 +807,15 @@ class Runner:
                         *pdf_renderer.argv(exe, job.scratch, r["html"], r["pdf"])]
                 env, cwd = pdf_renderer.env(job.scratch), job.scratch
             else:
+                import isolation
                 import policy
                 profile = make_profile(job.project, r["cap"], job.id)
-                import isolation
                 argv, cwd = isolation.cap_argv(profile, r["argv"]), r["cwd"]
                 env["TMPDIR"] = isolation.job_tmpdir()
                 run = policy.runner_capability(job.project, hubconf.projects().get(job.project), r["cap"])
                 env.update((run or {}).get("env") or {})
                 if run and isinstance(run.get("network"), dict):   # its way out: the allowlisting proxy only
-                    import seatbelt
-                    got = seatbelt.runner_proxy({"runner_caps": {r["cap"]: run}}, r["cap"])
+                    got = policy.runner_proxy({"runner_caps": {r["cap"]: run}}, r["cap"])
                     if got:
                         url = f"http://{run['network']['proxy']}:{got['token']}@127.0.0.1:{got['port']}"
                         for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):

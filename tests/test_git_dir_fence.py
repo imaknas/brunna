@@ -262,7 +262,9 @@ class Seatbelt(unittest.TestCase):
         # the cap-run profile is the uv capability's (policy.runner_capability), which writes the uv root
         pol["runner_caps"] = {"uv": {"write": [str(root)], "env": {}, "network": "outbound"}}
         with mock.patch.object(seatbelt, "TMP", [str(t)]):
-            return seatbelt.service_profile(pol, [ws]) if kind == "service" else seatbelt.profile(pol, "uv")
+            # the uv capability's resolved definition writes the root (isolation.capability takes it from the policy)
+            return seatbelt.service_profile(pol, [ws]) if kind == "service" else seatbelt.profile(pol, "uv",
+                                                                                                  {"write": [root]})
 
     def run_in(self, snippet: str, fenced: bool, folders=(PF,), kind="service"):
         tmp, ws, t, env = self.fixture(folders)

@@ -499,16 +499,33 @@ def session_env(pol: dict) -> dict[str, str]:
     through the platform finds the platform's uv first on PATH (uv_path): it runs uv through the runner (the uv
     capability), since uv's cache holds a .git marker and the session writes no .git anywhere (the owner's
     "uv-via-runner", docs/design/git-broker.md step 4)."""
-    return {**(pol.get("env") or {}), **({"PATH": uv_path()} if pol.get("git_fence") else {}), **NO_FOLDER_GIT,
-            **neutral_env()}
+    return {**(pol.get("env") or {}), **_uv_env(pol), **NO_FOLDER_GIT, **neutral_env()}
 
 
-def uv_path() -> str:
+def _uv_env(pol: dict) -> dict[str, str]:
+    """The uv wrapper's PATH for a switched-on project's sessions, where the runner can give the uv capability; none
+    where it can't (Linux: the runner refuses every job of such a project, isolation.cap_refusal), and its uv then
+    can't write the uv root either: said by uv_path's Unsupported, never run on."""
+    if not pol.get("git_fence"):
+        return {}
+    try:
+        return {"PATH": uv_path(pol)}
+    except Exception:   # runtime_ports.Unsupported: no wrapper, said by doctor and uv_path's callers
+        return {}
+
+
+def uv_path(pol: dict | None = None) -> str:
     """A switched-on project's sessions' PATH: the folder holding only the platform's `uv` first, then the platform's
     PATH. The settings file's value replaces the session's whole: the tool doesn't expand $PATH in it (measured 12-04
     on 2.1.335: `env: command not found`), so the wrapper can't be put before the session's own PATH. A shell startup
-    file that puts a real uv first again fails closed: that uv can't write the uv root."""
+    file that puts a real uv first again fails closed: that uv can't write the uv root. Raises runtime_ports.Unsupported
+    when this machine's runner can't run the uv capability for the project (isolation.cap_refusal: on Linux, every job
+    of a project whose git goes through the platform)."""
     import hubconf
+    import isolation
+    import runtime_ports
+    if pol is not None and (why := isolation.cap_refusal("uv", pol)):
+        raise runtime_ports.Unsupported(f"uv through the platform's runner isn't available here: {why}")
     return f"{hubconf.ROOT / 'bin' / 'uv-wrapper'}:{hubconf.LAUNCHD_PATH}:/usr/sbin:/sbin"
 
 

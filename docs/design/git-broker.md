@@ -4782,10 +4782,15 @@ the owner on the trade-off the blocking ones leave.
   - **Seatbelt** renders them in `seatbelt.profile`: the uv root writable, under the fence's exact marker rule (a regular
     file at `sdists-v*/.git`, its bucket pinned), and the network as installed services get it (`_installed_network`:
     its proxy socket the last rule, nothing else). `capabilities/uv.sb` is empty;
-  - **Linux**: the runner is being made to work there through the isolation adapter in a separate change. The Linux
-    adapter renders the same `runner_caps` fields, or says `Unsupported` for the uv capability until it can. Seatbelt's
-    marker rule has no Landlock form (it can't deny a name inside a writable tree), so until one is measured the uv
-    capability is unsupported on Linux, and a switched-on project's sessions there have no uv;
+  - **the runner's neutral definition** is `capabilities/uv.yaml` (docs/design/capabilities.md, "12-04: the runner on
+    Linux"): adapters `seatbelt` and `landlock`, `network: false` (its way out is the proxy, from the policy), `write:
+    []`. The uv root is added by `isolation.capability` from the policy's `runner_caps` (one fixed place per OS, which a
+    line of the definition can't say), walked and checked as every capability folder is;
+  - **Linux**: the runner refuses every job of a project whose git goes through the platform (`isolation.unmet`:
+    Landlock can't deny a name inside a writable tree, so the git fence has no Landlock form). So on Linux a
+    switched-on project's sessions get no wrapper on PATH, and `runtime_claude.uv_path` raises
+    `runtime_ports.Unsupported` with the runner's reason (`isolation.cap_refusal`). Projects not switched on run uv
+    directly, as before;
   - **B2**: the uv root is a writable root like any other, so main's fix for the root-link hole covers it:
     `seatbelt.pin_roots` pins its entry (no unlink, so no rename either, and no link made in its place), and
     `refuse_link_roots` refuses a profile whose root is a link the sandbox could have made. So it can't be moved whole

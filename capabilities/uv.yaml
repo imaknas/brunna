@@ -1,0 +1,13 @@
+# Capability uv, neutral (isolation.capability; docs/design/capabilities.md, "Implied capabilities: uv"): a project
+# whose git goes through the platform has it by what it is (policy.implied_capabilities), never by enforce.capabilities;
+# its sessions' uv runs here (bin/uv-wrapper/uv), since uv's cache holds a .git marker no session of it may write.
+# - write: the project's uv root comes from the policy (policy.runner_capability: hubconf.uv_cache_root, one fixed place
+#   per OS, which one line here can't say), added to these and checked as they are.
+# - network: false here: its way out is the platform's allowlisting proxy only (the policy's runner_caps network,
+#   rendered as installed services' is), never raw outbound IP.
+# On Linux the runner refuses every job of such a project (isolation.unmet: Landlock can't hold the git fence), so the
+# session there gets no wrapper (runtime_claude.uv_path raises Unsupported).
+adapters: [seatbelt, landlock]
+network: false
+write: []
+read: []

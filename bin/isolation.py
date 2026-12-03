@@ -469,6 +469,13 @@ def capability(cap: str, project: str | None = None, pol: dict | None = None) ->
             if _reaches(real, folders, globs):
                 raise ValueError(f"capabilities/{cap}.yaml: {raw} is in or above a folder no capability may reach")
             out[key].append(p)
+    # a capability a project has by what it is names its folders in the policy (policy.runner_capability: the uv
+    # root, one fixed place per OS, which a line of the definition can't say), checked as the definition's are
+    for raw in (((pol or {}).get("runner_caps") or {}).get(cap) or {}).get("write") or []:
+        p = pathlib.Path(raw)
+        if not p.is_absolute() or _reaches(pathlib.Path(os.path.realpath(p)), folders, globs):
+            raise ValueError(f"{cap}: {raw} is in or above a folder no capability may reach")
+        out["write"].append(p)
     return out
 
 

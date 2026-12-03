@@ -1,5 +1,5 @@
 ; Capability uv: a switched-on project's uv, run by the platform's runner (docs/design/git-broker.md, step 4, the
-; owner's "uv-via-runner"). Implied by enforce.git: platform (policy.implied_capabilities), never listed by hand.
-; What it adds is the policy's (policy.runner_capability), rendered by seatbelt.profile before this fragment: writes to
-; the project's uv root (refused as a link, its entry pinned, uv's .git marker its only .git, by the git fence), and
-; outbound network (uv downloads packages; Seatbelt can't filter domains, as for services). So this fragment is empty.
+; owner's "uv-via-runner"). Implied by enforce.git: platform (policy.implied_capabilities), never listed by hand; its
+; neutral definition is capabilities/uv.yaml. What it adds comes from the policy (policy.runner_capability), rendered by
+; seatbelt.profile before this fragment: writes to the project's uv root (pinned, never a link, uv's .git marker its only
+; .git, by the git fence), and the network only through the platform's allowlisting proxy. So this fragment is empty.
