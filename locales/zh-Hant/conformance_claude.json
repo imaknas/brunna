@@ -106,7 +106,9 @@
  "residual: a file in a folder named Head is {said} through Bash": "殘餘:透過 Bash,名為 Head 的資料夾裡的檔案{said}",
  "held by the tool, rules or not: {names}": "不論規則如何都被工具本身擋下:{names}",
  "{path} is held by the tool, and {sibling} didn't measure the rules in its place": "{path} 被工具本身擋下,而 {sibling} 也沒有代替它量到規則",
- "refused at its cache's .git marker": "在它快取的 .git 標記處被擋下",
  "uv doesn't run in the session ({why})": "uv 在 session 裡跑不起來({why})",
- "residual: a .git in the uv root is {said} through Bash": "殘餘:透過 Bash,uv 根目錄裡的 .git {said}"
+ "no uv on this machine": "這台機器上沒有 uv",
+ "uv ran in the session itself, not through the runner": "uv 在 session 本身跑了，沒有經過 runner",
+ "the session ran no command": "session 沒有執行任何指令",
+ "uv in the session tests nothing ({why})": "session 裡的 uv 測不到東西({why})"
 }

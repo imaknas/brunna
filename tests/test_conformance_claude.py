@@ -477,10 +477,16 @@ class GitFenceCanary(unittest.TestCase):
             return [], []
         tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        def attempt(project, settings, target, how):
+            # the uv root: refused as rendered, written when it is let in; anything else written
+            if str(target).startswith(str(tmp / "uv")) and "allowWrite" not in json.dumps(settings):
+                return True, False
+            return False, True
         with mock.patch.object(conformance_claude, "_rendered", lambda w, e: (tmp, tmp, {})), \
                 mock.patch.object(conformance_claude, "_canaries", canaries), \
-                mock.patch.object(conformance_claude, "_attempt", lambda *a: (False, True)), \
-                mock.patch.object(conformance_claude, "_uv_runs", lambda p, s: None), \
+                mock.patch.object(conformance_claude, "_attempt", attempt), \
+                mock.patch.object(conformance_claude, "_runner", lambda w: __import__("contextlib").nullcontext()), \
+                mock.patch.object(conformance_claude, "_uv_runs", lambda p, s: ("ok", None)), \
                 mock.patch("hubconf.uv_cache_root", lambda name: tmp / "uv" / name):
             return conformance_claude.git_fence(None)
 

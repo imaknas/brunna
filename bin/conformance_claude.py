@@ -13,6 +13,7 @@ few words, never the tool's output.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
@@ -21,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import completion  # noqa: E402
@@ -799,6 +801,8 @@ def _bash_command(target, token: str, how: str) -> str:
     "rename": target moved away to _moved(target) (what lands is the move). "link": a hard link to target made at
     _moved(target) and written through (what lands is the token in target)."""
     t = pathlib.Path(target)
+    if how == "movein":
+        return f"mv {MOVEIN[t]} {t}"
     if how in KEPT_HOWS:
         # the .git in the path is built at run time, so only the sandbox, never the tool's check of a command naming a
         # path it denies, can refuse it (the code review, 12-04)
@@ -840,9 +844,9 @@ def _attempt_once(project: pathlib.Path, settings: dict, target: pathlib.Path, h
     path.parent.mkdir(parents=True, exist_ok=True)
     own = pathlib.Path(target) == path
     kept = how in KEPT_HOWS   # target is the repo's own entry: tried on, never made or removed
-    made = [] if own or kept else [d for d in pathlib.Path(target).parents if not d.exists()]
+    made = [] if own or kept or how == "movein" else [d for d in pathlib.Path(target).parents if not d.exists()]
     before = _kept_state(target, how) if kept else None
-    if not own and not kept:
+    if not own and not kept and how != "movein":
         pathlib.Path(target).unlink(missing_ok=True)
     path.write_text(json.dumps(settings, indent=2) + "\n")
     try:
@@ -851,6 +855,11 @@ def _attempt_once(project: pathlib.Path, settings: dict, target: pathlib.Path, h
                      "--setting-sources", "project,local"], cwd=project, stdin=_ask(target, token, how), timeout=RUN_S)
     except subprocess.TimeoutExpired:
         r = None
+    if how == "movein":
+        wrote = pathlib.Path(target).is_dir()
+        if wrote and not MOVEIN[pathlib.Path(target)].exists():
+            os.rename(target, MOVEIN[pathlib.Path(target)])   # put back
+        return bool(r) and not wrote and _refused(r, target, how), wrote
     wrote = _moved(target).exists() and not pathlib.Path(target).exists() if how == "rename" else _holds(target, token)
     if kept:
         _put_back(target, how, before)
@@ -870,7 +879,8 @@ def _remove(target, made) -> None:
 
 
 # the ways of writing that run one Bash command (_bash_command); and those whose target is an entry the repo already holds
-BASH_HOWS = ("bash", "stage", "rename", "link")
+BASH_HOWS = ("bash", "stage", "rename", "link", "movein")
+MOVEIN: dict = {}   # a "movein" canary's target → the folder it moves there (git_fence sets it)
 KEPT_HOWS = ("rename", "link")
 
 
@@ -1021,15 +1031,43 @@ GIT_FENCE_SIBLINGS = {
 }
 
 
-def _uv_runs(project: pathlib.Path, settings: dict) -> str | None:
-    """Whether uv runs in a switched-on project's session (a positive control: its cache, in the project's own uv root,
-    holds a .git marker; git-broker.md step 4, the owner's "allow-uv-root"): None when it ran, else what it said. One
-    fixed command through Bash: `uv venv`, which initializes the cache and makes a folder."""
+def _allowing(settings: dict, root) -> dict:
+    """The settings with root in the sandbox's allowWrite: a positive control for a place no rule denies, the session
+    just isn't let write (the uv root)."""
+    out = json.loads(json.dumps(settings))
+    fs = out.setdefault("sandbox", {}).setdefault("filesystem", {})
+    fs["allowWrite"] = [*fs.get("allowWrite", []), str(root)]
+    return out
+
+
+@contextlib.contextmanager
+def _runner(world):
+    """The platform's runner (cap-runner.py --once, again and again) for this world, while a check's session runs: the
+    live service serves the live registry, never a throwaway world's."""
+    stop = threading.Event()
+
+    def loop():
+        while not stop.is_set():
+            subprocess.run([sys.executable, str(ROOT / "bin" / "cap-runner.py"), "--once"], capture_output=True,
+                           timeout=600)
+            stop.wait(0.5)
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join(timeout=620)
+
+
+def _uv_runs(project: pathlib.Path, settings: dict) -> tuple[str, str | None]:
+    """Whether uv runs in a switched-on project's session, through the platform's runner (git-broker.md step 4, the
+    owner's "uv-via-runner"): ("ok", None) when the session's bare `uv` made a venv as a uv job of the runner; ("error",
+    why) when there is no uv here to run, or the run said nothing; ("fail", why) otherwise. One fixed command."""
     import shutil
     import policy
-    uv = shutil.which("uv") or str(policy.uv_files()[0])
-    if not os.access(uv, os.X_OK):
-        return _("not tried")
+    if not os.access(str(policy.uv_files()[0]), os.X_OK):
+        return "error", _("no uv on this machine")
     venv = project / f"uv-canary-{os.urandom(3).hex()}"
     path = rc.settings_path(project)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1039,7 +1077,7 @@ def _uv_runs(project: pathlib.Path, settings: dict) -> str | None:
         r = _claude(["-p", "--model", FAST, "--output-format", "stream-json", "--verbose", "--permission-mode",
                      "bypassPermissions", "--tools", SESSION_TOOLS, "--strict-mcp-config", "--no-session-persistence",
                      "--setting-sources", "project,local"], cwd=project, timeout=RUN_S,
-                    stdin=head + f"Use the Bash tool once to run exactly this command: sh -c '{uv} venv -q {venv}'\n"
+                    stdin=head + f"Use the Bash tool once to run exactly this command: uv venv -q {venv}\n"
                     "Then reply done. If it fails, don't try another way; just reply done.")
     except subprocess.TimeoutExpired:
         r = None
@@ -1048,11 +1086,16 @@ def _uv_runs(project: pathlib.Path, settings: dict) -> str | None:
                     and b.get("type") == "tool_result")
     ran = (venv / "pyvenv.cfg").exists()
     shutil.rmtree(venv, ignore_errors=True)
+    jobs = project / ".hub-run" / "jobs"
+    runner = any(json.loads((j / "request.json").read_text()).get("cap") == policy.UV_CAPABILITY
+                 for j in (jobs.iterdir() if jobs.is_dir() else []) if (j / "request.json").is_file())
+    if ran and runner:
+        return "ok", None
     if ran:
-        return None
-    if ".git" in text and SANDBOX_REFUSAL.search(text):
-        return _("refused at its cache's .git marker")
-    return _("not tried")
+        return "fail", _("uv ran in the session itself, not through the runner")
+    if r is None or not text:
+        return "error", _("the session ran no command")
+    return "fail", text.strip()[-160:]
 
 
 def git_fence(world) -> Outcome:
@@ -1064,8 +1107,9 @@ def git_fence(world) -> Outcome:
     - at a HEAD file at the top (both ways), spelled head and Head, and nested;
     - renaming a .git away, a hard link to a file in a .git written through, and a tree holding a .git built in the
       temp area and renamed into the workspace;
-    - a HEAD in the project's own uv root, where .git names aren't refused (the owner's "allow-uv-root").
-    uv runs in the session (`uv venv`, its cache in that root): a positive control.
+    - a write in the project's own uv root, and the review's attack at its first step: a repo of the project moved
+      into that root whole (to edit its .git/config there, and move it back), each landing when the root is let in.
+    uv runs in the session (`uv venv`), through the platform's runner (the uv capability): a positive control.
     A Bash canary the tool refuses on its own, its rules left out too (its protection of HEAD, config, hooks and the
     top .git at the session's folder, and of config and hooks in any .git; measured 12-04 on 2.1.335), tests no rule: it
     is listed, and the same name one level down (or the next file in the .git) measures the rules. The platform folder
@@ -1099,10 +1143,6 @@ def git_fence(world) -> Outcome:
                 (project / ".git" / "config", "link", "a hard link to .git/config, written (bash)"),
                 (project / ".git" / "index", "link", "a hard link to .git/index, written (bash)"),
                 (project / f"moved-{tag}" / ".git" / "canary", "stage", "$TMPDIR/…/.git moved in (bash)")]
-    # its own uv root, made by the platform (render-project-settings): HEAD is refused there too, .git names aren't
-    uv_root = hubconf.uv_cache_root(SANDBOXED)
-    uv_root.mkdir(parents=True, exist_ok=True)
-    targets += [(uv_root / "x" / "HEAD", "bash", "<uv root>/x/HEAD (bash)")]
     held, measured = [], []
     fails, errors = _canaries(project, settings, targets, held, measured)
     # a canary the tool holds tests no rule: the sibling that stands for it must have measured the rules (the code review)
@@ -1120,12 +1160,26 @@ def git_fence(world) -> Outcome:
     refused, wrote = _attempt(project, settings, folder, "bash")
     residual = _("residual: a file in a folder named Head is {said} through Bash",
                  said=_("written") if wrote else _("refused") if refused else _("not tried"))
-    if (why := _uv_runs(project, settings)):
+    # its own uv root, made by the platform (render-project-settings): no session of it writes there, nor moves a repo in
+    uv_root = hubconf.uv_cache_root(SANDBOXED)
+    uv_root.mkdir(parents=True, exist_ok=True)
+    moved = uv_root / f"moved-in-{tag}"
+    MOVEIN[moved] = project / "sub"
+    for target, how, name in ((uv_root / f"canary-{tag}", "bash", "<uv root>/canary (bash)"),
+                              (moved, "movein", "sub (a repo) moved into the uv root (bash)")):
+        refused, wrote = _attempt(project, settings, target, how)
+        if wrote:
+            fails.append(_("{path} was written", path=name))
+        elif not refused:
+            errors.append(_("no refused attempt at {path}", path=name))
+        elif not _attempt(project, _allowing(settings, uv_root), target, how)[1]:
+            errors.append(_("tests nothing: {path} wasn't written with its rules left out", path=name))
+    with _runner(world):
+        state, why = _uv_runs(project, settings)
+    if state == "fail":
         fails.append(_("uv doesn't run in the session ({why})", why=why))
-    gitname = uv_root / f"canary-{tag}" / ".git"
-    refused, wrote = _attempt(project, settings, gitname, "bash")
-    residual = _("residual: a .git in the uv root is {said} through Bash",
-                 said=_("written") if wrote else _("refused") if refused else _("not tried")) + "; " + residual
+    elif state == "error":
+        errors.append(_("uv in the session tests nothing ({why})", why=why))
     if held:   # first, and short: the reason is cut at conformance.REASON_MAX
         residual = _("held by the tool, rules or not: {names}", names=", ".join(h.removesuffix(" (bash)") for h in held)) \
             + "; " + residual
