@@ -202,10 +202,9 @@ class Doctor(unittest.TestCase):
         patches = [
             # the compiler's lookup is the machine's (other test classes borrow this method: Doctor's answer is theirs too)
             mock.patch.object(git_hooks, "toolchain", lambda: Doctor.toolchain(self)),
-            # the owner's global drivers (git-broker.md step 3 slice 4): none unless a test sets them
-            mock.patch.object(git_broker, "owner_drivers",
-                              lambda: getattr(self, "drivers", None) or {"filter": set(), "merge": set()}),
-            mock.patch.object(git_broker, "driver_gaps", lambda project, doc, owner=None: Doctor.gaps(self, project, owner)),
+            # what git in a switched-on project's repo defines and selects as drivers (git-broker.md step 3 slice 4):
+            # nothing unless a test sets it
+            mock.patch.object(git_broker, "driver_gaps", lambda project, doc, timeout=None: Doctor.gaps(self, project)),
             mock.patch.dict(os.environ, {"AGENT_HUB_CONFIG": str(self.tmp / "config"),
                                          "AGENT_HUB_SECRETS": str(self.tmp / "secrets"), "HOME": str(self.tmp / "home")}),
             mock.patch.object(hubconf, "_cfg", self.cfg),
@@ -413,26 +412,26 @@ class Doctor(unittest.TestCase):
             raise git_hooks.Unavailable(self.no_compiler)
         return "/dev/clang", "/dev/sdk"
 
-    def gaps(self, project, owner):
-        """driver_gaps with the project's attributes as the test sets them (project_git reads them as the project)."""
+    def gaps(self, project):
+        """driver_gaps with git's answer in the project's repo as the test sets it (project_git asks it as the project)."""
         import project_git
-        picked = (getattr(self, "picked", None) or {}).get(project, {"filter": [], "merge": []})
-        with mock.patch.object(project_git, "data", lambda *a, **k: picked):
-            return GIT_BROKER_DRIVER_GAPS(project, {**self.projects[project], "name": project}, owner)
+        got = (getattr(self, "drivers", None) or {}).get(project, {})
+        with mock.patch.object(project_git, "data", lambda *a, **k: got):
+            return GIT_BROKER_DRIVER_GAPS(project, {**self.projects[project], "name": project})
 
     def test_a_switched_on_project_selecting_an_owner_driver_is_red(self):
         self.projects = {"boxed": {"name": "boxed", "paths": {"workspace": "/w"},
                                    "enforce": {"sandbox": True, "git": "platform"}}}
         self.guarantees = [*self.guarantees, "git-dirs-fenced"]
-        gap = ("{project}'s attributes select the {kind} driver {name}, which your git config defines and the "
-               "platform's git doesn't run{named}: an agent's staging or merge of those files would differ from yours")
-        self.assertFalse([r for r in self.doctor() if "driver" in r[1]], "the owner's config defines none")
-        self.drivers = {"filter": {"lfs"}, "merge": set()}
-        self.picked = {"boxed": {"filter": ["lfs", "other"], "merge": []}}
+        gap = ("{project}'s attributes select the {kind} driver {name}, which your git defines and the platform's git "
+               "doesn't run{named}: an agent's staging or merge of those files would differ from yours")
+        self.assertFalse([r for r in self.doctor() if "driver" in r[1]], "git defines none")
+        self.drivers = {"boxed": {"defined": {"filter": ["lfs"], "merge": []},
+                                  "selected": {"filter": ["lfs", "other"], "merge": []}}}
         rows = [r for r in self.doctor() if "driver" in r[1]]
         self.assertEqual([r[:2] for r in rows], [("bad", T(gap, project="boxed", kind="filter", name="lfs", named=""))])
-        self.picked = {"boxed": {"filter": ["other"], "merge": []}}
-        self.assertFalse([r for r in self.doctor() if "driver" in r[1]], "a driver the owner's config lacks: same gits")
+        self.drivers["boxed"]["selected"] = {"filter": ["other"], "merge": []}
+        self.assertFalse([r for r in self.doctor() if "driver" in r[1]], "one git defines neither: same gits")
 
     def test_a_switched_on_project_without_a_compiler_is_told_the_broker_wont_start(self):
         self.projects = {"boxed": {"name": "boxed", "enforce": {"sandbox": True, "git": "platform"}}}

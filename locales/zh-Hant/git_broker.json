@@ -64,7 +64,8 @@
  "another git call is changing this worktree; the commit wasn't started, try it again when that one ends": "另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次",
  "only a commit's own pre-commit hook writes its in-flight index, while that hook runs ({path}); nothing was run": "只有 commit 自己的 pre-commit hook 在執行時，才能寫它進行中的 index({path});什麼都沒執行",
  "git {sub} isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store, drop and apply --index, checking paths out of the index, applying to the worktree, reset --hard HEAD); nothing was run": "git {sub} 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store、drop 和 apply --index、從 index checkout 路徑、apply 到 worktree、reset --hard HEAD);什麼都沒執行",
- "{project}'s git attributes couldn't be read to compare its drivers with your git config's ({why})": "讀不到 {project} 的 git attributes,沒辦法跟你的 git 設定裡的 driver 比對({why})",
- "{project}'s attributes select the {kind} driver {name}, which your git config defines and the platform's git doesn't run{named}: an agent's staging or merge of those files would differ from yours": "{project} 的 attributes 選了 {kind} driver {name},你的 git 設定有定義它，但平台的 git 不會執行{named}:agent 對這些檔案的 stage 或 merge 會跟你的不一樣",
- " (named in enforce.git_drivers, but running a named driver isn't built yet)": "(enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)"
+ " (named in enforce.git_drivers, but running a named driver isn't built yet)": "(enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)",
+ "{project}'s git drivers couldn't be read to compare with what the platform's git runs ({why})": "讀不到 {project} 的 git driver,沒辦法跟平台的 git 會執行的比對({why})",
+ "{project}'s attributes select the {kind} driver {name}, which your git defines and the platform's git doesn't run{named}: an agent's staging or merge of those files would differ from yours": "{project} 的 attributes 選了 {kind} driver {name},你的 git 有定義它，但平台的 git 不會執行{named}:agent 對這些檔案的 stage 或 merge 會跟你的不一樣",
+ "{project} has more files than the platform checks for git drivers; the rest weren't checked": "{project} 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查"
 }

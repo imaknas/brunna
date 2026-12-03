@@ -4072,7 +4072,8 @@ Owner point B, decided: an owner-only key, `enforce.git_drivers: [<name>]`.
 
 **What is here.** Checked 12-03, by script, without naming projects:
 - none of the 31 registered workspaces' `.gitattributes` selects a filter;
-- the owner's global git config defines no filter or merge driver;
+- the owner's global git config defines no filter or merge driver (read without includes then; the review's point:
+  the build asks git with includes);
 - git-lfs isn't installed.
 
 So nothing on this machine needs a driver run, and none can be measured.
@@ -4086,32 +4087,53 @@ plain sandbox"). Neither fits git-lfs, the driver that matters:
 Running named drivers is therefore designed when a project needs one, measured with its tool installed (installing
 git-lfs is the owner's). Until then the key is accepted and validated, and says so.
 
-**Built now: the two gits never differ silently.**
-- **What can differ.** The owner's git runs the drivers its global config defines on the files the attributes select;
-  the broker's git, with no drivers in its config, doesn't. Its staging (a whole file where the owner's git stores an
-  LFS pointer, say) and its merges would then differ from the owner's.
-- **What a project selects:** `project-git-job.py attr-drivers` reads, as the project, the filter and merge drivers
-  that every tracked `.gitattributes` (as staged) and the git dir's `info/attributes` select.
-- **The gap:** `git_broker.driver_gaps(project, doc)` is what the project selects that the owner's global config also
-  defines (`owner_drivers`: `filter.<n>.clean|smudge|process`, `merge.<n>.driver`). A `diff` driver changes only what a
-  read shows, and reads run in place, so it isn't counted.
+**Built now: a difference is said, at switch-on and in doctor.**
+- **What can differ.** The owner's git runs the drivers git defines (in any config scope) on the files the attributes
+  select. The broker's git runs none: its config holds no driver, and the program of a driver in the repo's own config
+  is refused by its exec guard. Its staging (a whole file where the owner's git stores an LFS pointer, say) and its
+  merges would then differ from the owner's.
+- **Asked of git itself, as the project:** `project-git-job.py drivers` runs in the project's repo through
+  `project_git`, never as the platform's git there.
+  - **defined:** `git config --includes --get-regexp` over `filter.<n>.clean|smudge|process` and `merge.<n>.driver`.
+    That covers every scope git reads there: system, global, XDG, the repo's own, with includes and `includeIf`.
+  - **selected:** `git check-attr --stdin filter merge` over the tracked and untracked files. That covers every
+    attributes source: the worktree's and the index's `.gitattributes`, the global attributes file, `info/attributes`
+    and the system's. Up to 200,000 paths; past that the answer says the rest weren't checked.
+- **The gap:** `git_broker.driver_gaps` is what is both selected and defined. A `diff` driver changes only what a read
+  shows, and reads run in place, so it isn't counted.
 - **Where it is said:**
   - `not_ready` lists each gap, so the rebuild refuses to switch such a project on;
-  - doctor has a red row for each gap of a switched-on project (one added after switch-on, say).
+  - doctor has a red row for each gap of a switched-on project, with a 30-second limit per project.
 
   Named in `git_drivers` or not, the gap stays, with the note that running a named driver isn't built yet.
-- **When the owner's config defines no driver**, nothing is read from a project.
-- **The key:** `enforce.git_drivers`, a list of names; it needs `git: platform`.
+- **A snapshot,** not a per-call check. A `.gitattributes` or a driver added after switch-on is said at the next doctor
+  run; between them, the broker's staging differs without a word.
+- **The key:** `enforce.git_drivers`, a list of names as the registry takes them (`[A-Za-z0-9_.-]`); it needs
+  `git: platform`.
 
 **Tests:** `tests/test_git_hooks.py` `Drivers` and `tests/test_doctor_rows.py`:
-- the op: staged attributes count and the worktree's unstaged copy doesn't; `info/attributes` counts; a comment
-  doesn't; an untracked folder's file doesn't;
-- `owner_drivers` from a global config, with a `diff` driver and a filter with no command left out;
-- the gaps, and `not_ready` carrying them; a named driver; an unreadable project;
+- the op, against real git, counts each source: an include, an `includeIf "gitdir:"`, the XDG config, the global
+  attributes file, an untracked `.gitattributes`, and a driver name with `+`. A `diff` driver doesn't count;
+- the gaps, and `not_ready` carrying them; a named driver; a partial answer; an unreadable project;
 - the key's validation;
-- doctor's row, with none when the owner's config defines nothing.
+- doctor's row: none when git defines nothing that is selected.
 
-**The live check:** `enforce` gains a key and no project sets it. Every project's rendering and policy are compared
+**After the blind review (12-03).** Two blocking findings, four should-fix and four nits:
+- **Blocking: both sides read less than git does.** The owner's config missed includes, `includeIf`, the XDG and system
+  configs; the attributes missed the global attributes file and the worktree's `.gitattributes`. Both are now git's own
+  answers in the repo, as above.
+- **Should-fix:**
+  - "never silently" overclaimed: now said to be a snapshot;
+  - the repo's own config can define a driver: counted;
+  - a regex misread driver names: git's output is read as it is;
+  - the test class came after `__main__`: moved.
+- **Nits:**
+  - doctor's limit per project;
+  - a comment misplaced in the registry;
+  - the registry's name pattern, said;
+  - the config test now goes through real includes.
+
+**The live check:** `enforce` gains a key and no project sets it; every project's rendering and policy are compared
 byte for byte.
 
 ### Owner-run push, built first (11-15)

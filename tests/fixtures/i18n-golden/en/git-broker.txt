@@ -230,6 +230,7 @@ git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-
 <project>'s services and jobs aren't fenced here (<why>)
 safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
 the platform's git broker isn't finished: <project>'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)
+<project> has more files than the platform checks for git drivers; the rest weren't checked
 <project> isn't served: its workspace is in the temp area every sandboxed project writes; nothing was run
 the platform's hooks didn't run for this commit
 submodules aren't served (the owner's decision)
@@ -237,8 +238,8 @@ submodules aren't served (the owner's decision)
 <key>: <ref> is the default branch's
 <key> isn't one of the settings a project changes
 <key>: that value isn't allowed
-<project>'s git attributes couldn't be read to compare its drivers with your git config's (<why>)
-<project>'s attributes select the <kind> driver <name>, which your git config defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
+<project>'s git drivers couldn't be read to compare with what the platform's git runs (<why>)
+<project>'s attributes select the <kind> driver <name>, which your git defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
 git through the platform isn't supported on this system (<why>); nothing was run
 the platform's git broker is busy (too many connections are still proving their project); nothing was run
 git through the platform isn't on for <project>; nothing was run

@@ -344,50 +344,34 @@ def not_ready(project: str, doc: dict) -> list[str]:
     return out
 
 
-def owner_drivers() -> dict[str, set[str]]:
-    """The filter and merge drivers the owner's global git config defines (filter.<n>.clean|smudge|process,
-    merge.<n>.driver): what the owner's git runs on files whose attributes select them, and the broker's git doesn't
-    (its config holds no drivers)."""
-    r = subprocess.run(["git", "config", "--global", "--name-only", "--get-regexp",
-                        r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$"],
-                       capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL, cwd="/",
-                       env={**{k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "XDG_CONFIG_HOME",
-                                                                            "GIT_CONFIG_GLOBAL")},
-                            "GIT_CEILING_DIRECTORIES": "/"})
-    out: dict[str, set[str]] = {"filter": set(), "merge": set()}
-    for key in r.stdout.split() if r.returncode == 0 else []:
-        kind, _sep, rest = key.partition(".")
-        name = rest.rsplit(".", 1)[0]
-        if kind in out and name:
-            out[kind].add(name)
-    return out
-
-
-def driver_gaps(project: str, doc: dict, owner: dict | None = None) -> list[str]:
+def driver_gaps(project: str, doc: dict, timeout: float | None = None) -> list[str]:
     """Why the broker's git would stage or merge this project's files differently from the owner's (git-broker.md step
-    3 slice 4): its attributes select a filter or merge driver the owner's global config defines, which the broker
-    doesn't run. Named in enforce.git_drivers or not, a driver isn't served yet: running one waits for a project that
-    needs it, measured with its tool installed. Nothing to check when the owner's config defines none; the project's
-    attributes are read as the project (project_git), never by the platform's git."""
-    owner = owner_drivers() if owner is None else owner
-    if not any(owner.values()):
-        return []
+    3 slice 4): its attributes select a filter or merge driver that git, in its repo, has defined. The owner's git runs
+    it; the broker's runs none (its config holds no driver, and the program of one in the repo's own config is refused
+    by its exec guard). Asked of git itself, as the project (project_git: its config with includes in every scope, and
+    check-attr over every attributes source), never by the platform's git in the project's repo. Named in
+    enforce.git_drivers or not, a driver isn't served yet: running one waits for a project that needs it, measured with
+    its tool installed. A snapshot: checked when switching on and by doctor."""
     import project_git
-    ws = registry_ws(doc)
     try:
-        picked = project_git.data(project, ws, "attr-drivers")
+        got = project_git.data(project, registry_ws(doc), "drivers", **({"timeout": timeout} if timeout else {}))
     except project_git.Unavailable as e:
-        return [_("{project}'s git attributes couldn't be read to compare its drivers with your git config's ({why})",
+        return [_("{project}'s git drivers couldn't be read to compare with what the platform's git runs ({why})",
                   project=project, why=e)]
+    got = got if isinstance(got, dict) else {}
     named = set(((doc.get("enforce") or {}).get("git_drivers")) or [])
     out = []
     for kind in ("filter", "merge"):
-        for name in sorted(set(project_git.strs((picked or {}).get(kind))) & owner[kind]):
-            out.append(_("{project}'s attributes select the {kind} driver {name}, which your git config defines and the "
+        defined = set(project_git.strs((got.get("defined") or {}).get(kind)))
+        for name in sorted(set(project_git.strs((got.get("selected") or {}).get(kind))) & defined):
+            out.append(_("{project}'s attributes select the {kind} driver {name}, which your git defines and the "
                          "platform's git doesn't run{named}: an agent's staging or merge of those files would differ "
                          "from yours", project=project, kind=kind, name=name,
                          named=_(" (named in enforce.git_drivers, but running a named driver isn't built yet)")
                          if name in named else ""))
+    if got.get("partial"):
+        out.append(_("{project} has more files than the platform checks for git drivers; the rest weren't checked",
+                     project=project))
     return out
 
 

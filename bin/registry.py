@@ -510,12 +510,14 @@ def validate_enforce(doc: dict) -> list[str]:
     if enf.get("git") and doc.get("name") in (hubconf.get("service_sandbox_exempt", []) or []):
         return [_("enforce.git can't be on for a project in service_sandbox_exempt: its services and jobs run with no "
                   "sandbox")]
-    # brunna push of a commit that changes .github/ (bin/git_remote.py): the owner's allowance, owner-only like the rest
+    # git_drivers: drivers of the owner's git this project uses, for the broker to run (git-broker.md step 3 slice 4;
+    # names as the registry takes them, so a driver named with other characters can't be listed)
     drivers = enf.get("git_drivers", [])
     if not (isinstance(drivers, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", x) for x in drivers)):
         return [_("enforce.git_drivers must be a list of driver names")]
     if drivers and enf.get("git") != "platform":
         return [_("enforce.git_drivers needs enforce.git: platform")]
+    # brunna push of a commit that changes .github/ (bin/git_remote.py): the owner's allowance, owner-only like the rest
     if not isinstance(enf.get("git_ci", False), bool):
         return [_("enforce.git_ci must be true or false")]
     if enf.get("git_ci") and not enf.get("sandbox"):

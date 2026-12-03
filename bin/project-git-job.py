@@ -571,34 +571,42 @@ def op_tracked(repo: str, *names: str) -> int:
     return emit(out)
 
 
-ATTR_DRIVER = re.compile(r"(?:^|\s)(filter|merge)=([A-Za-z0-9_.-]+)")
+DRIVER_KEY = re.compile(r"(filter|merge)\.(.+)\.(clean|smudge|process|driver)")
+CHECK_ATTR_MAX = 200_000   # paths checked at most (the rest isn't, and the answer says so)
 
 
-def op_attr_drivers(repo: str) -> int:
-    """JSON {"filter": [names], "merge": [names]}: the drivers the repo's attributes select (git-broker.md step 3 slice
-    4): every tracked .gitattributes as staged, and the git dir's info/attributes. The names only, at most 100 each."""
-    found: dict[str, set[str]] = {"filter": set(), "merge": set()}
-    texts = []
-    for p in _z(git(repo, "ls-files", "-z", check=True, text=False)):
-        if p == ".gitattributes" or p.endswith("/.gitattributes"):
-            r = git(repo, "cat-file", "blob", f":{p}", text=False)
-            if r.returncode == 0:
-                texts.append(r.stdout[:1 << 20].decode("utf-8", errors="replace"))
-    info = out(repo, "rev-parse", "--git-path", "info/attributes").strip()
-    if info:
-        try:
-            with open(pathlib.Path(repo) / info if not os.path.isabs(info) else info, "rb") as f:
-                texts.append(f.read(1 << 20).decode("utf-8", errors="replace"))
-        except OSError:
-            pass
-    for text in texts:
-        for line in text.splitlines():
-            if line.lstrip().startswith("#"):
-                continue
-            for kind, name in ATTR_DRIVER.findall(line):
-                if len(found[kind]) < 100:
-                    found[kind].add(name)
-    return emit({k: sorted(v) for k, v in found.items()})
+def op_drivers(repo: str) -> int:
+    """JSON {"defined": {"filter": [..], "merge": [..]}, "selected": {..}, "partial": bool}: what git itself, in this
+    repo, takes as drivers (git-broker.md step 3 slice 4). defined: every config scope git reads here, includes and
+    includeIf's included (system, global, XDG, the repo's own); selected: what the attributes of the tracked and
+    untracked files select, by git check-attr (every attributes source: the worktree's and the index's .gitattributes,
+    the global attributes file, info/attributes, the system's). Names only, at most 100 each. The broker's git runs
+    none of them (its config holds no driver, and a repo-config driver's program is refused by its exec guard)."""
+    defined: dict[str, set[str]] = {"filter": set(), "merge": set()}
+    r = git(repo, "config", "--includes", "--name-only", "-z", "--get-regexp",
+            r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$", text=False)
+    for key in r.stdout.split(b"\0") if r.returncode == 0 else []:
+        m = DRIVER_KEY.fullmatch(key.decode("utf-8", errors="replace"))
+        if m and m.group(1) == ("filter" if m.group(3) != "driver" else "merge") and len(defined[m.group(1)]) < 100:
+            defined[m.group(1)].add(m.group(2))
+    paths = []
+    for listing in (("ls-files", "-z"), ("ls-files", "-z", "--others", "--exclude-standard")):
+        paths += [p for p in _z(git(repo, *listing, check=True, text=False)) if p]
+    partial = len(paths) > CHECK_ATTR_MAX
+    selected: dict[str, set[str]] = {"filter": set(), "merge": set()}
+    if paths:
+        r = subprocess.run([GIT, "-C", repo, "check-attr", "-z", "--stdin", "filter", "merge"], capture_output=True,
+                           input=b"".join(os.fsencode(p) + b"\0" for p in paths[:CHECK_ATTR_MAX]), check=False)
+        if r.returncode != 0:
+            sys.stderr.write(f"git check-attr: {r.stderr.decode(errors='replace').strip()[-300:]}\n")
+            return 1
+        f = r.stdout.split(b"\0")
+        for i in range(0, len(f) - 2, 3):   # path, attribute, value
+            attr, value = f[i + 1].decode(), f[i + 2].decode("utf-8", errors="replace")
+            if attr in selected and value not in ("unspecified", "unset", "set") and len(selected[attr]) < 100:
+                selected[attr].add(value)
+    return emit({"defined": {k: sorted(v) for k, v in defined.items()},
+                 "selected": {k: sorted(v) for k, v in selected.items()}, "partial": partial})
 
 
 def op_copy_back(src: str, dst: str, base: str, *rels: str) -> int:
@@ -995,7 +1003,7 @@ OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "flaky"
        "hook-write": op_hook_write, "hook-remove": op_hook_remove, "bundle-unpushed": op_bundle_unpushed, "diff-head": op_diff_head,
        "memory-sync": op_memory_sync, "memory-remotes": op_memory_remotes, "exclude": op_exclude, "save": op_save, "head": op_head, "rev": op_rev, "first-look": op_first_look,
        "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "tracked": op_tracked,
-       "set-identity": op_set_identity, "attr-drivers": op_attr_drivers}
+       "set-identity": op_set_identity, "drivers": op_drivers}
 
 
 if __name__ == "__main__":

@@ -230,6 +230,7 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <project> 的服務和 job 在這台沒有圍起來(<why>)
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
 平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
+<project> 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查
 不服務 <project>:它的工作區在每個沙盒專案都能寫的暫存區;什麼都沒執行
 這次 commit 沒有跑平台的 hook
 不支援 submodule(擁有者的決定)
@@ -237,8 +238,8 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <key>:<ref> 屬於預設分支
 <key> 不是專案可以改的設定
 <key>:不允許這個值
-讀不到 <project> 的 git attributes,沒辦法跟你的 git 設定裡的 driver 比對(<why>)
-<project> 的 attributes 選了 <kind> driver <name>,你的 git 設定有定義它，但平台的 git 不會執行<named>:agent 對這些檔案的 stage 或 merge 會跟你的不一樣
+讀不到 <project> 的 git driver,沒辦法跟平台的 git 會執行的比對(<why>)
+<project> 的 attributes 選了 <kind> driver <name>,你的 git 有定義它，但平台的 git 不會執行<named>:agent 對這些檔案的 stage 或 merge 會跟你的不一樣
 這個系統不支援經由平台的 git(<why>);什麼都沒執行
 平台的 git broker 正忙(太多連線還在證明自己是哪個專案);什麼都沒執行
 <project> 沒有開啟經由平台的 git;什麼都沒執行
