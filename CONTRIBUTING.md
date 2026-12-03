@@ -57,6 +57,12 @@ revert. A breaking change adds `!` and explains itself in a `BREAKING CHANGE:` p
 from these titles with [git-cliff](https://git-cliff.org/) (`cliff.toml`), so the description should say what the
 change makes different for a user.
 
+A title never carries the work's own bookkeeping: a design document's step or slice, a review round, "the review's
+findings", an open point's letter, what the owner answered. Someone reading the history or the release notes has seen
+none of that. Say what the change does (`fix(mcp): a cancel before the answer also stops the service's call`, not
+`fix(mcp): the review's findings on step 13b`); where it came from goes in the body. The commit-msg hook and
+`brunna merge-branch` refuse such titles in this repo (`bin/commit_title.py`).
+
 A commit that fixes something a user should upgrade for quickly, a way past a protection brunna promises, also ends with a
 `Security:` footer, whatever its type. It is listed first in the changelog, under `### Security`, and machines that run an
 older release tell their owner of it (bin/upgrade.py reads only whether that heading is there). The title and the

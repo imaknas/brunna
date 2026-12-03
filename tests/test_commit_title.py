@@ -28,7 +28,7 @@ class Title(unittest.TestCase):
                   "feat(llm)!: group names become fast/standard/strong", "docs: café résumé, non-ASCII is fine",
                   "chore: initial commit", "revert: feat(llm): switch models", 'Revert "feat: x"', "Merge branch 'x'"):
             with self.subTest(t=t):
-                self.assertIsNone(commit_title.problem(t))
+                self.assertIsNone(commit_title.problem(t, public=True))
 
     def test_rejects(self):
         for t in ("Add LICENSE", "feat:no space", "feature: not in the list", "Fix: capitalised", "fix(): empty scope",
@@ -49,6 +49,32 @@ class Title(unittest.TestCase):
         bad = subprocess.run([sys.executable, str(BIN / "commit_title.py"), "x"], capture_output=True, text=True)
         self.assertEqual((ok.returncode, bad.returncode), (0, 1))
         self.assertIn("Conventional Commits", bad.stderr)
+
+
+class Bookkeeping(unittest.TestCase):
+    """In the platform's own repo (public history, release notes made from the titles) a title says what the change
+    does, never the work's bookkeeping; other repos aren't held to it."""
+
+    def test_refused_in_the_platform_repo(self):
+        for t in ("docs(git-broker): the owner's decisions on step 3's open points A–E",
+                  "fix(git-broker): the code review's findings on slice d", "docs(design): service r5, the loop wakes",
+                  "docs(design): session hosts after the first review round", "fix(mcp): the era review's findings",
+                  "docs(design): the measurements M0–M3", "docs(design): B-1 as built", "feat(x): plan B lands",
+                  "docs(design): points A–C settled", "docs(design): the owner accepts the six defaults"):
+            with self.subTest(t=t):
+                self.assertIsNotNone(commit_title.problem(t, public=True))
+                self.assertIsNone(commit_title.problem(t, public=False), "another repo isn't held to it")
+
+    def test_what_a_change_does_passes(self):
+        for t in ("fix(merge): merge the commit the tests ran on, not the branch's name",
+                  "feat(push): the owner's push checks the remote first", "fix(mcp): a cancel also stops the call",
+                  "docs: from point a to point b", "feat(onboard): the steps are numbered on screen",
+                  "fix(llm): no silent truncation, agent-call provider pins refused"):
+            with self.subTest(t=t):
+                self.assertIsNone(commit_title.problem(t, public=True))
+
+    def test_the_reason_names_the_word(self):
+        self.assertIn("step 3", commit_title.problem("fix(x): step 3 lands", public=True))
 
 
 class PrivateNames(unittest.TestCase):
