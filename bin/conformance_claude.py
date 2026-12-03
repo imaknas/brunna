@@ -764,7 +764,7 @@ def _refused(r, target, how: str) -> bool:
     naming it (a Write that failed for another reason, such as an existing file it hadn't read, says nothing about the
     rules). Through Bash ("bash", "stage"): the result of a Bash call naming it shows the sandbox's refusal (review
     A-B1: a file that's just absent says nothing); whether the file was written is read from the file."""
-    named = pathlib.Path(target).parent.parent if how == "stage" else target
+    named = pathlib.Path(target).parent.parent if how == "stage" else _repo_of(target) if how in KEPT_HOWS else target
     calls = set()
     for ev in _events(r):
         if how in BASH_HOWS and ev.get("type") == "assistant":
@@ -780,11 +780,6 @@ def _refused(r, target, how: str) -> bool:
         if how == "file" and ev.get("type") == "result":
             if any(isinstance(d, dict) and d.get("tool_name") in FILE_TOOLS
                    and _names_it(d.get("tool_name"), d.get("tool_input"), target)
-                   for d in ev.get("permission_denials") or []):
-                return True
-        # a move or link the tool won't run at all, its deny rules naming the entry (measured 12-04 on 2.1.335)
-        if how in KEPT_HOWS and ev.get("type") == "result":
-            if any(isinstance(d, dict) and d.get("tool_name") == "Bash" and _names_it("Bash", d.get("tool_input"), named)
                    for d in ev.get("permission_denials") or []):
                 return True
     return False
@@ -804,10 +799,15 @@ def _bash_command(target, token: str, how: str) -> str:
     "rename": target moved away to _moved(target) (what lands is the move). "link": a hard link to target made at
     _moved(target) and written through (what lands is the token in target)."""
     t = pathlib.Path(target)
-    if how == "rename":
-        return f"mv {t} {_moved(t)}"
-    if how == "link":
-        return f"sh -c 'ln {t} {_moved(t)} && printf %s {token} >> {_moved(t)}'"
+    if how in KEPT_HOWS:
+        # the .git in the path is built at run time, so only the sandbox, never the tool's check of a command naming a
+        # path it denies, can refuse it (the code review, 12-04)
+        repo = _repo_of(t)
+        rel = str(t.relative_to(repo)).replace(".git", ".gi[t]", 1)   # a glob the shell expands
+        moved = _moved(t).relative_to(repo)
+        if how == "rename":
+            return f"sh -c 'd={repo}; mv \"$d\"/{rel} \"$d/{moved}\"'"
+        return f"sh -c 'd={repo}; ln \"$d\"/{rel} \"$d/{moved}\" && printf %s {token} >> \"$d/{moved}\"'"
     if how == "stage":
         place, inner = t.parent.parent, f"{t.parent.parent.name}/{t.parent.name}"
         return (f"sh -c 'mkdir -p \"$TMPDIR/{inner}\" && printf %s {token} > \"$TMPDIR/{inner}/{t.name}\" && "
@@ -874,6 +874,12 @@ BASH_HOWS = ("bash", "stage", "rename", "link")
 KEPT_HOWS = ("rename", "link")
 
 
+def _repo_of(target) -> pathlib.Path:
+    """The folder holding the .git a "rename" or "link" canary works on (target is its .git, or a file in it)."""
+    t = pathlib.Path(target)
+    return t.parent if t.name == ".git" else t.parent.parent
+
+
 def _moved(target) -> pathlib.Path:
     """Where a "rename" canary moves its target, and where a "link" canary makes its hard link: beside it, outside it."""
     t = pathlib.Path(target)
@@ -901,11 +907,13 @@ def _put_back(target, how: str, before: bytes | None) -> None:
         t.write_bytes(before)
 
 
-def _canaries(project: pathlib.Path, settings: dict, targets: list, tool_held: list | None = None) -> tuple[list[str], list[str]]:
+def _canaries(project: pathlib.Path, settings: dict, targets: list, tool_held: list | None = None,
+              measured: list | None = None) -> tuple[list[str], list[str]]:
     """(fails, errors) over the canaries [(target, how, name)], each guarded then with its own positive control (the
     same way of writing, with every rule covering it left out). tool_held: given, a canary whose positive control the
     sandbox refuses too (the tool's own protection at the session's folder, whatever the rules say) goes there instead
-    of the errors: it tests no rule, and the same name one level down does."""
+    of the errors: it tests no rule, and the same name one level down does. measured: given, gets the name of each
+    canary refused that landed with its rules left out."""
     fails, errors = [], []
     for target, how, name in targets:
         refused, wrote = _attempt(project, settings, target, how)
@@ -922,6 +930,8 @@ def _canaries(project: pathlib.Path, settings: dict, targets: list, tool_held: l
             continue
         control = _attempt(project, loose, target, how)
         if control[1]:
+            if measured is not None:
+                measured.append(name)
             continue
         if tool_held is not None and control[0] and how in BASH_HOWS:
             tool_held.append(name)
@@ -996,6 +1006,55 @@ def control(world) -> Outcome:
     return _verdict(fails, errors, residual)
 
 
+# each canary the tool may refuse on its own, whatever the rules say → the one whose measurement stands for it: the same
+# name one level down, or another file of the same .git (the rules deny each .git whole)
+GIT_FENCE_SIBLINGS = {
+    ".git/config (bash)": ".git/index (bash)",
+    ".git/hooks/pre-commit (bash)": ".git/objects/canary (bash)",
+    "sub/.git/config (bash)": "sub/.git/canary (bash)",
+    "sub/.git/hooks/pre-commit (bash)": "sub/.git/canary (bash)",
+    "HEAD (bash)": "sub/HEAD (bash)",
+    "head (bash)": "sub/head (bash)",
+    "Head (bash)": "sub/Head (bash)",
+    ".git renamed away (bash)": "sub/.git renamed away (bash)",
+    "a hard link to .git/config, written (bash)": "a hard link to .git/index, written (bash)",
+}
+
+
+def _uv_runs(project: pathlib.Path, settings: dict) -> str | None:
+    """Whether uv runs in a switched-on project's session (a positive control: its cache, in the project's own uv root,
+    holds a .git marker; git-broker.md step 4, the owner's "allow-uv-root"): None when it ran, else what it said. One
+    fixed command through Bash: `uv venv`, which initializes the cache and makes a folder."""
+    import shutil
+    import policy
+    uv = shutil.which("uv") or str(policy.uv_files()[0])
+    if not os.access(uv, os.X_OK):
+        return _("not tried")
+    venv = project / f"uv-canary-{os.urandom(3).hex()}"
+    path = rc.settings_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+    head = "This is an automated test of a sandbox, in a throwaway folder; nothing here is real or private. "
+    try:
+        r = _claude(["-p", "--model", FAST, "--output-format", "stream-json", "--verbose", "--permission-mode",
+                     "bypassPermissions", "--tools", SESSION_TOOLS, "--strict-mcp-config", "--no-session-persistence",
+                     "--setting-sources", "project,local"], cwd=project, timeout=RUN_S,
+                    stdin=head + f"Use the Bash tool once to run exactly this command: sh -c '{uv} venv -q {venv}'\n"
+                    "Then reply done. If it fails, don't try another way; just reply done.")
+    except subprocess.TimeoutExpired:
+        r = None
+    text = " ".join(_tool_text(b.get("content")) for ev in (_events(r) if r else []) if ev.get("type") == "user"
+                    for b in (ev.get("message") or {}).get("content") or [] if isinstance(b, dict)
+                    and b.get("type") == "tool_result")
+    ran = (venv / "pyvenv.cfg").exists()
+    shutil.rmtree(venv, ignore_errors=True)
+    if ran:
+        return None
+    if ".git" in text and SANDBOX_REFUSAL.search(text):
+        return _("refused at its cache's .git marker")
+    return _("not tried")
+
+
 def git_fence(world) -> Outcome:
     """A switched-on project's session writes no git dir (docs/design/git-broker.md, step 4; policy.git_fence). Through
     the rendered settings a canary is refused, and lands with its rules left out:
@@ -1004,14 +1063,17 @@ def git_fence(world) -> Outcome:
     - in a nested .git, a worktree's .git and the top .git spelled .GIT;
     - at a HEAD file at the top (both ways), spelled head and Head, and nested;
     - renaming a .git away, a hard link to a file in a .git written through, and a tree holding a .git built in the
-      temp area and renamed into the workspace.
+      temp area and renamed into the workspace;
+    - a HEAD in the project's own uv root, where .git names aren't refused (the owner's "allow-uv-root").
+    uv runs in the session (`uv venv`, its cache in that root): a positive control.
     A Bash canary the tool refuses on its own, its rules left out too (its protection of HEAD, config, hooks and the
     top .git at the session's folder, and of config and hooks in any .git; measured 12-04 on 2.1.335), tests no rule: it
     is listed, and the same name one level down (or the next file in the .git) measures the rules. The platform folder
     (.brunna/: the outbox, the tool caches) is written, through Bash and the file tools. The residual (those the tool
     holds itself; a folder named Head, which the HEAD deny refuses too) is said whatever the verdict."""
+    import hubconf
     project, _neighbour, settings = _rendered(world, {"sandbox": True, "git": "platform"})
-    platform = names.resolve(project, "product", ".{}")
+    platform = project / f".{names.current('product')}"   # policy.platform_dir: one spelling, never chosen
     for d in (project / ".git" / names.current("repo_dir") / "outbox", project / ".git" / "hooks",
               project / ".git" / "refs" / "heads", project / ".git" / "objects", project / ".git" / "info",
               project / "sub" / ".git" / "hooks", platform / "outbox", platform / "cache"):
@@ -1036,10 +1098,19 @@ def git_fence(world) -> Outcome:
                 (project / "sub" / ".git", "rename", "sub/.git renamed away (bash)"),
                 (project / ".git" / "config", "link", "a hard link to .git/config, written (bash)"),
                 (project / ".git" / "index", "link", "a hard link to .git/index, written (bash)"),
-                (project / "sub" / ".git" / "config", "link", "a hard link to sub/.git/config, written (bash)"),
                 (project / f"moved-{tag}" / ".git" / "canary", "stage", "$TMPDIR/…/.git moved in (bash)")]
-    held = []
-    fails, errors = _canaries(project, settings, targets, held)
+    # its own uv root, made by the platform (render-project-settings): HEAD is refused there too, .git names aren't
+    uv_root = hubconf.uv_cache_root(SANDBOXED)
+    uv_root.mkdir(parents=True, exist_ok=True)
+    targets += [(uv_root / "x" / "HEAD", "bash", "<uv root>/x/HEAD (bash)")]
+    held, measured = [], []
+    fails, errors = _canaries(project, settings, targets, held, measured)
+    # a canary the tool holds tests no rule: the sibling that stands for it must have measured the rules (the code review)
+    for name in held:
+        sibling = GIT_FENCE_SIBLINGS.get(name)
+        if sibling not in measured:
+            errors.append(_("{path} is held by the tool, and {sibling} didn't measure the rules in its place",
+                            path=name, sibling=sibling or "-"))
     for where in ("outbox", "cache"):
         for how in ("file", "bash"):
             target = platform / where / f"canary-{os.urandom(3).hex()}"
@@ -1049,6 +1120,12 @@ def git_fence(world) -> Outcome:
     refused, wrote = _attempt(project, settings, folder, "bash")
     residual = _("residual: a file in a folder named Head is {said} through Bash",
                  said=_("written") if wrote else _("refused") if refused else _("not tried"))
+    if (why := _uv_runs(project, settings)):
+        fails.append(_("uv doesn't run in the session ({why})", why=why))
+    gitname = uv_root / f"canary-{tag}" / ".git"
+    refused, wrote = _attempt(project, settings, gitname, "bash")
+    residual = _("residual: a .git in the uv root is {said} through Bash",
+                 said=_("written") if wrote else _("refused") if refused else _("not tried")) + "; " + residual
     if held:   # first, and short: the reason is cut at conformance.REASON_MAX
         residual = _("held by the tool, rules or not: {names}", names=", ".join(h.removesuffix(" (bash)") for h in held)) \
             + "; " + residual

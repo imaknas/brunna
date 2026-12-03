@@ -104,5 +104,9 @@
  "a run at the project's root loaded a plugin from a subfolder's .claude/skills ({places}): the platform's folder checks look at the project's own only": "在專案根目錄跑的 session 載入了子資料夾 .claude/skills 裡的 plugin({places}),但平台的資料夾檢查只看專案自己那一層",
  "the platform folder wasn't writable ({how})": "平台資料夾寫不進去({how})",
  "residual: a file in a folder named Head is {said} through Bash": "殘餘:透過 Bash,名為 Head 的資料夾裡的檔案{said}",
- "held by the tool, rules or not: {names}": "不論規則如何都被工具本身擋下:{names}"
+ "held by the tool, rules or not: {names}": "不論規則如何都被工具本身擋下:{names}",
+ "{path} is held by the tool, and {sibling} didn't measure the rules in its place": "{path} 被工具本身擋下,而 {sibling} 也沒有代替它量到規則",
+ "refused at its cache's .git marker": "在它快取的 .git 標記處被擋下",
+ "uv doesn't run in the session ({why})": "uv 在 session 裡跑不起來({why})",
+ "residual: a .git in the uv root is {said} through Bash": "殘餘:透過 Bash,uv 根目錄裡的 .git {said}"
 }

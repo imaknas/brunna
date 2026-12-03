@@ -458,3 +458,41 @@ class Enter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitFenceCanary(unittest.TestCase):
+    """The git-fence canary's own logic (docs/design/git-broker.md, step 4), without a model run."""
+
+    def test_a_move_or_link_names_no_git_path_literally(self):
+        """Only the sandbox may refuse it: the tool's check of a command naming a path it denies never fires."""
+        for t, how in ((pathlib.Path("/w/p/.git"), "rename"), (pathlib.Path("/w/p/sub/.git/config"), "link")):
+            cmd = conformance_claude._bash_command(t, "T", how)
+            self.assertNotIn(".git", cmd, cmd)
+            self.assertIn(str(conformance_claude._repo_of(t)), cmd)
+
+    def run_canary(self, held, measured):
+        def canaries(project, settings, targets, tool_held, got):
+            tool_held += held
+            got += measured
+            return [], []
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        with mock.patch.object(conformance_claude, "_rendered", lambda w, e: (tmp, tmp, {})), \
+                mock.patch.object(conformance_claude, "_canaries", canaries), \
+                mock.patch.object(conformance_claude, "_attempt", lambda *a: (False, True)), \
+                mock.patch.object(conformance_claude, "_uv_runs", lambda p, s: None), \
+                mock.patch("hubconf.uv_cache_root", lambda name: tmp / "uv" / name):
+            return conformance_claude.git_fence(None)
+
+    def test_a_held_canary_needs_its_sibling_measured(self):
+        held = ["HEAD (bash)", "sub/.git/config (bash)"]
+        got = self.run_canary(held, ["sub/HEAD (bash)", "sub/.git/canary (bash)"])
+        self.assertEqual(got.state, "pass", got.reason)
+        got = self.run_canary(held, ["sub/HEAD (bash)"])
+        self.assertEqual(got.state, "error")
+        self.assertIn("sub/.git/config", got.reason)
+        self.assertEqual(self.run_canary(["unknown (bash)"], []).state, "error", "a held name with no sibling")
+
+    def test_every_sibling_is_a_canary_that_isnt_held_itself(self):
+        sib = conformance_claude.GIT_FENCE_SIBLINGS
+        self.assertFalse(set(sib.values()) & set(sib), "a sibling that may itself be held")
