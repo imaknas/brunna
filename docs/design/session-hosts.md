@@ -1,7 +1,7 @@
 # Session hosts: Claude Code and herdr as the two complete integrations
 
-Status (12-03): design, revised after one blind review round (three reviewers: architecture, safety, facts); nothing
-built. The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
+Status (12-03): design, revised after two blind review rounds (architecture, safety, facts; then a re-review that found
+nothing blocking for steps 0 to 4), and **step 0 measured** (see "Step 0 results"); nothing built. The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
 completely, as the two it is built and measured against; every other agent or workspace app (Codex, Paseo, Orca, T3
 Code, a future terminal manager) joins as an adapter. The aim is that **once the port exists, adding a host or a runtime
 edits no core file** (open for extension, closed for modification). Building the port itself does edit core, once, in
@@ -81,10 +81,10 @@ not kept.
 - **`agent prompt`** accepts only a recognised live agent (not a shell pane), honours bracketed paste, refuses a
   `blocked` agent (`agent_blocked`) before sending a byte, and with `--wait` checks the agent started working
   (`agent_prompt_stalled`). In the probe the agent was blocked on Claude Code's "trust this folder" dialog and `agent
-  start` said so (`agent_not_ready`). **Not enough on its own**: herdr's guide says a Ctrl+Z-suspended agent keeps its
-  identity while a shell runs in the foreground, so "recognised agent" does not mean "the agent is what reads the text";
-  and `agent prompt` pastes the text and presses Enter into the composer, so a half-typed message of the owner's would
-  have the notice pasted into it (not measured).
+  start` said so (`agent_not_ready`). **Not enough on its own**: it pastes the text and presses Enter into the composer, so a
+  half-typed message of the owner's has the notice pasted into it and submitted (measured, step 0 results). Its own
+  check of the foreground works (a Ctrl+Z-suspended agent is refused: `agent_not_ready`, "no longer the pane foreground
+  process"), but that is herdr's judgement, so the platform still checks itself.
 - **State is the app's detection, or a program's claim.** Detection is a screen manifest the app fetches (`agent explain`
   names the manifest, the rule and the matched text); a hook or any program may instead report state and take
   authority over the pane (`pane report-agent`, `AgentInfo.screen_detection_skipped`, `pane clear_agent_authority`).
@@ -221,16 +221,77 @@ adapter never caches it across calls).
 9. **A host's absence is a state.** No herdr installed, no server running, or a server that cannot be selected, is "no
    host route", reported by doctor, never a failed job.
 
+## Step 0 results (measured 12-03, herdr 0.9.5 and Claude Code 2.1.334, one named herdr session, removed after)
+
+**The Claude Code open item (4 letters woken in 7 days, not taken).** From the bus: in all four the wake was handed over
+about 50 seconds after the letter, and the letter was delivered by the session's own hook 5 to 8 minutes later and closed
+a few seconds after that. The pickup window is 5 minutes (`conversation_wait_min`), so each counts as missed. In the
+newest (12-03 11:43, to a project's session) the hook log shows the session running tools until 11:42, then nothing, then a
+`prompt` event at 11:48 where the letter was delivered: the wake did not start a turn, and a later prompt picked the letter
+up. Runtime conformance passes on 2.1.334 (26 pass, 10 not checkable). Cause not determined from the logs: it fits a
+session that the waiter cannot wake (idle in a state the waiter does not cover) as much as a changed handling of the
+wake. It needs a live reproduction (an idle session, a letter, the waiter's end in `hub-event.log`), and it is the Claude
+Code side's first open item whatever the host does.
+
+**Links and claims in herdr** (the join and rules 1, 5):
+- `pane process-info` returns `shell_pid`, `foreground_process_group_id` and every foreground process (pid, argv, cwd).
+  From these the platform can reach the OS table: `ps` of the shell pid gives the terminal, and the foreground group
+  matches `tpgid`. **The terminal link exists.** (Claude Code's foreground group listed nine processes: it, its servers
+  and helpers; the session's recorded pid is one of them.)
+- `agent list`'s **`cwd` is whatever the shell reported** (OSC 7): a program in the pane printed an escape sequence and
+  `cwd` became `/etc` while the shell was in `/private/tmp`. **`foreground_cwd` is the OS's** and stayed right. The
+  adapter reads only `foreground_cwd`, or the process's cwd from `process-info`, and rule 5's mapping uses the platform's
+  own record of the session's folder first.
+- **A shell pane cannot make itself an agent**: `pane report-agent` from a shell pane (both from outside and from inside
+  with the pane's own environment) returned success and nothing changed; the pane stayed a non-agent, and `agent prompt` to
+  it is `agent_not_found`. **But the session identity is a bare claim**: running the integration hook's script by hand in
+  that shell pane set `agent_session` (`claude`, `id`, `abc-123-fake`) on a pane with no agent. So `agent_session` only
+  picks candidates, as the join section says, and is never proof.
+- **A Ctrl+Z-suspended Claude Code** stays listed as `claude`, `idle`; the OS shows it stopped (`stat T`, `pgid` not
+  `tpgid`), `process-info` shows the shell in front, and `agent prompt` is refused (`agent_not_ready`). The OS check of
+  rule 1 reaches the same answer by itself.
+- **The composer.** With a half-typed draft in an idle Claude Code pane, `agent_status` stayed `idle` and `agent prompt`
+  succeeded: the notice went into the owner's draft and was submitted (Claude Code was not logged in, so the reply was an
+  error, but the submission happened). The draft is visible only on the screen (`agent read --source detection` shows `❯
+  half typed draft…`), and an empty composer shows a *placeholder* in the same place (`❯ Try "fix lint errors"`), so
+  telling empty from drafted means knowing every placeholder Claude Code can show. **There is no reliable check**, which
+  makes rule 2b unmeetable from the host side. (Claude's own waiter does not have this problem: it ends a hook, not a
+  paste.)
+- **A daemon finds herdr by session, not by environment.** From an empty environment `herdr agent list` looks only at the
+  default session's socket (`~/.config/herdr/herdr.sock`) and reports `server_not_running` while another session runs;
+  `herdr session list` lists every session with its state and socket, and `--session <name>` selects one. The adapter
+  lists the running sessions and reads each; none running is "no host route".
+- **The integration hook** (`integration install claude`, into a scratch `HOME`): it adds one `SessionStart` entry
+  (matcher `startup|resume|clear|compact|fork`) *beside* the existing hooks, writes `hooks/herdr-agent-state.sh`, runs
+  only when `HERDR_ENV=1` and a socket path are set (so nowhere outside herdr), uses the system `python3`, and reports the
+  session id to the socket. It is a user-level hook: sandboxes cannot write user-level settings (`policy.deny_write`), and
+  the hook itself runs outside the session's sandbox, so it neither conflicts with the rendered project settings nor
+  widens them. Not run on the owner's real settings.
+- `events.subscribe` over the socket starts (`subscription_started`) and takes one subscription per `pane_id`; no event
+  arrived in the five seconds watched (the state did not change), so a delivered event is not seen.
+- `pane report-metadata --source <id> --title …` sets a pane title that `pane get` shows (display only; whether the TUI
+  draws it was not looked at).
+- The detection manifests are downloaded into herdr's state folder (about 20 tools), from the network, on first run.
+
+**What changes in the design.**
+- Rule 2b (empty composer) has no host-side check, so **step 5 (wake through herdr) is dropped from the plan** for Claude
+  Code, not just made opt-in; it comes back only if Claude Code or herdr offers a way to know the composer is empty
+  (a herdr API, or a runtime signal). The Claude Code gap it would have filled is better closed on the Claude Code side
+  (the open item above).
+- Steps 2 to 4 (panes, the join, annotate and notify) stand and are what herdr support means for the platform: seeing,
+  showing, and telling the owner inside herdr, with nothing typed into a pane.
+- Rule 5 and the adapter read only `foreground_cwd` and the process table.
+
 ## What the core changes (once)
 
 Not "none" for the first host: these are the edits that make the port, listed so a review can hold them to a minimum.
 
-- `runtime_ports.Sessions`: `wake`, `can_wake`, `wake_gap` gain a fallback to the host route for a session whose own wake
+- **Only if step 5 is reopened:** `runtime_ports.Sessions`: `wake`, `can_wake`, `wake_gap` gain a fallback to the host route for a session whose own wake
   cannot be handed over. Two decisions belong to step 5, not here: what `can_wake` means on the host route (the runtime's
   means "a waiter heartbeats" and ignores busy, which `hubbus` handles later from `session_status`; if the host's included
   "idle", a busy session would stop being a candidate), and that `wake_gap` reports the runtime's gap and the host's
   separately, so a runtime bug stays visible instead of being hidden by the fill.
-- `hubbus`: `hubbus.wake` passes the notice's inputs, not only its text; `Tick.can_wake` and the send are bounded and
+- **Only if step 5 is reopened:** `hubbus`: `hubbus.wake` passes the notice's inputs, not only its text; `Tick.can_wake` and the send are bounded and
   their exceptions caught per host; the host route is excluded from the notice-wake path (an `info` letter with
   `to_session`) and the held-holder path unless step 5 says otherwise.
 - `conformance.py`, `hub.v1.schema.json`, `bin/agenthub` doctor (the feature table), `AGENTS.md`'s adapter list.
@@ -246,13 +307,9 @@ Not "none" for the first host: these are the edits that make the port, listed so
 Each step ends where the tool can be measured, lands with its test and a note here. Blind review of the code before each
 merge.
 
-0. **Measure what is left** (a scratch machine, herdr removed after, its config redirected): the Claude Code open item
-   above; `pane process-info` (the pid and terminal it gives, and whether the OS check of rule 1 can be made from it);
-   where `cwd` comes from; `agent_session` with `integration list` read-only, then the integration hook installed in a
-   scratch `HOME` and what brunna's foreign-control check says; **how a daemon finds the socket** (the scheduler has no
-   `HERDR_ENV`; `--session` selection, and a state of "not found"); a half-typed composer and `agent prompt`; a
-   Ctrl+Z-suspended agent; `report-metadata` in the sidebar; `events.subscribe` as a stream; Linux in the test container;
-   the 0.9.5 rerun of the mod and of the hook, rules block, letters and `merge-branch` inside a pane.
+0. **Measure what is left**: done 12-03, results below. Two things are not measured and move to the steps that need
+   them: `--machine` against a second computer (step 1's remote rule stands without it) and Linux in the test container
+   (step 2's conformance).
 1. **The port and a fake**: `session_host_ports.py`, `session_host_fake.py`, the registry, the config key and schema, the
    boundary test, the doctor rows ("no session host" is a state), the `conformance.py` extension. No behaviour change.
 2. **herdr: panes, read only** (`session_host_herdr.py`, `session_host_conformance` with a minimum-version check): counts
@@ -261,10 +318,9 @@ merge.
    Where it fails or is ambiguous it says so.
 4. **annotate and notify**: a project's open-letter count in herdr's sidebar and an owner item as herdr's notification,
    through `report-metadata` and `notification show`.
-5. **Wake through herdr** for the gaps in a session's own wake, with rules 1 to 3 and 2b, opt-in per project (a registry
-   flag the owner sets; off by default). Needs first: step 2's conformance and socket probe, a terminal link for the
-   OS check (step 0), a way to see the composer is empty (step 0), and the `can_wake` and `wake_gap` decisions above. Not
-   buildable before those.
+5. **Wake through herdr: dropped** (step 0 results: no reliable check that the composer is empty, and typing into a
+   draft is the one failure that costs the owner their words). Kept here with its prerequisites in case a way appears:
+   rules 1 to 3 and 2b, opt-in per project, the `can_wake` and `wake_gap` decisions above.
 6. **report** (a platform run shows in a pane) and **worktree events** feeding the sandboxed-worktree notice.
 
 Not on this list on purpose: refusing herdr's worktree creation (no veto exists, and the 12-03 decision is to say, not
@@ -273,8 +329,8 @@ host before the port has run with one.
 
 ## Open
 
-- **Whether to build step 5 at all.** For Claude Code it covers wake gaps the runtime already names; the risk is typing
-  into a pane. The owner decides after step 0 shows whether the Claude Code wake misfire is a bug in the existing route.
+- **Step 5 is dropped; the owner may reopen it.** Reopening needs a way to know the composer is empty.
+- **The Claude Code wake misses** need a live reproduction (see Step 0 results), on the Claude Code side.
 - The name `session_hosts` and the adapter file names are proposals; settle at step 1.
 - Whether the join needs herdr's integration hook (owner-installed) or the process route is enough: step 0.
 - What the `pane_id` to session binding does when a pane is moved or the agent restarts in it (the session id changes on
