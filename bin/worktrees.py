@@ -71,7 +71,9 @@ DEPS = {".venv": ("uv.lock", "pyproject.toml"), "node_modules": ("package-lock.j
 REBUILD = {".venv": "uv sync", "node_modules": "npm ci"}
 # level 2: remove the whole worktree only when the ignored things are just these (names)
 LINK = ".agent-memory"   # what worktree-memory.sh links into a worktree besides the runtimes' local-only files
-REGENERABLE = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".DS_Store"}
+REGENERABLE = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".DS_Store",
+               # the platform's own folder in a worktree (its op lock, the pruned marker, test runs: git-broker.md step 5)
+               ".brunna", ".agent-hub"}
 MARKER = "agent-hub-deps-pruned"
 UNGATED_DAYS = 7
 

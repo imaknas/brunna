@@ -381,12 +381,18 @@ class Rebuild:
                     data = None
                 finally:
                     os.close(ifd)
-                if data is not None:
-                    nifd = mkdir_at(nfd, "info")
-                    try:
-                        write_new(nifd, "exclude", data)
-                    finally:
-                        os.close(nifd)
+            # the project's own platform folder in each worktree (its locks, its test runs; docs/design/git-broker.md
+            # step 5, slice 5c), excluded from the start: no sandbox of it writes info/exclude after this
+            data = data if ifd is not None else None
+            lines = (data or b"").split(b"\n")
+            add = [f"/.{n}/".encode() for n in names.all("product") if f"/.{n}/".encode() not in lines]
+            data = (data or b"") + (b"" if not data or data.endswith(b"\n") else b"\n") \
+                + b"".join(x + b"\n" for x in add)
+            nifd = mkdir_at(nfd, "info")
+            try:
+                write_new(nifd, "exclude", data)
+            finally:
+                os.close(nifd)
             for name in names.all("repo_dir"):
                 try:
                     sfd = os.open(name, gr.DIRF, dir_fd=ofd)

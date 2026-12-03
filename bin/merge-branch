@@ -231,7 +231,10 @@ def main() -> int:
     lock_file = names.resolve(pathlib.Path(main_dir), "product", ".{}") / "merge-branch.lock" \
         if policy.git_platform({**(info or {}), "name": proj}) else common / "merge-branch.lock"
     lock_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_file, "w") as lock, contextlib.ExitStack() as cleanup:
+    if lock_file.parent.is_symlink():   # a folder the project writes: nothing of the owner's reached through a link
+        sys.exit(_("merge-branch: {path} is a link; nothing was merged", path=lock_file.parent))
+    lock_fd = os.open(lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    with os.fdopen(lock_fd, "r+") as lock, contextlib.ExitStack() as cleanup:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

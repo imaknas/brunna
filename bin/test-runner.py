@@ -137,6 +137,10 @@ def runs_dir(main: pathlib.Path, common: pathlib.Path) -> pathlib.Path:
     d = top / "test"
     d.mkdir(parents=True, exist_ok=True)
     exclude = common / "info" / "exclude"
+    if names.env("GIT_SOCKET"):   # a sandbox that writes no git dir: the broker adds it (git-broker.md step 5, 5c)
+        subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve().parent / "broker_op.py"), "exclude-add",
+                        f"/{top.name}/"], cwd=str(main), capture_output=True)
+        return d
     try:
         have = exclude.read_text() if exclude.is_file() else ""
         if f"/{top.name}/" not in have.splitlines():

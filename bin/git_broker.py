@@ -427,6 +427,7 @@ class Broker:
         self.committing: set[str] = set()                  # worktree git dirs a commit with hooks runs in
         self.writers: dict[str, int] = {}                  # other calls running, per worktree git dir
         self.windows: dict[str, dict] = {}                 # a commit's pre-commit window, per worktree git dir
+        self.exclude_locks: dict[str, threading.Lock] = {}   # exclude-add, one at a time per repo
         self.window_done = threading.Condition(self.lock)
 
     # ---------- start ----------
@@ -740,17 +741,21 @@ class Broker:
         platform's flows wrote into a git dir themselves before, which no sandbox of a switched-on project may.
           exclude-add  {pattern}: the pattern as one line of the repo's info/exclude (shared by its worktrees), when it
                        isn't there; one line, no control characters, at most 1024 bytes. Written through the common
-                       dir's descriptor (as recorded): info/ walked without following a link, the file only a regular
-                       one with one link, the new content renamed over it from a lock made exclusively"""
+                       dir's descriptor (as recorded): info/ walked without following a link, read only as a regular
+                       file, the new content (the old bytes as they were, and the line) renamed over it from a lock
+                       made exclusively under a lock of the broker's per repo"""
         op, cwd = req.get("op"), req.get("cwd")
         if op != "exclude-add" or not isinstance(cwd, str):
             raise Answer(_("the platform's git broker has no operation {op}; nothing was run", op=op))
         pattern = req.get("pattern")
-        if not isinstance(pattern, str) or not pattern or len(pattern.encode()) > 1024 \
-                or any(ord(ch) < 32 or ch == "\x7f" for ch in pattern):
+        raw = pattern.encode("utf-8", errors="strict") if isinstance(pattern, str) else b""
+        if not raw or len(raw) > 1024 or any(ch < 32 or ch == 0x7f for ch in raw) \
+                or any(ch in pattern for ch in "\x85\u2028\u2029"):
             raise Answer(_("an exclude pattern is one line of at most 1024 bytes; nothing was run"))
         ctx = self.context(project, doc, projects, cwd, git_allow.Call(git_allow.CONFIG, sub="exclude-add"))
-        with self.queued(project):
+        with self.lock:   # one exclude-add per repo at a time, here: a lock file found then is one a stopped call left
+            mine = self.exclude_locks.setdefault(os.path.realpath(ctx["common"]), threading.Lock())
+        with self.queued(project), mine:
             fd = self.common_fd(ctx)
             try:
                 try:
@@ -759,20 +764,24 @@ class Broker:
                     pass
                 info = os.open("info", DIRF, dir_fd=fd)
                 try:
-                    have = read_at(info, "exclude", CONFIG_CAP)
-                    lines = (have or b"").decode("utf-8", errors="replace").splitlines()
-                    if pattern in lines:
-                        return self.finish(conn, 0)
+                    unlink_at(info, "exclude.lock")   # left by a broker stopped mid-write: no other call holds it
+                    lk = os.open("exclude.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                 0o644, dir_fd=info)
+                    done = False
                     try:
-                        lk = os.open("exclude.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                     0o644, dir_fd=info)
-                    except FileExistsError:
-                        raise Answer(_("info/exclude is being changed by another call; nothing was run")) from None
-                    try:
-                        write_fd(lk, ("\n".join([*lines, pattern]) + "\n").encode())
-                    finally:
+                        have = read_at(info, "exclude", CONFIG_CAP) or b""   # read under the lock: nothing lost
+                        if raw in have.split(b"\n"):
+                            return self.finish(conn, 0)
+                        write_fd(lk, have + (b"" if not have or have.endswith(b"\n") else b"\n") + raw + b"\n")
                         os.close(lk)
-                    os.replace("exclude.lock", "exclude", src_dir_fd=info, dst_dir_fd=info)
+                        lk = -1
+                        os.replace("exclude.lock", "exclude", src_dir_fd=info, dst_dir_fd=info)
+                        done = True
+                    finally:
+                        if lk >= 0:
+                            os.close(lk)
+                        if not done:
+                            unlink_at(info, "exclude.lock")
                 finally:
                     os.close(info)
             except OSError as e:

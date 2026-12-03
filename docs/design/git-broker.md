@@ -4271,6 +4271,24 @@ check compared byte for byte.
 - **Tests:** `PlatformFolder` (the lock's place, `at`, the marker, the installer) and `PlatformOp` (`exclude-add`
   from the project's own profile: once, kept content, refused patterns, a link never written through, the fence's
   control).
+- **After the blind code review (12-04).** One blocking finding, four should-fix and five nits:
+  - **Blocking: the marker in a worktree's `.brunna/` would hold the worktree forever.** Unexcluded, it reads as
+    uncommitted work (merge-branch refuses, a `git add -A` commits it); excluded, the cleanup took it for unknown
+    ignored files. Now:
+    - `.brunna` and `.agent-hub` are on the cleanup's rebuildable list;
+    - switch-on's rebuild writes `/.brunna/` and `/.agent-hub/` into the new `info/exclude`;
+    - the test runner adds its exclude through `exclude-add` when its sandbox names the broker's socket.
+  - **Should-fix:**
+    - `exclude-add` reads under its lock, one per repo in the broker, so no update is lost; a lock file left by a
+      stopped broker is removed, not taken for another call;
+    - it keeps the old bytes as they were (no decoding, split on `\n` only), refuses line separators git doesn't split
+      on, and removes its lock on any failure;
+    - merge-branch's lock file is opened without following a link or truncating, and a link in place of its folder is
+      refused.
+  - **Nits taken:** `top:.` and `top:..` are refused, and the docstring no longer claims a link-count check.
+  - **Left, said here:**
+    - `gate(remove_all)` leaves a switched-on project's `.git/hooks` alone, relying on the rebuild leaving none;
+    - with-lock.sh asks by `$PWD`, so a caller with `GIT_DIR` set elsewhere would get that folder's answer. None does.
 
 ### Owner-run push, built first (11-15)
 

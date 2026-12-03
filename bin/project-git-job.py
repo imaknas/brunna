@@ -468,7 +468,7 @@ def op_remove_dep(wt: str, dep: str, marker: str, line: str) -> int:
     shutil.rmtree(d)
     if marker.startswith("top:"):   # a switched-on project: the worktree's own platform folder (git-broker.md step 5)
         name = marker[len("top:"):]
-        if not name or "/" in name:
+        if name in ("", ".", "..") or "/" in name:
             return 1
         place = names.resolve(pathlib.Path(wt), "product", ".{}")
         place.mkdir(exist_ok=True)

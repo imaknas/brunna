@@ -44,5 +44,6 @@
  "merge-branch: another merge of this project is running; waiting for it. Change nothing in this worktree meanwhile: the rebase works on it": "merge-branch:這個專案正在跑另一個合併，先等它。等的時候不要改這個 worktree 的任何東西:rebase 就在這裡做",
  "this worktree changed while the merge waited for another one: {files}; commit them (or discard them) and run again, and change nothing here until it has finished": "等另一個合併的時候，這個 worktree 被改了:{files};把它們 commit(或丟掉)再跑一次，跑完之前不要再改這裡",
  "the branch moved while the merge waited for another one; run it again": "等另一個合併的時候，這個 branch 動了;再跑一次",
- "git couldn't rebase onto {base}: {output}": "git 沒辦法 rebase 到 {base}:{output}"
+ "git couldn't rebase onto {base}: {output}": "git 沒辦法 rebase 到 {base}:{output}",
+ "merge-branch: {path} is a link; nothing was merged": "merge-branch:{path} 是連結;什麼都沒合併"
 }

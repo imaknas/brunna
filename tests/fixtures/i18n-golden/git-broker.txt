@@ -296,7 +296,6 @@ fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一
 (enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)
 git:<why>;commit <oid> 已撤回,<ref> 回到原來的位置
 git:<why>;commit <oid> 撤不回來(<ref> 在這段時間又動了)
-info/exclude 正在被另一個呼叫修改;什麼都沒執行
 <key> 決定 repo 的儲存方式
 --- git_compose.py
 這裡的沙盒不能刪除或改名叫 HEAD 的資料夾(<path>);這一步請在沙盒外、專案沒有任何行程在跑的時候做;什麼都沒執行

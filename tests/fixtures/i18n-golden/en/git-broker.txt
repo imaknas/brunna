@@ -296,7 +296,6 @@ the config couldn't be written: <why>
  (named in enforce.git_drivers, but running a named driver isn't built yet)
 git: <why>; the commit <oid> was taken back, <ref> is where it was
 git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
-info/exclude is being changed by another call; nothing was run
 <key> says how the repo is stored
 --- git_compose.py
 a sandbox here can't remove or rename a folder named HEAD (<path>); do this one outside the sandbox, with no process of the project running; nothing was run

@@ -1052,6 +1052,11 @@ class PlatformFolder(unittest.TestCase):
         r = subprocess.run([PY, str(BIN / "project-git-job.py"), "remove-dep", str(self.ws), ".venv", "top:a/b", "x"],
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0, "a name only")
+        for bad in ("top:.", "top:.."):
+            (self.ws / ".venv").mkdir(exist_ok=True)
+            r = subprocess.run([PY, str(BIN / "project-git-job.py"), "remove-dep", str(self.ws), ".venv", bad, "x"],
+                               capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, bad)
 
     def test_the_hook_installer_leaves_a_switched_on_projects_git_dir_alone(self):
         import importlib.machinery
@@ -1088,6 +1093,14 @@ class PlatformOp(Fixture):
             with self.subTest(bad[:5]):
                 r = self.op("exclude-add", bad)
                 self.assertNotEqual(r.returncode, 0)
+        # a lock a stopped broker left is no concurrency; bytes that aren't UTF-8 stay as they were
+        (ex.parent / "exclude.lock").write_text("stale")
+        ex.write_bytes(ex.read_bytes() + b"caf\xe9\n")
+        r = self.op("exclude-add", "/new/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(b"caf\xe9\n/new/\n", ex.read_bytes())
+        self.assertFalse((ex.parent / "exclude.lock").exists())
+        self.assertNotEqual(self.op("exclude-add", "a\u2028b").returncode, 0, "a line separator git doesn't split on")
         # a link in its place is never written through
         victim = self.tmp / "victim"
         victim.write_text("owner's\n")
