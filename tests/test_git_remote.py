@@ -438,18 +438,41 @@ class OwnedConfig(unittest.TestCase):
         self.assertEqual((self.owned.repo / "config").read_bytes(), before, "a second init writes nothing")
         self.assertEqual(len(calls), 1, calls)
 
-    def test_another_value_or_several_are_replaced_and_a_missing_line_end_is_kept_apart(self):
-        self.owned.init()
-        cfg = self.owned.repo / "config"
-        cfg.write_text(cfg.read_text().replace("hooksPath = /dev/null", "hooksPath = hooks")
-                       + "[transfer]\n\tfsckObjects = false\n[gc]\n\tauto = 0")   # no line end after the last
+    def test_another_value_several_or_none_and_a_missing_line_end(self):
+        """hooksPath with another value, transfer.fsckObjects twice, receive.fsckObjects and fetch.recurseSubmodules
+        missing, and the file's last line with no line end: each key once with its value after, the other lines left"""
+        self.owned.repo.mkdir(parents=True)
+        (self.owned.repo / "config").write_text(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = true\n\thooksPath = hooks\n"
+            "[transfer]\n\tfsckObjects = true\n\tfsckObjects = false\n"
+            "[fetch]\n\tfsckObjects = true\n[fetch \"fsck\"]\n\thasDotgit = error\n"
+            "[protocol \"ext\"]\n\tallow = never\n[gc]\n\tautoDetach = false\n\tauto = 0")
+        subprocess.run(["git", "--git-dir", str(self.owned.repo), "init", "-q", "--bare", "--template="], env=self.env,
+                       check=True)
         self.assertEqual(self.get_all("transfer.fsckObjects"), ["true", "false"])
-        text = cfg.read_text()
-        cfg.write_text("\n".join(l for l in text.splitlines() if "receive" not in l and "recurseSubmodules" not in l)
-                       .rstrip("\n"))
+        self.assertEqual(self.get_all("receive.fsckObjects"), [])
         self.owned.ensure_config()
         self.assert_owned()
-        self.assertEqual(self.get_all("gc.auto"), ["0"], "the user's other lines are left")
+        self.assertEqual(self.get_all("gc.auto"), ["0"], "the other lines are left, and the last one ends where it did")
+
+    def test_a_config_git_cannot_read_fails_with_its_words_and_grows_nothing(self):
+        self.owned.init()
+        cfg = self.owned.repo / "config"
+        cfg.write_text(cfg.read_text() + "[broken\n")
+        before = cfg.read_bytes()
+        with self.assertRaises(git_remote.Failed) as got:
+            self.owned.ensure_config()
+        self.assertIn("config", got.exception.raw)
+        self.assertEqual(cfg.read_bytes(), before)
+
+    def test_an_included_value_is_judged_too(self):
+        self.owned.init()
+        inc = self.d / "inc"
+        inc.write_text("[core]\n\thooksPath = /evil\n")
+        cfg = self.owned.repo / "config"
+        cfg.write_text(cfg.read_text() + f"[include]\n\tpath = {inc}\n")
+        with self.assertRaises(git_remote.Failed):
+            self.owned.ensure_config()
 
     def test_a_write_that_does_not_take_fails(self):
         self.owned.init()

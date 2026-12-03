@@ -231,8 +231,13 @@ class Owned:
         self.ensure_config()
 
     def config_list(self) -> dict[str, list[str]]:
-        """This repo's own config file, {key: [values]} (keys as git prints them: section and name lowercased)."""
-        r = self.git("config", "--local", "--list", "-z")
+        """This repo's own config file and what it includes, {key: [values]} (keys as git prints them: section and name
+        lowercased). No file is nothing set; a file git can't read fails with git's words."""
+        r = self.git("config", "--local", "--includes", "--list", "-z")
+        if r.returncode != 0 and (self.repo / "config").is_file():
+            raw = r.stderr.decode(errors="replace").strip()[-400:]
+            raise Failed(_("git {op} failed: {why}", op="config", why=visible(raw, lines=True)), check="objects",
+                         raw=raw, public=_("the platform's own git failed; the owner has the details"))
         out: dict[str, list[str]] = {}
         for rec in r.stdout.decode(errors="replace").split("\0") if r.returncode == 0 else ():
             if rec:
