@@ -385,6 +385,7 @@ class Broker:
         self.waiting: dict[str, int] = {}                  # calls waiting for a project's slot
         self.backoffs = 0                                  # accepts that ran out of descriptors
         self.wt_locks: dict[str, threading.Lock] = {}      # one worktree-writing operation at a time per worktree
+        self.https_ca = None                               # a CA file the fetch profile's git trusts (tests only)
 
     # ---------- start ----------
 
@@ -599,11 +600,12 @@ class Broker:
         if call.kind == git_allow.IN_PLACE:
             raise _sub(Answer(_("git {sub} runs in place, inside your own sandbox, not through the platform; nothing was "
                                 "run", sub=call.sub or "")), call.sub)
-        composed = call.kind == git_allow.COMPOSED or call.op in git_allow.BY_NAME
-        if call.kind == git_allow.NETWORK or (composed and call.op is None) or (not composed and call.op not in BUILT):
+        composed = call.kind in (git_allow.COMPOSED, git_allow.NETWORK) or call.op in git_allow.BY_NAME
+        if (composed and call.op is None) or (not composed and call.op not in BUILT):
             raise _sub(Answer(_("git {sub} through the platform isn't built yet (a later step of the git broker); "
                                 "nothing was run", sub=call.sub)), call.sub)
-        if composed and call.op in ("init", "clone"):
+        if composed and (call.op in ("init", "clone", "clone-net") or (
+                call.op == "ls-remote" and call.pos and git_network_url(call.pos[0]))):
             ctx = self.place(project, doc, projects, cwd, call)
         else:
             ctx = self.context(project, doc, projects, cwd, call)
@@ -1129,13 +1131,15 @@ class Broker:
             return _("submodules aren't served (the owner's decision)")
         if section == "remote" and name in ("pushurl", "push"):
             return _("{key}: pushes go only where the platform computes it", key=key)
+        own = ()
         if section == "remote" and name == "url":
             origin = ((ctx["doc"].get("paths") or {}).get("origin") or "").strip()
             if not origin or value.strip() != origin:
                 return _("{key}: only the URL the registry declares for {project}", key=key, project=ctx["project"])
+            own = (origin,)   # a local registry remote (a platform-owned path, as url_ok allows the memory repos)
         if section == "branch" and name == "merge" and value in self.protected(ctx):
             return _("{key}: {ref} is the default branch's", key=key, ref=value)
-        why = git_fence.check_key(key, value, remotes)
+        why = git_fence.check_key(key, value, remotes, own)
         if why == "key":
             return _("{key} isn't one of the settings a project changes", key=key)
         if why == "value":
@@ -1316,6 +1320,11 @@ class Broker:
             recs = [r for r in recs if r.get("git") != str(git)]
             recs.append({"git": str(git), "dev": st.st_dev, "ino": st.st_ino, "workspace": workspace, "at": now()})
             hubconf.write_atomic(f, json.dumps({"repos": recs}, indent=1) + "\n")
+
+
+def git_network_url(arg: str) -> bool:
+    import git_network
+    return git_network.looks_like_url(arg)
 
 
 def _sub(a: Answer, sub) -> Answer:

@@ -262,6 +262,42 @@ class Repos(Race):
 
 
 @unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
+class Network(Race):
+    """Slice d's network pull and clone: the registry's remote (an https server on 127.0.0.1 with a throwaway CA, in
+    front of a bare repo holding big) fetched by the owner's git into the platform's repo, then materialised by the
+    same protocol under the swap."""
+
+    def setUp(self):
+        super().setUp()
+        from test_git_network import Server, make_tls
+        web = self.tmp / "web"
+        web.mkdir()
+        self.owner_git("clone", "-q", "--bare", "-b", "big", str(self.ws), str(web / "pa.git"), cwd=self.tmp)
+        tls = make_tls(self.tmp / "tls")
+        server = Server(web, tls)
+        self.addCleanup(server.close)
+        with self.owner_cfg.open("a") as fh:
+            fh.write(f"[http]\n\tsslCAInfo = {tls / 'ca.pem'}\n")
+        self.origin = f"{server.base}/pa.git"
+        self.docs["pa"]["paths"]["origin"] = self.origin
+        self.owner_git("remote", "add", "origin", self.origin)
+
+    def test_pull_and_clone_over_the_network_path(self):
+        self.race("pull (network)", lambda: self.fresh(),
+                  lambda n: self.code("pull", "--ff-only", "origin", "big"), moves=self.big)
+        clones = lambda n: self.hub_run / f"n{n}"  # noqa: E731
+        self._hint = 0
+        self.race("clone (network)", lambda: None,
+                  lambda n: self.code("clone", "-q", "-b", "big", self.origin, f".hub-run/n{n}"),
+                  moves=False, where=lambda: self.hub_run / f"n{self._round_hint()}",
+                  gitdirs=[lambda n: clones(n) / ".git"])
+
+    def _round_hint(self) -> int:
+        self._hint = getattr(self, "_hint", 0) + 1
+        return self._hint
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
 class Stops(Race):
     """The forms around a stop (r3 S-f: each gets the race): a conflicted merge, --squash, --abort, stash apply, and
     --continue / --skip / --abort of rebase, cherry-pick and revert. The stops are made by the owner's git where the

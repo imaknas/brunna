@@ -108,6 +108,34 @@ $ git pull ../o
 composed
 $ git clone https://e.invalid/x
 network
+$ git push origin main
+git: can't be done here (the platform pushes for the project: run brunna push (the branch checked out, or name it)); nothing was run
+$ git remote show o
+git: can't be done here (remote show asks the remote: use git ls-remote <remote>, or git remote show -n); nothing was run
+$ git remote prune o
+git: can't be done here (remote prune isn't served: use git fetch --prune <remote>); nothing was run
+$ git fetch --depth=1
+git: can't be done here (--depth: a shallow repo isn't served (the platform's git never writes shallow)); nothing was run
+$ git fetch --upload-pack=x o
+git: can't be done here (--upload-pack runs a program of the caller's on the other side); nothing was run
+$ git fetch --recurse-submodules
+git: can't be done here (submodules aren't served (the owner's decision)); nothing was run
+$ git fetch --all
+git: can't be done here (--all: fetch one remote at a time); nothing was run
+$ git clone --filter=blob:none https://e.invalid/x
+git: can't be done here (--filter: partial clones aren't served); nothing was run
+$ git fetch --refmap=x o
+git: can't be done here (--refmap: the platform's git names where fetched refs go); nothing was run
+$ git fetch -o x o
+git: can't be done here (-o: server options aren't passed on); nothing was run
+$ git clone --origin u https://e
+git: can't be done here (--origin: the remote of a clone is called origin); nothing was run
+$ git fetch --force o
+git: can't be done here (--force isn't served: name a + refspec for a forced update); nothing was run
+$ git clone
+git: can't be done here (clone needs a URL); nothing was run
+$ git pull o a b
+git: can't be done here (pull takes a remote and one branch); nothing was run
 --- git_allow.py
 it serves the repo
 -c <key> isn't one of the settings passed on
@@ -132,13 +160,28 @@ it writes the owner's global config and schedules jobs
 a bare or separate git dir is a shape your own git would enter
 -c <key> only as <key>=<value>
 it isn't run for a project
+the platform pushes for the project: run brunna push (the branch checked out, or name it)
 reflog <action> isn't in the allowlist
+remote <action> isn't served: use git fetch --prune <remote>
 config <option> isn't in the allowlist
 only the repo's own config is changed through the platform
 gc takes no arguments
 the config op takes plain values
 remote <action>: <n> arguments expected
 <name> isn't a plain remote name
+<option>: a shallow repo isn't served (the platform's git never writes shallow)
+<option> runs a program of the caller's on the other side
+<option>: submodules aren't served (the owner's decision)
+<option>: fetch one remote at a time
+<option>: partial clones aren't served
+<option>: the platform's git names where fetched refs go
+<option>: server options aren't passed on
+<option> isn't served: the platform makes the repo itself (a plain clone)
+<option>: the remote of a clone is called origin
+<option> isn't served: name a + refspec for a forced update
+clone needs a URL
+clone takes a source and a folder
+pull takes a remote and one branch
 <option>: interactive rebase and am need the editor callback (a later step of the git broker)
 <option> runs commands, which the platform's git never does
 <option> isn't composed: rebase one line of history
@@ -165,6 +208,7 @@ fsck --lost-found writes into the git dir
 format-patch writes files: use --stdout
 hash-object --literally writes objects git wouldn't check
 unknown option <option>
+remote show asks the remote: use git ls-remote <remote>, or git remote show -n
 notes without -m opens an editor, which the platform's git can't run yet
 notes <action> takes one object
 git <sub> <option> is interactive: write the patch and use git apply --cached
@@ -375,6 +419,40 @@ could not apply <what>
 error: could not <what> <commit>
 update-ref --stdin takes lines here, not -z
 update-ref --stdin: only update, create, delete and verify lines
+--- git_network.py
+the remote's objects failed git's checks
+git <what> from the registry's remote failed: <why>
+<url>: an https URL with credentials or spaces in it isn't fetched
+fatal: not a git repository (a remote's name needs a repo; give a URL)
+fatal: '<name>' does not appear to be a git repository (no remote of that name); nothing was run
+file:// isn't served: name the path itself (git fetch <path>), which is read under your own sandbox
+fetch into <ref> isn't served: only refs/heads/ (not the checked-out branch), refs/tags/ and refs/remotes/; nothing was run
+fatal: destination path '<name>' already exists and is not an empty directory; nothing was run
+Cloning into '<name>'...
+warning: You appear to have cloned an empty repository.
+git <what> failed (exit <code>)
+<url> runs a program
+the platform's staging repo can't be made; nothing was run
+the fetched objects weren't taken in (<why>); nothing was changed
+ ! [rejected] <src> -> <dst>
+fetch <spec>: deleting through a fetch isn't served; nothing was run
+fatal: couldn't find remote ref <ref>; nothing was run
+There is no tracking information for the current branch: name the remote and the branch (git pull <remote> <branch>); nothing was run
+fatal: Remote branch <name> not found; the repo was made at <path> without a checkout
+plain http isn't served: https only
+fetch <spec>: a pattern is served only as refs/heads/…/* or refs/tags/…/* to a destination ending in /*; nothing was run
+fetch <ref>: only the remote's branches and tags are fetched; nothing was run
+--prune needs a remote's name (a URL has no tracking refs); nothing was run
+pull takes a branch of the remote's; nothing was run
+You asked to pull from the remote '<remote>', but did not specify a branch: name it (git pull <remote> <branch>); nothing was run
+<name> isn't a remote's name
+git:// isn't served: https only
+the platform's own repo for <project>'s remote can't be set up; nothing was run
+fatal: the remote's HEAD names no branch: name one; nothing was run
+ssh is served only to the registry's remote (<origin>)
+<url> isn't a remote the platform's git fetches from
+the registry's remote isn't one the platform's git reaches (<why>)
+none declared
 --- git_wrapper.py
 git: the platform's git broker can't be reached (<why>): git <sub> writes through it, so it can't be done now; nothing was run
 git: the platform's git broker closed the connection; the call's outcome is unknown

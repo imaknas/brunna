@@ -69,5 +69,21 @@
  "tag -a without -m opens an editor, which the platform's git can't run yet": "tag -a 沒有 -m 會開編輯器,平台的 git 還不能跑編輯器",
  "git stash save is the old spelling: use git stash push -m": "git stash save 是舊寫法:請用 git stash push -m",
  "git {sub} {action} isn't in the allowlist": "git {sub} {action} 不在允許清單裡",
- "--cacheinfo takes <mode>,<object>,<path> as one argument": "--cacheinfo 要以一個參數給 <mode>,<object>,<path>"
+ "--cacheinfo takes <mode>,<object>,<path> as one argument": "--cacheinfo 要以一個參數給 <mode>,<object>,<path>",
+ "the platform pushes for the project: run brunna push (the branch checked out, or name it)": "推送由平台替專案做:執行 brunna push(推目前 checkout 的分支,或指名一個)",
+ "remote {action} isn't served: use git fetch --prune <remote>": "不服務 remote {action}:改用 git fetch --prune <remote>",
+ "{option}: a shallow repo isn't served (the platform's git never writes shallow)": "{option}:不服務淺層 repo(平台的 git 從不寫 shallow)",
+ "{option} runs a program of the caller's on the other side": "{option} 會在另一端執行呼叫者指定的程式",
+ "{option}: submodules aren't served (the owner's decision)": "{option}:不服務 submodule(擁有者的決定)",
+ "{option}: fetch one remote at a time": "{option}:一次只 fetch 一個 remote",
+ "{option}: partial clones aren't served": "{option}:不服務部分 clone",
+ "{option}: the platform's git names where fetched refs go": "{option}:fetch 來的 ref 放哪裡,由平台的 git 決定",
+ "{option}: server options aren't passed on": "{option}:伺服器選項不會傳過去",
+ "{option} isn't served: the platform makes the repo itself (a plain clone)": "不服務 {option}:repo 由平台自己建(一般的 clone)",
+ "{option}: the remote of a clone is called origin": "{option}:clone 的 remote 一律叫 origin",
+ "{option} isn't served: name a + refspec for a forced update": "不服務 {option}:要強制更新就寫帶 + 的 refspec",
+ "clone needs a URL": "clone 需要一個 URL",
+ "clone takes a source and a folder": "clone 只接受一個來源和一個資料夾",
+ "pull takes a remote and one branch": "pull 只接受一個 remote 和一個分支",
+ "remote show asks the remote: use git ls-remote <remote>, or git remote show -n": "remote show 會去問遠端:改用 git ls-remote <remote>,或 git remote show -n"
 }

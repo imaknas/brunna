@@ -52,9 +52,8 @@ class Classes(unittest.TestCase):
                          ("init", "x"), ("clone", "../u", "d"), ("apply", "p"), ("remote", "rename", "a", "b"),
                          ("pull", "../o"), ("fetch", "./b.bundle"), ("restore", "-S", "f"), ("cherry-pick", "x"),
                          ("revert", "x"), ("am", "p.mbox"), ("checkout", "HEAD", "--", "f")],
-            g.NETWORK: [("fetch",), ("pull",), ("push",), ("ls-remote", "origin"), ("remote", "update"),
-                        ("remote", "show", "origin"), ("clone", "https://e.invalid/u"), ("pull", "origin"),
-                        ("fetch", "origin", "main"), ("clone", "host:path")],
+            g.NETWORK: [("fetch",), ("pull",), ("ls-remote", "origin"), ("clone", "https://e.invalid/u"),
+                        ("pull", "origin"), ("fetch", "origin", "main"), ("clone", "host:path")],
             g.CONFIG: [("config", "user.name", "x"), ("config", "--unset", "user.name"), ("config", "set", "a.b", "c"),
                        ("remote", "add", "origin", "https://e.invalid/x"), ("remote", "set-url", "origin", "u"),
                        ("remote", "remove", "origin")],
@@ -154,9 +153,10 @@ class Refusals(unittest.TestCase):
 
     def test_signing_and_submodules(self):
         for argv in (("commit", "-S", "-m", "x"), ("commit", "--gpg-sign=K", "-m", "x"), ("tag", "-s", "v1"),
-                     ("tag", "-as", "v1"), ("tag", "-u", "K", "v1"), ("tag", "--sign", "v1"), ("push", "--signed"),
+                     ("tag", "-as", "v1"), ("tag", "-u", "K", "v1"), ("tag", "--sign", "v1"),
                      ("merge", "-S", "x"), ("rebase", "--gpg-sign", "x")):
             self.refused(*argv, says="signing")
+        self.refused("push", "--signed", says="brunna push")   # every push is the platform's (brunna push)
         for argv in (("clone", "--recurse-submodules", "u"), ("pull", "--recurse-submodules=yes"),
                      ("checkout", "--recurse-submodules", "x"), ("submodule", "update")):
             self.refused(*argv, says="submodules")

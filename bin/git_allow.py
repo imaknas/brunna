@@ -10,7 +10,9 @@ Pure: no git runs, no file is read; any OS. Both the wrapper (bin/git_wrapper.py
                       to a git dir then fails loudly with the fence's refusal; never forwarded with them dropped)
            p1         forwarded, run whole by the git-dir writer (slice a builds these: op says which)
            composed   forwarded, written from plumbing by the git-dir writer and the materialiser (slice b)
-           network    forwarded, the owner's network side (slice d)
+           network    forwarded, the network reads (slice d): op fetch-net, pull-net, clone-net, ls-remote; the
+                      registry's remote through the owner's git in a bare repo the platform owns, other https URLs
+                      through the fetch profile (bin/git_network.py)
            config     forwarded, the config op (slice a: op says which)
            refused    nothing runs: reason says why
     op     for p1 and config: add, rm-cached, commit, hash-object, apply-cached, notes-add, gc, config-set,
@@ -352,9 +354,11 @@ def classify(argv: list[str], env: dict) -> Call:
     base["gopts"] = [*gopts, *(x for p in pairs for x in ("-c", p))]
     if (why := owner_decisions(sub, args)):
         return refused(why, **base)
-    if kind == NETWORK or (kind == COMPOSED and op is None):
+    if kind == COMPOSED and op is None:
         return Call(kind, **base)
     try:
+        if kind == NETWORK:
+            return network_checked(op, sub, args, base)
         return checked(kind, op, sub, args, editor, base)
     except Refused as e:
         return refused(str(e), **base)
@@ -383,12 +387,14 @@ def kind_of(sub: str, args: list[str]) -> tuple[str, str | None]:
         return (P1, "hash-object") if "-w" in head or _short_has(args, "w") else (IN_PLACE, None)
     if sub in ("pull", "fetch"):
         pos = _positionals(sub, args)
-        return (COMPOSED, f"{sub}-path") if pos and is_path(pos[0]) else (NETWORK, None)
-    if sub in NETWORK_SUBS:
-        return NETWORK, None
+        return (COMPOSED, f"{sub}-path") if pos and is_path(pos[0]) else (NETWORK, f"{sub}-net")
+    if sub == "push":
+        return REFUSED, _("the platform pushes for the project: run brunna push (the branch checked out, or name it)")
+    if sub == "ls-remote":
+        return NETWORK, "ls-remote"
     if sub == "clone":
         pos = _positionals(sub, args)
-        return (COMPOSED, "clone") if pos and is_path(pos[0]) else (NETWORK, None)
+        return (COMPOSED, "clone") if pos and is_path(pos[0]) else (NETWORK, "clone-net")
     if sub in BY_NAME and sub in COMPOSED_SUBS:   # the plumbing by name (branch and tag: by their form, below)
         return P1, sub
     if sub in COMPOSED_SUBS:
@@ -499,11 +505,12 @@ def _remote_kind(args):
     if action is None or action == "get-url":
         return IN_PLACE, None
     if action == "show":
-        return (IN_PLACE, None) if "-n" in head else (NETWORK, None)
+        return (IN_PLACE, None) if "-n" in head else \
+            (REFUSED, _("remote show asks the remote: use git ls-remote <remote>, or git remote show -n"))
     if action in ("add", "set-url", "remove", "rm"):
         return CONFIG, {"add": "remote-add", "set-url": "remote-set-url"}.get(action, "remote-remove")
     if action in ("prune", "update"):
-        return NETWORK, None
+        return REFUSED, _("remote {action} isn't served: use git fetch --prune <remote>", action=action)
     if action in ("rename", "set-head"):
         return COMPOSED, None
     return REFUSED, _("remote {action} isn't in the allowlist", action=action)
@@ -670,6 +677,64 @@ COMPOSED_TABLES = {
                   "-n": 0, "--dry-run": 0, "-v": 0, "-q": 0},
     "write-tree": {"--missing-ok": 0, "--prefix": "="},
 }
+# the network reads (slice d): exact tables; the forms refused with their way are in NETWORK_REFUSED
+NETWORK_TABLES = {
+    "fetch-net": {"-q": 0, "--quiet": 0, "-v": 0, "--verbose": 0, "-t": 0, "--tags": 0, "-n": 0, "--no-tags": 0,
+                  "-p": 0, "--prune": 0, "--no-prune": 0, "--no-write-fetch-head": 0, "--write-fetch-head": 0,
+                  "--no-recurse-submodules": 0, **_PROGRESS},
+    "pull-net": {**COMPOSED_TABLES["pull-path"], "--no-recurse-submodules": 0},
+    "clone-net": {**COMPOSED_TABLES["clone"], "--no-recurse-submodules": 0},
+    "ls-remote": {"--heads": 0, "-b": 0, "--branches": 0, "-t": 0, "--tags": 0, "--refs": 0, "--symref": 0, "-q": 0,
+                  "--quiet": 0, "--exit-code": 0, "--get-url": 0},
+}
+NETWORK_REFUSED = {
+    **{o: "shallow" for o in ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--unshallow",
+                              "--update-shallow", "--shallow-submodules")},
+    **{o: "program" for o in ("--upload-pack", "--exec")},
+    **{o: "submodules" for o in ("--recurse-submodules", "--recursive", "-j", "--jobs")},
+    **{o: "remotes" for o in ("--all", "--multiple")},
+    "--filter": "partial", "--sparse": "partial", "--refmap": "refmap", "-o": "option", "--server-option": "option",
+    "--mirror": "layout", "--bare": "layout", "--separate-git-dir": "layout", "--reference": "layout",
+    "--reference-if-able": "layout", "--shared": "layout", "-s": "layout", "--local": "layout", "-l": "layout",
+    "--no-hardlinks": "layout", "--dissociate": "layout", "--template": "layout", "-c": "layout", "--config": "layout",
+    "--update-head-ok": "layout", "--bundle-uri": "layout", "--origin": "origin",
+    "-f": "force", "--force": "force", "--prune-tags": "force", "--refetch": "force", "--atomic": "force",
+}
+
+
+def network_refusal(what: str, option: str) -> str:
+    return {
+        "shallow": _("{option}: a shallow repo isn't served (the platform's git never writes shallow)", option=option),
+        "program": _("{option} runs a program of the caller's on the other side", option=option),
+        "submodules": _("{option}: submodules aren't served (the owner's decision)", option=option),
+        "remotes": _("{option}: fetch one remote at a time", option=option),
+        "partial": _("{option}: partial clones aren't served", option=option),
+        "refmap": _("{option}: the platform's git names where fetched refs go", option=option),
+        "option": _("{option}: server options aren't passed on", option=option),
+        "layout": _("{option} isn't served: the platform makes the repo itself (a plain clone)", option=option),
+        "origin": _("{option}: the remote of a clone is called origin", option=option),
+        "force": _("{option} isn't served: name a + refspec for a forced update", option=option),
+    }[what]
+
+
+def network_checked(op: str, sub: str, args: list[str], base: dict) -> Call:
+    """The network reads, parsed against their tables; the source (a remote's name or a URL) is the broker's to
+    check (bin/git_network.py)."""
+    table = NETWORK_TABLES[op]
+    refusals = {o: w for o, w in NETWORK_REFUSED.items() if o not in table}
+    opts, pos = parse(args, {**table, **{o: "=" for o in refusals}})   # refused whatever value follows
+    for o, _v in opts:
+        if o in refusals:
+            raise Refused(network_refusal(refusals[o], o))
+    if op == "clone-net" and not pos:
+        raise Refused(_("clone needs a URL"))
+    if op == "clone-net" and len(pos) > 2:
+        raise Refused(_("clone takes a source and a folder"))
+    if op == "pull-net" and len(pos) > 2:
+        raise Refused(_("pull takes a remote and one branch"))
+    return Call(NETWORK, op=op, opts=opts, pos=pos, **base)
+
+
 # refused with the way said (git_allow's own words, never "unknown option")
 COMPOSED_INTERACTIVE = {"checkout": ("-p", "--patch"), "restore": ("-p", "--patch"), "reset": ("-p", "--patch"),
                         "stash push": ("-p", "--patch")}

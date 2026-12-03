@@ -57,6 +57,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import git_allow  # noqa: E402
 import git_broker as gb  # noqa: E402
+import git_network  # noqa: E402
 import i18n  # noqa: E402
 import names  # noqa: E402
 
@@ -773,7 +774,7 @@ def _pos_split(call, table_key: str) -> tuple[list[str], list[str]]:
     return list(call.pos), []
 
 
-class Ops(Compose):
+class Ops(git_network.Network, Compose):
     # ----- switch / checkout <branch> -----
 
     def op_switch(self) -> int:
@@ -1896,6 +1897,12 @@ class Ops(Compose):
             if not oid:
                 raise gb.Answer(_("fatal: couldn't find remote ref {ref}; nothing was run", ref=ref or "HEAD"), 128)
             self.fetch_bundle(bnd, [ref or "HEAD"])
+        return self.pull_into(oid, branch, src, cur)
+
+    def pull_into(self, oid: str, branch: str | None, src: str, cur: str | None = None) -> int:
+        """pull's second half, once the fetched commit is in the repo: a rebase onto it, or a merge of it."""
+        if cur is None:
+            _r, cur = self.head()
         rebase = self.has("-r") or self.opt("--rebase") not in (None, "false")
         if rebase:
             return self.rebase_commit(oid)
@@ -1985,12 +1992,15 @@ class Ops(Compose):
         if branch is None:
             self.say(_("warning: You appear to have cloned an empty repository."))
             return 0
-        oid = branches[branch]
-        self.update_refs([f"update refs/heads/{branch} {oid} {'0' * 40}\n"], f"clone: from {src}")
+        self.checkout_cloned(branch, branches[branch], src)
+        return 0
+
+    def checkout_cloned(self, branch: str, oid: str, src: str) -> None:
+        """A new clone's branch made at oid, HEAD on it, and (unless --no-checkout) the worktree written."""
+        self.update_refs([f"update refs/heads/{branch} {oid} {'0' * len(oid)}\n"], f"clone: from {src}")
         self.ok(self.p1("symbolic-ref", "HEAD", f"refs/heads/{branch}"), "symbolic-ref")
         if not self.has("-n", "--no-checkout"):
             self.transition(self.empty_tree(), self.tree(oid), mode="reset", before={})
-        return 0
 
     # ----- worktrees -----
 

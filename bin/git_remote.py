@@ -200,6 +200,31 @@ def run_git(argv: list[str], cwd: pathlib.Path, env: dict[str, str], input: byte
     return subprocess.run(argv, cwd=cwd, env=env, input=input, capture_output=capture, timeout=TIMEOUT_S)
 
 
+def run_owned(argv: list[str], cwd: pathlib.Path, env: dict[str, str], *, timeout: float, input: bytes | None = None,
+              stdout=None) -> subprocess.CompletedProcess:
+    """The git broker's owner-side network git (bin/git_network.py; slice d): one start point (tests record it), the
+    call's own deadline, and at its end the whole process group stopped (git-remote-https, ssh), not only git."""
+    import signal
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                            stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        out, err = proc.communicate(input, timeout=max(0.1, timeout))
+    except subprocess.TimeoutExpired:
+        for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, None)):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                proc.wait(wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out or b"", err or b"")
+
+
 class Owned:
     """A bare repo the platform owns; every git the platform's side runs is in it, named with --git-dir, from its folder.
     env: the environment its git runs with (the owner's for the owner form)."""
@@ -296,9 +321,10 @@ def temp_roots() -> list[pathlib.Path]:
     return [pathlib.Path(r) for r in roots if r]
 
 
-def check_origin(origin: str | None) -> str:
+def check_origin(origin: str | None, writes: dict | None = None) -> str:
     """The URL git is given. A local origin must be an absolute path (file:///… or /…; ~ expanded) outside every folder
-    a sandboxed project can write: the owner's git would read that repo's config, as it would the project's own."""
+    a sandboxed project can write: the owner's git would read that repo's config, as it would the project's own.
+    writes: those folders ({key: path}, gitdirs.holder's form); the registry's sandboxed projects' when None."""
     if not origin or origin == "(native)":
         raise Refused(_("the registry has no paths.origin for it: brunna push sends only to the remote the registry "
                         "names"), check="origin", fix="owner", cause="origin")
@@ -317,7 +343,7 @@ def check_origin(origin: str | None) -> str:
         raise Refused(_("paths.origin {url}: a local remote has to be an absolute path", url=origin), check="origin",
                       fix="owner", cause="origin")
     named = pathlib.Path(local)
-    if gitdirs.holder(named, project_git.sandbox_writes()):
+    if gitdirs.holder(named, project_git.sandbox_writes() if writes is None else writes):
         raise Refused(_("paths.origin {url} is in a folder a sandboxed project writes", url=origin), check="origin",
                       fix="owner", cause="origin")
     roots = {f"{i}": r for i, r in enumerate(temp_roots())}
