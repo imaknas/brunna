@@ -4632,7 +4632,8 @@ same before and after).
       project's root).
   - **Removal** is a broker op, `scratch-remove <path>` (`bin/broker_op.py`), not a sweep: a sweep would have the
     platform parse the project's `db.db`. It removes only a hook repo of the framework's:
-    - a recorded scratch repo directly in `PRE_COMMIT_HOME`, matched by device and inode. A session's own clone
+    - a recorded scratch repo directly in `PRE_COMMIT_HOME` (the resolved workspace's, no link below it), matched by
+      device and inode, holding no other repo or worktree. A session's own clone
       elsewhere keeps history only it has, so it is refused;
     - with no linked worktree, and no call running in it. Every call with a git dir, commits included, is counted in
       `Broker.running`, and new calls are refused while the removal runs;
@@ -4664,6 +4665,30 @@ same before and after).
       and a scratch repo outside `PRE_COMMIT_HOME`. A call running in the repo holds it off, a call during the removal
       is refused, and a failed removal is answered with the record kept;
     - a gone repo's record is dropped.
+- **After the blind code review (12-04)**, nothing blocking; each finding is fixed:
+  - **A link at `PRE_COMMIT_HOME` led the removal elsewhere** (reproduced: `.brunna/pre-commit -> <ws>/clones`
+    removed a session's own clone). The home is now the resolved workspace plus `.brunna/pre-commit`, nothing below it
+    resolved; the target's parent must resolve to exactly that, and the walk from the workspace follows no link.
+  - **Nested repos and linked worktrees inside a hook repo were removed with it** (reproduced: `outer/inner`, and a
+    worktree of the workspace's repo at `<home>/outer/wt`). Before anything is removed, the tree is scanned: an entry
+    named `.git` in any case below the top one, a recorded repo inside it, or a worktree whose admin `gitdir` points
+    inside it refuses the removal.
+  - **The record dropped** is the one matching the removed repo's path, device and inode, never another by its path.
+  - **init and clone are counted** by the place of the repo they make (`Compose.made_repo`, before the repo is made,
+    until the call ends), and exclude-add and memory-fetch by their repo; a call in a linked worktree counts its
+    common dir too.
+  - **The broker's https fetch follows no redirect** (`-c http.followRedirects=false`, slice d's fetch profile, so
+    scratch remotes and URLs given alike): the host the network list passed is the one reached. Tested against the
+    test server redirecting to another host name, with the owner's git as the control that follows it.
+  - **Tests through the real wiring:** `PRE_COMMIT_HOME` from `policy()` through `sandboxed-run` (in process, the
+    adapter's exec replaced by a probe of the environment), and the replay's hook gets `policy()`'s env; a real
+    forwarded call counted while it runs (and refusing a removal); init counted before its repo is made; the replaced
+    git dir; the depth cap (checked before anything is removed); the URL forms `HTTPS://` (refused: git looks for a
+    helper by the scheme as written), a port, a trailing dot, `https://allowed@evil/` and `allowed.evil.tld`.
+  - **Nits:** `remove_below` and the scan make a folder readable, writable and searchable, the top one included;
+    `present()` drops a record only when its path is gone (`ENOENT`, `ENOTDIR`); a link on the way to a worktree is a
+    clean refusal of `submodule update`; `scratch_url` says which rule a URL fails (plain http, credentials or
+    spaces, the scheme's case, not https).
 - **The nits:**
   - the inert keys are stored lowercase and pinned;
   - `--template` takes only an empty value;
