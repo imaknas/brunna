@@ -1,6 +1,7 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """The macOS Seatbelt profiles the platform applies itself: neutral policy (policy.py) → SBPL text. Two kinds:
-  profile(pol, cap)                      cap-runner's run jobs (+ capabilities/<name>.sb), described below
+  profile(pol, cap, spec)                cap-runner's run jobs (+ capabilities/<name>.sb; spec: its neutral definition,
+                                         capabilities/<name>.yaml, through isolation.cap_render), described below
   service_profile(pol, dirs, port)       a sandboxed project's own services and command jobs (bin/sandboxed-run,
                                          through isolation.py; landlock.py is the Linux counterpart):
                                          its folders and caches writable (not the bus: its letters go through its
@@ -20,7 +21,8 @@ The base is "allow everything, then block the dangerous parts" (a deny-list; tri
            those directories themselves: not listed, nothing in them read), or resolving the path to its own folder
            fails (git 2.56 resolves every component of `git -C <dir>` and dies on the workspace root); no raw disk
            device is read or written (/dev/disk*, /dev/rdisk*: an attached image's blocks past every read deny)
-  network  fully off (127.0.0.1 and unix sockets included); Seatbelt can't filter by domain
+  network  fully off (127.0.0.1 and unix sockets included); a capability declaring network: outbound IP and the name
+           resolver's socket only; Seatbelt can't filter by domain
   other    blocks the Keychain system services (the hole the runtime's sandbox can't close), opening apps, Apple Events,
            launchctl/crontab/at, inspecting or signalling other processes, and every mount (mount_denies)
 Capability fragments follow the base (later rules win); the gpu fragment is empty: here a capability's role is
@@ -407,7 +409,15 @@ def profile(pol: dict, cap: str, spec: dict | None = None) -> str:
     can't filter by domain). A capability with none of them (gpu) renders exactly as before they existed."""
     ws = pathlib.Path(pol["workspace"]).resolve()
     spec = spec or {}
-    network = ["; network: open (the capability declares it; Seatbelt can't filter by domain)"] if spec.get("network") \
+    # network: true is outbound IP only, as the git broker's fetch and as Linux gives it: no unix socket but the name
+    # resolver's, nothing bound or accepted (Seatbelt can't filter by domain)
+    network = ["; network: outbound IP open (the capability declares it); no Unix socket but the name resolver's; "
+               "nothing bound or accepted",
+               "(deny network-outbound (remote unix-socket))",
+               "(allow network-outbound (remote unix-socket "
+               + " ".join(f"(path-literal {q(s)})" for s in spellings(RESOLVER_SOCKET)) + "))",
+               "(deny network-inbound (local ip))",
+               "(deny network-bind)"] if spec.get("network") \
         else ["; network: none at all (including localhost and unix sockets)",
               "(deny network-outbound (remote ip))",
               "(deny network-outbound (remote unix-socket))",

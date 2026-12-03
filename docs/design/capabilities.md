@@ -997,14 +997,16 @@ Beside the Seatbelt fragment `capabilities/<name>.sb`, which keeps only what is 
 A path is absolute or starts with `~`; `{project}` stands for the project's name, so one line declares a per-project
 folder (the uv cache) for both adapters. The project comes from the folder the request was found in, never from the
 request. A path inside or above the platform's state, secrets or bus, the workspace root or the services root is refused
-(the definition is then malformed and the capability refused). The runner makes the writable folders before the job
+(the definition is then malformed and the capability refused). That check is a guard against a slip in a file the
+platform ships, not the boundary: a definition is the platform's code, reviewed like it. The runner makes the writable folders before the job
 (`mkdir -p`, mode 700): a Landlock rule needs the folder to exist.
 Each writable root is held as for services (1f8d2eac): on macOS `_isolation` pins its entry (`pin_roots`) and refuses a
 root that is a link the sandbox could have made; on Linux `landlock.cap_plan` refuses the same (`refuse_link_roots`) before
 the plan is written, so the job isn't run.
 
-Seatbelt renders `write` and `read` through `_isolation`'s `writable_extra` and `readable`, and `network: true` by leaving
-out the four network denies. With none of them the profile is byte for byte what it was (`tests/test_cap_adapters.py`
+Seatbelt renders `write` and `read` through `_isolation`'s `writable_extra` and `readable`, and `network: true` as the
+git broker's fetch has it: outbound IP open, no Unix socket but the name resolver's, nothing bound or accepted (what
+Linux gives too; `SeatbeltNetwork` runs it under `sandbox-exec`: connect out works, bind and a Unix socket are refused). With none of them the profile is byte for byte what it was (`tests/test_cap_adapters.py`
 pins the `gpu` profile of a fixed policy, taken before the change). `capabilities/gpu.yaml` says `adapters: [seatbelt]`.
 `hubconf.capabilities()` (what a registry's `enforce.capabilities` may name) takes a capability with either file.
 

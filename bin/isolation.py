@@ -413,7 +413,10 @@ def capability(cap: str, project: str | None = None) -> dict:
     spec = {}
     if neutral.is_file():
         import yaml
-        spec = yaml.safe_load(neutral.read_text()) or {}
+        try:
+            spec = yaml.safe_load(neutral.read_text()) or {}
+        except yaml.YAMLError as e:
+            raise ValueError(f"capabilities/{cap}.yaml can't be read: {e}") from None
         if not isinstance(spec, dict) or (odd := set(spec) - CAP_FIELDS):
             raise ValueError(f"capabilities/{cap}.yaml: unknown fields {sorted(odd) if isinstance(spec, dict) else spec}")
     adapters = spec.get("adapters", ["seatbelt"] if (folder / f"{cap}.sb").is_file() else [])

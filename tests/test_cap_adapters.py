@@ -80,6 +80,57 @@ class SeatbeltUnchanged(unittest.TestCase):
         self.assertEqual(argv, ["/usr/bin/sandbox-exec", "-f", str(p), "/bin/true"])
 
 
+NET_PROBE = """
+import os, socket, sys
+port, sock = int(sys.argv[1]), sys.argv[2]
+def t(name, f):
+    try:
+        f()
+        print(name + "-ok")
+    except OSError:
+        print(name + "-refused")
+t("connect", lambda: socket.create_connection(("127.0.0.1", port), timeout=5).close())
+t("bind", lambda: socket.create_server(("127.0.0.1", 0)).close())
+def unix():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
+    s.connect(sock)
+    s.close()
+t("unix", unix)
+"""
+
+
+@unittest.skipUnless(seatbelt.can_sandbox() is None and not seatbelt.confined_now(), "needs Seatbelt, outside a profile")
+class SeatbeltNetwork(unittest.TestCase):
+    """network: true on macOS is what Linux gives: outbound IP, nothing bound, no Unix socket (the resolver's aside)."""
+
+    def probe(self, network):
+        tmp = pathlib.Path(tempfile.mkdtemp(dir="/tmp")).resolve()   # a short path: a socket's name is at most 104 bytes
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "ws").mkdir()
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(unix.close)
+        unix.bind(str(tmp / "s"))
+        unix.listen(1)
+        prof = tmp / "p.sb"
+        prof.write_text(seatbelt.profile(fx.fake_policy(workspace=tmp / "ws"), "gpu",
+                                         {"network": network, "write": [], "read": []}))
+        import subprocess
+        r = subprocess.run(["/usr/bin/sandbox-exec", "-f", str(prof), sys.executable, "-I", "-c", NET_PROBE,
+                            str(listener.getsockname()[1]), str(tmp / "s")], capture_output=True, text=True, timeout=60)
+        return set(r.stdout.split()), r.stderr
+
+    def test_declared_network_is_outbound_ip_only(self):
+        got, err = self.probe(True)
+        self.assertEqual(got, {"connect-ok", "bind-refused", "unix-refused"}, err)
+
+    def test_no_network_by_default(self):
+        got, err = self.probe(False)
+        self.assertEqual(got, {"connect-refused", "bind-refused", "unix-refused"}, err)
+
+
 class Definitions(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
@@ -100,6 +151,15 @@ class Definitions(unittest.TestCase):
         self.assertEqual(clean, {})
         self.assertIn("gpu", reason)
         self.assertIn("Metal", reason)
+
+    def test_rules_that_cant_be_computed_are_a_refusal(self):
+        def boom(cap, pol=None):
+            raise RuntimeError("registry unreadable")
+        with mock.patch.object(isolation, "cap_refusal", boom), mock.patch.object(policy, "for_project", boom):
+            reason, clean = cr.check({"v": 1, "id": "j", "cap": "gpu", "argv": ["true"]}, "j", self.tmp, ["gpu"],
+                                     project="p")
+        self.assertEqual(clean, {})
+        self.assertIn("registry unreadable", reason)
 
     def test_gpu_still_runs_on_macos(self):
         with on("seatbelt", seatbelt):
@@ -132,7 +192,7 @@ class Definitions(unittest.TestCase):
         self.assertEqual(self.capability("uv")["write"], [], "without a project, no folders")
 
     def test_malformed_definitions_are_refused(self):
-        for text, what in [("netwrok: true\n", "unknown"), ("network: maybe\n", "network"),
+        for text, what in [("network: [\n", "can't be read"), ("netwrok: true\n", "unknown"), ("network: maybe\n", "network"),
                            ("write: [relative/dir]\n", "absolute"), ("write: ['/x/../etc']\n", "absolute"),
                            (f"write: ['{hubconf.STATE}/x']\n", "no capability may reach"),
                            (f"read: ['{hubconf.secrets_dir()}']\n", "no capability may reach"),
@@ -149,7 +209,8 @@ class Definitions(unittest.TestCase):
             text = seatbelt.profile(fx.fake_policy(), "gpu", spec)
             plain = seatbelt.profile(fx.fake_policy(), "gpu", {"network": False, "write": [], "read": []})
         self.assertEqual(plain, json.loads(GOLDEN.read_text())["gpu"], "empty fields render as before they existed")
-        self.assertNotIn("(deny network-outbound", text)
+        self.assertNotIn("(deny network-outbound (remote ip))", text)
+        self.assertIn("(deny network-bind)", text)
         self.assertIn('(subpath "/fake/cache/proj")', text.split("(allow file-write*")[1].split("\n")[0])
         self.assertIn('(allow file-read* (subpath "/fake/workspace/proj") (subpath "/fake/cache/proj") '
                       '(subpath "/fake/tools"))', text)

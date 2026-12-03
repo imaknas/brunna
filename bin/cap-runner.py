@@ -498,11 +498,14 @@ def cap_refusal(cap: str, project: str | None) -> str | None:
     unsandboxed. The project's policy is read only where the adapter lacks a guarantee a policy may need (Linux: the
     git fence)."""
     import isolation
-    pol = None
-    if project and not set(isolation.NEEDS.values()) <= set(isolation.guarantees()):
-        import policy
-        pol = policy.for_project(project)
-    return isolation.cap_refusal(cap, pol)
+    try:
+        pol = None
+        if project and not set(isolation.NEEDS.values()) <= set(isolation.guarantees()):
+            import policy
+            pol = policy.for_project(project)
+        return isolation.cap_refusal(cap, pol)
+    except Exception as e:   # whatever can't be read is a refusal, never a request left unanswered
+        return f"its rules can't be computed ({e!r})"[:500]
 
 
 def exclude_hub_run(project: str, ws: pathlib.Path) -> None:
