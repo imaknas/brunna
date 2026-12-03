@@ -225,7 +225,7 @@ git <sub> <action> 不在允許清單裡
 <var> 不會傳進平台的 git
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
-git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store 和 drop、從 index checkout 路徑、apply 到 worktree);什麼都沒執行
+git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store、drop 和 apply --index、從 index checkout 路徑、apply 到 worktree、reset --hard HEAD);什麼都沒執行
 <project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
 <project> 的服務和 job 在這台沒有圍起來(<why>)
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
@@ -313,6 +313,7 @@ fatal:沒有上一個分支;什麼都沒執行
 fatal:git switch 只接受一個分支或起點;什麼都沒執行
 HEAD 現在在 <what>
 fatal:一次只能用一種 reset 模式;什麼都沒執行
+在 commit 的 pre-commit hook 裡只接受 reset --hard HEAD(hook 工具的還原);什麼都沒執行
 fatal:要指定要還原的路徑;什麼都沒執行
 fatal:帶路徑的 checkout 不接受分支選項;什麼都沒執行
 fatal:要指定要 checkout 的路徑;什麼都沒執行
@@ -394,6 +395,7 @@ CONFLICT:<path> 有 merge 衝突
 error:有未解決衝突的檔案:先解決並 git add;什麼都沒執行
 error:對 merge commit(<commit>)做 <what> 沒有組合實作;什麼都沒執行
 sequencer 的 todo 有一行 '<word>',平台從不執行;什麼都沒執行
+error:index 有衝突;試試不加 --index;什麼都沒執行
 stash 條目留著,以免你還要用。
 patch 是空的;什麼都沒執行
 git <sub>:做完後 worktree 和平台的 index 不一致(<path>);檔案已放回,index 沒動

@@ -138,5 +138,7 @@
  "update-ref --stdin: only update, create, delete and verify lines": "update-ref --stdin:只接受 update、create、delete 和 verify 這幾種行",
  "fatal: '{name}' is checked out in a worktree: move it there; nothing was run": "fatal:'{name}' 在某個 worktree 裡被 checkout:請到那裡移動它;什麼都沒執行",
  "update-ref --stdin takes lines here, not -z": "這裡的 update-ref --stdin 收的是一行一行,不收 -z",
- "a repo in the temp area every sandboxed project writes isn't served (another project could swap it between the platform's check and its git): make it in your run folder's own temp folder, or in your own folders; nothing was run": "每個沙盒專案都能寫的 temp 區裡的 repo 不服務(別的專案可以在平台檢查和 git 執行之間把它掉包):請建在 run 資料夾自己的 temp 資料夾裡,或你自己的資料夾裡;什麼都沒執行"
+ "a repo in the temp area every sandboxed project writes isn't served (another project could swap it between the platform's check and its git): make it in your run folder's own temp folder, or in your own folders; nothing was run": "每個沙盒專案都能寫的 temp 區裡的 repo 不服務(別的專案可以在平台檢查和 git 執行之間把它掉包):請建在 run 資料夾自己的 temp 資料夾裡,或你自己的資料夾裡;什麼都沒執行",
+ "in a commit's pre-commit hook only reset --hard HEAD is served (a hook tool's revert); nothing was run": "在 commit 的 pre-commit hook 裡只接受 reset --hard HEAD(hook 工具的還原);什麼都沒執行",
+ "error: conflicts in index; try without --index; nothing was run": "error:index 有衝突;試試不加 --index;什麼都沒執行"
 }

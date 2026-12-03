@@ -4018,6 +4018,26 @@ from the list above:
   index in place;
 - the close and the drain.
 
+**Slice 3, lint-staged's revert, and the partial case made safe (12-03).**
+- **The revert path is in the window** (lint-staged's failure path), so a failing task leaves the index and the
+  worktree as they were. Measured with the real lint-staged: the fixer's edit was undone and the backup was dropped.
+  - `reset --hard HEAD`: exactly that form. In the window it sets the in-flight index and the worktree to HEAD; HEAD
+    and the commit's git state (`ORIG_HEAD`, `MERGE_HEAD`) are left as they are.
+  - `stash apply --index <stash>`: `Compose` gains `--index`. The stash's staged change is merged onto HEAD's tree and
+    becomes the next index, through `transition`'s stage-0 entries; a conflict in either stops it before anything
+    moves.
+- **No `checkout --force` in the window.** Measured with the real lint-staged 16, the partially staged case went:
+  1. it saves the unstaged part as a patch in the git dir, which is refused;
+  2. it still hides that part with `checkout --force -- <file>`, before any backup stash exists;
+  3. the unstaged line was gone.
+
+  With `--force` refused, its run fails with nothing changed (measured: the index and the worktree as before). Only
+  lint-staged's hiding uses that form; pre-commit's `checkout -- .` has none. The owner's question was corrected to
+  these facts (m12032307-108b, replacing m12032257-b881). If the owner allows the named patch, `--force` comes back
+  with it.
+- **Tests:** `HookTools.test_lint_staged_revert_puts_index_and_worktree_back` (plain and `-a`), and the refusal list
+  with `reset --hard HEAD~1`, `reset --soft HEAD` and `checkout --force --`.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

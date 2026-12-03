@@ -225,7 +225,7 @@ git <sub> <action> isn't in the allowlist
 <var> isn't passed through the platform's git
 <var> names a file git would write
 --- git_broker.py
-git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store and drop, checking paths out of the index, applying to the worktree); nothing was run
+git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store, drop and apply --index, checking paths out of the index, applying to the worktree, reset --hard HEAD); nothing was run
 <project> is in service_sandbox_exempt: its services and jobs run with no sandbox
 <project>'s services and jobs aren't fenced here (<why>)
 safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
@@ -313,6 +313,7 @@ fatal: there is no previous branch; nothing was run
 fatal: git switch takes one branch or start point; nothing was run
 HEAD is now at <what>
 fatal: only one reset mode at a time; nothing was run
+in a commit's pre-commit hook only reset --hard HEAD is served (a hook tool's revert); nothing was run
 fatal: you must specify path(s) to restore; nothing was run
 fatal: checkout with paths takes no branch options; nothing was run
 fatal: you must specify path(s) to check out; nothing was run
@@ -394,6 +395,7 @@ Automatic merge failed; fix conflicts and then commit the result.
 error: you have unmerged files: resolve them and git add them first; nothing was run
 error: <what> of a merge commit (<commit>) isn't composed; nothing was run
 the sequencer's todo holds a '<word>' line, which the platform never runs; nothing was run
+error: conflicts in index; try without --index; nothing was run
 The stash entry is kept in case you need it again.
 Patch is empty; nothing was run
 git <sub>: the worktree and the platform's index disagree after it (<path>); the files were put back and the index didn't move

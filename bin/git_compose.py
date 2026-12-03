@@ -177,6 +177,7 @@ class Compose:
         # the index this call works on: the repo's, or (a commit's own pre-commit hook, git-broker.md step 3 slice 3)
         # the commit's in-flight index, which git holds the lock of; every read and write here is pinned to it
         self.idx = ctx.get("index_name") or "index"
+        self.window = bool(ctx.get("index_name"))   # a call of a commit's pre-commit window
         self.lock_name = self.idx + ".lock"
         self.profiles: dict = {}
         self.sub = call.sub
@@ -909,9 +910,14 @@ class Ops(git_network.Network, Compose):
         _ref, cur = self.head()
         target = self.must(before[0] if before else "HEAD")
         old_tree, new_tree = self.tree(cur), self.tree(target)
+        if self.window and (mode != "--hard" or target != cur):
+            raise gb.Answer(_("in a commit's pre-commit hook only reset --hard HEAD is served (a hook tool's revert); "
+                              "nothing was run"))
         if mode == "--hard":
             idx = {p: v for (p, _s), v in self.ls_index(None).items()}
             self.transition(old_tree, new_tree, mode="reset", before={**self.ls_tree(old_tree), **idx})
+            if self.window:   # HEAD stays, and so does the commit's git state (a merge's MERGE_HEAD, say)
+                return 0
         elif mode == "--keep":
             self.transition(old_tree, new_tree, mode="twoway")
         else:
@@ -1607,6 +1613,21 @@ class Ops(git_network.Network, Compose):
         tree, clean, stages = self.merge_tree(cur, st, base=parents[0])
         merged = self.ls_tree(tree)
         conflicts = {s[0] for s in stages}
+        if self.has("--index"):
+            # the stash's index too: its staged change merged onto HEAD's, as git's --index does; any conflict stops
+            # it before anything moves (lint-staged's revert, git-broker.md step 3 slice 3)
+            itree, iclean, _istages = self.merge_tree(cur, parents[1], base=parents[0])
+            if not (clean and iclean):
+                raise gb.Answer(_("error: conflicts in index; try without --index; nothing was run"), 1)
+            staged = self.ls_tree(itree)
+            self.check_entries(staged)
+            extra = [(p, 0, *staged[p]) if p in staged else (p, 0, None, None)
+                     for p in sorted(set(merged) | set(staged)) if merged.get(p) != staged.get(p)]
+            self.transition(head_tree, tree, stages=extra, after=self.check_entries(merged) or merged)
+            if drop:
+                self.ok(self.p1("stash", "drop", "-q", name), "stash drop")
+                self.say(_("Dropped {name} ({oid})", name=name, oid=st))
+            return 0
         # the next index: HEAD's, the new files added, the conflicts' stages; the worktree: the merged tree
         extra = list(stages)
         for p in set(merged) | set(head):

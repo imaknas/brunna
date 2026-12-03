@@ -654,9 +654,9 @@ class HookTools(ProjectHooksBase):
 
     def test_the_window_serves_only_its_forms(self):
         self.hook("pre-commit", """\
-            for c in "reset --hard HEAD" "switch -q -c other" "symbolic-ref HEAD refs/heads/main" \\
+            for c in "reset --hard HEAD~1" "reset --soft HEAD" "switch -q -c other" "symbolic-ref HEAD refs/heads/main" \\
                      "update-ref refs/heads/work HEAD~1" "commit -q --allow-empty -m nested" "checkout HEAD -- f" \\
-                     "stash apply" "branch other" "apply --index $TMPDIR/none"; do
+                     "stash apply" "branch other" "apply --index $TMPDIR/none" "checkout --force -- f"; do
               git $c 2>>"$OUT/err"; echo "$? $c" >> "$OUT/r"
             done
             GIT_INDEX_FILE="$(dirname "$GIT_INDEX_FILE")/index" git add g 2>>"$OUT/err"; echo "$? other-index" >> "$OUT/r"
@@ -682,6 +682,39 @@ class HookTools(ProjectHooksBase):
         self.assertEqual(self.owner_git("symbolic-ref", "HEAD").stdout.strip(), "refs/heads/work")
         self.assertEqual(self.owner_git("ls-tree", "--name-only", "HEAD").stdout.split(), [".gitignore", "f"])
         self.assertEqual((self.ws / "f").read_text(), "changed\n", "nothing was reset")
+
+    def test_lint_staged_revert_puts_index_and_worktree_back(self):
+        """lint-staged's failure path (a task failed): reset --hard HEAD, then its backup stash applied with --index, then
+        dropped; the commit is refused and both the staged and the unstaged parts are as they were."""
+        self.hook("pre-commit", r"""
+            G="git -c submodule.recurse=false"
+            h=$($G stash create) && $G stash store --quiet --message "lint-staged automatic backup" "$h" || exit 10
+            sed -e 's/  */ /g' a.js > "$TMPDIR/x" && cat "$TMPDIR/x" > a.js
+            $G add -- "$PWD/a.js" || exit 11
+            echo "a task failed" >&2
+            $G reset --hard HEAD 2>>"$OUT/err" || exit 12
+            $G stash apply --quiet --index "refs/stash@{0}" 2>>"$OUT/err" || exit 13
+            $G stash drop --quiet "refs/stash@{0}" 2>>"$OUT/err" || exit 14
+            exit 1
+            """)
+        for form in ("plain", "all"):
+            with self.subTest(form):
+                (self.ws / "a.js").write_text("a  =  staged\n")
+                self.owner_git("add", "a.js")
+                (self.ws / "a.js").write_text("a  =  staged\nb  =  unstaged\n")
+                (self.ws / "f").write_text("f  =  only in the worktree\n")
+                before = self.head()
+                args = ["-a"] if form == "all" else []
+                r = self.wrapped("commit", "-q", *args, "-m", "x")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("a task failed", r.stderr.decode())
+                self.assertEqual(self.out_of("err"), "")
+                self.assertEqual(self.head(), before)
+                self.assertEqual(self.owner_git("show", ":a.js").stdout, "a  =  staged\n")
+                self.assertEqual((self.ws / "a.js").read_text(), "a  =  staged\nb  =  unstaged\n")
+                self.assertEqual((self.ws / "f").read_text(), "f  =  only in the worktree\n")
+                self.assertEqual(self.owner_git("stash", "list").stdout, "")
+                self.owner_git("reset", "-q")
 
     def test_the_window_closes_and_drains(self):
         gd = self.ws / ".git"

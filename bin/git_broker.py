@@ -1683,7 +1683,8 @@ class Broker:
             hubconf.write_atomic(f, json.dumps({"repos": recs}, indent=1) + "\n")
 
 
-WINDOW_OPS = {"add", "rm-cached", "write-tree", "stash create", "stash store", "stash drop", "checkout-paths", "apply"}
+WINDOW_OPS = {"add", "rm-cached", "write-tree", "stash create", "stash store", "stash drop", "stash apply",
+              "checkout-paths", "apply", "reset"}
 
 
 def window_refusal(call) -> str | None:
@@ -1694,15 +1695,24 @@ def window_refusal(call) -> str | None:
     names_ = {o for o, _v in call.opts}
     ok = op in WINDOW_OPS
     if op == "checkout-paths":
+        # from the index only, and never --force: lint-staged hides a partially staged file's unstaged part with
+        # checkout --force only after saving it as a patch inside the git dir, which isn't served (the owner's question,
+        # m12032257-b881); when that save fails it still checks out, and the unstaged part was lost (measured, lint-staged
+        # 16). Refused, its run fails with nothing changed. pre-commit's checkout -- . has no --force.
         before = call.args[:call.args.index("--")] if "--" in call.args else call.args
-        ok = "--" in call.args and not [a for a in before if not a.startswith("-")]
+        ok = "--" in call.args and not [a for a in before if not a.startswith("-")] \
+            and not {"-f", "--force"} & set(before)
     elif op == "apply":
         ok = not names_ & {"--index", "--cached", "-3", "--3way", "--intent-to-add", "-N"}
+    elif op == "reset":   # a hook tool's revert: the in-flight index and the worktree back to HEAD, HEAD unmoved
+        ok = [a for a in call.args if a not in ("-q", "--quiet")] == ["--hard", "HEAD"]
+    elif op == "stash apply":   # its revert's second half: the backup stash, with its index
+        ok = "--index" in names_
     if ok:
         return None
     return _("git {sub} isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, "
-             "the stash's create, store and drop, checking paths out of the index, applying to the worktree); nothing "
-             "was run", sub=call.sub)
+             "the stash's create, store, drop and apply --index, checking paths out of the index, applying to the "
+             "worktree, reset --hard HEAD); nothing was run", sub=call.sub)
 
 
 def git_network_url(arg: str) -> bool:
