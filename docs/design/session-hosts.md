@@ -54,11 +54,16 @@ Two routes, both ending in a check the platform makes itself:
   integration (the owner's action, never the platform's: user-level settings).
 - **By process.** `pane process-info` gives the pane's foreground process; the runtime's own
   `session_process(command)` (the call `runtime_ports.session_runtime` already uses) says whether it is that runtime,
-  and the session record's `session_pid` ties it to a session.
+  and the session record's pid (`{runtime, pid, start, cwd, project, …}`, written by the runtime's hook from the
+  process it runs in) ties it to a session. This route serves a runtime whose record is one process per session
+  (Claude Code); **Codex's records are shared-process records**, so only the identity route can join a Codex session.
 
-Either route yields only a *candidate*. Before anything is typed, the **platform re-checks from the OS process table, not
-from a host report**, that the session's own recorded pid is the foreground process of the terminal that pane holds
-(the exact check, and where the terminal comes from, is step 0). A host's `kind`, `agent_status` and `agent_session` are
+Either route yields only a *candidate*. Before anything is typed, the **platform re-checks from the OS process table**, from the
+session's own recorded pid (whose start time `running_records` already checks against a reused pid): its controlling
+terminal is the terminal that pane holds, it is in that terminal's foreground process group (`tpgid`), and it is not
+stopped. That is the check, not "the recorded pid is the pane's foreground process", which a wrapper between the pane
+and the agent would defeat; it also catches a Ctrl+Z-suspended agent. The pane-to-terminal link still comes from the
+host (so the check is only as good as that link, and step 0 must show herdr exposes a terminal or a foreground pid). A host's `kind`, `agent_status` and `agent_session` are
 all claims a program can make (`pane report-agent`, `report-agent-session`); they pick candidates, never authorise.
 
 ## What herdr 0.9.5 offers (measured 12-03)
@@ -139,7 +144,9 @@ A new port beside `runtime_ports`, modelled on it.
 - Core code asks "which capability, through whom", never "is it herdr". `tests/test_session_host_boundary.py`, scoped like
   `test_runtime_boundary.py` (code and strings, not comments, so the existing mentions in `glance.py`, `worktrees.py` and
   `gen-status-page.py` stay): a host's name, command or state word appears only in its adapter, its conformance file,
-  `integrations/` and docs. AGENTS.md's "tool syntax lives only in adapters" list gains `session_host_<name>.py`.
+  `integrations/` and docs. The existing test is a line regex over a list of names and cannot tell a docstring from
+  code, and `idle`, `done` and `unknown` are the platform's own words too, so the new test lists names and commands
+  (not state words) and is checked against the three existing mentions. AGENTS.md's "tool syntax lives only in adapters" list gains `session_host_<name>.py`.
 
 ### The port
 
@@ -174,13 +181,20 @@ adapter never caches it across calls).
 2. **The text is a host notice, not the runtime's wake notice.** `hubbus.wake_notice` names senders and letter ids (checked
    for form, but a sender picks its id), and a runtime delivers it through a channel that is not the owner's words (Claude's
    waiter: a hook error). `agent prompt` types it as the owner's own turn. So a host wake sends a separate fixed line: a
-   count and "run `brunna inbox`", no sender, no id, no project text. Tested by comparing against a letter with a hostile
-   id.
-3. **Confinement as for any wake.** A host wake is refused for a sandboxed project unless its runtime is confined
-   (`sessions_confined`), as `candidates` already gates; the per-project daily wake limit and the per-session-per-tick
-   limit are the runtime's, shared, not doubled.
+   count and "run brunna inbox", plain text with no backticks or other characters a shell would act on, no sender, no
+   id, no project text. Tested by comparing against a letter with a hostile id. Because `hubbus.wake` today passes the
+   runtime's notice into `Sessions.wake(sid, text)`, the host route cannot be built behind that signature: it needs the
+   count passed through (a signature change, listed below).
+2b. **The composer must be empty.** `agent prompt` presses Enter after pasting, so a half-typed message of the owner's
+   would be submitted with the notice in it, and any project can cause a wake of another project's session (up to the
+   daily limit). Until step 0 shows a way to see that the composer is empty (the host's read of the pane, checked by the
+   platform), a host wake is not built.
+3. **Confinement as for any wake.** A sandboxed project's session that is not confined has no session record at all
+   (`hub-event` writes none: `_confinement`), so it cannot be joined, hence cannot be woken; the host route inherits
+   that and adds no case of its own. The per-project daily wake limit (counted per delivered batch, whatever the route)
+   and the per-session-per-tick limit are the runtime's, shared, not doubled.
 4. **The host's socket is outside every sandbox the platform builds.** True today for the capability, service and pdf
-   profiles (all outbound Unix sockets denied) and for a Claude session by default; it is not true if the owner sets
+   profiles (outbound Unix sockets denied, but for the platform's own broker sockets and the name resolver) and for a Claude session by default; it is not true if the owner sets
    `allowAllUnixSockets` in their user settings, which the platform copies into a sandboxed session. A conformance probe
    holds it (a sandboxed session cannot reach the socket), and doctor says when it can. An unsandboxed project can
    always reach it, and thereby read and type into every pane: no more than it can do with the owner's terminal today,
@@ -194,11 +208,16 @@ adapter never caches it across calls).
    `machine` prop (running `glance` there) is unaffected.
 7. **Failure is bounded and local.** Every host call has a timeout and a per-tick budget (the existing lookups use 5 to 10
    seconds); `HostUnknown` or a timeout is caught per host and means "no host route this tick", never an exception out of
-   dispatch (an exception from `live_sessions` stops the whole tick today). A host never runs inside the dispatch lock
-   longer than its budget. `agent prompt --wait` and anything over ssh are not used there.
+   dispatch (an exception from `live_sessions`, and from `Tick.can_wake`, stops a project's whole dispatch today, and
+   `Tick.send` has no time budget: the host route adds its own). A host never runs inside the dispatch lock longer than
+   its budget. `agent prompt --wait` and anything over ssh are not used there. The check and the send are two calls
+   (herdr cannot address a pane by terminal id, and a pane id changes on a move), so the adapter re-reads the pane and
+   compares its `revision` in the call that sends, and sends nothing if it moved.
 8. **Display is best-effort.** annotate, notify and report failing is logged and ignored; nothing correct depends on them.
-   What a status page, `surface` or the host's sidebar shows about panes is decided per field, since a sandboxed project
-   can run `glance` and sees every project: pane names and folders are not shown there, only counts per project.
+   What the status page, `glance`, `surface` or the host's sidebar shows about panes is decided per field, since a
+   sandboxed project can run `glance` and sees every project: pane names and folders are not shown there, only counts
+   per project; so the step-3 join is shown as counts and "ambiguous" or "failed", never which pane. Text sent to
+   annotate and notify is built from counts and fixed words, never from a letter.
 9. **A host's absence is a state.** No herdr installed, no server running, or a server that cannot be selected, is "no
    host route", reported by doctor, never a failed job.
 
@@ -207,9 +226,18 @@ adapter never caches it across calls).
 Not "none" for the first host: these are the edits that make the port, listed so a review can hold them to a minimum.
 
 - `runtime_ports.Sessions`: `wake`, `can_wake`, `wake_gap` gain a fallback to the host route for a session whose own wake
-  cannot be handed over; nothing else in it moves.
-- `hubbus` `Tick`: the wake step asks `Sessions`, which already routes; no change to candidate choice.
+  cannot be handed over. Two decisions belong to step 5, not here: what `can_wake` means on the host route (the runtime's
+  means "a waiter heartbeats" and ignores busy, which `hubbus` handles later from `session_status`; if the host's included
+  "idle", a busy session would stop being a candidate), and that `wake_gap` reports the runtime's gap and the host's
+  separately, so a runtime bug stays visible instead of being hidden by the fill.
+- `hubbus`: `hubbus.wake` passes the notice's inputs, not only its text; `Tick.can_wake` and the send are bounded and
+  their exceptions caught per host; the host route is excluded from the notice-wake path (an `info` letter with
+  `to_session`) and the held-holder path unless step 5 says otherwise.
 - `conformance.py`, `hub.v1.schema.json`, `bin/agenthub` doctor (the feature table), `AGENTS.md`'s adapter list.
+- The contracts and surfaces that carry pane counts (`glance.v1`, `session-surface.v1`, the status page), and the
+  per-project wake flag of step 5 (a registry field the platform owns: `registry.PLATFORM_OWNED`, never changed by
+  `manifest.update`).
+- The conformance probe that a sandboxed session cannot reach the host's socket: owned by step 2.
 - `alert.py`'s `CHANNELS` is **not** touched: a host's `notify` is display, an owner alert still goes through the alert
   channels. It exists for people who watch the host and want a notice there, without the mod's polling.
 
@@ -233,8 +261,10 @@ merge.
    Where it fails or is ambiguous it says so.
 4. **annotate and notify**: a project's open-letter count in herdr's sidebar and an owner item as herdr's notification,
    through `report-metadata` and `notification show`.
-5. **Wake through herdr** for the gaps in a session's own wake, with rules 1 to 3, opt-in per project (a registry flag the
-   owner sets; off by default), after step 2's conformance exists.
+5. **Wake through herdr** for the gaps in a session's own wake, with rules 1 to 3 and 2b, opt-in per project (a registry
+   flag the owner sets; off by default). Needs first: step 2's conformance and socket probe, a terminal link for the
+   OS check (step 0), a way to see the composer is empty (step 0), and the `can_wake` and `wake_gap` decisions above. Not
+   buildable before those.
 6. **report** (a platform run shows in a pane) and **worktree events** feeding the sandboxed-worktree notice.
 
 Not on this list on purpose: refusing herdr's worktree creation (no veto exists, and the 12-03 decision is to say, not
