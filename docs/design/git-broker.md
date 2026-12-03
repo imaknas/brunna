@@ -3721,6 +3721,83 @@ declared tier ran on it.
 - The nightly job's command is the runner itself in the workspace, isolated, not `sandboxed-run`, for a sandboxed
   project too.
 
+### Step 3 slice 2: the project's own hooks folder (12-03)
+
+Owner point A, decided: `git_hooks: <tracked folder>`, a project field that `manifest.update` may set. This list is
+written before building; the blind design review comes next.
+
+- **The registry key.** `git_hooks` is a path relative to the worktree's top: not absolute, no `..`, nothing at or under
+  `.git`, never empty. It is in `TOP` (v1 and v2), in `contracts/project.v2.schema.json` with an example, and in the
+  `registry.py` header. It is not a security field, since what it names runs only where the project's own code already
+  runs. In a project that isn't switched on (`enforce.git` not `platform`) it does nothing; that project's git reads
+  its own `core.hooksPath` as today.
+- **The served hooks** become `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit`, one forwarder copy
+  each. Every one first runs the platform's check for that name, if there is one; then the project's hook, if
+  `git_hooks` is set. A served name with nothing behind it passes at once.
+  - The self-check answers one verdict per served hook (four for its commit), and expects the four names in git's
+    order.
+  - Not served, and so not run for a switched-on project: every other hook name (`pre-merge-commit`, `post-checkout`,
+    `post-merge`, `post-rewrite`, `reference-transaction`, `pre-push`…). The broker's composed operations run no hook,
+    and the broker pushes nothing. This is said in the project rules' git section and in the key's description.
+- **The order:**
+  - `pre-commit`: B2 and the gitlink check, the strict gate, then the project's `pre-commit`, then `commit_gate`'s
+    tests (the most expensive one last; a refusal anywhere ends it);
+  - `prepare-commit-msg`: the project's only;
+  - `commit-msg`: the project's hook first, which may rewrite the message; then the title check under
+    `commits: conventional`, on the message as it is after the project's hook;
+  - `post-commit`: the project's only. Git ignores its exit code, and so does the broker; its output reaches the caller.
+- **How the project's hook runs.** Never by the broker itself, and nothing of the project's folder is touched with the
+  broker's authority (the folder is the project's to fill, links included):
+  - A platform launcher, `bin/project-hook.py`, runs inside the project's sandbox through `isolation.wrap(project,
+    <worktree top>, …)`, the way a sandboxed service or job runs. Its environment is built from nothing by
+    `isolation.kept_env` over a fixed dict (PATH, LANG, HOME); `sandboxed-run` adds the project's tool caches, its
+    `git` wrapper and its socket. Nothing of the broker's environment, and no descriptor: the forwarder's pipes and the
+    caller's connection are closed in the child (`close_fds`).
+  - On its stdin the broker writes two framed byte strings: the in-flight index (`pre-commit`), and the message
+    (`prepare-commit-msg`, `commit-msg`). The launcher writes them into a folder of its own in the temp area (which the
+    project's sandbox writes), so the hook gets files it can read, never a path of the broker's (slice 1's blocking
+    finding 2, again).
+  - Inside the sandbox it looks up `<top>/<git_hooks>/<name>`. Missing or not executable passes, as git skips such
+    a hook. Otherwise it runs it with git's arguments (the message's path replaced by its copy's), `GIT_INDEX_FILE`
+    set to the index copy, no `GIT_DIR`, cwd the worktree's top, stdin empty, stdout sent to stderr (as git runs a
+    hook).
+  - It ends by writing one status frame on its stdout: the hook's exit code, then the message as the hook left it.
+    No status frame means the sandbox didn't start or the launcher failed: the commit is refused with what
+    `sandboxed-run` said, never passed (the M2 class).
+  - The hook's limit is `GATE_TIMEOUT`; it is stopped with its process group at the limit, or when the caller goes
+    away (slice 1's `child`). The call's slot is released meanwhile, as for the platform's checks.
+- **The message written back.** When the status frame's message differs from what the broker sent, the broker writes it
+  into `<GIT_DIR>/COMMIT_EDITMSG` through the git dir's descriptor: `O_WRONLY | O_TRUNC | O_NOFOLLOW`, never created,
+  capped at `MESSAGE_CAP`. Git reads the file again after the hook, so the commit gets the edit, as it would locally.
+  Over the cap, the commit is refused.
+- **The index can't be changed from the hook.** The copy is the hook's to change, and nothing is read back from it. A
+  hook that stages its fixes (`git add` from lint-staged, husky's usual pair) writes the git dir, so its git is
+  refused at the fence, or by the broker (`index.lock` is held), and the hook fails loudly. Slice 3's token is what
+  lets those through. Until then, the rules say so.
+- **Measured in the tests, before the code that relies on it** (M5): under the real project sandbox, a hook running
+  `git diff --cached --name-only` with `GIT_INDEX_FILE` at the copy lists the in-flight content of a plain, an `-a` and
+  a pathspec commit (the blobs are already in `.git/objects`, which the sandbox reads). The same hook writing into
+  `.git` is refused; the positive control writes into its own temp folder.
+
+**Tests** (real Seatbelt, skipped on Linux; each refusal with its positive control):
+- a project `pre-commit` exiting 1 refuses the commit, and exiting 0 lets it through, for a main checkout and a linked
+  worktree;
+- the hook sees the in-flight index (M5), for plain, `-a` and pathspec commits;
+- a `commit-msg` hook that appends a trailer: the commit's message has it. Under `commits: conventional`, a hook that
+  rewrites a good title into a bad one is refused;
+- a `prepare-commit-msg` hook's edit reaches the commit;
+- a `post-commit` hook that fails: the commit stands, and its output reaches the caller;
+- no `git_hooks`, or a folder without that hook, or a hook that isn't executable: the commit is made, as with git;
+- the hook can't write the git dir (an attempt to write a file inside `.git` fails; the control writes in its temp
+  folder) and doesn't see the broker's environment (a marker variable set in the broker's environment is absent);
+- the sandbox refusing to start (a project whose policy can't be applied) refuses the commit;
+- a `COMMIT_EDITMSG` replaced by a link before the write-back: nothing is written through it;
+- registry validation: absolute, `..`, `.git/hooks` and empty are refused; `manifest.update` can set it.
+
+**The live check:** the renderings of every project on this machine (`render-project-settings --report`, the
+services' units, the policy each project's sandbox gets), compared byte for byte before and after the change, since
+this slice touches `registry.py`. No project has `enforce.git: platform`.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
