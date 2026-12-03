@@ -199,9 +199,10 @@ class Rendering(Workspaces):
     def test_the_root_lies_outside_every_other_place_the_session_writes(self):
         """A deny under another root can't be narrowed (M9): the real root is under none of them."""
         root = hubconf.user_cache_dir() / names.current("product") / "uv" / "on"
-        # the instance's folders, unless this run put the home inside them (a throwaway test platform)
-        inst = [d for d in policy.instance_dirs() if not pathlib.Path.home().is_relative_to(d)]
-        for other in [*rc.temp_roots(), *inst, *self.ws.values()]:
+        # each, unless this run put the home inside it (a throwaway test platform, a container's temp home)
+        home = pathlib.Path.home()
+        for other in [p for p in [*rc.temp_roots(), *policy.instance_dirs()] if not home.is_relative_to(p)] \
+                + list(self.ws.values()):
             self.assertFalse(root.is_relative_to(pathlib.Path(other)), other)
 
 
