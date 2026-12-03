@@ -45,18 +45,19 @@ def make_tls(d: pathlib.Path) -> pathlib.Path:
         "-subj", "/CN=brunna test ca", "-addext", "basicConstraints=critical,CA:TRUE",
         "-addext", "keyUsage=critical,keyCertSign")
     run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=127.0.0.1")
-    (d / "ext.cnf").write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n")
+    (d / "ext.cnf").write_text("subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n")
     run("x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out",
         "srv.pem", "-days", "2", "-extfile", "ext.cnf")
     return d
 
 
 class Server:
-    """git http-backend over https on 127.0.0.1: paths under /private/ need the owner's basic auth; every request's
-    headers are recorded."""
+    """git http-backend over https on 127.0.0.1: paths under /private/ need the owner's basic auth; /redir/<path> is
+    redirected to https://localhost:<port>/<path> (another host name, on the same certificate); every request's
+    headers and path are recorded."""
 
     def __init__(self, root: pathlib.Path, tls: pathlib.Path):
-        self.root, self.headers, self.tls = root, [], tls
+        self.root, self.headers, self.paths, self.tls = root, [], [], tls
         want = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
         outer = self
 
@@ -66,7 +67,14 @@ class Server:
 
             def go(self):
                 outer.headers.append(dict(self.headers.items()))
+                outer.paths.append(self.path)
                 path, _q, query = self.path.partition("?")
+                if path.startswith("/redir/"):
+                    self.send_response(302)
+                    self.send_header("Location", f"https://localhost:{outer.httpd.server_port}{self.path[6:]}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if path.startswith("/private/") and self.headers.get("Authorization") != want:
                     self.send_response(401)
                     self.send_header("WWW-Authenticate", 'Basic realm="t"')
@@ -544,6 +552,23 @@ class Https(Base):
         self.assertEqual(self.helper_calls(), [])
         self.assertEqual(self.leftovers(), [])
         self.assert_owner_git_only_in_platform_repos()
+
+    def test_a_redirect_isnt_followed(self):
+        """The host checked is the one reached: a redirect to another host name (localhost, not on pa's list) isn't
+        followed by the fetch profile's git. The control: the owner's own git follows it."""
+        self.repo(with_remote=False)
+        redir = f"{self.server.base}/redir/pub.git"
+        ctl = subprocess.run(["git", "ls-remote", redir], capture_output=True, text=True, timeout=60,
+                             env=plain_env(self.home, self.owner_cfg))
+        self.assertEqual(ctl.returncode, 0, ctl.stderr)
+        self.assertTrue(any(p.startswith("/pub.git/") for p in self.server.paths), "the control reached the target")
+        self.server.paths.clear()
+        for args in (("fetch", redir, "main"), ("ls-remote", redir)):
+            with self.subTest(args):
+                r = self.wrapped(*args)
+                self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(self.server.paths)
+        self.assertFalse([p for p in self.server.paths if not p.startswith("/redir/")], self.server.paths)
 
     def test_clone_and_a_url_of_the_registry_remote(self):
         self.repo(with_remote=False)
