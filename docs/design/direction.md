@@ -181,8 +181,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      HEAD held for the commit. Slice 3 built 12-03: hook tools (lint-staged, the pre-commit framework) write the
      commit's in-flight index while its pre-commit runs, a window of named forms pinned to that index, and
      lint-staged's revert works; lint-staged's patch inside `.git` stays refused (the owner's decision 12-03), so a
-     partially staged file fails its run with nothing changed. Open: `PRE_COMMIT_HOME` and the framework's remote hook
-     repos (a merge of their own), slice 4 (named drivers). The owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
+     partially staged file fails its run with nothing changed. Slice 4 built 12-03: running named drivers waits for a project
+     that needs one (git-lfs writes the git dir and needs the network; none is used here), and meanwhile a project whose
+     attributes select a driver git defines is refused at switch-on and named in doctor (`enforce.git_drivers` is
+     accepted). Open: `PRE_COMMIT_HOME` and the framework's remote hook repos (a merge of their own, its measurement
+     waiting for the owner's approval in the session). The owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
      built 12-03 as a change of its own ("Open point E"): a run started outside the project's sandbox keeps
      `<state>/test-results/<project>.jsonl` and believes only what the run inside reports on a pipe; a session's own run
      inside the sandbox keeps the repo's store (the owner's decision, 12-03: "keep", since that path can move main itself until D). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
