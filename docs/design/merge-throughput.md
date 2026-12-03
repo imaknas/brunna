@@ -125,6 +125,13 @@ long under each profile). In `test_platform_push` the time is the push path's ow
 the tree walk's `ls-tree` per push, through `git_remote.run_git`): batching them would make real pushes cheaper too, so
 it is a change of the push path with its own review, the next lever here.
 
+**The push path (12-03).** Done, with a blind review (nothing blocking; its three small points taken). The owned and
+checked repos' config is read once with its includes, what is missing appended in one write, what differs replaced by
+git, then read back, and anything not as wanted fails; the CI check reads its twelve entries in one `ls-tree -z` per
+side instead of one per entry; the scanner's version is asked once per binary file. A push makes about 30 fewer git
+calls: in `test_platform_push` 9569 became 5801, its git time about 140 s to 112 s. What is left there is mostly the
+tests' own repos (clones, commits, the 250-deep trees of the long-path cases).
+
 ## 4. Step 2. The gate works beside the session
 
 Every project's `merge-branch` whose git the session runs itself; the change is in how the gate handles the session's
