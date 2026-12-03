@@ -50,7 +50,8 @@ capability's neutral definition capabilities/<name>.yaml) and put in .state/cap-
 needing a guarantee it lacks (the git fence on Linux), or a machine that can't sandbox: rejected with the reason when
 asked for, never run unsandboxed.
 argv is exec'd directly (`sandbox-exec -f <profile> <argv>`, `bin/landlock-exec <plan> -- <argv>`), no shell string in
-between; the environment gets only PATH, HOME, TMPDIR (one the adapter lets a job write), LANG.
+between; the environment gets only PATH, HOME, TMPDIR, LANG (TMPDIR: a capability job's is one its adapter lets it write;
+the platform's own runs get a folder under hubconf.private_tmp(), which no sandbox reaches).
 On a timeout the whole process group is killed; at most cap_runner.concurrency at a time, 1 per project (the rest
 queue).
 Each job logs one line in .state/cap-runner/log.jsonl; jobs/ and profiles finished more than 7 days ago are cleaned up.
@@ -525,6 +526,7 @@ class Job:
         self.started = 0.0
         self.queued = time.time()
         self.scratch: pathlib.Path | None = None   # a pdf job's platform-owned scratch folder
+        self.tmp: pathlib.Path | None = None       # a platform run's own temp folder, removed when it ends
 
     @property
     def pool(self) -> str:
@@ -736,9 +738,14 @@ class Runner:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
             out = os.open("stdout", flags, 0o644, dir_fd=job.fd)
             err = os.open("stderr", flags, 0o644, dir_fd=job.fd)
-            import isolation
             env = {"PATH": hubconf.LAUNCHD_PATH, "HOME": str(pathlib.Path.home()),
-                   "TMPDIR": isolation.job_tmpdir(), "LANG": os.environ.get("LANG", "en_US.UTF-8")}
+                   "LANG": os.environ.get("LANG", "en_US.UTF-8")}
+            if r.get("kind") in ("complete", "agent", "service"):
+                # the platform's own runs get a temp folder of their own no sandbox reaches, removed when they end; a
+                # capability job one its sandbox lets it write (below), a print its scratch
+                job.tmp = hubconf.private_tmp() / f"cap-runner-{job.project}-{job.id}"
+                job.tmp.mkdir(mode=0o700)
+                env["TMPDIR"] = str(job.tmp)
             if r.get("kind") == "complete":
                 # the platform's own model call, outside any sandbox (it needs the credentials): the prompt goes
                 # through a file in platform state, never read back from the project's folder
@@ -791,7 +798,9 @@ class Runner:
                 env, cwd = pdf_renderer.env(job.scratch), job.scratch
             else:
                 profile = make_profile(job.project, r["cap"], job.id)
+                import isolation
                 argv, cwd = isolation.cap_argv(profile, r["argv"]), r["cwd"]
+                env["TMPDIR"] = isolation.job_tmpdir()
             try:
                 job.proc = subprocess.Popen(argv, cwd=cwd,
                                             env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
@@ -857,6 +866,8 @@ class Runner:
             self.minutes.settle(job.req.get("ledger", ""), seconds)
         if job.req.get("kind") == "pdf":
             self.end_pdf(job)
+        if job.tmp is not None:
+            shutil.rmtree(job.tmp, ignore_errors=True)
 
     def end_pdf(self, job: Job) -> None:
         """After a print: its scratch removed (rmtree walks with fds, never following a link the renderer left), and
