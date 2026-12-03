@@ -3569,7 +3569,16 @@ point D.
   `seatbelt.py`, `sandboxed-run`, `isolation.py`, `registry.py`, `runtime_claude.py`, `runtime_codex.py`,
   `render-project-settings.py`). No project has `enforce.git: platform`.
 
-**Open points for the owner** (asked together, 12-03; slice 1 needs none of them):
+**The owner's decisions on A–E (12-03).** The owner answered "as recommended", so each point below is decided as
+its recommendation says:
+- A: `git_hooks: <tracked folder>` is a project field that `manifest.update` may set (slice 2);
+- B: named drivers are the owner-only key `enforce.git_drivers: [<name>]` (slice 4);
+- C: `hook-write` stops with step 5;
+- D: in step 5, a switched-on project's default branch takes no ref write but `merge-branch`'s own fast-forward;
+- E: the pass store moves where only the platform writes, for every sandboxed project, as a change of its own apart
+  from step 3. Until it lands, a sandboxed project can still forge a pass that `merge-branch` takes.
+
+**Open points for the owner** (asked together, 12-03; slice 1 needs none of them; decided above):
 - **A. The project's own hooks folder.** The registry key would be `git_hooks: <tracked folder>`. Those hooks run as
   the project in its plain sandbox, with the in-flight index's copy. **Recommended:** a project field that
   `manifest.update` may set, since it runs only what the project can already run.

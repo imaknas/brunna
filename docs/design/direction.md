@@ -176,9 +176,9 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      hook forwarder that git runs under P1 and that hands the request back over a pipe. The test runner's export
      writes into its own object folder, which changes every project's gate today with the same tree ids. Against the
      project's own processes those checks stay advisory, as today (`--no-verify`). Slices 2–4 (the project's own hooks
-     folder, the hook-tool token and `PRE_COMMIT_HOME`, named drivers) and the owner's points A–E are open. D is the
-     default branch enforced in step 5. E is the test pass store, which a sandboxed project can write today, apart
-     from step 3. **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
+     folder, the hook-tool token and `PRE_COMMIT_HOME`, named drivers) are open; the owner decided A–E as recommended
+     on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project can write
+     today, moves where only the platform writes, in a change of its own apart from step 3 (not built yet). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
      runtimes' session renderings,
      brunna's own git flows onto the broker, the service declared and a throwaway project switched on end to end), and
      `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Switching on is then the
