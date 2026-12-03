@@ -167,7 +167,11 @@ class Rendering(Workspaces):
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(self.pol("on")["write"]))
         root = str(self.uv("on"))
         self.assertNotIn(root, [os.path.expanduser(w) for w in self.pol("on")["write"]])
-        self.assertFalse([r for r in deny if r.startswith(f"Edit(/{root}/")])
+        # and denied whole to the file tools, which only denies hold (a git dir planted there, moved by the runner)
+        whole = rc._edit(root, True)
+        self.assertTrue(whole and all(r in deny for r in whole), whole)
+        _s, off_deny, _a = rc.settings(self.pol("off"))
+        self.assertFalse([r for r in off_deny if str(self.uv("off")) in r])
 
     def test_case_spellings_stay_out_of_the_shared_folds(self):
         self.assertEqual(len(rc._case_folds(".git")), 8)
@@ -191,8 +195,10 @@ class Rendering(Workspaces):
         self.assertIn("--cap uv -- uv", (BIN / "uv-wrapper" / "uv").read_text())
         self.assertNotIn("PATH", rc.session_env(self.pol("off")))
         run = self.pol("on")["runner_caps"]["uv"]
-        self.assertEqual((run["write"], run["env"], run["network"]),
-                         ([str(self.uv("on"))], {"UV_CACHE_DIR": str(self.uv("on"))}, "outbound"))
+        cache = policy.cache_env(self.ws["on"], self.docs["on"])
+        self.assertEqual((run["write"], run["network"]), ([str(self.uv("on"))], {"proxy": "uv.on"}))
+        self.assertEqual(run["env"], {k: cache[k] for k in ("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR")})
+        self.assertEqual(policy.runner_allowlists(), {"uv.on": sorted(set(policy.DOMAINS))})
         self.assertNotIn("runner_caps", self.pol("off"))
         self.assertEqual(policy.implied_capabilities(self.docs["on"]), ["uv"])
         self.assertEqual(policy.implied_capabilities(self.docs["off"]), [])
@@ -256,10 +262,6 @@ class SwitchOn(unittest.TestCase):
         self.assertTrue(any("git-fence" in w for w in why), why)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class UvRootLife(unittest.TestCase):
     """The uv root goes with its project: renamed with it, removed by uninstall --purge; one fixed place."""
 
@@ -296,3 +298,34 @@ class UvRootLife(unittest.TestCase):
     def test_one_fixed_place_whatever_a_process_says(self):
         with mock.patch.dict("os.environ", {"XDG_CACHE_HOME": str(self.tmp / "elsewhere")}):
             self.assertFalse(str(hubconf.__dict__["user_cache_dir"]()).startswith(str(self.tmp)))
+
+
+class UvNetwork(Workspaces):
+    """The uv capability's way out is the platform's allowlisting proxy only, with the project's session domains."""
+
+    def test_the_runner_profile_reaches_only_its_proxy_socket(self):
+        import installed_services
+        import seatbelt
+        pol = self.pol("on")
+        with mock.patch.object(installed_services, "proxy_endpoint",
+                               lambda key, phase: {"port": 41234, "token": "t"} if (key, phase) == ("uv.on", "run")
+                               else None), mock.patch.object(seatbelt, "TMP", []):
+            text = seatbelt.profile(pol, "uv")
+        net = [line for line in text.splitlines() if line.startswith("(allow network-outbound")]
+        self.assertEqual(net, ['(allow network-outbound (remote ip "localhost:41234"))'])
+        with mock.patch.object(installed_services, "proxy_endpoint", lambda key, phase: None), \
+                mock.patch.object(seatbelt, "TMP", []):
+            text = seatbelt.profile(pol, "uv")
+        self.assertFalse([line for line in text.splitlines() if line.startswith("(allow network-outbound")],
+                         "no socket for it: no network")
+
+    def test_the_proxy_opens_a_socket_for_it_with_the_session_domains(self):
+        proxy = load(BIN / "service-proxy.py", "service_proxy_uv")
+        self.docs["on"]["network"] = ["files.example.com"]
+        got = proxy.sockets({})
+        self.assertEqual(set(got), {("uv.on", "run")})
+        self.assertEqual(got[("uv.on", "run")], sorted({*policy.DOMAINS, "files.example.com"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

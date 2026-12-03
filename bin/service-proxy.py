@@ -11,6 +11,8 @@ service, kept running.
 Ports and tokens: <state>/services/proxy.json ({service: {run: {port, token}, setup: {port, token}}}), which
 sandboxed-run reads for a service's environment and profile; re-read every RELOAD_S as services come and go.
 Run: the run allowlist is granted.network; the setup one is policy.SETUP_HOSTS plus granted.network.
+A project's capability runs (the uv capability: policy.runner_capability) get a socket too, keyed <cap>.<project>, phase
+run, with the project's session domains as its allowlist (policy.runner_allowlists).
 
   service-proxy.py        serve (the platform service)
 Standard library only (and the platform's modules).
@@ -304,6 +306,15 @@ class Listener:
         self.sock.close()
 
 
+def sockets(entries: dict) -> dict[tuple[str, str], list[str]]:
+    """{(key, phase): allowlist}: each installed service's run and setup, and each project capability's runs (their
+    key has a dot, which no service name has; phase run; policy.runner_allowlists)."""
+    import policy
+    out = {(name, phase): allow for name, e in sorted(entries.items()) for phase, allow in allowlists(e).items()}
+    out.update({(key, "run"): allow for key, allow in policy.runner_allowlists().items()})
+    return out
+
+
 def allowlists(entry: dict) -> dict[str, list[str]]:
     import policy
     granted = list((entry.get("granted") or {}).get("network") or [])
@@ -337,31 +348,31 @@ def serve() -> int:
             known = {}
         taken = _taken_ports()
         state: dict[str, dict] = {}
-        for name, e in sorted(entries.items()):
-            for phase, allow in allowlists(e).items():
-                key = (name, phase)
-                old = (known.get(name) or {}).get(phase) or {}
-                if key in listeners and listeners[key].port in taken:   # a project's service now wants this port
-                    listeners.pop(key).close()
-                if key in listeners:
-                    listeners[key].allow = allow
-                else:
-                    token = old.get("token") or secrets.token_urlsafe(24)
-                    port = old.get("port") if isinstance(old.get("port"), int) and old["port"] not in taken else 0
+        wanted = sockets(entries)
+        for (name, phase), allow in wanted.items():
+            key = (name, phase)
+            old = (known.get(name) or {}).get(phase) or {}
+            if key in listeners and listeners[key].port in taken:   # a project's service now wants this port
+                listeners.pop(key).close()
+            if key in listeners:
+                listeners[key].allow = allow
+            else:
+                token = old.get("token") or secrets.token_urlsafe(24)
+                port = old.get("port") if isinstance(old.get("port"), int) and old["port"] not in taken else 0
+                try:
+                    listeners[key] = Listener(name, phase, port, token, allow)
+                except OSError:
                     try:
-                        listeners[key] = Listener(name, phase, port, token, allow)
-                    except OSError:
-                        try:
-                            listeners[key] = Listener(name, phase, 0, token, allow)
-                        except OSError as err:
-                            print(f"service-proxy: {name} {phase}: can't listen ({err})", file=sys.stderr, flush=True)
-                            continue
-                    if listeners[key].port in taken:
-                        listeners.pop(key).close()
+                        listeners[key] = Listener(name, phase, 0, token, allow)
+                    except OSError as err:
+                        print(f"service-proxy: {name} {phase}: can't listen ({err})", file=sys.stderr, flush=True)
                         continue
-                lis = listeners[key]
-                state.setdefault(name, {})[phase] = {"port": lis.port, "token": lis.token}
-        for key in [k for k in listeners if k[0] not in entries]:
+                if listeners[key].port in taken:
+                    listeners.pop(key).close()
+                    continue
+            lis = listeners[key]
+            state.setdefault(name, {})[phase] = {"port": lis.port, "token": lis.token}
+        for key in [k for k in listeners if k not in wanted]:
             listeners.pop(key).close()
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE_FILE.with_suffix(".tmp")

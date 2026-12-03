@@ -252,6 +252,14 @@ def _glob_re(glob: str) -> str:
     return "[^/]+".join(re.escape(x) for x in glob.split("*"))
 
 
+def runner_proxy(pol: dict, cap: str) -> dict:
+    """{port, token} of the proxy socket for this capability's runs (policy.runner_capability network), or {} when the
+    proxy has none for it: then no network at all."""
+    import installed_services
+    key = (((pol.get("runner_caps") or {}).get(cap) or {}).get("network") or {}).get("proxy")
+    return (installed_services.proxy_endpoint(key, "run") or {}) if key else {}
+
+
 def _below(base, p) -> list[str]:
     """A path of the fence: base resolved (both spellings, as spellings()), the part below it kept as written. The
     project can make entries there (a link at its platform folder, at cache/), and a profile computed from what it made
@@ -430,6 +438,9 @@ def profile(pol: dict, cap: str, spec: dict | None = None) -> str:
         *_isolation(pol, [ws], writable_extra=[*(spec.get("write") or []), *(pathlib.Path(w) for w in
                     ((pol.get("runner_caps") or {}).get(cap) or {}).get("write") or [])],
                     readable=spec.get("read") or []),
+        # outbound only through the platform's allowlisting proxy (policy.runner_capability), the last network rules
+        *(_installed_network({"proxy_port": runner_proxy(pol, cap).get("port")})
+          if isinstance(((pol.get("runner_caps") or {}).get(cap) or {}).get("network"), dict) else []),
         f"; ---------- capability {cap} (capabilities/{cap}.sb) ----------",
         fragment(cap).rstrip(),
         "",

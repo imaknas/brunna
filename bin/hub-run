@@ -24,9 +24,12 @@ platform's run service (cap-runner.py, not in the sandbox) checks it before runn
 back to `.hub-run/jobs/<id>/`, and this prints them as they come, unchanged. So it works inside the runtime's sandbox
 too, asking of the runtime only "can write its own folder". Design: docs/design/capabilities.md.
 
-Which capabilities are allowed: the project registry's enforce.capabilities. Limits on the job: it can only write the
-project folder and the temp area, can't read other projects or credentials, has no network (local included), can't open
-apps or have another program launch things for it.
+Which capabilities are allowed: the project registry's enforce.capabilities, and those a project has by what it is
+(policy.implied_capabilities: uv for a project whose git goes through the platform). Limits on the job: it can only
+write the project folder and the temp area (and what its capability names: uv's cache root), can't read other projects
+or credentials, can't open apps or have another program launch things for it, and has no network (local included),
+except a capability that names its way out: uv's goes only through the platform's allowlisting proxy, to the domains
+the project's sessions may reach.
 
 It prints the job id first: if this call is interrupted (e.g. a tool call times out), the job keeps running; reattach
 with --wait <id>.

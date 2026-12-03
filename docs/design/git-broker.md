@@ -4753,15 +4753,35 @@ the owner on the trade-off the blocking ones leave.
 - **The owner decided 12-04: "uv-via-runner"** (m12040345-8737), which replaces "allow-uv-root", on Linux too:
   - no session writes the uv root, and the session fence denies `.git` names everywhere, as M9 measured;
   - a session's `uv` is the platform's wrapper, `bin/uv-wrapper/uv`, first on its PATH (`runtime_claude.session_env`).
-    It sends the call to the capability runner (`hub-run --cap uv -- uv …`, quietly); the output and exit code come
-    back unchanged, and the runner checks the cwd is inside the project. stdin isn't passed on, as for every cap-run;
+    The settings file's PATH replaces the session's whole, the platform's PATH after the wrapper: Claude Code doesn't
+    expand `$PATH` in a settings env value (measured 12-04 on 2.1.335: with `<wrapper>:$PATH` every Bash command said
+    `env: command not found`), so the wrapper can't be put before the session's own PATH. A shell startup file that puts
+    a real uv first again fails closed: that uv can't write the uv root.
+    It sends the call to the capability runner (`hub-run --cap uv -- uv …`, quietly, with a 1800 s timeout: `uv sync`
+    can take longer than the runner's default; the runner caps it at `cap_runner.max_timeout_s`); the output and exit
+    code come back unchanged, and the runner checks the cwd is inside the project. stdin isn't passed on, as for every
+    cap-run;
+  - **the session's file tools can't write the uv root either** (the second review's B1): the root isn't in the
+    session's `write`, which kept Bash out, but the file tools are held only by deny rules (`bypassPermissions`, or a
+    person's approval). A git dir planted there with the file tools (`x/.git/HEAD`, `x/.git/config` naming an
+    `fsmonitor`) could then be moved into the workspace by the runner (`uv run --no-project mv <root>/x x`: the
+    rename's ends name no `.git`). So the session's rules deny the root whole, in every spelling (`_fence_rules`);
   - **the uv capability** is one a switched-on project has by what it is (`policy.implied_capabilities`), never listed
-    in `enforce.capabilities`. Its neutral fields are `policy.runner_capability`: the one program it runs (`uv`, named
-    by its bare name; anything else is refused), the folders it writes beyond the project and its temp (the uv root),
-    its environment (`UV_CACHE_DIR`) and its network (outbound: uv downloads packages, and Seatbelt can't filter
-    domains, as for services). The policy carries them as `runner_caps`, only for such a project;
+    in `enforce.capabilities`. Its neutral fields are `policy.runner_capability`: the program argv[0] names (`uv`, by
+    its bare name), the folders it writes beyond the project and its temp (the uv root), its environment (uv's cache
+    variables, as the session's: `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`, `UV_TOOL_DIR`) and its network: only through
+    the platform's allowlisting proxy (`bin/service-proxy.py`, the installed services' way out), on a socket of its
+    own (`uv.<project>`), whose allowlist is the project's session domains (`policy.DOMAINS` and its registry
+    `network`: `policy.runner_allowlists`). No localhost, no address the proxy refuses, nothing but `CONNECT :443`; with
+    no proxy socket for it (the proxy isn't running), no network at all. The policy carries them as `runner_caps`, only
+    for such a project;
+  - **the residual:** uv runs other programs (`uv run` anything, a package's build backend), so the runner runs
+    arbitrary code of the project's choosing, within that boundary: the project folder, its temp and the uv root
+    written, other projects and credentials unread, the proxy's domains its only network. That is no more than its
+    session's Bash may do, plus the uv root;
   - **Seatbelt** renders them in `seatbelt.profile`: the uv root writable, under the fence's exact marker rule (a regular
-    file at `sdists-v*/.git`, its bucket pinned), outbound network allowed. `capabilities/uv.sb` is empty;
+    file at `sdists-v*/.git`, its bucket pinned), and the network as installed services get it (`_installed_network`:
+    its proxy socket the last rule, nothing else). `capabilities/uv.sb` is empty;
   - **Linux**: the runner is being made to work there through the isolation adapter in a separate change. The Linux
     adapter renders the same `runner_caps` fields, or says `Unsupported` for the uv capability until it can. Seatbelt's
     marker rule has no Landlock form (it can't deny a name inside a writable tree), so until one is measured the uv

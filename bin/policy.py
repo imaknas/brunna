@@ -364,16 +364,47 @@ def implied_capabilities(doc: dict | None) -> list[str]:
 
 def runner_capability(name: str, doc: dict | None, cap: str) -> dict | None:
     """What an implied capability's runs get (neutral; each isolation adapter renders it, or says Unsupported):
-    program   the one program it runs (argv[0] must name it by its bare name; the runner execs this path)
+    program   the program argv[0] names by its bare name; the runner execs this path. It is a program that runs others
+              (uv run, build backends): what it runs is bounded by the rest, never by this
     write     folders it writes beyond the project folder and its temp (each the platform's, never a link; pinned)
-    env       variables its runs get, beside the runner's own
-    network   "outbound": it reaches the network (uv downloads packages); none otherwise
+    env       variables its runs get, beside the runner's own (uv's cache env, as the session's: policy.cache_env)
+    network   {"proxy": key}: outbound only through the platform's allowlisting proxy (bin/service-proxy.py, the socket
+              keyed so), whose allowlist is the project's session domains (DOMAINS and its registry network); none
+              while the proxy has no socket for it
     None for anything else."""
     if cap != UV_CAPABILITY or cap not in implied_capabilities(doc):
         return None
+    import registry
     root = hubconf.uv_cache_root(name)
-    return {"program": str(uv_files()[0]), "write": [str(root)], "env": {"UV_CACHE_DIR": str(root)},
-            "network": "outbound"}
+    ws = registry.dirs({**(doc or {}), "name": name})["workspace"]
+    env = {k: v for k, v in cache_env(ws, {**(doc or {}), "name": name}).items() if k.startswith("UV_")}
+    return {"program": str(uv_program()), "write": [str(root)], "env": env,
+            "network": {"proxy": runner_proxy_key(name, cap)}}
+
+
+def runner_proxy_key(name: str, cap: str) -> str:
+    """The service proxy's socket for a project's capability runs: <cap>.<project>, a name no installed service can
+    have (theirs have no dot)."""
+    return f"{cap}.{name}"
+
+
+def runner_allowlists() -> dict[str, list[str]]:
+    """{proxy key: allowed domains} for every implied capability that reaches the network: what the project's sessions
+    may reach (DOMAINS and its registry network), so its runs reach no more."""
+    out = {}
+    for name, doc in sorted((hubconf.projects() or {}).items()):
+        for cap in implied_capabilities({**doc, "name": name}):
+            out[runner_proxy_key(name, cap)] = sorted({*DOMAINS, *(doc.get("network") or [])})
+    return out
+
+
+def uv_program() -> pathlib.Path:
+    """The uv the runner runs: on PATH, else in the owner's ~/.local/bin (setup-python's place), found from the account,
+    never a process's HOME (a throwaway world's has none)."""
+    import pwd
+    import shutil
+    found = shutil.which("uv", path=f"{os.environ.get('PATH', '')}:{hubconf.LAUNCHD_PATH}")
+    return pathlib.Path(found) if found else pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "bin" / "uv"
 
 
 def git_broker_dir(name: str, state: pathlib.Path | None = None) -> pathlib.Path:

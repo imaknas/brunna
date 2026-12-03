@@ -124,9 +124,9 @@ def eligible() -> dict[str, dict]:
     service's or job's runtime folder is served too."""
     import registry
     out = {}
+    import policy
     for name, doc in hubconf.projects().items():
         enf = doc.get("enforce") or {}
-        import policy
         caps = list(enf.get("capabilities") or []) if enf.get("sandbox") is True else []
         caps += [c for c in policy.implied_capabilities({**doc, "name": name}) if c not in caps]
         models = doc.get("models") or {}
@@ -814,6 +814,14 @@ class Runner:
                 env["TMPDIR"] = isolation.job_tmpdir()
                 run = policy.runner_capability(job.project, hubconf.projects().get(job.project), r["cap"])
                 env.update((run or {}).get("env") or {})
+                if run and isinstance(run.get("network"), dict):   # its way out: the allowlisting proxy only
+                    import seatbelt
+                    got = seatbelt.runner_proxy({"runner_caps": {r["cap"]: run}}, r["cap"])
+                    if got:
+                        url = f"http://{run['network']['proxy']}:{got['token']}@127.0.0.1:{got['port']}"
+                        for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+                            env[k] = env[k.lower()] = url
+                        env["NO_PROXY"] = env["no_proxy"] = ""
             try:
                 job.proc = subprocess.Popen(argv, cwd=cwd,
                                             env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,

@@ -3,4 +3,5 @@
 # and is put first on its PATH (runtime_claude.session_env). uv's cache holds a .git marker, which no session of such a
 # project may write, so uv runs in the platform's runner (the uv capability; docs/design/git-broker.md, step 4).
 # Its output and exit code come back unchanged.
-exec "${0%/*}/../py" "${0%/*}/../hub-run" --quiet --cap uv -- uv "$@"
+# uv sync can take longer than the runner's default; the runner caps it at its cap_runner.max_timeout_s
+exec "${0%/*}/../py" "${0%/*}/../hub-run" --quiet --timeout 1800 --cap uv -- uv "$@"

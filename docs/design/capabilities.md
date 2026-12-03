@@ -23,6 +23,20 @@ What "no hands-on work from the owner" means (confirmed by the owner in the "tes
 have to operate Blender himself**. Confirmation on the phone stays as it is: in work mode `hub-run …` is a Bash
 command, sent to the phone every time for him to allow. That human check does not change.
 
+## Implied capabilities: `uv` (12-04)
+
+A capability a project has by what it is, not by `enforce.capabilities`: `uv`, for a project whose git goes through
+the platform (`policy.implied_capabilities`; design and measurements in docs/design/git-broker.md, step 4,
+"uv-via-runner"). Its sessions find `bin/uv-wrapper/uv` first, which asks the runner; the runner runs only the program
+`policy.runner_capability` names, with its environment, and the profile adds what it names:
+- the project's uv root (outside the instance, every workspace and the temp area) writable, under the git fence's exact
+  marker rule, pinned as every writable root is;
+- network only through the platform's allowlisting proxy (the installed services' `bin/service-proxy.py`), on a socket
+  keyed `uv.<project>` with the project's session domains; with no socket, none. Every other capability still has no
+  network at all.
+What it runs is arbitrary code of the project's (`uv run`, build backends), within that boundary. The Linux adapter
+renders the same fields or says the capability is unsupported.
+
 ## 10-25 live tests (the "testing" session; all in temporary directories or test sandboxes, deleted afterwards)
 
 1. **The platform's own macOS sandbox rules (Seatbelt) let Blender use the GPU**: the same render script, unrestricted
