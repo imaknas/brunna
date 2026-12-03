@@ -209,8 +209,11 @@ def surface(runtime: str, native: str, cwd: str) -> dict:
         got = mail(hb, project, session)
     except Unreadable:
         return not_served("no_bus_access")
-    return {"v": 1, "set_up": True, "served": True, "why_not": None, "project": project, "owner": own,
-            "mail": got, **band(own, got["held"], held_show_min(hb), now), "commands": commands(inbox=True)}
+    out = {"v": 1, "set_up": True, "served": True, "why_not": None, "project": project, "owner": own,
+           "mail": got, **band(own, got["held"], held_show_min(hb), now), "commands": commands(inbox=True)}
+    if panes := glance.host_panes(project):   # this project's panes in each session host, counts only
+        out["host_panes"] = panes
+    return out
 
 
 def languages_from_settings() -> None:

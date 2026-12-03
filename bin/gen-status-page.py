@@ -792,6 +792,7 @@ def main() -> None:
     except Exception as e:  # a broken overview does not affect the rest of the page
         wt_html = f"<div class=sub>{_('Worktree overview failed: {e}', e=esc(repr(e)))}</div>"
 
+    hosts, hosts_html = session_hosts_html()
     usage_html = model_usage_html(now)
     try:
         waiting = waiting_html()
@@ -872,7 +873,7 @@ def main() -> None:
 <div class=tbl><table class=jobs><thead><tr><th>{_('Job')}</th><th>{_('When')}</th><th>{_('Last')}</th><th>{_('Next')}</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
 {mail_html}
-{wt_html}{waiting}{fence}{usage_html}
+{wt_html}{hosts_html}{waiting}{fence}{usage_html}
 <h2>{_('Claude job reports')}</h2>
 {''.join(report_blocks) or f"<div class=sub>{_('No reports yet')}</div>"}
 <footer class=sub>{generated}{config_note}</footer>
@@ -881,7 +882,7 @@ def main() -> None:
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(page)
     tmp.replace(OUT)
-    write_glance(now, alerts, (needs, needs_error))
+    write_glance(now, alerts, (needs, needs_error), hosts)
     write_reading_pages(now)
 
 
@@ -1031,12 +1032,44 @@ def needs_you() -> tuple[list[dict], str]:
     return out, ""
 
 
-def write_glance(now: datetime.datetime, alerts: list, needs: tuple[list[dict], str] | None = None) -> None:
+def session_hosts_html() -> tuple[list[dict], str]:
+    """The session hosts in use (docs/design/session-hosts.md step 2): their panes counted per project, as
+    session_host_ports.pane_counts gives them (counts only: no pane's name or folder), and the section that shows them.
+    None in use: nothing. One that can't be read now: said, with why."""
+    try:
+        import session_host_ports
+        import time
+        hosts = session_host_ports.pane_counts(deadline=time.monotonic() + 15)
+    except Exception as e:   # a broken host never stops the page
+        return [], f"<div class=sub>{esc(_('Session hosts could not be read: {e}', e=type(e).__name__))}</div>"
+    if not hosts:
+        return [], ""
+    parts = [f"<h2>{_('Panes in session hosts')}</h2>"]
+    for h in hosts:
+        if h["state"] != "ok":
+            parts.append(f"<div class=sub>{esc(_('{host}: not read now ({why})', host=h['host'], why=h['why']))}</div>")
+            continue
+        rows = "".join(f"<tr><td>{proj_html(p)}</td><td>{v['panes']}</td><td>{v['agents']}</td></tr>"
+                       for p, v in h["projects"].items())
+        other = h["elsewhere"]
+        if other["panes"]:
+            rows += f"<tr><td>{esc(_('outside any project'))}</td><td>{other['panes']}</td><td>{other['agents']}</td></tr>"
+        parts.append(f"<div class=sub>{esc(h['host'])}</div>"
+                     + (f"<div class=tbl><table><tr><th>{_('Project')}</th><th>{_('Panes')}</th>"
+                        f"<th>{_('Agents (as the host says)')}</th></tr>{rows}</table></div>" if rows
+                        else f"<div class=sub>{_('No panes')}</div>"))
+    return hosts, "".join(parts)
+
+
+def write_glance(now: datetime.datetime, alerts: list, needs: tuple[list[dict], str] | None = None,
+                 hosts: list[dict] | None = None) -> None:
     """The part of this tick `brunna glance` reads (bin/glance.py, docs/design/herdr.md): the alerts the page just
-    showed, from this same list so the two never disagree, and the owner's open items (needs_you(), passed in when the
-    page already read them). Replaced whole, never half-written."""
+    showed, from this same list so the two never disagree, the owner's open items (needs_you(), passed in when the
+    page already read them), and the session hosts' pane counts (counts only). Replaced whole, never half-written."""
     data = {"v": 1, "as_of": now.astimezone().isoformat(timespec="seconds"),
             "alerts": [{"level": level, "text": text} for level, text in alerts]}
+    if hosts:
+        data["session_hosts"] = hosts
     items, error = needs if needs is not None else needs_you()
     data["needs_you"] = items
     if error:

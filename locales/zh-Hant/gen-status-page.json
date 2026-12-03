@@ -231,5 +231,12 @@
  "{n} {n:thing waits|things wait} to run ({names}): {why}": "{n} 件在等著執行({names}):{why}",
  "Flaky (failed, then passed alone)": "不穩定(失敗後單獨重跑通過)",
  "{module} {n}×": "{module} {n} 次",
- "{project}: {n} {n:worktree|worktrees} outside its own folder ({branches}); a session in {n:it|them} has none of the project's sandbox, its deny rules or the platform's hooks": "{project}:有 {n} 個 worktree 在專案自己的資料夾外面({branches});在那裡開的 session 沒有這個專案的沙箱、拒絕規則和平台的 hook"
+ "{project}: {n} {n:worktree|worktrees} outside its own folder ({branches}); a session in {n:it|them} has none of the project's sandbox, its deny rules or the platform's hooks": "{project}:有 {n} 個 worktree 在專案自己的資料夾外面({branches});在那裡開的 session 沒有這個專案的沙箱、拒絕規則和平台的 hook",
+ "Panes in session hosts": "Session host 裡的窗格",
+ "outside any project": "不在任何專案裡",
+ "Session hosts could not be read: {e}": "讀不到 session host:{e}",
+ "{host}: not read now ({why})": "{host}:現在沒讀({why})",
+ "Panes": "窗格",
+ "Agents (as the host says)": "Agent(host 說的)",
+ "No panes": "沒有窗格"
 }

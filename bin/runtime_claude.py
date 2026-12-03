@@ -390,6 +390,15 @@ def _unread(pol: dict) -> list[str]:
     return [p for p in _spelled([os.path.expanduser(str(x)) for x in places]) if not _GLOB.search(p)]
 
 
+def local_sockets_open() -> bool:
+    """Whether a sandboxed project's sessions may connect to any local socket: the user's own setting carries into them
+    (session_settings). Then they can reach an app's control socket (a session host's: docs/design/session-hosts.md
+    rule 4), which the sandbox otherwise denies (conformance_claude's sockets check holds that)."""
+    sb = user_settings().get("sandbox")
+    net = sb.get("network") if isinstance(sb, dict) else None
+    return isinstance(net, dict) and net.get("allowAllUnixSockets") is True
+
+
 def user_settings() -> dict:
     """The user's own settings (read only, what they chose for every session): {} when there are none to read."""
     try:

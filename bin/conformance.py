@@ -27,6 +27,8 @@ daemon that updates itself; its result goes where the per-version gate reads it,
         run a session host's checks (conformance_session_host_<name>.CHECKS, docs/design/session-hosts.md) against the
         version installed now and record the result; there is no copy to promote or pin (the host is the owner's own
         install), so a version that fails only turns off what the platform reads from it (session_host_ports.reads_off)
+  conformance.py hosts
+        the same for each session host in use whose installed version has no result yet (the job brunna/session-hosts)
 
 Results: <state>/runtime-conformance/<runtime>/<version>.json: {runtime, version, binary, digest (sha256), at, checks:
 {name: {port, kind, state, reason, tries}}}: what promotion reads (bin/update-runtimes.py). A version seen in the user's
@@ -70,7 +72,8 @@ REASON_MAX = 300
 
 def usage() -> str:
     return _("usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n"
-             "       conformance.py host <name> [--report]")
+             "       conformance.py host <name> [--report]\n"
+             "       conformance.py hosts")
 
 
 # ---------- the throwaway world ----------
@@ -476,6 +479,38 @@ def host_main(argv: list[str]) -> int:
     return 0 if session_host_ports.result_verdict(doc) == "pass" else 1
 
 
+def hosts_main() -> int:
+    """conformance.py hosts: each session host in use whose installed version has no result yet is checked and recorded
+    (the platform job brunna/session-hosts). One not reachable now waits for a later run; an earlier result of a version
+    is never redone here (`host <name>` does that). 1 when a version failed or a host's check couldn't be run."""
+    import session_host_ports as shp
+    if hubconf.worktree_lookup():
+        print(_("conformance: {root} is a linked worktree of the hub; results are recorded only from the main checkout "
+                "({main}); --report works here", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+        return 1
+    worst = 0
+    for name in shp.configured():
+        try:
+            mod = shp.load(name)
+            if getattr(mod, "TEST_ONLY", False) and not shp.ALLOW_TEST_ONLY:
+                continue
+            if mod.available():
+                continue   # not running now: nothing to read, checked once it runs
+            version = mod.version()
+            if shp.result(name, version) is not None:
+                continue
+            doc = host_run(name)
+        except Exception as e:   # said by kind and the adapter's fixed words; the next host goes on
+            print(f"conformance: {name}: {shp._why(name, e)}", file=sys.stderr)
+            worst = 1
+            continue
+        print(show_host(doc))
+        print(_("recorded: {file}", file=host_record(doc)))
+        if shp.result_verdict(doc) != "pass":
+            worst = 1
+    return worst
+
+
 # ---------- the child ----------
 
 def child(runtime: str, name: str, root: str, exe: str, pair: str = "") -> int:
@@ -529,6 +564,8 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["host"]:
         return host_main(argv[1:])
+    if argv == ["hosts"]:
+        return hosts_main()
     if argv[:1] != ["run"] or len(argv) < 2 or not hubconf.known_args(argv[2:], {"--report"}, {"--binary", "--pair", "--only"}):
         print(usage(), file=sys.stderr)
         return 2

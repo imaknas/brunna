@@ -1,0 +1,12 @@
+{
+ "herdr is not installed": "herdr 沒有安裝",
+ "herdr refused the read": "herdr 拒絕了這次讀取",
+ "herdr's answer has an unexpected shape": "herdr 的回應格式不對",
+ "no herdr server is running": "沒有在跑的 herdr server",
+ "herdr doesn't say its version": "herdr 說不出自己的版本",
+ "panes on another machine are not read": "不讀別台機器上的窗格",
+ "more herdr sessions are running than are read in one look": "在跑的 herdr session 比一次能讀的還多",
+ "herdr didn't answer in time": "herdr 沒有及時回應",
+ "herdr couldn't be started": "herdr 啟動不了",
+ "herdr answered something that isn't JSON": "herdr 回的不是 JSON"
+}

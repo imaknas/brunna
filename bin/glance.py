@@ -129,6 +129,19 @@ def glance() -> dict:
         out["update"] = upgrade.public(up)
     if snap and snap.get("needs_you_error"):
         out["needs_you_error"] = snap["needs_you_error"]
+    if snap and isinstance(snap.get("session_hosts"), list):   # counts per project only (docs/design/session-hosts.md)
+        out["session_hosts"] = snap["session_hosts"]
+    return out
+
+
+def host_panes(project: str) -> dict:
+    """{host: {panes, agents}} of one project, from the status page's last tick (brunna surface); hosts not read then
+    are left out."""
+    out = {}
+    for h in (snapshot() or {}).get("session_hosts") or []:
+        if isinstance(h, dict) and h.get("state") == "ok" and isinstance(h.get("projects"), dict):
+            got = h["projects"].get(project)
+            out[str(h.get("host"))] = got if isinstance(got, dict) else {"panes": 0, "agents": 0}
     return out
 
 

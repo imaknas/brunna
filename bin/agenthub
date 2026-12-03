@@ -2539,6 +2539,7 @@ def doctor_session_hosts(add) -> None:
             add("info", _("session host {name}: no host route now ({why})", name=name, why=why))
             continue
         add("ok", _("session host {name}: in use", name=name))
+        doctor_host_socket(add, name)
         for feat, state, miss in shp.feature_table(name):
             if state == "ok":
                 add("ok", _("{host}: {feature}: available", host=name, feature=feat))
@@ -2546,6 +2547,31 @@ def doctor_session_hosts(add) -> None:
                 add("info", _("{host}: {feature}: not built yet", host=name, feature=feat))
             else:
                 add("info", _("{host}: {feature}: off (has no {missing})", host=name, feature=feat, missing=miss))
+
+
+def doctor_host_socket(add, host: str) -> None:
+    """Rule 4 of docs/design/session-hosts.md: a host's control socket is outside every sandbox the platform builds, but a
+    runtime whose sandboxed sessions the owner's own setting lets connect to any local socket (its local_sockets_open)
+    can reach it, and through it read and type into every pane. Said only when a sandboxed project has such sessions."""
+    import runtime_ports
+    try:
+        sandboxed = [n for n, d in (hubconf.projects() or {}).items()
+                     if isinstance(d, dict) and ((d.get("enforce") or {}).get("sandbox") is True)]
+    except Exception:
+        sandboxed = []
+    if not sandboxed:
+        return
+    for name in runtime_ports.installed():
+        try:
+            fn = getattr(runtime_ports._module(name), "local_sockets_open", None)
+            open_ = callable(fn) and fn()
+        except Exception:
+            open_ = False
+        if open_:
+            add("warn", _("{runtime}: your own settings let a sandboxed project's sessions connect to any local socket, so "
+                          "they can reach {host} and read or type into every pane in it", runtime=name, host=host),
+                _("turn that setting off in the {runtime} settings, or keep sandboxed projects out of {host}",
+                  runtime=name, host=host))
 
 
 def doctor_throwaway_runtimes(add, default: str) -> None:

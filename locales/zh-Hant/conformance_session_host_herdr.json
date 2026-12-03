@@ -1,0 +1,8 @@
+{
+ "older than {version}": "比 {version} 舊",
+ "the snapshot's version is not the one herdr says": "snapshot 裡的版本跟 herdr 自己說的不一樣",
+ "no herdr session is running": "沒有在跑的 herdr session",
+ "a pane has no id": "有窗格沒有 id",
+ "a pane has no foreground_cwd": "有窗格沒有 foreground_cwd",
+ "a pane's state is not one the adapter knows": "有窗格的狀態是轉接器不認得的"
+}

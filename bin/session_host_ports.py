@@ -184,7 +184,7 @@ def features() -> tuple:
     )
 
 
-BUILT: set[str] = set()   # the capabilities a platform feature uses so far (each step of the design adds its own)
+BUILT: set[str] = {"panes"}   # the capabilities a platform feature uses so far (each step of the design adds its own)
 
 
 def feature_table(name: str) -> list[tuple[str, str, str]]:
@@ -333,3 +333,39 @@ def call(name: str, capability: str, fn: str, *args, deadline: float | None = No
 def checked_state(state: str) -> str:
     """A claimed state as the platform's word: one of SESSION_STATUSES, anything else unknown."""
     return state if state in SESSION_STATUSES else "unknown"
+
+
+# ---------- what is shown: counts only (rule 8) ----------
+
+def pane_counts(deadline: float | None = None) -> list[dict]:
+    """Per host in use: {host, state: "ok" | "off", why, projects: {project: {panes, agents}}, elsewhere: {panes, agents}}.
+    A pane's project is the registry's workspace holding the folder the operating system gives for it (gitdirs.holder,
+    rule 5: never a pointer file the folder holds); agents are the panes the host says run an agent (a claim, counted as
+    one). Nothing about a pane but these counts leaves here: a sandboxed project can read what glance carries."""
+    import gitdirs
+    import hubconf
+    out = []
+    try:
+        roots = {n: str(ws) for n in (hubconf.projects() or {}) if (ws := hubconf.workspace(n))}
+    except Exception:
+        roots = {}
+    for name in configured():
+        got, why = call(name, "panes", "panes", deadline=deadline)
+        if why is not None or not isinstance(got, list):
+            out.append({"host": name, "state": "off", "why": why or _("{name} broke: {error}", name=name, error="?"),
+                        "projects": {}, "elsewhere": {"panes": 0, "agents": 0}})
+            continue
+        projects, elsewhere = {}, {"panes": 0, "agents": 0}
+        for p in got:
+            if not isinstance(p, HostPane):
+                continue
+            try:
+                proj = gitdirs.holder(p.cwd, roots) if p.cwd else None
+            except Exception:
+                proj = None
+            slot = projects.setdefault(proj, {"panes": 0, "agents": 0}) if proj else elsewhere
+            slot["panes"] += 1
+            slot["agents"] += 1 if p.claimed_kind else 0
+        out.append({"host": name, "state": "ok", "why": None, "projects": dict(sorted(projects.items())),
+                    "elsewhere": elsewhere})
+    return out

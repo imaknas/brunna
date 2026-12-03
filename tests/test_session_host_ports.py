@@ -204,9 +204,9 @@ class Gate(Base):
 
 
 class Features(Base):
-    def test_nothing_is_built_yet_and_what_it_lacks_is_off(self):
+    def test_panes_are_built_the_rest_not_yet_and_what_it_lacks_is_off(self):
         states = [s for _f, s, _m in shp.feature_table("fake")]
-        self.assertNotIn("ok", states)
+        self.assertEqual(states[0], "ok", "the pane counts (step 2)")
         self.assertEqual(states.count("off"), 1, "the fake has no watch")
         self.assertIn("unbuilt", states)
 
@@ -224,7 +224,8 @@ class Doctor(Base):
         mod = importlib.util.module_from_spec(spec)
         loader.exec_module(mod)
         out = []
-        with mock.patch.object(hubconf, "get", lambda k, d=None: hosts if k == "session_hosts" else d):
+        with mock.patch.object(hubconf, "get", lambda k, d=None: hosts if k == "session_hosts" else d), \
+                mock.patch.object(hubconf, "projects", lambda: {}):   # no sandboxed project: no socket row (its own test)
             mod.doctor_session_hosts(lambda level, text, hint="": out.append((level, text)))
         return out
 

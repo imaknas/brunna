@@ -1,7 +1,8 @@
 # Session hosts: Claude Code and herdr as the two complete integrations
 
 Status (12-03): design, revised after two blind review rounds (architecture, safety, facts; then a re-review that found
-nothing blocking for steps 0 to 4), **step 0 measured** (see "Step 0 results") and **step 1 built** (the port, a fake, the config key, doctor's rows, the conformance form; no behaviour change). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
+nothing blocking for steps 0 to 4), **step 0 measured** (see "Step 0 results") and **step 1 built** (the port, a fake, the config key, doctor's rows, the conformance form; no behaviour change) and
+**step 2 built** (herdr's panes, read only, counted per project). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
 completely, as the two it is built and measured against; every other agent or workspace app (Codex, Paseo, Orca, T3
 Code, a future terminal manager) joins as an adapter. The aim is that **once the port exists, adding a host or a runtime
 edits no core file** (open for extension, closed for modification). Building the port itself does edit core, once, in
@@ -340,6 +341,24 @@ merge.
    with a subcommand, its environment variables, its socket), not its name, so the mentions in words stay.
 2. **herdr: panes, read only** (`session_host_herdr.py`, `session_host_conformance` with a minimum-version check): counts
    per project on the status page and `surface`. No join, no wake.
+   **Built 12-03.** `session_host_herdr.py` reads `herdr session list --json` for the running sessions (a name that could
+   be read as an option is skipped) and one `herdr --session <name> api snapshot` each (panes with their agent, agent
+   status, reported session identity, and herdr's version), every command with `CALL_TIMEOUT_S` and the caller's
+   `HERDR_*` variables dropped; a pane's folder is only `foreground_cwd`; `working`/`blocked`/`idle`/`done`/`unknown`
+   map to busy/waiting/idle/idle/unknown; any odd answer, or one session that can't be read, makes the whole look
+   `HostUnknown` in fixed words. Remote machines are not read. Checks (`conformance_session_host_herdr.py`):
+   `version-floor` (0.9.5, the version measured) and `snapshot-shape` (id, `foreground_cwd`, a known state, the
+   snapshot's version the one herdr says), both safety; the platform job `brunna/session-hosts` (every 15 minutes) checks
+   a newly installed version of each host in use (`conformance.py hosts`), and fails when one fails. Counts:
+   `session_host_ports.pane_counts` maps each pane's folder to the registry workspace holding it (`gitdirs.holder` over
+   `hubconf.workspace`), panes and claimed agents per project and outside any; the status page has a section, glance
+   carries `session_hosts` (glance.v1) and `brunna surface` the session's own project's `host_panes`
+   (session-surface.v1), counts only, read from the status page's last tick (a session never calls the host). Rule 4:
+   conformance_claude's sockets check already holds that a sandboxed session can't reach local sockets; doctor warns
+   when the owner's own setting opens them (the runtime's `local_sockets_open`) and a sandboxed project exists. Measured
+   end to end against herdr 0.9.5 (checks recorded into a scratch state, a pane in a project's folder counted for that
+   project). Not measured: herdr on Linux (the tests answer from recorded JSON and run there), and whether herdr's TUI
+   draws anything of this (nothing is drawn yet).
 3. **The join**: a pane to a session, with the platform's own check, shown (not acted on) in the status page and doctor.
    Where it fails or is ambiguous it says so.
 4. **annotate and notify**: a project's open-letter count in herdr's sidebar and an owner item as herdr's notification,

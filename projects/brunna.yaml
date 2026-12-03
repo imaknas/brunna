@@ -191,6 +191,14 @@ jobs:
   background: true
   cwd: hub
   run: bin/py bin/session_versions.py
+# each session host in use (docs/design/session-hosts.md, the settings' session_hosts), its installed version checked
+# when first seen: the platform reads nothing from a version until it passed (bin/conformance.py hosts). A version that
+# fails fails this job, so the status page and the alerts say so. Nothing to do while none is in use or none runs
+- name: session-hosts
+  every: 15m
+  background: true
+  cwd: hub
+  run: bin/py bin/conformance.py hosts
 # whether a newer brunna release is out (bin/upgrade.py --release-check): one ls-remote, only for a checkout that follows
 # releases; the reminders and a security release's one notice to the owner come from its record. updates.check: false
 # in the settings turns it off

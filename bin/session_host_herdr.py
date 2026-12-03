@@ -1,0 +1,136 @@
+"""herdr as a session host (docs/design/session-hosts.md, step 2): its panes, read only. The only file that knows
+herdr's commands, JSON fields, state words and socket (tests/test_session_host_boundary.py).
+
+What is read, and from where (measured on 0.9.5, docs/design/session-hosts.md "Step 0 results"):
+- the running herdr sessions: `herdr session list --json` (a daemon's environment names none: each running session is
+  read by name, `--session <name>`; none running is "no herdr server running", a state);
+- each session's panes, in one read: `herdr --session <name> api snapshot` (panes with their agent, agent status and
+  reported session identity, and herdr's own version and protocol);
+- a pane's folder is only `foreground_cwd`, the operating system's answer; `cwd` is whatever a program in the pane
+  printed (an escape sequence moves it) and is never read;
+- `agent`, `agent_status` and `agent_session` are claims: a hook or a program in the pane can set them. They become
+  HostPane.claimed_*, never more.
+Nothing here types into a pane or changes herdr's state. Every command has CALL_TIMEOUT_S; any failure is HostUnknown
+with fixed words (never herdr's output). Remote machines (`--machine`) are not read (rule 6).
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import i18n  # noqa: E402
+from session_host_ports import CALL_TIMEOUT_S, HostPane, HostUnknown  # noqa: E402
+
+_ = i18n.domain(__file__)
+
+NAME = "herdr"
+MIN_VERSION = (0, 9, 5)   # the version measured (foreground_cwd, api snapshot, agent_session)
+MAX_SESSIONS = 8          # sessions read per look; more are said, not read (each is one command)
+# herdr's agent_status -> the platform's words (runtime_ports.SESSION_STATUSES): idle and done differ only by whether
+# the server has seen the pane
+STATES = {"working": "busy", "blocked": "waiting", "idle": "idle", "done": "idle", "unknown": "unknown"}
+_VERSION = re.compile(r"^herdr (\d+\.\d+\.\d+)\s*$")
+
+
+def _exe() -> str | None:
+    import hubconf
+    return shutil.which("herdr", path=os.pathsep.join([hubconf.LAUNCHD_PATH, os.environ.get("PATH", "")]))
+
+
+def _env() -> dict:
+    """herdr's commands with no herdr variables of the caller's (a pane's own would pick that pane's session)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
+
+
+def _run(args: list[str], session: str | None = None) -> str:
+    exe = _exe()
+    if not exe:
+        raise HostUnknown(_("herdr is not installed"))
+    argv = [exe, *(["--session", session] if session else []), *args]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=CALL_TIMEOUT_S, stdin=subprocess.DEVNULL,
+                           env=_env())
+    except subprocess.TimeoutExpired:
+        raise HostUnknown(_("herdr didn't answer in time")) from None
+    except OSError:
+        raise HostUnknown(_("herdr couldn't be started")) from None
+    if r.returncode != 0:
+        raise HostUnknown(_("herdr refused the read"))
+    return r.stdout
+
+
+def _json(text: str) -> dict:
+    try:
+        d = json.loads(text)
+    except ValueError:
+        raise HostUnknown(_("herdr answered something that isn't JSON")) from None
+    if not isinstance(d, dict):
+        raise HostUnknown(_("herdr's answer has an unexpected shape"))
+    return d
+
+
+def running_sessions() -> list[str]:
+    d = _json(_run(["session", "list", "--json"]))
+    rows = d.get("sessions")
+    if not isinstance(rows, list):
+        raise HostUnknown(_("herdr's answer has an unexpected shape"))
+    return [s["name"] for s in rows if isinstance(s, dict) and s.get("running") is True and isinstance(s.get("name"), str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", s["name"])]   # never read as an option
+
+
+def available() -> str | None:
+    if not _exe():
+        return _("herdr is not installed")
+    try:
+        return None if running_sessions() else _("no herdr server is running")
+    except HostUnknown as e:
+        return str(e)
+
+
+def version() -> str:
+    m = _VERSION.match(_run(["--version"]).strip())
+    if not m:
+        raise HostUnknown(_("herdr doesn't say its version"))
+    return m.group(1)
+
+
+def snapshot(session: str) -> dict:
+    """One session's snapshot (its `result.snapshot`)."""
+    d = _json(_run(["api", "snapshot"], session=session))
+    snap = (d.get("result") or {}).get("snapshot") if isinstance(d.get("result"), dict) else None
+    if not isinstance(snap, dict) or not isinstance(snap.get("panes"), list):
+        raise HostUnknown(_("herdr's answer has an unexpected shape"))
+    return snap
+
+
+def _pane(session: str, p: dict) -> HostPane | None:
+    pid = p.get("pane_id")
+    if not isinstance(pid, str) or not pid:
+        return None
+    sess = p.get("agent_session") if isinstance(p.get("agent_session"), dict) else {}
+    claimed = sess.get("value") if sess.get("kind") == "id" and isinstance(sess.get("value"), str) else None
+    cwd = p.get("foreground_cwd")
+    agent = p.get("agent")
+    return HostPane(pane_id=f"{session}/{pid}", machine=None, cwd=cwd if isinstance(cwd, str) and cwd else None,
+                    pid_hint=None, claimed_kind=agent if isinstance(agent, str) and agent else None,
+                    claimed_state=STATES.get(p.get("agent_status"), "unknown"), claimed_session=claimed)
+
+
+def panes(machine=None) -> list[HostPane]:
+    """Every pane of every running session on this computer. One that can't be read makes the whole look HostUnknown:
+    a partial list would read as the whole."""
+    if machine is not None:
+        raise HostUnknown(_("panes on another machine are not read"))
+    names = running_sessions()
+    if len(names) > MAX_SESSIONS:
+        raise HostUnknown(_("more herdr sessions are running than are read in one look"))
+    out = []
+    for name in names:
+        out += [hp for p in snapshot(name)["panes"] if isinstance(p, dict) and (hp := _pane(name, p))]
+    return out

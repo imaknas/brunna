@@ -115,6 +115,15 @@
         }
       }
     },
+    "host_panes": {
+      "description": "docs/design/session-hosts.md: this project's panes in each session host read at the status page's last tick (counts only; agents: the panes the host says run an agent). Absent when no host was read",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["panes", "agents"],
+        "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0}}
+      }
+    },
     "commands": {
       "type": "array",
       "items": {

@@ -429,5 +429,7 @@
  "{host}: {feature}: off (has no {missing})": "{host}:{feature}:關閉(沒有{missing})",
  "session host {name} is an adapter for tests, not for use": "session host {name} 是測試用的轉接器，不能拿來用",
  "remove it from {settings} session_hosts": "把它從 {settings} 的 session_hosts 拿掉",
- "session host {name}: its adapter broke ({error})": "session host {name}:它的轉接器出錯({error})"
+ "session host {name}: its adapter broke ({error})": "session host {name}:它的轉接器出錯({error})",
+ "{runtime}: your own settings let a sandboxed project's sessions connect to any local socket, so they can reach {host} and read or type into every pane in it": "{runtime}:你自己的設定讓沙箱專案的 session 能連任何本機 socket,所以它們碰得到 {host},能讀、也能在裡面每個窗格打字",
+ "turn that setting off in the {runtime} settings, or keep sandboxed projects out of {host}": "把 {runtime} 設定裡的那個選項關掉，或不要在 {host} 裡開沙箱專案"
 }

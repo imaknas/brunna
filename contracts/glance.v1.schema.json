@@ -107,6 +107,32 @@
         }
       }
     },
+    "session_hosts": {
+      "description": "docs/design/session-hosts.md: each session host in use at the status page's last tick, its panes counted per project (a pane's project: the registry's workspace holding the folder the operating system gives for it) and outside any project; agents are the panes the host says run an agent (its claim). Counts only: never a pane's name or folder. state off: not read then, why says so in fixed words",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["host", "state", "projects", "elsewhere"],
+        "properties": {
+          "host": {"type": "string"},
+          "state": {"enum": ["ok", "off"]},
+          "why": {"type": ["string", "null"]},
+          "projects": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["panes", "agents"],
+              "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0}}
+            }
+          },
+          "elsewhere": {
+            "type": "object",
+            "required": ["panes", "agents"],
+            "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0}}
+          }
+        }
+      }
+    },
     "health": {
       "type": "object",
       "required": [
