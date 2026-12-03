@@ -393,6 +393,7 @@ class Broker:
         self.https_ca = None                               # a CA file the fetch profile's git trusts (tests only)
         self.hook_paths: list[str] = []                    # the served hooks (git_hooks.build), on the exec guard
         self.committing: set[str] = set()                  # worktree git dirs a commit with hooks runs in
+        self.writers: dict[str, int] = {}                  # other calls running, per worktree git dir
 
     # ---------- start ----------
 
@@ -686,7 +687,7 @@ class Broker:
                                 "its index or HEAD until it ends; nothing was run")), call.sub)
         conn.settimeout(None)
         stdin = self.composed_stdin(conn, call) if composed else self.message_stdin(conn, call)
-        with self.queued(project):
+        with self.queued(project), self.writing(ctx, call):
             if composed:
                 import git_compose
                 return self.finish(conn, git_compose.run(self, conn, ctx, call, stdin)), "composed", call.sub
@@ -746,15 +747,42 @@ class Broker:
             return os.path.realpath(git_dir) in self.committing
 
     @contextlib.contextmanager
+    def writing(self, ctx: dict, call):
+        """Every call but a commit, as it starts running (after its stdin and its slot, which can both be long): refused
+        if a commit with hooks now holds its worktree, else counted, so a commit doesn't start while it runs. The
+        check and the count are one step under the lock, as holding's are (slice 2's code review, 1: a call accepted
+        before the commit began and still waiting for its stdin or its slot ran in the middle of it)."""
+        key = os.path.realpath(ctx["git_dir"]) if ctx.get("git_dir") is not None and call.op != "commit" else None
+        if key is None:
+            yield
+            return
+        with self.lock:
+            if key in self.committing:
+                raise _sub(Answer(_("a commit is under way in this worktree (its hooks are running): nothing else "
+                                    "changes its index or HEAD until it ends; nothing was run")), call.sub)
+            self.writers[key] = self.writers.get(key, 0) + 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.writers[key] -= 1
+                if not self.writers[key]:
+                    del self.writers[key]
+
+    @contextlib.contextmanager
     def holding(self, git_dir):
         """While a commit with hooks runs, no other request writes its worktree's git dir (git-broker.md step 3 slice 2:
         a hook's forwarded add reached a plain commit's index, its symbolic-ref sent the commit past the strict gate,
-        a post-commit switch moved HEAD before the put-back); another worktree's isn't held."""
+        a post-commit switch moved HEAD before the put-back); another worktree's isn't held. A commit doesn't start
+        while another call runs in that worktree."""
         key = os.path.realpath(git_dir)
         with self.lock:
             if key in self.committing:
                 raise Answer(_("a commit is under way in this worktree (its hooks are running): nothing else changes "
                                "its index or HEAD until it ends; nothing was run"))
+            if self.writers.get(key):
+                raise Answer(_("another git call is changing this worktree; the commit wasn't started, try it again "
+                               "when that one ends"))
             self.committing.add(key)
         try:
             yield
@@ -1128,9 +1156,17 @@ class Broker:
             ref, before = self.head_of(ctx)
             code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts, hooks=hooks), ctx["cwd"],
                                 env, timeout, stdin_data=stdin, gate=gate)
+            made = gate.made if gate is not None else None
+        if made is not None:
+            # the commit git made, as HEAD was when post-commit ran: what a post-commit hook did from another worktree
+            # (the branch moved on past it) doesn't hide it (slice 2's code review, 3)
+            ref_after, after = made
+            if code != 0 or after is None or after == before or ref_after != ref:
+                return code
+        else:
             ref_after, after = self.head_of(ctx)
-        if code != 0 or after is None or after == before or ref_after != ref or self.parent(ctx, after) != before:
-            return code   # nothing new, or not this call's commit (another call moved the branch meanwhile)
+            if code != 0 or after is None or after == before or ref_after != ref or self.parent(ctx, after) != before:
+                return code   # nothing new, or not this call's commit (another call moved the branch meanwhile)
         why = None
         wanted = ["pre-commit", *(["commit-msg"] if ctx["doc"].get("commits") == "conventional" else [])]
         if hooks and verify and any(h not in gate.seen for h in wanted):

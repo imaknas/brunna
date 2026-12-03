@@ -186,6 +186,7 @@ class Gate:
     def __init__(self, broker, conn, ctx: dict, call):
         self.b, self.conn, self.ctx, self.call = broker, conn, ctx, call
         self.seen: list[str] = []
+        self.made: tuple[str | None, str | None] | None = None   # (HEAD's branch, HEAD) when post-commit ran
         self.broken = False   # a request over the limit: the pipe is no longer read
         self.gd = str(ctx["git_dir"])
         self.doc = ctx["doc"]
@@ -283,6 +284,8 @@ class Gate:
         return self.project_hook("prepare-commit-msg", index, args)
 
     def post_commit(self, index: str | None) -> int:
+        if self.made is None:
+            self.made = self.b.head_of(self.ctx)   # before the project's hook: the commit git just made
         self.project_hook("post-commit", index, [])   # the commit is made: git ignores the verdict, and so do we
         return PASS
 
@@ -328,10 +331,15 @@ class Gate:
         status = bytearray()
         try:
             wrapped, env = self.sandboxed(argv)
-            self.child(wrapped, self.ctx["top"], frame(idx) + frame(message), GATE_TIMEOUT, env=env, status=status)
-        except OSError as e:
-            status = bytearray()
+        except Exception as e:   # noqa: BLE001 - whatever stops the wrapping, the hook isn't run (and nothing passes)
+            wrapped = None
             self.say(str(e))
+        if wrapped is not None:
+            try:
+                self.child(wrapped, self.ctx["top"], frame(idx) + frame(message), GATE_TIMEOUT, env=env, status=status)
+            except OSError as e:
+                status = bytearray()
+                self.say(str(e))
         got = parse_status(bytes(status))
         if got is None:
             if after_commit:
@@ -409,8 +417,7 @@ class Gate:
                         sel.unregister(key.fileobj)
                         continue
                     if status is not None and key.fileobj is proc.stdout:
-                        if len(status) <= STATUS_MAX:
-                            status += chunk
+                        status += chunk[:max(0, STATUS_MAX + 1 - len(status))]   # past the cap: no whole frame
                         continue
                     git_broker.send(self.conn, b"E", chunk)
         except BaseException:

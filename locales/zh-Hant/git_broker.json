@@ -60,5 +60,6 @@
  "git: {why}; the commit {oid} was taken back, {ref} is where it was": "git:{why};commit {oid} 已撤回,{ref} 回到原來的位置",
  "git: {why}; the commit {oid} couldn't be taken back ({ref} moved meanwhile)": "git:{why};commit {oid} 撤不回來({ref} 在這段時間又動了)",
  "git: a hook's request is over its limit; the commit is refused": "git:hook 送來的請求超過上限;這次 commit 被拒絕",
- "a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run": "這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行"
+ "a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run": "這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行",
+ "another git call is changing this worktree; the commit wasn't started, try it again when that one ends": "另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次"
 }

@@ -267,6 +267,7 @@ git <sub> runs in place, inside your own sandbox, not through the platform; noth
 git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
 a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run
 git: stopped after <s> seconds (the platform's limit for one call)
+another git call is changing this worktree; the commit wasn't started, try it again when that one ends
 the working folder can't be resolved; nothing was run
 <project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
 git: a hook's request is over its limit; the commit is refused

@@ -267,6 +267,7 @@ git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都�
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
 這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 git:<s> 秒後停止(平台對單次呼叫的上限)
+另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
 git:hook 送來的請求超過上限;這次 commit 被拒絕

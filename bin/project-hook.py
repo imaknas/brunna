@@ -27,6 +27,7 @@ import os
 import pathlib
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -62,6 +63,28 @@ def relay(fd: int) -> None:
         pass
 
 
+def stopped(signum, _frame):
+    """The broker stops this program at the hook's limit or when the caller goes away (SIGTERM to its group, which the
+    hook, in a session of its own, isn't in): the hook goes with it, and the copies (main's finally)."""
+    raise SystemExit(128 + signum)
+
+
+def read_copy(path: pathlib.Path) -> bytes:
+    """The message copy as the hook left it: a regular file, no link followed, not blocking (a FIFO in its place would
+    hold the commit to its limit), capped."""
+    f = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(f).st_mode):
+            raise ValueError("the hook left its message copy as something other than a file")
+        chunks, n = [], 0
+        while n <= MESSAGE_CAP and (chunk := os.read(f, 1 << 16)):
+            chunks.append(chunk)
+            n += len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(f)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     for opt in ("--hook", "--folder", "--workspace", "--top"):
@@ -77,6 +100,7 @@ def main(argv: list[str]) -> int:
     base = names.resolve(pathlib.Path(a.workspace), "product", ".{}") / "hook"
     base.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(prefix="run.", dir=base))
+    proc = None
     try:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env["TMPDIR"] = str(work)
@@ -101,26 +125,33 @@ def main(argv: list[str]) -> int:
             t = threading.Thread(target=relay, args=(r,), daemon=True)
             t.start()
             code = proc.wait()
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)   # what it left running
-            except OSError:
-                pass
+            kill(proc)   # what it left running
             t.join(1)   # a child that left its session still holds the pipe: not waited for
             code = 128 - code if code < 0 else code
         after = None
         if message is not None:
-            with open(work / "COMMIT_EDITMSG", "rb") as f:
-                after = f.read(MESSAGE_CAP + 1)
+            after = read_copy(work / "COMMIT_EDITMSG")
         sys.stderr.flush()
         out = sys.stdout.buffer
         out.write(b"S" + struct.pack(">i", code) + frame(after))
         out.flush()
         return 0
     finally:
+        if proc is not None:
+            kill(proc)
         shutil.rmtree(work, ignore_errors=True)
 
 
+def kill(proc) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stopped)
+    signal.signal(signal.SIGHUP, stopped)
     try:
         rc = main(sys.argv[1:])
     except Exception as e:   # no status frame: the broker refuses the commit and shows this

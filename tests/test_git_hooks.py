@@ -24,6 +24,8 @@ sys.path.insert(0, str(BIN))
 import git_broker  # noqa: E402
 import git_hooks  # noqa: E402
 
+REAL_SANDBOXED = git_hooks.Gate.sandboxed
+
 # stands in for the test runner: the tree of the index bytes on its stdin (written into a throwaway object folder, as
 # the runner's export does), recorded; its verdict from a file
 FAKE_RUNNER = textwrap.dedent("""\
@@ -273,8 +275,7 @@ def git_broker_socket() -> str:
     return names.env_names("GIT_SOCKET")[1]
 
 
-@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
-class ProjectHooks(HooksBase):
+class ProjectHooksBase(HooksBase):
     """Step 3 slice 2: the project's own hooks folder (registry git_hooks), each hook run by bin/project-hook.py inside
     the project's own service profile (the real Seatbelt; sandboxed-run's wrapping is what Gate.sandboxed does live,
     tested apart below)."""
@@ -301,6 +302,9 @@ class ProjectHooks(HooksBase):
         f = self.out / name
         return f.read_text() if f.exists() else ""
 
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class ProjectHooks(ProjectHooksBase):
     def test_pre_commit_decides_and_sees_the_in_flight_index(self):
         self.hook("pre-commit", """\
             git diff --cached --name-only > "$OUT/staged.$$"
@@ -439,6 +443,117 @@ class ProjectHooks(HooksBase):
             r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("couldn't be run in its sandbox", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class ProjectHooksReview(ProjectHooksBase):
+    """The code review's findings on the project's hooks (git-broker.md, "Slice 2 as built")."""
+
+    def test_a_call_that_passed_the_early_check_is_still_refused_once_it_runs(self):
+        """1: a call accepted before the commit began (waiting for its stdin or its slot) is checked again as it
+        starts, under the same lock as the commit's hold."""
+        self.hook("pre-commit", """\
+            env -u GIT_INDEX_FILE git add g 2>>"$OUT/err"; echo "add $?" >> "$OUT/r"
+            """)
+        (self.ws / "g").write_text("g\n")
+        with mock.patch.object(git_broker.Broker, "in_commit", lambda b, gd: False):
+            r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(self.out_of("r").split(), ["add", "0"])
+        self.assertIn("a commit is under way in this worktree", self.out_of("err"))
+        self.assertEqual(self.owner_git("ls-tree", "--name-only", "HEAD").stdout.split(), [".gitignore", "f"])
+
+    def test_the_hold_and_the_count_exclude_each_other(self):
+        gd = self.ws / ".git"
+        call = mock.Mock(op="add", sub="add")
+        with self.broker.holding(gd):
+            with self.assertRaises(git_broker.Answer):
+                with self.broker.writing({"git_dir": gd}, call):
+                    pass
+        with self.broker.writing({"git_dir": gd}, call):
+            with self.assertRaises(git_broker.Answer) as cm:
+                with self.broker.holding(gd):
+                    pass
+            self.assertIn("another git call", str(cm.exception))
+        with self.broker.holding(gd):   # the control: both released
+            pass
+        self.assertEqual((self.broker.writers, self.broker.committing), ({}, set()))
+
+    def test_a_hook_past_its_limit_is_stopped_with_its_copies(self):
+        """2: the launcher stops its hook when the broker stops it."""
+        self.hook("pre-commit", """\
+            echo $$ > "$OUT/pid"
+            sleep 300
+            """)
+        before = self.head()
+        with mock.patch.object(git_hooks, "GATE_TIMEOUT", 4), mock.patch.object(git_hooks, "GATE_GRACE", 5):
+            r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.head(), before)
+        pid = int(self.out_of("pid"))
+        import time
+        for _i in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the hook is still running")
+        self.assertEqual(list((self.ws / ".brunna" / "hook").iterdir()), [])
+
+    def test_a_post_commit_that_moves_the_branch_from_another_worktree_hides_nothing(self):
+        """3: the commit checked is the one git made, as post-commit saw it, not whatever the branch names after."""
+        r = self.wrapped("worktree", "add", "-q", "-b", "side", "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.ws / "sub").write_text("a file\n")
+        self.owner_git("add", "sub")
+        self.owner_git("commit", "-q", "-m", "sub")
+        before = self.head()
+        other = self.owner_git("commit-tree", "HEAD^{tree}", "-m", "elsewhere").stdout.strip()
+        (self.ws / "sub").unlink()
+        self.owner_git("init", "-q", str(self.ws / "sub"))
+        self.owner_git("commit", "-q", "--allow-empty", "-m", "inner", cwd=self.ws / "sub")
+        self.hook("post-commit", f"""\
+            env -u GIT_INDEX_FILE git -C "{self.ws / 'wt'}" update-ref refs/heads/work {other} 2>>"$OUT/err"
+            echo "moved $?" >> "$OUT/r"
+            """)
+        r = self.wrapped("commit", "-q", "-a", "--no-verify", "-m", "all")
+        # the broker already refuses to move a branch checked out elsewhere; and the commit checked is git's own
+        self.assertNotEqual(self.out_of("r").split(), ["moved", "0"])
+        self.assertIn("checked out in a worktree", self.out_of("err"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("submodule", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        # the control: the same move from the other worktree once the branch isn't checked out there
+        self.owner_git("checkout", "-q", "--detach")
+        r = self.wrapped("update-ref", "refs/heads/work", other, cwd=self.ws / "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_live_wrapping_refusing_refuses_the_commit(self):
+        """The live seam (isolation.wrap → sandboxed-run): this throwaway project isn't in the machine's registry, so
+        sandboxed-run refuses it; that is a hook that couldn't be run, never a pass."""
+        self.hook("pre-commit", "exit 0\n")
+        before = self.head()
+        with mock.patch.object(git_hooks.Gate, "sandboxed", REAL_SANDBOXED):
+            r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertNotEqual(r.returncode, 0)
+        err = r.stderr.decode()
+        self.assertIn("couldn't be run in its sandbox", err)
+        self.assertIn("sandboxed-run", err)
+        self.assertEqual(self.head(), before)
+
+    def test_a_fifo_left_for_the_message_doesnt_hold_the_commit(self):
+        self.hook("commit-msg", """\
+            rm "$1"; mkfifo "$1"
+            """)
+        import time
+        t = time.monotonic()
+        before = self.head()
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertLess(time.monotonic() - t, 30)
+        self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.head(), before)
 
 

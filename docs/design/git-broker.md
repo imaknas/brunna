@@ -3867,6 +3867,29 @@ this slice touches `registry.py`. No project has `enforce.git: platform`.
   - so did every project's `policy.policy`, as JSON;
   - no project has `enforce.git: platform` or `git_hooks`.
 
+**Slice 2, after the blind code review (12-03).** One blocking finding and two should-fix; all taken, with tests in
+`ProjectHooksReview`.
+- **A call accepted before the commit began ran inside it** (blocking). The early refusal happened before the call's
+  stdin and its slot, which can both be long, and the gate frees the commit's slot while its hooks run.
+  - Now every call but a commit is checked again as it starts running (`Broker.writing`) and counted while it runs.
+  - A commit doesn't start while another call runs in that worktree (`holding` refuses it, with the reason).
+  - Both checks are one step under the broker's lock.
+- **A hook past its limit kept running** (should-fix, reproduced by the review). The broker's stop reached only the
+  launcher's group. The launcher now handles SIGTERM and SIGHUP: it kills the hook's group and removes its copies.
+- **A `post-commit` moving the branch from another worktree** (should-fix). The broker already refuses that move
+  ("checked out in a worktree", now in a test). As a second line, the commit checked after git exits is the one HEAD
+  named when `post-commit` ran (`Gate.made`), not whatever the branch names after.
+- **Nits taken:**
+  - the launcher reads the message copy without following a link or blocking on a FIFO;
+  - the status is capped exactly;
+  - any failure to wrap refuses the commit.
+- **Left, said here:**
+  - The hook gets the owner's `HOME` path through `kept_env`, as the test runner's tiers do; the sandbox doesn't let
+    it write there.
+  - The live `sandboxed-run` path is tested only through its refusal, for a project not in the machine's registry.
+    A whole hook run through it needs a registered project, so it waits for step 6's throwaway project switched on
+    end to end.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
