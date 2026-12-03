@@ -325,6 +325,13 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   works beside the session (rebase and test off to the side, fast-forward the tested commit, run in the background),
   after step 1 (flaky retries, whole-repo rules at commit). Step 1 built 12-01 (the owner chose step 1 first); step 2
   waits for the owner's go. Step 1 is judged by the waiting report's next week (flaky merges, rule failures at merge).
+- Landing through pull requests, for owners who want it (`merge-via-pr.md`, 12-03, design r3 after two blind reviews, not
+  built; asked by the owner). Measured first: verifying ahead in the background adds nothing to the direct path
+  (the median lead time from a branch's last commit to its merge is about 20 s, and the machine is saturated), so the
+  direct path stays with step 2 above, plus one rules line (a dry run in the background before a wait). The PR path is
+  r3's first version: an unsandboxed project's branch pushed as it is, the forge's CI as the test of record, auto-merge,
+  and a watcher that tells the session. Sandboxed projects, the hub's own repo and hub-posted statuses are listed as
+  what each would need. Waits for the owner: whether to build it now, and `merge.via` owner-only.
 
 ### 5. Smaller items
 
@@ -462,6 +469,7 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   - **D10**: whether r2's steps 3–5 are built now as hardening. Provisionally: steps 1–2 built 11-14, steps 3–5 wait for
     D9.
 - test-waiting B8 and A2.
+- merge-via-pr: whether to build the PR path now; `merge.via` owner-only; the dry-run line in `merge.md`.
 - Positioning: no wording decision is recorded since the README was rewritten.
 - Principal Handoff: whether to send the drafted ACP RFD.
 - nono: whether to report its missing port restriction upstream.
