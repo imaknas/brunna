@@ -375,7 +375,7 @@ class Runner(unittest.TestCase):
         self.declare(v=2, code=["src/**"], tests=[{"tier": "full", "run": "true", "when": ["merge"]}])
         (self.ws / "docs.md").write_text("x")
         r = self.run_()
-        self.assertIn("nothing to run", r.stdout)
+        self.assertIn("nothing to run", r.stdout, r.stderr)
         (self.ws / "src").mkdir()
         (self.ws / "src" / "a.py").write_text("x")
         r = self.run_()
@@ -588,3 +588,23 @@ class ExportCharacterized(unittest.TestCase):
                 self.assertEqual(self.exported(run), files)
         self.assertEqual(self.git(self.repo, "status", "--porcelain"), "M  a.txt\n M c.txt\nA  d.txt\n?? e.txt",
                          "the repo's index and worktree are as they were")
+
+    def test_nothing_is_written_into_the_repo(self):
+        def objects():
+            return sorted(str(p.relative_to(self.repo / ".git" / "objects"))
+                          for p in (self.repo / ".git" / "objects").rglob("*") if p.is_file())
+        before, index = objects(), (self.repo / ".git" / "index").read_bytes()
+        for source in ("worktree", "index", "rev"):
+            with self.subTest(source=source):
+                run = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+                self.mod.export(self.repo, source, "HEAD" if source == "rev" else None, run)
+                self.assertEqual(objects(), before)
+                self.assertEqual((self.repo / ".git" / "index").read_bytes(), index)
+
+    def test_staged_bytes_are_tested_instead_of_the_repos_index(self):
+        tree, files = self.expected("index")
+        staged = (self.repo / ".git" / "index").read_bytes()
+        self.git(self.repo, "reset", "-q")   # the repo's own index now differs from the bytes handed over
+        run = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+        self.assertEqual(self.mod.export(self.repo, "index", None, run, index=staged), tree)
+        self.assertEqual(self.exported(run), files)

@@ -67,6 +67,7 @@ TIMEOUT = 1800
 GRACE = 10
 SLOT_WAIT = 60
 KEEP_OUTPUTS = 50
+INDEX_CAP = 256 << 20   # --index-stdin: the in-flight index the git broker hands over (its own cap)
 
 
 CALLERS = ("merge-branch",)   # the callers that name themselves in AGENTHUB_TEST_CALLER
@@ -190,13 +191,14 @@ def refused(name, why) -> str:
              "be done here ({why}); nothing was run", cli=names.current("cli"), project=name, why=why)
 
 
-def run_wrapped(name: str, argv: list[str], env: dict) -> int:
+def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = None) -> int:
     """The same run through sandboxed-run, in the fixed environment run_as_project gave: its output as it comes, its
     exit code. The runner itself exits 0, 1 or 2; anything else is the sandbox not starting (sandboxed-run's refusal,
     78; sandbox-exec unable to apply a profile inside another sandbox, 71, measured), reported as the runner's own
     refusal with exit 2, not as a service's."""
     sys.stdout.flush()
-    r = subprocess.run(argv, env=env, stderr=subprocess.PIPE, text=True, errors="replace")
+    r = subprocess.run(argv, env=env, stderr=subprocess.PIPE, input=stdin)
+    r.stderr = r.stderr.decode("utf-8", errors="replace")
     if r.returncode < 0:   # killed by a signal: the run stopped, the sandbox had started (review 2 nit)
         sys.stderr.write(r.stderr)
         print(_("{cli} test: the run of {project}'s tests was stopped by signal {signal}; nothing passed",
@@ -213,15 +215,32 @@ def run_wrapped(name: str, argv: list[str], env: dict) -> int:
 is_control = policy.is_control   # a tracked path at or under one of the control names, at any depth
 
 
-def export(top: pathlib.Path, source: str, rev: str | None, run: pathlib.Path, skip: list[str] = ()) -> str:
+def export(top: pathlib.Path, source: str, rev: str | None, run: pathlib.Path, skip: list[str] = (),
+           index: bytes | None = None) -> str:
     """Writes the tested content to run/tree; returns its tree id (always the whole tree's: what a pass is recorded
     for). skip: control-file names left out of the files written (a sandboxed project's run folder is in its own
-    workspace, where its sandbox may create none of them at any depth; they hold settings and hooks, not test input)."""
-    idx = {"GIT_INDEX_FILE": str(run / "index")}
+    workspace, where its sandbox may create none of them at any depth; they hold settings and hooks, not test input).
+    index: with source "index", the staged content to test instead of the repo's index (the commit gate through the git
+    broker hands the in-flight index's bytes, git-broker.md step 3). Every object it writes goes into the run's own
+    object folder, the repo's objects its alternate: nothing is written into the repo (in a project whose git goes
+    through the platform its git dirs aren't writable here)."""
+    objects = run / "objects"
+    objects.mkdir()
+    env = {"GIT_OBJECT_DIRECTORY": str(objects),
+           "GIT_ALTERNATE_OBJECT_DIRECTORIES": git(top, "rev-parse", "--path-format=absolute", "--git-path", "objects")}
+    idx = {**env, "GIT_INDEX_FILE": str(run / "index")}
     if source == "rev":
-        tree = git(top, "rev-parse", f"{rev}^{{tree}}")
+        tree = git(top, "rev-parse", f"{rev}^{{tree}}", env=env)
     elif source == "index":
-        tree = git(top, "write-tree")
+        # a copy, never the index itself: write-tree would rewrite it (its cache-tree), and under a commit git holds
+        # its lock. The index is git's (GIT_INDEX_FILE, which git sets for a hook: -a and pathspec commits) unless
+        # given
+        if index is None:
+            named = os.environ.get("GIT_INDEX_FILE") or git(top, "rev-parse", "--path-format=absolute", "--git-path",
+                                                             "index")
+            index = pathlib.Path(named).read_bytes()
+        (run / "staged-index").write_bytes(index)
+        tree = git(top, "write-tree", env={**env, "GIT_INDEX_FILE": str(run / "staged-index")})
     else:
         git(top, "read-tree", "HEAD", env=idx)
         git(top, "add", "-A", env=idx)
@@ -572,7 +591,13 @@ def main(argv: list[str]) -> int:
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--rev")
     src.add_argument("--index", action="store_true")
+    src.add_argument("--index-stdin", action="store_true", help=argparse.SUPPRESS)   # the git broker's commit gate
     a = ap.parse_args(argv)
+    staged = sys.stdin.buffer.read(INDEX_CAP + 1) if a.index_stdin else None
+    if staged is not None and len(staged) > INDEX_CAP:
+        print(f"{names.current('cli')} test: " + _("the staged index is too big to test"), file=sys.stderr)
+        return 2
+    a.index = a.index or a.index_stdin
     signal.signal(signal.SIGTERM, _on_term)
     started = time.monotonic()
     name = None
@@ -588,7 +613,7 @@ def main(argv: list[str]) -> int:
             inner = isolation.run_as_project(*claimed, [*hubconf.launch(BIN / "test-runner.py"), *argv],
                                              names.env_names("TEST_WRAPPED")[1])
             if inner:
-                return run_wrapped(name, *inner)
+                return run_wrapped(name, *inner, stdin=staged)
         top, git_dir, common = repo_dirs(cwd)
         main_dir = common.parent if common.name == ".git" else top
         name, doc = same_project(claimed, project_of(main_dir), top, common)
@@ -605,7 +630,11 @@ def main(argv: list[str]) -> int:
     failed = False
     env = None   # its TMPDIR is removed with the run: kept here, never read back from a file in a folder the project writes
     try:
-        tree_id = export(top, "rev" if a.rev else "index" if a.index else "worktree", a.rev, run, sandbox_controls(doc))
+        tree_id = export(top, "rev" if a.rev else "index" if a.index else "worktree", a.rev, run, sandbox_controls(doc),
+                         staged)
+        # the exported tree's objects are in the run's own folder: this process's later git (which tiers changed)
+        # reads them from there; the tiers' environment is fixed and doesn't carry it
+        os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(run / "objects")
         tree = run / "tree"
         decl = declaration(name, doc, tree, run)
         if a.tier:
