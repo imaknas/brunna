@@ -174,7 +174,7 @@
  "brunna: in a session with brunna mcp, call {name}'s tools as {name}__<tool> instead: they keep jobs, parallel calls and answers past a timeout this command line may not. Not in your tool list yet? Reconnect brunna mcp (a service consumed just now is added within a minute). This command is for people, scripts and coding agents with no MCP.": "brunna:有 brunna mcp 的 session 請改用 {name}__<工具> 叫 {name} 的工具：它們有 job、能並行，逾時後也會補回答案，這個命令列不一定有。工具清單裡還沒有？重新連線 brunna mcp(剛加的服務一分鐘內會加進去)。這個指令是給人、腳本和沒有 MCP 的 coding agent 用的。",
  "modern ({version})": "新版({version})",
  "legacy (initialize)": "舊版(initialize)",
- "its MCP server is {era}: it didn't answer server/discover within {s} seconds, so it was started again and asked with initialize": "它的 MCP 伺服器是{era}:它在 {s} 秒內沒有回應 server/discover，所以重新啟動，改用 initialize 問",
  "its MCP server is {era}: it exited on server/discover, so it was started again ({ms} ms)": "它的 MCP 伺服器是{era}:它收到 server/discover 就結束了，所以重新啟動({ms} 毫秒)",
- "its MCP server is {era}; it answered server/discover in {ms} ms": "它的 MCP 伺服器是{era}，在 {ms} 毫秒內回應了 server/discover"
+ "its MCP server is {era}; it answered server/discover in {ms} ms": "它的 MCP 伺服器是{era}，在 {ms} 毫秒內回應了 server/discover",
+ "its MCP server didn't answer server/discover within {s} seconds, so it was started again and served {era}. A server must answer a request it doesn't know (-32601, as JSON-RPC asks): one that stays silent costs {s} seconds at every start. Its author is the one to fix it": "它的 MCP 伺服器在 {s} 秒內沒有回應 server/discover，所以重新啟動，以{era}服務。伺服器收到不認得的請求必須回應(-32601，JSON-RPC 這樣要求)；一直不回應的話，每次啟動都要多等 {s} 秒。這要由它的作者修正"
 }

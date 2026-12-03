@@ -1075,12 +1075,15 @@ def _check_catalog(names_: list[str]) -> int:
 
 
 def era_line(child) -> str:
-    """Which era of MCP the service's server is in, and how its probe went (step 13a)."""
+    """Which era of MCP the service's server is in, and how its probe went (step 13a). A server silent to the probe is
+    named (the owner, 12-03: its silence isn't kept, so it costs START_S at every start; its author fixes it)."""
     import service_tools
     era = (_("modern ({version})", version=child.protocol) if child.era == "modern" else _("legacy (initialize)"))
     if child.how == "silent":
-        return _("its MCP server is {era}: it didn't answer server/discover within {s} seconds, so it was started "
-                 "again and asked with initialize", era=era, s=int(service_tools.START_S))
+        return _("its MCP server didn't answer server/discover within {s} seconds, so it was started again and served "
+                 "{era}. A server must answer a request it doesn't know (-32601, as JSON-RPC asks): one that stays "
+                 "silent costs {s} seconds at every start. Its author is the one to fix it", era=era,
+                 s=int(service_tools.START_S))
     if child.how == "exited":
         return _("its MCP server is {era}: it exited on server/discover, so it was started again ({ms} ms)", era=era,
                  ms=int((child.probe_s or 0) * 1000))
@@ -1142,7 +1145,7 @@ def cmd_scratch_check(args: list[str]) -> int:
         child.handshake(service_tools.START_S)
         say("✓ " + _("its MCP server answers its first request and tools/list within {s} seconds ({n} {n:tool|tools})",
                      s=int(service_tools.START_S), n=len(child.tools)))
-        say("✓ " + era_line(child))
+        say(("⚠️ " if child.how == "silent" else "✓ ") + era_line(child))
         if child.too_many:
             say("✗ " + _("it lists more than {n} tools", n=mcp_relay.MAX_TOOLS))
             failed = True

@@ -176,6 +176,26 @@ class Probe(Base):
             self.assertEqual(service_tools.era_file("own", None), self.dir / "services" / "eras" / "own.json")
 
 
+class Check(Base):
+    def test_service_check_names_a_server_silent_to_the_probe(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("svccmd_eras", str(ROOT / "bin" / "service-cmd.py"))
+        spec = importlib.util.spec_from_loader("svccmd_eras", loader)
+        m = importlib.util.module_from_spec(spec)
+        loader.exec_module(m)
+        c = self.child("silent", era_file=False)
+        c.start()
+        c.handshake(1.0)
+        line = m.era_line(c)
+        self.assertIn("-32601", line)
+        self.assertIn("server/discover", line)
+        d = self.child("legacy", era_file=False)
+        d.start()
+        d.handshake(10)
+        self.assertNotIn("-32601", m.era_line(d), "one that answers isn't named")
+
+
 class Mrtr(Base):
     def setUp(self):
         super().setUp()

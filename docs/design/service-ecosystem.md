@@ -1991,6 +1991,15 @@ a `list_changed` after a swap, and the connect question by MRTR (both need a mod
    this until it was given the `-32601` that SDK servers answer; `docs/service-authors.md` now tells authors. Whether to
    keep "silent, then served legacy" per version, so it costs once, is the owner's.
 
+**The owner's decisions (12-03), as recommended:**
+1. The silent child's second start keeps its own `START_S`, as built (a start takes at most about 40 s; tools that come
+   up late are added and the client told).
+2. "Silent, then legacy" isn't kept: silence stays uncached (12-03, 2), or a modern server that happens to start slowly
+   on a loaded hub would be served legacy until its next version. Instead `brunna service check` names a server that
+   stayed silent to `server/discover` and was then served legacy (⚠️, the check doesn't fail on it): not answering a
+   request it doesn't know breaks JSON-RPC (`-32601`), costs `START_S` at every start, and is its author's to fix. Built
+   12-03 (`era_line`, `tests/test_mcp_eras.py`).
+
 ## Steps
 
 Each gets its own blind review before it is built.
