@@ -60,6 +60,8 @@ PASSWORD = hubconf.secrets_dir() / "backup-password"
 B2ENV = hubconf.secrets_dir() / "b2-env"
 RESTIC = shutil.which("restic") or "/opt/homebrew/bin/restic"
 DIFF_LIMIT = 50 * 1024 * 1024
+# what restic says when the repository isn't there yet: only then is it made (any other failure is said as it is)
+NO_REPO = ("unable to open config file", "Is there a repository at the following location?", "repository does not exist")
 
 
 def now() -> datetime.datetime:
@@ -107,9 +109,16 @@ def ensure_repo() -> None:
         PASSWORD.chmod(0o600)
         say(_("Generated the backup password: {path} (keep a copy of its content in a password manager: if the hub "
               "machine is lost, only that copy can decrypt the backups)", path=PASSWORD))
-    if restic("cat", "config", check=False, capture=True).returncode != 0:
-        say(_("Creating repository {repo}", repo=CFG["repo"]))
-        restic("init")
+    # no lock: the check must not depend on writing one (12-04: with the B2 storage cap reached, writing the lock failed,
+    # restic retried for minutes, and a failure was taken for "no repository" and init ran against the existing one)
+    r = restic("cat", "config", "--no-lock", check=False, capture=True)
+    if r.returncode == 0:
+        return
+    if not any(m in (r.stderr or "") for m in NO_REPO):
+        raise RuntimeError(_("restic can't read the repository {repo} (exit {code}): {detail}", repo=CFG["repo"],
+                             code=r.returncode, detail=(r.stderr or "").strip()[-400:]))
+    say(_("Creating repository {repo}", repo=CFG["repo"]))
+    restic("init")
 
 
 # ---------- stage ----------

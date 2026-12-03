@@ -110,8 +110,9 @@ class Golden(unittest.TestCase):
                 sub = cmd[1]
                 if sub in restic_fail:
                     return subprocess.CompletedProcess(cmd, 1, "", "Fatal: canned restic error\n")
-                if sub == "cat":
-                    return subprocess.CompletedProcess(cmd, 1, "", "")
+                if sub == "cat":   # no repository yet: restic's own words for it (backup.NO_REPO)
+                    return subprocess.CompletedProcess(cmd, 1, "", "Fatal: repository does not exist: unable to open "
+                                                                    "config file\n")
                 if sub == "backup":
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(SUMMARY, separators=(",", ":")) + "\n", "")
                 if sub == "restore" and restore["write"]:
