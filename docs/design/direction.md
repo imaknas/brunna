@@ -182,7 +182,7 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
      built 12-03 as a change of its own ("Open point E"): a run started outside the project's sandbox keeps
      `<state>/test-results/<project>.jsonl` and believes only what the run inside reports on a pipe; a session's own run
-     inside the sandbox keeps the repo's store (the owner was asked whether it should take no hits at all). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
+     inside the sandbox keeps the repo's store (the owner's decision, 12-03: "keep", since that path can move main itself until D). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
      runtimes' session renderings,
      brunna's own git flows onto the broker, the service declared and a throwaway project switched on end to end), and
      `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Switching on is then the

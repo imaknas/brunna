@@ -3650,8 +3650,9 @@ A run gets there in one of two ways:
    - A confined run keeps the repo's store: its hits are the project's own claims, used only by runs that are the
      project's own anyway.
    - No wrapped run reads the repo's store.
-   - The owner was asked whether confined runs should take no hits at all (question `m12032124-1c59`), and this
-     default stands until they answer.
+   - **Decided by the owner (12-03, "keep"):** confined runs keep the repo's store and its hits. Taking no hits
+     there would rerun a session's tests at every merge and every commit's lint, and it would buy nothing, since a
+     confined `merge-branch` can move main itself until D.
 4. **Sandboxed means `isolation.sandboxed()`** (the review's blocking 2). A project in `service_sandbox_exempt` has
    its services and jobs run unsandboxed as the owner, so its processes could write `.state` as well. Its runs aren't
    wrapped and keep the repo's store, as unsandboxed projects do.
