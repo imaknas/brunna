@@ -257,6 +257,30 @@ def project_at(d) -> tuple[str, dict] | None:
     return best[:2] if best else None
 
 
+def op_lock(folder, git_dir=None) -> pathlib.Path:
+    """The folder the platform's git work in this repo or worktree is serialized on (with-lock.sh, memory_paths.locked):
+    <its git dir>/<REPO_LOCK>, or, for a project whose git goes through the platform (docs/design/git-broker.md, step 5,
+    slice 5c), <its top>/<product folder>/<REPO_LOCK>: none of its sandboxes writes a git dir. The same answer for the
+    owner and the project, by the registry, so both take the same lock."""
+    import policy
+    found = gitdirs.dirs(folder) if git_dir is None else None
+    gd = pathlib.Path(git_dir) if git_dir is not None else (found.git_dir if found else None)
+    if gd is None:
+        raise Unavailable(f"{folder} is in no repo")
+    at = project_at(folder)
+    if at and policy.git_platform(at[1]):
+        top = found.top if found is not None else (gitdirs.dirs(folder) or gitdirs.Dirs(pathlib.Path(folder), gd, gd)).top
+        return names.resolve(pathlib.Path(top), "product", ".{}") / names.REPO_LOCK
+    return gd / names.REPO_LOCK
+
+
+def _lock_at(folder) -> str:
+    try:
+        return str(op_lock(folder))
+    except Unavailable:   # no repo to tell: the job says so itself (memory_paths.Blocked)
+        return ""
+
+
 def sandbox_of(cwd) -> tuple[str, dict] | None:
     """The sandboxed project this folder is under, the nearest, as a hook's cwd names it or as it resolves (gitdirs.holder). As
     named comes first: a folder a sandboxed project owns can be swapped for a link after the runtime took it as the session's
@@ -449,7 +473,8 @@ def _sync_memory(name: str, doc: dict, memdir, branch: str, lock: bool) -> tuple
     with tmp as d:
         bundle = pathlib.Path(d) / "memory.bundle"
         with bundle.open("wb") as fh:
-            r = job(name, memdir, "memory-sync", memdir, bare, branch, *(["--lock"] if lock else []),
+            r = job(name, memdir, "memory-sync", memdir, bare, branch,
+                    *(["--lock", f"--lock-at={_lock_at(memdir)}"] if lock else []),
                     "--rules=" + ",".join(memory_paths.rules_names()), out=fh, timeout=BUNDLE_TIMEOUT_S, cap=MAX_BUNDLE)
         err = memory_paths.quoted(r.stderr, memory_paths.SAID)   # the project's own text
         if r.returncode == EX_SANDBOX:
@@ -517,6 +542,13 @@ def _not_in_index(name: str) -> int:
 def main(argv: list[str]) -> int:
     if argv[:1] == ["run-as"] and len(argv) >= 5 and argv[3] == "--":
         return run_as_cli(argv[1], argv[2], argv[4:])
+    if argv[:1] == ["op-lock"] and len(argv) == 2:   # with-lock.sh: where its lock folder goes
+        try:
+            print(op_lock(argv[1]))
+        except Unavailable as e:
+            print(e, file=sys.stderr)
+            return 1
+        return 0
     if argv[:1] == ["memory-remote"] and len(argv) == 2:
         remote, why = memory_remote(pathlib.Path(argv[1]))
         if why:

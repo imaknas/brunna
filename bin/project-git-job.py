@@ -466,6 +466,15 @@ def op_remove_dep(wt: str, dep: str, marker: str, line: str) -> int:
         if d.is_symlink() or not d.is_dir():
             return 1
     shutil.rmtree(d)
+    if marker.startswith("top:"):   # a switched-on project: the worktree's own platform folder (git-broker.md step 5)
+        name = marker[len("top:"):]
+        if not name or "/" in name:
+            return 1
+        place = names.resolve(pathlib.Path(wt), "product", ".{}")
+        place.mkdir(exist_ok=True)
+        with open(place / name, "a") as fh:
+            fh.write(line + "\n")
+        return 0
     gd = out(wt, "rev-parse", "--absolute-git-dir").strip()
     if gd and "/" not in marker:
         with open(pathlib.Path(gd) / marker, "a") as fh:
@@ -706,8 +715,9 @@ def op_memory_sync(memdir: str, bare: str, branch: str, *flags: str) -> int:
             memory_paths.RULES_NAMES = tuple(n for n in f[len("--rules="):].split(",") if n)
     if "--lock" not in flags:
         return memory_sync(memdir, bare, branch)
+    at = next((f[len("--lock-at="):] for f in flags if f.startswith("--lock-at=")), None)
     try:
-        with memory_paths.locked(memdir):
+        with memory_paths.locked(memdir, at):
             return memory_sync(memdir, bare, branch)
     except memory_paths.Blocked as e:
         sys.stderr.write(f"not synced this time: {e}\n")
@@ -778,7 +788,12 @@ def op_memory_remotes(ws: str, branch: str) -> int:
 
 
 def op_exclude(repo: str, pattern: str) -> int:
-    """pattern into the repo's .git/info/exclude (shared by its worktrees) when it isn't there yet."""
+    """pattern into the repo's .git/info/exclude (shared by its worktrees) when it isn't there yet. A project whose git
+    goes through the platform (its sandbox names the broker's socket) asks the broker: none of its sandboxes writes a
+    git dir (docs/design/git-broker.md, step 5, slice 5c)."""
+    if names.env("GIT_SOCKET"):
+        return subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve().parent / "broker_op.py"),
+                               "exclude-add", pattern], cwd=repo).returncode
     common = out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     if not common:
         return 1

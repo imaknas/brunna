@@ -697,6 +697,8 @@ class Broker:
             raise Answer(_("no request came; nothing was run"))
         release()
         req = json.loads(got[1])
+        if isinstance(req, dict) and "op" in req:   # one of the broker's own operations (bin/broker_op.py)
+            return self.platform_op(conn, project, doc, projects, req), "op", str(req.get("op"))
         argv, cwd, env = req.get("argv"), req.get("cwd"), req.get("env") or {}
         if not (isinstance(argv, list) and all(isinstance(a, str) for a in argv) and isinstance(cwd, str)
                 and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())):
@@ -732,6 +734,53 @@ class Broker:
             if call.kind == git_allow.CONFIG:
                 return self.config_op(conn, ctx, call), "config", call.sub
             return self.p1_op(conn, ctx, call, stdin), "p1", call.sub
+
+    def platform_op(self, conn, project: str, doc: dict, projects: dict, req: dict) -> int:
+        """An operation of the broker's own that isn't a git command (git-broker.md step 5, slice 5c): what the
+        platform's flows wrote into a git dir themselves before, which no sandbox of a switched-on project may.
+          exclude-add  {pattern}: the pattern as one line of the repo's info/exclude (shared by its worktrees), when it
+                       isn't there; one line, no control characters, at most 1024 bytes. Written through the common
+                       dir's descriptor (as recorded): info/ walked without following a link, the file only a regular
+                       one with one link, the new content renamed over it from a lock made exclusively"""
+        op, cwd = req.get("op"), req.get("cwd")
+        if op != "exclude-add" or not isinstance(cwd, str):
+            raise Answer(_("the platform's git broker has no operation {op}; nothing was run", op=op))
+        pattern = req.get("pattern")
+        if not isinstance(pattern, str) or not pattern or len(pattern.encode()) > 1024 \
+                or any(ord(ch) < 32 or ch == "\x7f" for ch in pattern):
+            raise Answer(_("an exclude pattern is one line of at most 1024 bytes; nothing was run"))
+        ctx = self.context(project, doc, projects, cwd, git_allow.Call(git_allow.CONFIG, sub="exclude-add"))
+        with self.queued(project):
+            fd = self.common_fd(ctx)
+            try:
+                try:
+                    os.mkdir("info", 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                info = os.open("info", DIRF, dir_fd=fd)
+                try:
+                    have = read_at(info, "exclude", CONFIG_CAP)
+                    lines = (have or b"").decode("utf-8", errors="replace").splitlines()
+                    if pattern in lines:
+                        return self.finish(conn, 0)
+                    try:
+                        lk = os.open("exclude.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                     0o644, dir_fd=info)
+                    except FileExistsError:
+                        raise Answer(_("info/exclude is being changed by another call; nothing was run")) from None
+                    try:
+                        write_fd(lk, ("\n".join([*lines, pattern]) + "\n").encode())
+                    finally:
+                        os.close(lk)
+                    os.replace("exclude.lock", "exclude", src_dir_fd=info, dst_dir_fd=info)
+                finally:
+                    os.close(info)
+            except OSError as e:
+                raise Answer(_("info/exclude couldn't be written ({why}); nothing was changed", why=e.strerror or e)) \
+                    from None
+            finally:
+                os.close(fd)
+        return self.finish(conn, 0)
 
     def message_stdin(self, conn, call) -> bytes | None:
         """A message given on stdin (-F -) is read whole before git starts (the slice's review, S1: git commit takes

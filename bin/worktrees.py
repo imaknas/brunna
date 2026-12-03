@@ -440,7 +440,9 @@ def auto_prune(dry_run: bool) -> dict:
                     # reaches what the project can write itself)
                     cmd = REBUILD[dep] if rel == dep else f"cd {rel[:-len(dep) - 1]} && {REBUILD[dep]}"
                     line = _("{date} {dep} → rebuild: {cmd}", date=res['at'][:10], dep=rel, cmd=cmd)
-                    r = project_git.job(as_project(name), p, "remove-dep", p, rel, MARKER, line,
+                    import policy   # a switched-on project's sandboxes write no git dir: the marker goes beside it
+                    marker = f"top:{MARKER}" if policy.git_platform(hubconf.projects().get(name)) else MARKER
+                    r = project_git.job(as_project(name), p, "remove-dep", p, rel, marker, line,
                                         timeout=project_git.BUNDLE_TIMEOUT_S)
                     if r.returncode != 0:
                         res["skipped"].append(_("{label}: removing {dep} failed: {err}", label=label, dep=rel,

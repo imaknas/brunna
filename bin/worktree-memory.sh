@@ -162,11 +162,13 @@ case "$event" in
     "$HUB/bin/py" "$HUB/bin/memory-nudge.py" --session-start 2>/dev/null
     # the nightly worktree cleanup (bin/worktrees.py auto_prune) deleted dependencies here: say how to rebuild them,
     # so the first test run isn't a puzzle
-    if [ -f "$git_dir/agent-hub-deps-pruned" ]; then
+    # (in its git dir, or, for a project whose git goes through the platform, in the worktree's own platform folder)
+    for pruned in "$git_dir/agent-hub-deps-pruned" "$top/.brunna/agent-hub-deps-pruned" "$top/.agent-hub/agent-hub-deps-pruned"; do
+      [ -f "$pruned" ] || continue
       hub_say "(while this worktree sat idle, the nightly cleanup removed dependencies that can be rebuilt, to save space; rebuild them before running code or tests:)"
-      sed 's/^/  /' "$git_dir/agent-hub-deps-pruned"
-      hub_say "  once rebuilt, remove the marker: rm \"{marker}\"" marker="$git_dir/agent-hub-deps-pruned"
-    fi
+      sed 's/^/  /' "$pruned"
+      hub_say "  once rebuilt, remove the marker: rm \"{marker}\"" marker="$pruned"
+    done
     ;;
   end)
     # (a plain folder is checked again by the sync, but with-lock runs git before it). How it went is recorded for the

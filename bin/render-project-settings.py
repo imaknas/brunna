@@ -1219,6 +1219,10 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
     ws = registry.dirs(doc)["workspace"]
     if not ws or not (ws / ".git").is_dir():
         return []
+    if policy.git_platform(doc):
+        # its git goes through the platform: the broker runs these checks through its own hooks folder, and git ignores
+        # .git/hooks (owner point C, docs/design/git-broker.md step 5); switch-on's rebuild leaves none there
+        return []
     want = {} if remove_all else wanted_hooks(doc)   # remove_all: agenthub uninstall
     # the repo's .git is the project's: what is there is read, and the hooks written, by its own job (a symlink
     # planted in .git/hooks then reaches only what the project can write itself; the job replaces it rather than
@@ -1257,13 +1261,21 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
                 continue
             acts.append(("update" if mine else "add", hook))
             if not report:
-                project_git.job(name, ws, "hook-write", ws, hook, input=body)
+                r = project_git.job(name, ws, "hook-write", ws, hook, input=body)
+                if r.returncode != 0:   # never said installed when it wasn't
+                    say(_("{project}: {hook} couldn't be written ({why})", project=name, hook=hook,
+                          why=(r.stderr or "").strip()[-200:] or r.returncode))
+                    continue
                 say((_("{project}: updated {hook} ({why})", project=name, hook=hook, why=why) if mine else
                      _("{project}: installed {hook} ({why})", project=name, hook=hook, why=why)))
         elif mine:
             acts.append(("remove", hook))
             if not report:
-                project_git.job(name, ws, "hook-remove", ws, hook)
+                r = project_git.job(name, ws, "hook-remove", ws, hook)
+                if r.returncode != 0:
+                    say(_("{project}: {hook} couldn't be removed ({why})", project=name, hook=hook,
+                          why=(r.stderr or "").strip()[-200:] or r.returncode))
+                    continue
                 say(_("{project}: the registry no longer wants {hook}; removed it", project=name, hook=hook))
     return acts
 

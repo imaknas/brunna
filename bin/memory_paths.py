@@ -44,6 +44,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import pathlib
 import re
 import signal
 import stat
@@ -249,17 +250,20 @@ def _ended_by_term():
 
 
 @contextlib.contextmanager
-def locked(folder):
-    with _ended_by_term(), _locked(folder):
+def locked(folder, at=None):
+    """at: the lock folder to take (project_git.op_lock's answer, computed by a caller outside a sandbox: for a project
+    whose git goes through the platform it is outside the git dir); by default the git dir's, with-lock.sh's."""
+    with _ended_by_term(), _locked(folder, at):
         yield
 
 
 @contextlib.contextmanager
-def _locked(folder):
+def _locked(folder, at=None):
     found = gitdirs.dirs(folder)
     if not found:
         raise Blocked(f"{folder} is in no repo")
-    lock = found.git_dir / names.REPO_LOCK
+    lock = pathlib.Path(at) if at else found.git_dir / names.REPO_LOCK
+    lock.parent.mkdir(parents=True, exist_ok=True)
     for n in range(LOCK_WAIT_S + 1):
         try:
             lock.mkdir()

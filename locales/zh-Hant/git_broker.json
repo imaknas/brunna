@@ -67,5 +67,9 @@
  " (named in enforce.git_drivers, but running a named driver isn't built yet)": "(enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)",
  "{project}'s git drivers couldn't be read to compare with what the platform's git runs ({why})": "讀不到 {project} 的 git driver,沒辦法跟平台的 git 會執行的比對({why})",
  "{project}'s attributes select the {kind} driver {name}, which your git defines and the platform's git doesn't run{named}: an agent's staging or merge of those files would differ from yours": "{project} 的 attributes 選了 {kind} driver {name},你的 git 有定義它，但平台的 git 不會執行{named}:agent 對這些檔案的 stage 或 merge 會跟你的不一樣",
- "{project} has more files than the platform checks for git drivers; the rest weren't checked": "{project} 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查"
+ "{project} has more files than the platform checks for git drivers; the rest weren't checked": "{project} 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查",
+ "the platform's git broker has no operation {op}; nothing was run": "平台的 git broker 沒有 {op} 這個操作;什麼都沒執行",
+ "an exclude pattern is one line of at most 1024 bytes; nothing was run": "exclude 的 pattern 只能是一行，最多 1024 位元組;什麼都沒執行",
+ "info/exclude couldn't be written ({why}); nothing was changed": "info/exclude 寫不進去({why});什麼都沒改",
+ "info/exclude is being changed by another call; nothing was run": "info/exclude 正在被另一個呼叫修改;什麼都沒執行"
 }

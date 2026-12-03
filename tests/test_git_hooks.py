@@ -1007,5 +1007,99 @@ class Drivers(unittest.TestCase):
         self.assertIn("enforce", registry.PLATFORM_OWNED)
 
 
+
+class PlatformFolder(unittest.TestCase):
+    """Step 5 slice 5c: a switched-on project's platform flows write no git dir: the op lock, the pruned marker and the
+    hook installer (here), info/exclude through the broker (PlatformOp below)."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="pf")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+        self.ws = self.tmp / "ws"
+        subprocess.run(["git", "init", "-q", str(self.ws)], check=True, capture_output=True)
+        self.docs = {"pa": {"name": "pa", "paths": {"workspace": str(self.ws)}, "enforce": {"sandbox": True}}}
+        import hubconf
+        p = mock.patch.object(hubconf, "projects", lambda: self.docs)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_op_lock_leaves_the_git_dir_for_a_switched_on_project(self):
+        import project_git
+        import names
+        self.assertEqual(project_git.op_lock(self.ws), self.ws / ".git" / names.REPO_LOCK)
+        self.docs["pa"]["enforce"]["git"] = "platform"
+        self.assertEqual(project_git.op_lock(self.ws), names.resolve(self.ws, "product", ".{}") / names.REPO_LOCK)
+        self.docs.pop("pa")
+        self.assertEqual(project_git.op_lock(self.ws), self.ws / ".git" / names.REPO_LOCK, "no project: as before")
+
+    def test_memory_paths_takes_the_lock_it_is_given(self):
+        import memory_paths
+        at = self.tmp / "elsewhere" / "op.lock"
+        with memory_paths.locked(self.ws, at):
+            self.assertTrue(at.is_dir())
+            self.assertFalse((self.ws / ".git" / "agent-hub-op.lock").exists())
+        self.assertFalse(at.exists())
+
+    def test_the_pruned_marker_goes_beside_the_git_dir_when_asked(self):
+        (self.ws / ".venv").mkdir()
+        r = subprocess.run([PY, str(BIN / "project-git-job.py"), "remove-dep", str(self.ws), ".venv", "top:m", "a line"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        import names
+        self.assertEqual((names.resolve(self.ws, "product", ".{}") / "m").read_text(), "a line\n")
+        self.assertFalse((self.ws / ".git" / "m").exists())
+        (self.ws / ".venv").mkdir()
+        r = subprocess.run([PY, str(BIN / "project-git-job.py"), "remove-dep", str(self.ws), ".venv", "top:a/b", "x"],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, "a name only")
+
+    def test_the_hook_installer_leaves_a_switched_on_projects_git_dir_alone(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("rps_t", str(BIN / "render-project-settings.py"))
+        rps = importlib.util.module_from_spec(importlib.util.spec_from_loader("rps_t", loader))
+        loader.exec_module(rps)
+        import project_git
+        doc = {**self.docs["pa"], "enforce": {"sandbox": True, "git": "platform"}, "commit_gate": True}
+        with mock.patch.object(project_git, "data", side_effect=AssertionError("not read")), \
+                mock.patch.object(project_git, "job", side_effect=AssertionError("not written")):
+            self.assertEqual(rps.gate("pa", doc, report=False, quiet=True), [])
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class PlatformOp(Fixture):
+    """exclude-add, asked by bin/broker_op.py from inside the project's own profile (as project-git-job's exclude op
+    does for a switched-on project)."""
+
+    def op(self, *args):
+        return self.as_project([PY, str(BIN / "broker_op.py"), *args])
+
+    def test_exclude_add_writes_one_line_once(self):
+        self.made()
+        ex = self.ws / ".git" / "info" / "exclude"
+        before = ex.read_text() if ex.exists() else ""
+        r = self.op("exclude-add", "/.brunna/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ex.read_text().splitlines()[-1], "/.brunna/")
+        self.assertEqual(self.op("exclude-add", "/.brunna/").returncode, 0)
+        self.assertEqual(ex.read_text().count("/.brunna/"), 1, "once")
+        self.assertTrue(ex.read_text().startswith(before), "what was there stays")
+        for bad in ("a\nb", "x" * 1100, "\x01"):
+            with self.subTest(bad[:5]):
+                r = self.op("exclude-add", bad)
+                self.assertNotEqual(r.returncode, 0)
+        # a link in its place is never written through
+        victim = self.tmp / "victim"
+        victim.write_text("owner's\n")
+        ex.unlink()
+        ex.symlink_to(victim)
+        r = self.op("exclude-add", "/other/")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(victim.read_text(), "owner's\n")
+        # the control: written in place, the project's own fence refuses
+        r = self.as_project(["/bin/sh", "-c", f"echo x >> {ex.parent / 'exclude2'}"])
+        self.assertNotEqual(r.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4250,6 +4250,28 @@ The list above stands with these changes.
   - `/.brunna/` is excluded, and the marker there can be forged, harmlessly;
   - switch-on removes the old `.git/hooks/` files.
 
+**Slice 5c as built (12-04).** For a switched-on project only; every other project's paths are as before. The live
+check compared byte for byte.
+- **The op lock** (`project_git.op_lock`) is `<worktree top>/.brunna/agent-hub-op.lock`, not the git dir's.
+  - with-lock.sh asks `project_git.py op-lock`. When it can't ask, it takes the git dir's: that is right for every
+    project not switched on, and for one that is, the fence refuses it.
+  - `memory_paths.locked(folder, at)` takes the place its caller computed outside the sandbox (`--lock-at=`), so
+    `memory_paths` stays standard library only.
+  - A lock folder that can't be made is now said at once ("can't be made here"), instead of after 30 s as "still
+    held".
+- **merge-branch's lock file** is `<main checkout>/.brunna/merge-branch.lock`.
+- **The pruned-dependencies marker:** `remove-dep` takes `top:<name>` and writes into the worktree's `.brunna/`.
+  worktree-memory.sh reads both places.
+- **The hook installer** installs nothing for a switched-on project (point C). `hook-write` and `hook-remove` are
+  checked, so a refused write is said, never "installed".
+- **`exclude-add`,** the broker's first operation that isn't a git command (`Broker.platform_op`), asked by
+  `bin/broker_op.py` with the same proof of the project. It writes one line, at most 1024 bytes, with no control
+  characters, through the common dir's descriptor: `info/` walked without following a link, a lock made exclusively,
+  renamed over. project-git-job's `exclude` op asks for it when its sandbox names the broker's socket.
+- **Tests:** `PlatformFolder` (the lock's place, `at`, the marker, the installer) and `PlatformOp` (`exclude-add`
+  from the project's own profile: once, kept content, refused patterns, a link never written through, the fence's
+  control).
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

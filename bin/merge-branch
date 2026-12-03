@@ -225,7 +225,13 @@ def main() -> int:
         return 1
 
     common = pathlib.Path(git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
-    with open(common / "merge-branch.lock", "w") as lock, contextlib.ExitStack() as cleanup:
+    import policy
+    # a project whose git goes through the platform writes no git dir from any sandbox: its lock is in the main
+    # checkout's own platform folder (docs/design/git-broker.md, step 5, slice 5c)
+    lock_file = names.resolve(pathlib.Path(main_dir), "product", ".{}") / "merge-branch.lock" \
+        if policy.git_platform({**(info or {}), "name": proj}) else common / "merge-branch.lock"
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_file, "w") as lock, contextlib.ExitStack() as cleanup:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

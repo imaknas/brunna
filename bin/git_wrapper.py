@@ -81,12 +81,14 @@ def main(argv: list[str]) -> int:
               "done now; nothing was run", why=e.strerror or e, sub=call.sub))
         return 2
     try:
-        return converse(s, argv, env, git_broker)
+        return converse(s, {"argv": argv, "env": env}, git_broker)
     finally:
         s.close()
 
 
-def converse(s: socket.socket, argv: list[str], env: dict, gb) -> int:
+def converse(s: socket.socket, request: dict, gb) -> int:
+    """One request on a connected socket: the proof, the request ({argv, env} for git, or {op, …} for one of the
+    broker's own operations, bin/broker_op.py), stdin, and back the output frames and the exit code."""
     nonce_file = None
     try:
         while True:
@@ -108,7 +110,7 @@ def converse(s: socket.socket, argv: list[str], env: dict, gb) -> int:
                           "was run", why=e.strerror or e))
                     return 2
                 gb.send(s, b"P")
-                gb.send(s, b"R", json.dumps({"argv": argv, "cwd": os.getcwd(), "env": env}).encode())
+                gb.send(s, b"R", json.dumps({**request, "cwd": os.getcwd()}).encode())
                 threading.Thread(target=pump_stdin, args=(s, gb), daemon=True).start()
             elif kind == b"O":
                 sys.stdout.buffer.write(data)

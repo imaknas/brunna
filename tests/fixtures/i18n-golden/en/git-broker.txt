@@ -248,6 +248,8 @@ no proof of the project came first; nothing was run
 the proof wasn't found in <project>'s folder; nothing was run
 no request came; nothing was run
 the request isn't well formed; nothing was run
+the platform's git broker has no operation <op>; nothing was run
+an exclude pattern is one line of at most 1024 bytes; nothing was run
 the working folder isn't an absolute path; nothing was run
 <path> isn't inside <project>'s own folders, where its git is served: use a worktree inside the project; nothing was run
 <project> isn't served: <other>'s folders hold or share its own, so <other> could act as it; nothing was run
@@ -284,6 +286,7 @@ the repo's config can't be read (<why>); nothing was run
 error: remote <name> already exists.
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
+info/exclude couldn't be written (<why>); nothing was changed
 the message on stdin is over <n> bytes; nothing was run
 the input on stdin is over <n> bytes; nothing was run
 only a commit's own pre-commit hook writes its in-flight index, while that hook runs (<path>); nothing was run
@@ -293,6 +296,7 @@ the config couldn't be written: <why>
  (named in enforce.git_drivers, but running a named driver isn't built yet)
 git: <why>; the commit <oid> was taken back, <ref> is where it was
 git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
+info/exclude is being changed by another call; nothing was run
 <key> says how the repo is stored
 --- git_compose.py
 a sandbox here can't remove or rename a folder named HEAD (<path>); do this one outside the sandbox, with no process of the project running; nothing was run
