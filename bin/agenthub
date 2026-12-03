@@ -2517,6 +2517,7 @@ def doctor_session_hosts(add) -> None:
             _("to use one, name it in {settings} session_hosts (adapters here: {names})", names=", ".join(offered))
             if offered else "")
         return
+    counts = None
     for name in names:
         try:
             mod = shp.load(name)
@@ -2540,7 +2541,13 @@ def doctor_session_hosts(add) -> None:
             add("info", _("session host {name}: no host route now ({why})", name=name, why=why))
             continue
         add("ok", _("session host {name}: in use", name=name))
-        doctor_host_join(add, name)
+        if counts is None:   # every host's panes once, only when one is in use
+            import time
+            try:
+                counts = shp.pane_counts(deadline=time.monotonic() + 20)
+            except Exception:
+                counts = []
+        doctor_host_join(add, name, counts)
         for feat, state, miss in shp.feature_table(name):
             if state == "ok":
                 add("ok", _("{host}: {feature}: available", host=name, feature=feat))
@@ -2550,12 +2557,11 @@ def doctor_session_hosts(add) -> None:
                 add("info", _("{host}: {feature}: off (has no {missing})", host=name, feature=feat, missing=miss))
 
 
-def doctor_host_join(add, host: str) -> None:
+def doctor_host_join(add, host: str, counts: list) -> None:
     """Step 3 of docs/design/session-hosts.md: how many of the host's agent panes the platform matched to a session it
-    recorded (verified from the operating system), and how many it couldn't, as counts. Nothing acts on a match yet."""
-    import session_host_ports as shp
-    import time
-    for h in shp.pane_counts(deadline=time.monotonic() + 20):
+    recorded (verified from the operating system), and how many it couldn't, as counts (session_host_ports.pane_counts,
+    read once for every host). Nothing acts on a match yet."""
+    for h in counts:
         if h["host"] != host or h["state"] != "ok":
             continue
         if h.get("join_why"):

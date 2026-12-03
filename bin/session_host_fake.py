@@ -45,6 +45,10 @@ def pane_shell(pane_id) -> int | None:
     return SHELLS.get(pane_id)
 
 
+def server_process(args) -> bool:
+    return args == "fake-server"
+
+
 def annotate(target, key, text) -> None:
     SHOWN.append(("annotate", (target, key, text)))
 

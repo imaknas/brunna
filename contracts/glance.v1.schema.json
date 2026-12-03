@@ -123,13 +123,17 @@
             "additionalProperties": {
               "type": "object",
               "required": ["panes", "agents"],
-              "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0}}
+              "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0},
+                             "joined": {"type": "integer", "minimum": 0}, "ambiguous": {"type": "integer", "minimum": 0},
+                             "unverified": {"type": "integer", "minimum": 0}}
             }
           },
           "elsewhere": {
             "type": "object",
             "required": ["panes", "agents"],
-            "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0}}
+            "properties": {"panes": {"type": "integer", "minimum": 0}, "agents": {"type": "integer", "minimum": 0},
+                           "joined": {"type": "integer", "minimum": 0}, "ambiguous": {"type": "integer", "minimum": 0},
+                           "unverified": {"type": "integer", "minimum": 0}}
           }
         }
       }

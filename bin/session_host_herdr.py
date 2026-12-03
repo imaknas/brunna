@@ -140,6 +140,12 @@ def pane_shell(pane_id: str) -> int | None:
     return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 else None
 
 
+def server_process(args: str) -> bool:
+    """Whether a command line is a herdr server (`herdr [--session <name>] server`), the parent of every pane's shell."""
+    words = args.split() if isinstance(args, str) else []
+    return bool(words) and os.path.basename(words[0]) == "herdr" and words[-1] == "server"
+
+
 def panes(machine=None) -> list[HostPane]:
     """Every pane of every running session on this computer. One that can't be read makes the whole look HostUnknown:
     a partial list would read as the whole."""

@@ -46,8 +46,9 @@ def snap(panes, version="0.9.5"):
 class Fake:
     """herdr's command line, answered from recorded JSON."""
 
-    def __init__(self, sessions=SESSIONS, snapshots=None, version="herdr 0.9.5\n", rc=0):
+    def __init__(self, sessions=SESSIONS, snapshots=None, version="herdr 0.9.5\n", rc=0, process_info=None):
         self.sessions, self.snapshots, self.version, self.rc, self.calls = sessions, snapshots or {}, version, rc, []
+        self.process_info = process_info or {}
 
     def __call__(self, argv, **kw):
         self.calls.append((argv, kw))
@@ -59,6 +60,9 @@ class Fake:
             out = self.version
         elif args == ["session", "list", "--json"]:
             out = json.dumps(self.sessions)
+        elif args[:3] == ["pane", "process-info", "--pane"]:
+            got = self.process_info.get((session, args[3]))
+            out = got if isinstance(got, str) else json.dumps(got)
         elif args == ["api", "snapshot"]:
             got = self.snapshots.get(session)
             out = got if isinstance(got, str) else json.dumps(got)
@@ -154,6 +158,27 @@ class Adapter(Base):
     def test_remote_machines_are_not_read(self):
         with self.assertRaises(shp.HostUnknown):
             herdr.panes(machine="laptop")
+
+    def test_pane_shell_from_process_info(self):
+        info = {"id": "cli:pane:process_info", "result": {"type": "pane_process_info", "process_info": {
+            "foreground_process_group_id": 40027, "foreground_processes": [{"pid": 40027, "name": "claude"}],
+            "pane_id": "w3:p1", "shell_pid": 15141}}}
+        f = self.herdr(process_info={("work", "w3:p1"): info, ("work", "w3:p2"): {"result": {"process_info": {"shell_pid": True}}},
+                                     ("work", "w3:p3"): {"result": {"process_info": {"shell_pid": 1}}}})
+        self.assertEqual(herdr.pane_shell("work/w3:p1"), 15141)
+        self.assertEqual(f.calls[-1][0][1:], ["--session", "work", "pane", "process-info", "--pane", "w3:p1"])
+        self.assertIsNone(herdr.pane_shell("work/w3:p2"), "a bool is no pid")
+        self.assertIsNone(herdr.pane_shell("work/w3:p3"), "pid 1 is no pane's shell")
+        n = len(f.calls)
+        for bad in ("w3:p1", "--evil/w3:p1", "work/--pane", "work/", "", None):
+            self.assertIsNone(herdr.pane_shell(bad), bad)
+        self.assertEqual(len(f.calls), n, "a pane id not of panes()' form is never passed on")
+
+    def test_the_server_is_herdrs_own(self):
+        for ok in ("herdr --session brunna-probe server", "/opt/homebrew/bin/herdr server"):
+            self.assertTrue(herdr.server_process(ok), ok)
+        for bad in ("-zsh", "herdr agent list", "notherdr server", "", None):
+            self.assertFalse(herdr.server_process(bad), bad)
 
     def test_version(self):
         self.herdr()

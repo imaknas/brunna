@@ -371,7 +371,13 @@ merge.
    as candidates the session the host claims (`claimed_session`, in each runtime's ids) and every recorded session
    (`runtime_ports.open_sessions`, start times already checked) whose process sits on the pane's terminal; then, from one
    `ps` (`tty`, `pgid`, `tpgid`, `stat`), keeps those whose recorded process is on the terminal the pane's shell holds, in
-   its foreground group, and not stopped. One left: joined; more: ambiguous; none: not verified. Nothing is kept between
+   its foreground group, and not stopped. One left: joined; more: ambiguous; none: not verified. The pane's shell must be
+   a child of the host's own server (the adapter's `server_process(args)`: herdr's is `herdr … server`), so a shell pid
+   the host names can't point at another terminal; a recorded process whose start time isn't its record's (a reused
+   pid) is no candidate; a session or a terminal two panes share makes both ambiguous; past the caller's deadline the
+   join says so (`join_why`) instead of giving partial counts. A Codex session (its records are one shared process) comes
+   out ambiguous or unverified here: the identity route alone can't make a join, since every candidate must pass the
+   terminal check, so Codex in a host waits for a record of its own per terminal. Nothing is kept between
    looks (a moved pane or a restarted agent is simply joined again), and nothing acts on a join: the status page shows
    matched / ambiguous / not verified per project, glance carries the same counts, doctor one row per host. Measured
    12-03 on herdr 0.9.5 with Claude Code 2.1.334 in a probe pane: joined by the process route alone (herdr's
