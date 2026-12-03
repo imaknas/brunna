@@ -423,6 +423,7 @@ error:條目 '<path>' 不是最新的。不能 merge;什麼都沒執行
 <commit> 的 <what> 是空的;什麼都沒執行
 worktree 的檔案沒有全部刪掉(還剩 <path>);它的 git 檔案保留著
 移除 worktrees/<name>:gitdir 檔指向不存在的位置
+commit 的 pre-commit hook 已經結束：它進行中的 index 不再接受寫入;什麼都沒執行
 fatal:缺少分支或 commit 參數;什麼都沒執行
 fatal:這裡要的是分支,卻是 '<name>':要看某個 commit 請用 --detach;什麼都沒執行
 在 <k> <subject> 套用 patch 失敗;什麼都沒動(<why>)

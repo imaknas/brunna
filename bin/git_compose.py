@@ -366,7 +366,11 @@ class Compose:
         fd = self.b.git_dir_fd(self.ctx)
         try:
             try:
-                lk = os.open(self.lock_name, LOCKF, 0o644, dir_fd=fd)
+                with self.b.lock:   # a window call takes the lock only while its window is open (checked together)
+                    if self.window and not self.b.window_admits(self.git_dir, self.idx):
+                        raise gb.Answer(_("the commit's pre-commit hook has ended: its in-flight index takes no more "
+                                          "writes; nothing was run"))
+                    lk = os.open(self.lock_name, LOCKF, 0o644, dir_fd=fd)
             except FileExistsError:
                 raise gb.Answer(_("fatal: Unable to create '{path}': File exists (another git process seems to be "
                                   "running in this repository); nothing was run",
@@ -902,6 +906,9 @@ class Ops(git_network.Network, Compose):
         if len(modes) > 1:
             raise gb.Answer(_("fatal: only one reset mode at a time; nothing was run"), 128)
         mode = modes[0] if modes else "--mixed"
+        if self.window and (mode != "--hard" or paths or before not in ([], ["HEAD"])):
+            raise gb.Answer(_("in a commit's pre-commit hook only reset --hard HEAD is served (a hook tool's revert); "
+                              "nothing was run"))
         if mode in ("--soft", "--mixed") or paths or len(before) > 1:
             src = before[0] if before and (len(before) == 1 or paths) else "HEAD"
             if self.rev(src) is not None:   # B2 on what enters the index, or the branch (--soft) (slice b's review, 4)
@@ -910,9 +917,6 @@ class Ops(git_network.Network, Compose):
         _ref, cur = self.head()
         target = self.must(before[0] if before else "HEAD")
         old_tree, new_tree = self.tree(cur), self.tree(target)
-        if self.window and (mode != "--hard" or target != cur):
-            raise gb.Answer(_("in a commit's pre-commit hook only reset --hard HEAD is served (a hook tool's revert); "
-                              "nothing was run"))
         if mode == "--hard":
             idx = {p: v for (p, _s), v in self.ls_index(None).items()}
             self.transition(old_tree, new_tree, mode="reset", before={**self.ls_tree(old_tree), **idx})
@@ -1024,6 +1028,8 @@ class Ops(git_network.Network, Compose):
             # from the index: only what differs from it in the worktree is written (git's own checkout leaves the rest;
             # forcing every match would refuse a protected path that didn't change: pre-commit's checkout -- .)
             dirty = set(self.ok(self.p1("diff-files", "--name-only", "-z"), "diff-files").lines())
+            # assume-unchanged entries diff-files doesn't report: git's checkout writes them (the code review, 4)
+            dirty |= {e[2:] for e in self.ok(self.p1("ls-files", "-v", "-z"), "ls-files").lines() if e[:1].islower()}
             force = {p: v for p, v in force.items() if p in dirty}
         if not force:
             return 0

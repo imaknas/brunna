@@ -4038,6 +4038,32 @@ from the list above:
 - **Tests:** `HookTools.test_lint_staged_revert_puts_index_and_worktree_back` (plain and `-a`), and the refusal list
   with `reset --hard HEAD~1`, `reset --soft HEAD` and `checkout --force --`.
 
+**Slice 3, after the blind code review (12-03).** Nothing blocking; three should-fix and five nits, all taken.
+- **`checkout -fq -- <path>` got past the `--force` refusal** (reproduced by the review). The rule now reads the parsed
+  options.
+  - Plain `checkout -- <path>`, served for pre-commit's dance, also drops a path's unstaged change, as git's does. The
+    window doesn't make a hook's own destructive checkout safe; it stops lint-staged's unsaved hide only.
+- **The refusal test now checks each case.** Each refused form has a real target (a stash that exists, a patch that
+  exists) and its own expected message. `apply --index` is refused by the wrapper before the window, with its own
+  reason.
+- **Tests added:**
+  - the revert in a pathspec commit;
+  - the unstaged path staying unstaged after a revert;
+  - another worktree's process naming the in-flight index, refused.
+- **Nits:**
+  - **A call that outlived its window can't install.** `Compose.locked` asks `Broker.window_admits` under the broker's
+    lock as it creates the lock file.
+  - **`op_reset`'s window guard comes first,** before the `--soft`/`--mixed` branch.
+  - **`checkout -- <paths>` from the index also writes assume-unchanged entries** that `diff-files` doesn't report, as
+    git's does.
+- **Left, said here:**
+  - The window's calls take a slot like any call; the commit's own slot is free while its hooks run. With
+    `concurrency: 1` and another session's call holding the slot, a hook's git waits; at the gate's limit the commit is
+    refused, loudly.
+  - `git_allow.index_file` forwards any absolute `…/.git/<index name>`, so a scratch repo's own index outside every
+    workspace is now forwarded and refused. Before, a write there ran in place. A scratch repo's writes already go
+    through the broker by its record (slice b), so nothing that worked through the platform is lost.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

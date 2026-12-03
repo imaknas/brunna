@@ -653,35 +653,63 @@ class HookTools(ProjectHooksBase):
         self.assertEqual((self.ws / "a.js").read_text(), "staged\nunstaged\n", "the unstaged part survives")
 
     def test_the_window_serves_only_its_forms(self):
-        self.hook("pre-commit", """\
-            for c in "reset --hard HEAD~1" "reset --soft HEAD" "switch -q -c other" "symbolic-ref HEAD refs/heads/main" \\
-                     "update-ref refs/heads/work HEAD~1" "commit -q --allow-empty -m nested" "checkout HEAD -- f" \\
-                     "stash apply" "branch other" "apply --index $TMPDIR/none" "checkout --force -- f"; do
-              git $c 2>>"$OUT/err"; echo "$? $c" >> "$OUT/r"
-            done
-            GIT_INDEX_FILE="$(dirname "$GIT_INDEX_FILE")/index" git add g 2>>"$OUT/err"; echo "$? other-index" >> "$OUT/r"
-            GIT_INDEX_FILE=.git/index.lock git add g 2>>"$OUT/err"; echo "$? relative" >> "$OUT/r"
-            GIT_INDEX_FILE="$TMPDIR/own" git read-tree HEAD 2>>"$OUT/err"; echo "$? temp-index" >> "$OUT/r"
+        """Each refused form with a real target, refused by the window (its own message), not by a missing argument."""
+        stash = self.owner_git("stash", "create").stdout.strip() or None
+        self.assertIsNone(stash)   # nothing to stash yet: one is made below
+        (self.ws / "f").write_text("stashed\n")
+        stash = self.owner_git("stash", "create").stdout.strip()
+        self.owner_git("stash", "store", "-m", "s", stash)
+        self.owner_git("checkout", "-q", "--", "f")
+        form = "isn't one of the writes a commit's pre-commit hook may make"
+        cases = {"reset --hard HEAD~1": form, "reset --soft HEAD": form, "switch -q -c other": form,
+                 "symbolic-ref HEAD refs/heads/main": form, "update-ref refs/heads/work HEAD~1": form,
+                 "commit -q --allow-empty -m nested": form, "checkout HEAD -- f": form, "stash apply": form,
+                 "branch other": form, "apply --index $TMPDIR/p": "can't be done here (--index", "checkout --force -- f": form,
+                 "checkout -fq -- f": form}
+        lines = "\n".join(f'git {c} 2>"$OUT/e.{i}"; echo "$? {i}" >> "$OUT/r"' for i, c in enumerate(cases))
+        self.hook("pre-commit", f"""\
+            git diff HEAD -- f > "$TMPDIR/p"; [ -s "$TMPDIR/p" ] || exit 30
+            {lines}
+            GIT_INDEX_FILE="$(dirname "$GIT_INDEX_FILE")/index" git add g 2>"$OUT/e.other"; echo "$? other" >> "$OUT/r"
+            GIT_INDEX_FILE=.git/index.lock git add g 2>"$OUT/e.relative"; echo "$? relative" >> "$OUT/r"
+            GIT_INDEX_FILE="$TMPDIR/own" git read-tree HEAD 2>"$OUT/e.temp"; echo "$? temp" >> "$OUT/r"
             """)
         self.hook("commit-msg", """\
-            git add g 2>>"$OUT/err"; echo "$? commit-msg-add" >> "$OUT/r"
+            git add g 2>"$OUT/e.msg"; echo "$? msg" >> "$OUT/r"
             """)
         (self.ws / "g").write_text("g\n")
         (self.ws / "f").write_text("changed\n")
         before = self.head()
         r = self.wrapped("commit", "-q", "-a", "-m", "x")
         self.assertEqual(r.returncode, 0, r.stderr)
-        got = {line.split(" ", 1)[1]: line.split(" ", 1)[0] for line in self.out_of("r").splitlines()}
-        self.assertEqual(got.pop("temp-index"), "0", "a temp index outside every git dir still works in place")
-        for c, code in got.items():
-            self.assertNotEqual(code, "0", c)
-        err = self.out_of("err")
-        self.assertIn("isn't one of the writes a commit's pre-commit hook may make", err)
-        self.assertIn("only a commit's own pre-commit hook writes its in-flight index", err)
+        got = dict(reversed(line.split(" ", 1)) for line in self.out_of("r").splitlines())
+        for i, (c, why) in enumerate(cases.items()):
+            with self.subTest(c):
+                self.assertNotEqual(got[str(i)], "0")
+                self.assertIn(why, self.out_of(f"e.{i}"))
+        window = "only a commit's own pre-commit hook writes its in-flight index"
+        self.assertIn(window, self.out_of("e.other"))
+        self.assertIn(window, self.out_of("e.msg"))
+        self.assertNotEqual(got["relative"], "0")   # in place: the fence
+        self.assertEqual(got["temp"], "0", "a temp index outside every git dir still works in place")
         self.assertEqual(self.owner_git("rev-parse", "HEAD~1").stdout.strip(), before)
         self.assertEqual(self.owner_git("symbolic-ref", "HEAD").stdout.strip(), "refs/heads/work")
         self.assertEqual(self.owner_git("ls-tree", "--name-only", "HEAD").stdout.split(), [".gitignore", "f"])
         self.assertEqual((self.ws / "f").read_text(), "changed\n", "nothing was reset")
+        self.assertEqual(self.owner_git("stash", "list").stdout.count("\n"), 1, "the stash wasn't applied or dropped")
+
+    def test_another_worktrees_process_doesnt_get_the_window(self):
+        r = self.wrapped("worktree", "add", "-q", "-b", "side", "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.hook("pre-commit", f"""\
+            cd "{self.ws / 'wt'}" && git add -- "{self.ws / 'g'}" 2>"$OUT/e"; echo "$?" > "$OUT/r"
+            """)
+        (self.ws / "g").write_text("g\n")
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(self.out_of("r").strip(), "0")
+        self.assertIn("only a commit's own pre-commit hook writes its in-flight index", self.out_of("e"))
+        self.assertEqual(self.owner_git("ls-tree", "--name-only", "HEAD").stdout.split(), [".gitignore", "f"])
 
     def test_lint_staged_revert_puts_index_and_worktree_back(self):
         """lint-staged's failure path (a task failed): reset --hard HEAD, then its backup stash applied with --index, then
@@ -697,15 +725,15 @@ class HookTools(ProjectHooksBase):
             $G stash drop --quiet "refs/stash@{0}" 2>>"$OUT/err" || exit 14
             exit 1
             """)
-        for form in ("plain", "all"):
+        for form in ("plain", "all", "path"):
             with self.subTest(form):
                 (self.ws / "a.js").write_text("a  =  staged\n")
                 self.owner_git("add", "a.js")
                 (self.ws / "a.js").write_text("a  =  staged\nb  =  unstaged\n")
                 (self.ws / "f").write_text("f  =  only in the worktree\n")
                 before = self.head()
-                args = ["-a"] if form == "all" else []
-                r = self.wrapped("commit", "-q", *args, "-m", "x")
+                args = {"plain": [], "all": ["-a"], "path": ["--", "a.js"]}[form]
+                r = self.wrapped("commit", "-q", "-m", "x", *args)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn("a task failed", r.stderr.decode())
                 self.assertEqual(self.out_of("err"), "")
@@ -714,6 +742,8 @@ class HookTools(ProjectHooksBase):
                 self.assertEqual((self.ws / "a.js").read_text(), "a  =  staged\nb  =  unstaged\n")
                 self.assertEqual((self.ws / "f").read_text(), "f  =  only in the worktree\n")
                 self.assertEqual(self.owner_git("stash", "list").stdout, "")
+                self.assertEqual(self.owner_git("diff", "--cached", "--name-only").stdout, "a.js\n",
+                                 "f stays unstaged, a.js staged")
                 self.owner_git("reset", "-q")
 
     def test_the_window_closes_and_drains(self):

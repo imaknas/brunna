@@ -423,6 +423,7 @@ The previous <what> is now empty (<commit>); the commits before it were applied
 The <what> of <commit> is empty; nothing was run
 the worktree's files couldn't all be removed (<path> is left); git's files for it were kept
 Removing worktrees/<name>: gitdir file points to non-existent location
+the commit's pre-commit hook has ended: its in-flight index takes no more writes; nothing was run
 fatal: missing branch or commit argument; nothing was run
 fatal: a branch is expected, got '<name>': use --detach to look at a commit; nothing was run
 Patch failed at <k> <subject>; nothing moved (<why>)

@@ -759,6 +759,13 @@ class Broker:
         with self.lock:
             self.windows[os.path.realpath(git_dir)] = {"names": set(names_), "open": True, "count": 0}
 
+    def window_admits(self, git_dir, name: str) -> bool:
+        """Whether a window call may still write: its window is open. Asked by Compose as it takes the lock, under the
+        broker's lock: a call that outlived its window (a drain that ran out) never installs into a lock git rolled
+        back (the code review, 5)."""
+        w = self.windows.get(os.path.realpath(git_dir))
+        return bool(w and w["open"] and name in w["names"])
+
     def close_window(self, git_dir, timeout: float) -> bool:
         """Closed at once (no call is admitted after), then drained: True when every call of the window has ended
         within timeout. A call still running after it would write the in-flight index under the platform's checks, or
@@ -1701,7 +1708,7 @@ def window_refusal(call) -> str | None:
         # 16). Refused, its run fails with nothing changed. pre-commit's checkout -- . has no --force.
         before = call.args[:call.args.index("--")] if "--" in call.args else call.args
         ok = "--" in call.args and not [a for a in before if not a.startswith("-")] \
-            and not {"-f", "--force"} & set(before)
+            and not {"-f", "--force"} & names_   # parsed: -fq is -f (the code review, 1)
     elif op == "apply":
         ok = not names_ & {"--index", "--cached", "-3", "--3way", "--intent-to-add", "-N"}
     elif op == "reset":   # a hook tool's revert: the in-flight index and the worktree back to HEAD, HEAD unmoved
