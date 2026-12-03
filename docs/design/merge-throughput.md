@@ -38,6 +38,17 @@ records it.
 **The session's own run** is the larger cost: every merge waits for its full run, 664 minutes that week, plus the
 failed ones it then repeats, and while a session waits, so does the owner talking to it (B7's report).
 
+**A repo whose merges do queue (12-03).** The finding above holds for brunna's suite, about 5 minutes a run. Another
+project's suite went from under a minute to 8–25 minutes in a week (two tiers, each one serial pytest process with no
+`{jobs}`; each tier's median jumped in one step, on 11-27 and 12-01). On 12-03 its 37 merges held the lock about 580
+minutes, at least 10 started within seconds of the previous one's end, and from 21:56 the merges ran back to back. Its
+sessions waited on the queue all day, not on their own run. Three things follow:
+- the first lever is the project's own suite (what made it jump, then `{jobs}`), which only the project can change;
+  brunna asked it to (letter m12032329-70ee);
+- this is the evidence section 5 waits for before designing batching inside the gate, though the lock wait itself is
+  still not recorded (4.1 records it); recording that wait is the piece of step 2 worth building first;
+- step 2's background gate would stop the sessions blocking, but leaves the same hours under the lock.
+
 **Why 31 merges failed at the tests stage** (each `merge.failed`'s tail and its "failed modules" line; one merge may
 count in more than one row):
 

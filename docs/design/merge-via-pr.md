@@ -45,10 +45,11 @@ is 105 `full` runs at merge, 79 of them passes. A reviewer reproduced it within 
   A run in the background therefore costs every run in the foreground.
 
 What the lead time could hide today is about 36 of 346 test minutes that week, which is 10%. That share comes from
-sessions that waited on something else before merging, such as a review or their notes. The free way to capture it is
-one line of rules (`merge.md`): before such a wait, run `merge-branch --dry-run` in the background. A dry run tests the
-rebased commit by `--rev` in a temporary worktree, so the merge that follows finds a pass for the same tree, unless
-`main` moved meanwhile.
+sessions that waited on something else before merging, such as a review or their notes. A rules line asking for
+`merge-branch --dry-run` in the background before such a wait was added and taken out the same day (12-03): a dry
+run holds the merge lock for its whole test run (`bin/merge-branch`, the lock is taken before the dry-run branch), so
+in a repo whose merges queue (one project's ran back to back all evening that day, 8 to 37 minutes each) it adds a
+run under the lock, and the merge behind it moves `main` so the recorded pass no longer matches. It is not free.
 
 Beyond that the direct path stays with `merge-throughput.md` step 2, where the session goes on while its gate runs,
 and this design adds nothing to it.
@@ -270,7 +271,7 @@ up-to-date branches without a merge queue is flagged, because every PR then wait
    - Decided 12-03: not now. The owner doesn't need it and doesn't know yet whether other owners will; it is built
      when one asks.
 2. **Is `merge.via` owner-only?** The recommendation is yes (section 5). Settled when it is built.
-3. **The dry-run line for `merge.md`** (section 1). Decided 12-03: it is in `merge.md`.
+3. **The dry-run line for `merge.md`** (section 1). Added and withdrawn 12-03: a dry run holds the merge lock.
 
 `merge_tests: touched` (merge running only the tiers a change touches) is a separate question that belongs to
 `merge-throughput.md`. It stays open there, and brunna stays `full`.

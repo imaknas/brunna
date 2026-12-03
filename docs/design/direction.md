@@ -340,10 +340,13 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   works beside the session (rebase and test off to the side, fast-forward the tested commit, run in the background),
   after step 1 (flaky retries, whole-repo rules at commit). Step 1 built 12-01 (the owner chose step 1 first); step 2
   waits for the owner's go. Step 1 is judged by the waiting report's next week (flaky merges, rule failures at merge).
+  12-03: another project's merges queued all day (its suite grew to 8–25 minutes; section 1 of the design): the
+  project was asked to fix its suite, and recording the lock's wait (step 2, 4.1) is the piece to build first.
 - Landing through pull requests, for owners who want it (`merge-via-pr.md`, 12-03, design r3 after two blind reviews, not
   built; asked by the owner). Measured first: verifying ahead in the background adds nothing to the direct path
   (the median lead time from a branch's last commit to its merge is about 20 s, and the machine is saturated), so the
-  direct path stays with step 2 above, plus one rules line (a dry run in the background before a wait, in `merge.md` since 12-03). The PR path is
+  direct path stays with step 2 above (a rules line for a background dry run was withdrawn the same day: a dry run
+  holds the merge lock). The PR path is
   r3's first version: an unsandboxed project's branch pushed as it is, the forge's CI as the test of record, auto-merge,
   and a watcher that tells the session. Sandboxed projects, the hub's own repo and hub-posted statuses are listed as
   what each would need. The owner decided (12-03) not to build it now: built when another owner asks, `merge.via` settled then.
