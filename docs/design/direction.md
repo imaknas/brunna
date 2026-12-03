@@ -416,7 +416,8 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   annotate/notify (steps 1-4, 6) stand. Step 1 is built (12-03): the port, a fake, `session_hosts` in the settings,
   doctor's rows and `conformance.py host`. Step 2 is built (12-03): the herdr adapter reads panes (one snapshot per
   running session), its checks run when a new version is seen, and the status page, glance and `brunna surface` show
-  pane counts per project; it is on only once the owner names herdr in `session_hosts`. The Claude Code wake misses (4 in 7 days) are closed: the notice path woke sessions busy in one long tool call for `info`/`done` letters, and now waits until they are idle (12-03). Paseo, Orca and T3 Code wait until the port has run
+  pane counts per project; it is on only once the owner names herdr in `session_hosts`. Step 3 is built (12-03): agent
+  panes matched to the sessions the platform recorded, verified from the operating system's process table, shown as counts. The Claude Code wake misses (4 in 7 days) are closed: the notice path woke sessions busy in one long tool call for `info`/`done` letters, and now waits until they are idle (12-03). Paseo, Orca and T3 Code wait until the port has run
   with one host.
 - **herdr:** phase 2 (herdr as a session host): now `session-hosts.md` (12-03; was "only on demand"). Its own worktrees (`herdr worktree create`, root
   `~/.herdr/worktrees`) are outside a project's folder too, so a sandboxed project's session there has no sandbox

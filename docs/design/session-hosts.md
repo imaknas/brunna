@@ -2,7 +2,8 @@
 
 Status (12-03): design, revised after two blind review rounds (architecture, safety, facts; then a re-review that found
 nothing blocking for steps 0 to 4), **step 0 measured** (see "Step 0 results") and **step 1 built** (the port, a fake, the config key, doctor's rows, the conformance form; no behaviour change) and
-**step 2 built** (herdr's panes, read only, counted per project). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
+**step 2 built** (herdr's panes, read only, counted per project) and **step 3 built** (agent panes matched to recorded
+sessions, verified from the operating system, shown as counts). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
 completely, as the two it is built and measured against; every other agent or workspace app (Codex, Paseo, Orca, T3
 Code, a future terminal manager) joins as an adapter. The aim is that **once the port exists, adding a host or a runtime
 edits no core file** (open for extension, closed for modification). Building the port itself does edit core, once, in
@@ -365,6 +366,18 @@ merge.
    draws anything of this (nothing is drawn yet).
 3. **The join**: a pane to a session, with the platform's own check, shown (not acted on) in the status page and doctor.
    Where it fails or is ambiguous it says so.
+   **Built 12-03.** A new capability, `join` (`pane_shell(pane_id)`: the pid of the shell the host started for the pane;
+   herdr's `pane process-info` `shell_pid`). For each pane the host says runs an agent, `session_host_ports.join` takes
+   as candidates the session the host claims (`claimed_session`, in each runtime's ids) and every recorded session
+   (`runtime_ports.open_sessions`, start times already checked) whose process sits on the pane's terminal; then, from one
+   `ps` (`tty`, `pgid`, `tpgid`, `stat`), keeps those whose recorded process is on the terminal the pane's shell holds, in
+   its foreground group, and not stopped. One left: joined; more: ambiguous; none: not verified. Nothing is kept between
+   looks (a moved pane or a restarted agent is simply joined again), and nothing acts on a join: the status page shows
+   matched / ambiguous / not verified per project, glance carries the same counts, doctor one row per host. Measured
+   12-03 on herdr 0.9.5 with Claude Code 2.1.334 in a probe pane: joined by the process route alone (herdr's
+   integration hook not installed); after Ctrl+Z herdr still said `claude`, `idle` and the platform said not verified. A
+   Desktop app session has no terminal and is never joined. Not measured: a session started inside another's terminal
+   (ambiguous by design), and a host other than herdr.
 4. **annotate and notify**: a project's open-letter count in herdr's sidebar and an owner item as herdr's notification,
    through `report-metadata` and `notification show`.
 5. **Wake through herdr: dropped** (step 0 results: no reliable check that the composer is empty, and typing into a
@@ -382,6 +395,6 @@ host before the port has run with one.
 - **The Claude Code wake misses** are closed (12-03): a notice now wakes only an idle session, within an hour of the
   letter (`mailbox-session-first.md`, "nor while it is busy").
 - The name `session_hosts` and the adapter file names are proposals; settle at step 1.
-- Whether the join needs herdr's integration hook (owner-installed) or the process route is enough: step 0.
-- What the `pane_id` to session binding does when a pane is moved or the agent restarts in it (the session id changes on
-  resume, clear and fork): step 3.
+- ~~Whether the join needs herdr's integration hook~~: no, the process route is enough for Claude Code (measured 12-03);
+  the hook's identity is only a second candidate.
+- ~~The `pane_id` to session binding on a move or restart~~: there is no binding; each look joins afresh (step 3).

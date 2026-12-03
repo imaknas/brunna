@@ -55,6 +55,8 @@ ALLOW_TEST_ONLY = False   # tests set it to use the fake
 #   annotate  annotate(target, key, text): display only, on a project's place in the host's sidebar
 #   notify    notify(title, body): the host's own notice
 #   report    report(target, text): display-only text on a pane, through the host's metadata route
+#   join      pane_shell(pane_id) -> int | None: the pid of the shell the host started for the pane, whose terminal the
+#             platform then reads from the operating system (join(), below); None when the pane has none now
 CAPABILITIES = {
     "panes": ("panes",),
     "wake": ("can_wake", "wake"),
@@ -62,6 +64,7 @@ CAPABILITIES = {
     "annotate": ("annotate",),
     "notify": ("notify",),
     "report": ("report",),
+    "join": ("pane_shell",),
 }
 REQUIRED = ("available", "version")
 
@@ -168,6 +171,7 @@ def load(name: str, capabilities_needed=()):
 def capability_labels() -> dict[str, str]:
     """Each reads after "has no …"."""
     return {"panes": _("way to list its panes"), "wake": _("way to type into a pane"),
+            "join": _("way to tell which process a pane's terminal belongs to"),
             "watch": _("stream of pane and worktree events"), "annotate": _("display text in its sidebar"),
             "notify": _("notice of its own"), "report": _("display text on a pane")}
 
@@ -177,6 +181,8 @@ def features() -> tuple:
     design that builds it adds its capability to BUILT."""
     return (
         (_("panes counted per project on the status page and in brunna surface"), ("panes",)),
+        (_("agent panes matched to a session the platform recorded (counts on the status page and in doctor)"),
+         ("panes", "join")),
         (_("each project's open letters shown in the host's sidebar"), ("annotate",)),
         (_("what needs the owner shown as the host's own notice"), ("notify",)),
         (_("a platform run's state shown on its pane"), ("report",)),
@@ -184,7 +190,7 @@ def features() -> tuple:
     )
 
 
-BUILT: set[str] = {"panes"}   # the capabilities a platform feature uses so far (each step of the design adds its own)
+BUILT: set[str] = {"panes", "join"}   # the capabilities a platform feature uses so far (each step of the design adds its own)
 
 
 def feature_table(name: str) -> list[tuple[str, str, str]]:
@@ -365,17 +371,116 @@ def pane_counts(deadline: float | None = None) -> list[dict]:
             out.append({"host": name, "state": "off", "why": why or _("{name} broke: {error}", name=name, error="?"),
                         "projects": {}, "elsewhere": {"panes": 0, "agents": 0}})
             continue
-        projects, elsewhere = {}, {"panes": 0, "agents": 0}
+        got = [p for p in got if isinstance(p, HostPane)]
+        joined, join_why = _joins(name, got, deadline)
+        projects, elsewhere = {}, _slot(joined is not None)
         for p in got:
-            if not isinstance(p, HostPane):
-                continue
             try:
                 proj = gitdirs.holder(p.cwd, roots) if p.cwd else None
             except Exception:
                 proj = None
-            slot = projects.setdefault(proj, {"panes": 0, "agents": 0}) if proj else elsewhere
+            slot = projects.setdefault(proj, _slot(joined is not None)) if proj else elsewhere
             slot["panes"] += 1
             slot["agents"] += 1 if p.claimed_kind else 0
-        out.append({"host": name, "state": "ok", "why": None, "projects": dict(sorted(projects.items())),
-                    "elsewhere": elsewhere})
+            if joined is not None and (state := joined.get(p.pane_id, "none")) != "none":
+                slot[state] += 1
+        row = {"host": name, "state": "ok", "why": None, "projects": dict(sorted(projects.items())), "elsewhere": elsewhere}
+        if join_why:
+            row["join_why"] = join_why
+        out.append(row)
+    return out
+
+
+def _slot(with_join: bool) -> dict:
+    return {"panes": 0, "agents": 0, **({s: 0 for s in JOIN_STATES if s != "none"} if with_join else {})}
+
+
+def _joins(name: str, panes: list, deadline: float | None) -> tuple[dict | None, str | None]:
+    """{pane_id: join state} for this host's panes, or (None, why) when it can't be told: the host has no join (no why),
+    or the platform's own session records can't be read now."""
+    import runtime_ports
+    try:
+        if "join" not in capabilities(name):
+            return None, None
+        sessions = runtime_ports.open_sessions()
+    except runtime_ports.SessionsUnknown:
+        return None, _("the platform's session records can't be read now")
+    except Exception as e:
+        return None, _why(name, e)
+    return {p.pane_id: state for p, state, _sid in join(name, panes, sessions, deadline)}, None
+
+
+# ---------- the join: a pane to a session the platform recorded (design, "The join"; step 3) ----------
+# Either route only names candidates: the session a host says a pane runs (claimed_session, a claim anything in the pane
+# can make), or the recorded sessions whose process sits on the pane's terminal. Each candidate is then checked from the
+# operating system's process table, from the session's own recorded process (its start time already checked by
+# runtime_ports.open_sessions): its controlling terminal is the one the pane's shell holds, it is in that terminal's
+# foreground process group, and it is not stopped. Only a pane with exactly one session that passes is joined. Nothing
+# acts on a join yet: it is shown as counts (rule 8).
+
+JOIN_STATES = ("joined", "ambiguous", "unverified", "none")
+
+
+class Proc(NamedTuple):
+    tty: str       # the controlling terminal's name ("??" or "-": none)
+    pgid: int
+    tpgid: int     # the foreground process group of that terminal
+    stopped: bool
+
+
+def processes(pids) -> dict:
+    """{pid: Proc} from the operating system for these pids (one ps); a pid that isn't running is left out. Raises
+    OSError when ps can't be run."""
+    import subprocess
+    pids = sorted({int(p) for p in pids if isinstance(p, int) and not isinstance(p, bool) and p > 0})
+    if not pids:
+        return {}
+    r = subprocess.run(["ps", "-o", "pid=,tty=,pgid=,tpgid=,stat=", "-p", ",".join(map(str, pids))],
+                       capture_output=True, text=True, timeout=CALL_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    out = {}
+    for line in r.stdout.splitlines():
+        f = line.split()
+        if len(f) != 5 or not all(x.lstrip("-").isdigit() for x in (f[0], f[2], f[3])):
+            continue
+        out[int(f[0])] = Proc(f[1], int(f[2]), int(f[3]), "T" in f[4])
+    return out
+
+
+def _on_terminal(p: Proc | None, tty: str) -> bool:
+    return p is not None and p.tty == tty and tty not in ("??", "-", "") and p.pgid == p.tpgid and not p.stopped
+
+
+def join(name: str, panes: list, sessions: dict, deadline: float | None = None) -> list[tuple]:
+    """[(pane, state, session)] for each pane: state one of JOIN_STATES, session the one joined (else None). panes: this
+    host's local HostPanes; sessions: runtime_ports.open_sessions() ({platform id: record}). A pane with no agent claimed
+    and no candidate is "none"; one with candidates none of which passes is "unverified"; more than one, "ambiguous"."""
+    import runtime_ports
+    shells = {}
+    for p in panes:
+        if p.machine is None and (p.claimed_kind or p.claimed_session):
+            got, why = call(name, "join", "pane_shell", p.pane_id, deadline=deadline)
+            shells[p.pane_id] = got if isinstance(got, int) and not isinstance(got, bool) else None
+    pids = {r["pid"] for r in sessions.values() if isinstance(r, dict)} | {s for s in shells.values() if s}
+    try:
+        procs = processes(pids)
+    except (OSError, ValueError, Exception):
+        procs = None
+    out = []
+    for p in panes:
+        if p.pane_id not in shells:
+            out.append((p, "none", None))
+            continue
+        shell = shells[p.pane_id]
+        tty = procs.get(shell).tty if procs is not None and shell in procs else None
+        cands = set()
+        if p.claimed_session:
+            for rt in runtime_ports.RUNTIMES:
+                sid = runtime_ports.qualify(rt, p.claimed_session)
+                if sid in sessions:
+                    cands.add(sid)
+        if tty and procs is not None:
+            cands |= {s for s, r in sessions.items() if procs.get(r["pid"]) and procs[r["pid"]].tty == tty}
+        ok = [s for s in sorted(cands) if tty and procs is not None and _on_terminal(procs.get(sessions[s]["pid"]), tty)]
+        state = "joined" if len(ok) == 1 else "ambiguous" if len(ok) > 1 else "unverified"
+        out.append((p, state, ok[0] if len(ok) == 1 else None))
     return out

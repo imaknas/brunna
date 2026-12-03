@@ -127,6 +127,19 @@ def _pane(session: str, p: dict) -> HostPane | None:
                     claimed_state=STATES.get(p.get("agent_status"), "unknown"), claimed_session=claimed)
 
 
+def pane_shell(pane_id: str) -> int | None:
+    """The pid of the shell herdr started for this pane (`pane process-info`'s shell_pid): only where the platform starts
+    reading the operating system's process table, never a proof by itself. The pane id is this adapter's own
+    "<session>/<pane>" from panes(); one in another form is None."""
+    session, sep, pane = pane_id.partition("/") if isinstance(pane_id, str) else ("", "", "")
+    if not sep or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]{0,63}", pane):
+        return None
+    d = _json(_run(["pane", "process-info", "--pane", pane], session=session))
+    info = (d.get("result") or {}).get("process_info") if isinstance(d.get("result"), dict) else None
+    pid = info.get("shell_pid") if isinstance(info, dict) else None
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 else None
+
+
 def panes(machine=None) -> list[HostPane]:
     """Every pane of every running session on this computer. One that can't be read makes the whole look HostUnknown:
     a partial list would read as the whole."""

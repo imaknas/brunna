@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "bin"))
 import conformance  # noqa: E402
 import hubconf  # noqa: E402
 import session_host_fake as fake  # noqa: E402
+import runtime_ports  # noqa: E402
 import session_host_ports as shp  # noqa: E402
 from runtime_ports import Check, Outcome  # noqa: E402
 
@@ -77,7 +78,7 @@ class Adapters(Base):
             self.assertIn("ImportError", shp.reads_off("fake"))
 
     def test_capabilities_are_what_it_implements(self):
-        self.assertEqual(shp.capabilities("fake"), {"panes", "annotate", "notify", "report"})
+        self.assertEqual(shp.capabilities("fake"), {"panes", "annotate", "notify", "report", "join"})
 
     def test_a_capability_half_implemented_is_a_bug(self):
         with mock.patch.dict(sys.modules, {"session_host_half": adapter("half", wake=lambda p, t: True)}):
@@ -206,7 +207,7 @@ class Gate(Base):
 class Features(Base):
     def test_panes_are_built_the_rest_not_yet_and_what_it_lacks_is_off(self):
         states = [s for _f, s, _m in shp.feature_table("fake")]
-        self.assertEqual(states[0], "ok", "the pane counts (step 2)")
+        self.assertEqual(states[:2], ["ok", "ok"], "the pane counts (step 2) and the join (step 3)")
         self.assertEqual(states.count("off"), 1, "the fake has no watch")
         self.assertIn("unbuilt", states)
 
@@ -225,9 +226,13 @@ class Doctor(Base):
         loader.exec_module(mod)
         out = []
         with mock.patch.object(hubconf, "get", lambda k, d=None: hosts if k == "session_hosts" else d), \
-                mock.patch.object(hubconf, "projects", lambda: {}):   # no sandboxed project: no socket row (its own test)
+                mock.patch.object(hubconf, "projects", lambda: {}), \
+                mock.patch.object(runtime_ports, "open_sessions", lambda: dict(self.sessions)):
+            # no sandboxed project: no socket row (its own test); the sessions on record are the test's, never the live ones
             mod.doctor_session_hosts(lambda level, text, hint="": out.append((level, text)))
         return out
+
+    sessions: dict = {}
 
     def test_none_in_use_is_one_info_row(self):
         self.assertEqual([lvl for lvl, _t in self.rows([])], ["info"])
@@ -252,7 +257,16 @@ class Doctor(Base):
         self.checked()
         rows = self.rows(["fake"])
         self.assertEqual(rows[0][0], "ok")
-        self.assertEqual(len(rows), 1 + len(shp.features()))
+        self.assertEqual(len(rows), 2 + len(shp.features()), "in use, the join's counts, then the features")
+
+    def test_the_join_is_counted(self):
+        self.checked()
+        fake.PANES.append(shp.HostPane("p1", cwd="/nowhere", claimed_kind="claude"))
+        fake.SHELLS["p1"] = 123456789
+        rows = self.rows(["fake"])
+        self.assertEqual(rows[1][0], "ok")
+        self.assertIn("1 agent pane; 0 matched", rows[1][1])
+        self.assertIn("1 not verified", rows[1][1])
 
 
 class ConformanceCli(Base):

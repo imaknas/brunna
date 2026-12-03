@@ -16,12 +16,14 @@ PANES: list = []          # the HostPanes panes() returns
 UNAVAILABLE: str | None = None   # why it can't be reached, or None
 BROKEN = False            # panes() raises HostUnknown
 SHOWN: list = []          # (capability, args) of every display call
+SHELLS: dict = {}         # pane_id -> the pid pane_shell() gives
 
 
 def reset() -> None:
     global UNAVAILABLE, BROKEN
     PANES.clear()
     SHOWN.clear()
+    SHELLS.clear()
     UNAVAILABLE, BROKEN = None, False
 
 
@@ -37,6 +39,10 @@ def panes(machine=None) -> list:
     if BROKEN:
         raise HostUnknown("the fake host is broken")
     return [p for p in PANES if p.machine == machine]
+
+
+def pane_shell(pane_id) -> int | None:
+    return SHELLS.get(pane_id)
 
 
 def annotate(target, key, text) -> None:

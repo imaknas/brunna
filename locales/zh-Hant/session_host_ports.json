@@ -20,5 +20,8 @@
  "{name} didn't answer in time": "{name} 沒有及時回應",
  "{name} is an adapter for tests, not for use": "{name} 是測試用的轉接器，不能拿來用",
  "{fn} is not part of {capability}": "{fn} 不屬於 {capability}",
- "session host {name} fails to load: {error}": "session host {name} 載入失敗:{error}"
+ "session host {name} fails to load: {error}": "session host {name} 載入失敗:{error}",
+ "way to tell which process a pane's terminal belongs to": "看出窗格的終端機屬於哪個 process 的方法",
+ "agent panes matched to a session the platform recorded (counts on the status page and in doctor)": "跑 agent 的窗格對上平台記錄的 session(狀態頁和 doctor 顯示數字)",
+ "the platform's session records can't be read now": "平台的 session 紀錄現在讀不到"
 }

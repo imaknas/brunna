@@ -2540,6 +2540,7 @@ def doctor_session_hosts(add) -> None:
             add("info", _("session host {name}: no host route now ({why})", name=name, why=why))
             continue
         add("ok", _("session host {name}: in use", name=name))
+        doctor_host_join(add, name)
         for feat, state, miss in shp.feature_table(name):
             if state == "ok":
                 add("ok", _("{host}: {feature}: available", host=name, feature=feat))
@@ -2547,6 +2548,29 @@ def doctor_session_hosts(add) -> None:
                 add("info", _("{host}: {feature}: not built yet", host=name, feature=feat))
             else:
                 add("info", _("{host}: {feature}: off (has no {missing})", host=name, feature=feat, missing=miss))
+
+
+def doctor_host_join(add, host: str) -> None:
+    """Step 3 of docs/design/session-hosts.md: how many of the host's agent panes the platform matched to a session it
+    recorded (verified from the operating system), and how many it couldn't, as counts. Nothing acts on a match yet."""
+    import session_host_ports as shp
+    import time
+    for h in shp.pane_counts(deadline=time.monotonic() + 20):
+        if h["host"] != host or h["state"] != "ok":
+            continue
+        if h.get("join_why"):
+            add("info", _("{host}: panes not matched to sessions now ({why})", host=host, why=h["join_why"]))
+            continue
+        slots = [*h["projects"].values(), h["elsewhere"]]
+        if "joined" not in h["elsewhere"]:
+            continue
+        n = {k: sum(s.get(k, 0) for s in slots) for k in ("agents", "joined", "ambiguous", "unverified")}
+        add("ok" if not n["ambiguous"] else "warn",
+            _("{host}: {agents} agent {agents:pane|panes}; {joined} matched to a session the platform recorded, {ambiguous} "
+              "ambiguous, {unverified} not verified", host=host, **n),
+            _("not verified: a pane the host says runs an agent, with no recorded session in the foreground of its "
+              "terminal (a session the platform's hooks didn't record, or a claim); ambiguous: more than one")
+            if n["unverified"] or n["ambiguous"] else "")
 
 
 def doctor_host_socket(add, host: str) -> None:

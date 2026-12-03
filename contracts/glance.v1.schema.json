@@ -108,7 +108,7 @@
       }
     },
     "session_hosts": {
-      "description": "docs/design/session-hosts.md: each session host in use at the status page's last tick, its panes counted per project (a pane's project: the registry's workspace holding the folder the operating system gives for it) and outside any project; agents are the panes the host says run an agent (its claim). Counts only: never a pane's name or folder. state off: not read then, why says so in fixed words",
+      "description": "docs/design/session-hosts.md: each session host in use at the status page's last tick, its panes counted per project (a pane's project: the registry's workspace holding the folder the operating system gives for it) and outside any project; agents are the panes the host says run an agent (its claim). With a host that has the join (step 3): joined (an agent pane whose one recorded session the operating system shows in the foreground of its terminal), ambiguous (more than one), unverified (none); join_why when the platform's session records couldn't be read. Counts only: never a pane's name or folder. state off: not read then, why says so in fixed words",
       "type": "array",
       "items": {
         "type": "object",
@@ -117,6 +117,7 @@
           "host": {"type": "string"},
           "state": {"enum": ["ok", "off"]},
           "why": {"type": ["string", "null"]},
+          "join_why": {"type": "string"},
           "projects": {
             "type": "object",
             "additionalProperties": {

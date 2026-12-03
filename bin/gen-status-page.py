@@ -1049,15 +1049,23 @@ def session_hosts_html() -> tuple[list[dict], str]:
         if h["state"] != "ok":
             parts.append(f"<div class=sub>{esc(_('{host}: not read now ({why})', host=h['host'], why=h['why']))}</div>")
             continue
-        rows = "".join(f"<tr><td>{proj_html(p)}</td><td>{v['panes']}</td><td>{v['agents']}</td></tr>"
-                       for p, v in h["projects"].items())
+        joins = "joined" in h["elsewhere"]   # the host has the join (step 3)
+
+        def cells(v: dict) -> str:
+            out = f"<td>{v['panes']}</td><td>{v['agents']}</td>"
+            return out + "".join(f"<td>{v.get(k, 0)}</td>" for k in ("joined", "ambiguous", "unverified")) if joins else out
+        rows = "".join(f"<tr><td>{proj_html(p)}</td>{cells(v)}</tr>" for p, v in h["projects"].items())
         other = h["elsewhere"]
         if other["panes"]:
-            rows += f"<tr><td>{esc(_('outside any project'))}</td><td>{other['panes']}</td><td>{other['agents']}</td></tr>"
+            rows += f"<tr><td>{esc(_('outside any project'))}</td>{cells(other)}</tr>"
+        head = (f"<th>{_('Project')}</th><th>{_('Panes')}</th><th>{_('Agents (as the host says)')}</th>"
+                + (f"<th>{_('Matched to a session')}</th><th>{_('Ambiguous')}</th><th>{_('Not verified')}</th>"
+                   if joins else ""))
         parts.append(f"<div class=sub>{esc(h['host'])}</div>"
-                     + (f"<div class=tbl><table><tr><th>{_('Project')}</th><th>{_('Panes')}</th>"
-                        f"<th>{_('Agents (as the host says)')}</th></tr>{rows}</table></div>" if rows
-                        else f"<div class=sub>{_('No panes')}</div>"))
+                     + (f"<div class=tbl><table><tr>{head}</tr>{rows}</table></div>" if rows
+                        else f"<div class=sub>{_('No panes')}</div>")
+                     + (f"<div class=sub>{esc(_('Panes not matched to sessions: {why}', why=h['join_why']))}</div>"
+                        if h.get("join_why") else ""))
     return hosts, "".join(parts)
 
 

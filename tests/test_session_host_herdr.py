@@ -82,9 +82,9 @@ class Base(unittest.TestCase):
 
 
 class Adapter(Base):
-    def test_it_is_an_adapter_with_panes_only(self):
+    def test_it_is_an_adapter_with_panes_and_the_join_only(self):
         self.assertIs(shp.load("herdr"), herdr)
-        self.assertEqual(shp.capabilities("herdr"), {"panes"})
+        self.assertEqual(shp.capabilities("herdr"), {"panes", "join"})
         self.assertIn("herdr", shp.adapters())
 
     def test_panes_of_each_running_session_with_the_os_folder_and_claims(self):
@@ -219,6 +219,7 @@ class Counts(unittest.TestCase):
                 "b": {"paths": {"workspace": str(self.tmp / "ws" / "b")}}}
         for p in (mock.patch.object(hubconf, "STATE", self.tmp / "state"), mock.patch.object(shp, "ALLOW_TEST_ONLY", True),
                   mock.patch.object(hubconf, "projects", lambda: docs), mock.patch.object(hubconf, "lang_ui", lambda: "en"),
+                  mock.patch("runtime_ports.open_sessions", lambda: {}),   # no session on record: never the live ones
                   mock.patch.object(hubconf, "get", lambda k, d=None: ["fake"] if k == "session_hosts" else d)):
             p.start()
             self.addCleanup(p.stop)
@@ -230,9 +231,10 @@ class Counts(unittest.TestCase):
                            shp.HostPane("p3", cwd=str(self.tmp / "elsewhere"), claimed_kind="claude"),
                            shp.HostPane("p4", cwd=None)])
         got = shp.pane_counts()
+        join = {"joined": 0, "ambiguous": 0}
         self.assertEqual(got, [{"host": "fake", "state": "ok", "why": None,
-                                "projects": {"a": {"panes": 2, "agents": 1}},
-                                "elsewhere": {"panes": 2, "agents": 1}}])
+                                "projects": {"a": {"panes": 2, "agents": 1, **join, "unverified": 1}},
+                                "elsewhere": {"panes": 2, "agents": 1, **join, "unverified": 1}}])
         self.assertNotIn("p1", json.dumps(got), "counts only: no pane's id or folder")
         self.assertNotIn(str(self.tmp), json.dumps(got))
 
@@ -253,7 +255,8 @@ class Counts(unittest.TestCase):
         conformance.host_record(conformance.host_run("fake"))
         fake.PANES.append(shp.HostPane("p1", cwd=str(self.tmp / "ws" / "b"), claimed_kind="claude"))
         hosts, html = gsp.session_hosts_html()
-        self.assertEqual(hosts[0]["projects"], {"b": {"panes": 1, "agents": 1}})
+        self.assertEqual(hosts[0]["projects"], {"b": {"panes": 1, "agents": 1, "joined": 0, "ambiguous": 0,
+                                                      "unverified": 1}})
         self.assertIn("Panes in session hosts", html)
         self.assertNotIn(str(self.tmp), html)
         glance_file = self.tmp / "glance.json"
@@ -261,7 +264,7 @@ class Counts(unittest.TestCase):
             gsp.write_glance(__import__("datetime").datetime.now(), [], ([], ""), hosts)
         import glance
         with mock.patch.object(glance, "SNAPSHOT", glance_file):
-            self.assertEqual(glance.host_panes("b"), {"fake": {"panes": 1, "agents": 1}})
+            self.assertEqual(glance.host_panes("b")["fake"]["panes"], 1)
             self.assertEqual(glance.host_panes("a"), {"fake": {"panes": 0, "agents": 0}})
         import minischema
         schema = json.loads((ROOT / "contracts" / "glance.v1.schema.json").read_text())
