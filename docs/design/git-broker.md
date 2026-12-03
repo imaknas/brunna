@@ -4590,7 +4590,7 @@ owner's decision on the blocking one; nothing of it is built yet.
 - **Blocking: `remote add origin <hook repo>` is refused** (B4: a remote's URL is only the registry's `paths.origin`).
   The framework's clone fails at that call, before its fallback. Asked of the owner (m12040023-b0ab), recommending: in
   the project's scratch repos only (not its workspace repo), an https URL whose host passes the network list, fetch
-  only, no push URL. Default meanwhile: B4 kept, and a switched-on project's framework uses `repo: local` hooks only.
+  only, no push URL. **The owner decided 12-04: as recommended (scratch-https).**
 - **Should-fix, taken into the list when it is built:**
   - **`.brunna/` kept out of the project's status.** Switch-on writes `/.brunna/` into `info/exclude`. Measured by
     the review: unexcluded, `git add -A` stages a hook repo as a gitlink. Or use the runtime folder where there is one.
@@ -4721,6 +4721,11 @@ the owner on the trade-off the blocking ones leave.
   - **(2)** Deny `.git` names there too, so uv can't use a cache in a switched-on project's sessions. Measured 12-04:
     with `UV_NO_CACHE=1` uv runs and writes no `.git` marker anywhere; with a cache it writes `sdists-v9/.git`. So
     under (2) the sessions run uv without a cache: slower, and it downloads again each run.
+- **The owner decided 12-04: (2), deny.** uv's cache gets no exception; a switched-on project's sessions run uv with
+  `UV_NO_CACHE=1`. So:
+  - no place a session writes allows a `.git` name, and the fence is the whole-tree denies M9 measured;
+  - the other tool caches (pip, npm, corepack) go to `<workspace>/.brunna/cache/`, which needs no `.git`;
+  - services and jobs keep Seatbelt's exact uv marker exception, moved to `<workspace>/.brunna/cache/uv`.
 - **Should-fix, taken when it is built:**
   - more users of the old folder to move: `who`'s requests, `PLAYWRIGHT_BROWSERS_PATH`, the test runner's output and
     tier cache, `tiers`' runs and flaky logs and its store, `merge-branch`'s dry-run worktree, Codex's `session_tmp`;
