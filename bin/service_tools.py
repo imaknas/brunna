@@ -24,6 +24,14 @@ be read just now, changes nothing. Either way the client is told notifications/t
 isn't tried again until the service has left the list and come back. A project that consumed nothing when the session
 started is served the same way (bin/mcp_server.py builds its Services with why_later: the checks of the session run
 only once something is consumed).
+
+Both eras of MCP (step 13a): each child's era is settled by bin/mcp_relay.py's handshake (a server/discover probe,
+kept per service and version under <state>/services/eras/: an installed service's commit, a project's own HEAD where it
+drains, else the service alone), a swap's new child the same way, so a service's two versions may be in different
+eras. A modern child's input_required on a call (MRTR) is retried with its requestState alone, at most MRTR_TRIES
+times; one that asks for input (inputRequests: elicitation, sampling, roots, which brunna doesn't relay) ends the call
+as a tool error saying so. A child that answered the probe only after a restart (silent at first) may come up after
+the first tool list was made: it is routed then and the client told, as a service consumed since is.
 """
 from __future__ import annotations
 
@@ -51,6 +59,7 @@ START_READ_S = 5.0      # the read before a start, out of its START_S
 DRAIN_S = 7200.0    # a draining child is stopped this long after it was told
 SWAP_FLOOR_S = 300.0   # between two swaps of one service
 SWAP_JITTER_S = 10.0   # one update reaches every open session at once: their new starts are spread
+MRTR_TRIES = 3       # a modern child's state-only input_required, retried with its requestState at most this often
 MAX_DESCRIPTION = 4000
 MAX_SCHEMA = 64 << 10
 SERVER = names.current("cli")   # the name brunna mcp is registered under (a client prefixes tool names with it)
@@ -99,6 +108,7 @@ class Services:
         self.gone: dict[str, str] = {}        # service -> why it was stopped as no longer callable (gone once it's back)
         self.on_tools_changed = None          # set by brunna mcp: tells the client its tool list changed
         self.stopped = False                  # the session ended: nothing starts after it
+        self.routed_first = False             # start() routed what had started by its wait: a later one routes itself
 
     def lock_for(self, name: str) -> threading.Lock:
         with self.lock:
@@ -146,6 +156,7 @@ class Services:
             child.held = installed_services.hold(s.name, child.commit)
         else:
             child.version = self.heads.get(s.name)
+        child.era_file = era_file(s.name, child.version)
         return child
 
     def _adopt(self, name: str, child) -> None:
@@ -159,7 +170,9 @@ class Services:
         if getattr(child, "held", None) is not None:
             self.held[name] = child.held
 
-    def _start_one(self, s, deadline: float) -> None:
+    def _start_one(self, s, deadline: float, first: bool = False) -> None:
+        """first: one of start()'s, which routes what started by its wait; one that comes up later (a child silent on
+        the probe, started again) routes itself and tells the client."""
         child = self._child(s)
         try:
             child.start()
@@ -170,11 +183,19 @@ class Services:
             with self.lock:
                 self.notes.append(_("{service}: didn't start ({why}); see {log}", service=s.name, why=e, log=child.log))
             return
+        late = kept = False
         with self.lock:
             if not self.stopped:
                 self.children[s.name] = child
                 self._adopt(s.name, child)
-                return
+                kept = True
+                if first and self.routed_first:
+                    self._route(s.name, child)
+                    late = True
+        if late:
+            self._tell()
+        if kept:
+            return
         child.stop()   # the session ended meanwhile: stop() didn't see it
         _let_go(child)
 
@@ -209,7 +230,7 @@ class Services:
         self.wanted = {s.name: s for s in ok}
         self.tried = set(self.wanted)
         deadline = time.monotonic() + START_S
-        threads = [threading.Thread(target=self._start_one, args=(s, deadline), daemon=True) for s in ok]
+        threads = [threading.Thread(target=self._start_one, args=(s, deadline, True), daemon=True) for s in ok]
         for t in threads:
             t.start()
         for t in threads:
@@ -218,6 +239,7 @@ class Services:
             ready = dict(self.children)
             for name in sorted(ready):
                 self._route(name, ready[name])
+            self.routed_first = True
         threading.Thread(target=self._timer, daemon=True).start()
 
     # ---------- withdrawn or removed since it started (step 8) ----------
@@ -616,14 +638,12 @@ class Services:
         ok = False
         try:
             try:
-                res = child.request("tools/call", {"name": own, "arguments": args}, CALL_S,
-                                    while_waiting=(lambda c, rid: client.between(c, rid)) if client else None)
+                res = call_tool(child, name, own, args, client)
             except mcp_relay.Draining:   # swapped since it was looked up: once more, to the one that took its place
                 route, child = self._lookup(served)
                 if route is None or child is None:
                     return _error(_("{tool} is no longer served", tool=served))
-                res = child.request("tools/call", {"name": route[1], "arguments": args}, CALL_S,
-                                    while_waiting=(lambda c, rid: client.between(c, rid)) if client else None)
+                res = call_tool(child, name, route[1], args, client)
             ok = not res.get("isError")
         except Exception as e:   # noqa: BLE001
             res = _error(str(e))
@@ -641,6 +661,44 @@ class Services:
     def _record(self, service: str, tool: str, seconds: float, ok: bool) -> None:
         import service_index
         service_index.record_call(self.project, service, tool, seconds, ok)
+
+
+def era_file(name: str, version: str | None) -> pathlib.Path:
+    """Where a service's era is kept: per version (an installed one's commit, a draining project's HEAD), or for a
+    project's own service with no version to key on, per service (dropped when its first request fails)."""
+    return hubconf.STATE / "services" / "eras" / (f"{name}@{version}.json" if version else f"{name}.json")
+
+
+ASKS = {"elicitation/create": "elicitation", "sampling/createMessage": "sampling", "roots/list": "roots"}
+
+
+def call_tool(child, service: str, own: str, args: dict, client=None) -> dict:
+    """One tools/call on child, within CALL_S: a modern child's state-only input_required retried with its
+    requestState (at most MRTR_TRIES), one asking for input ended as a tool error; the result as the child gave it."""
+    end = time.monotonic() + CALL_S
+    params = {"name": own, "arguments": args}
+    for attempt in range(MRTR_TRIES + 1):
+        res = child.request("tools/call", params, max(0.1, end - time.monotonic()),
+                            while_waiting=(lambda c, rid: client.between(c, rid)) if client else None)
+        kind = res.get("resultType")
+        if kind in (None, "complete"):
+            return res
+        if kind != "input_required":
+            return _error(_("{service} answered with a result brunna doesn't serve ({kind})", service=service,
+                            kind=str(kind)[:40]))
+        asks = res.get("inputRequests")
+        if asks:
+            wants = sorted({ASKS.get((r or {}).get("method") if isinstance(r, dict) else None, "input")
+                            for r in (asks.values() if isinstance(asks, dict) else [None])})
+            return _error(_("{service} asked for {what} from the user, which brunna doesn't relay; the call ended",
+                            service=service, what=", ".join(wants)))
+        state = res.get("requestState")
+        if not isinstance(state, str) or attempt == MRTR_TRIES:
+            return _error(_("{service} kept asking for the call again ({n} times); the call ended", service=service,
+                            n=MRTR_TRIES))
+        params = {**params, "requestState": state}
+    return _error(_("{service} kept asking for the call again ({n} times); the call ended", service=service,
+                    n=MRTR_TRIES))
 
 
 def svc_entries() -> dict:

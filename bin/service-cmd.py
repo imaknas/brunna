@@ -1074,6 +1074,20 @@ def _check_catalog(names_: list[str]) -> int:
     return 0
 
 
+def era_line(child) -> str:
+    """Which era of MCP the service's server is in, and how its probe went (step 13a)."""
+    import service_tools
+    era = (_("modern ({version})", version=child.protocol) if child.era == "modern" else _("legacy (initialize)"))
+    if child.how == "silent":
+        return _("its MCP server is {era}: it didn't answer server/discover within {s} seconds, so it was started "
+                 "again and asked with initialize", era=era, s=int(service_tools.START_S))
+    if child.how == "exited":
+        return _("its MCP server is {era}: it exited on server/discover, so it was started again ({ms} ms)", era=era,
+                 ms=int((child.probe_s or 0) * 1000))
+    return _("its MCP server is {era}; it answered server/discover in {ms} ms", era=era,
+             ms=int((child.probe_s or 0) * 1000))
+
+
 def cmd_scratch_check(args: list[str]) -> int:
     """check's own half, in its throwaway instance only (the marker in its config): add, then try it."""
     import service_index
@@ -1128,6 +1142,7 @@ def cmd_scratch_check(args: list[str]) -> int:
         child.handshake(service_tools.START_S)
         say("✓ " + _("its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})",
                      s=int(service_tools.START_S), n=len(child.tools)))
+        say("✓ " + era_line(child))
         if child.too_many:
             say("✗ " + _("it lists more than {n} tools", n=mcp_relay.MAX_TOOLS))
             failed = True

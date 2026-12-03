@@ -23,13 +23,20 @@ It is the same implementation as the command line `brunna inbox|show|thread|send
 `initialize` the server puts the platform's rules and the number of letters not yet closed into `instructions`: the
 rules reach the agent without changing any file in the project.
 
+Both eras of MCP are served, request by request. A client that starts with `initialize` (2025-11-25 and before) is
+answered as it always was. A client of the 2026-07-28 era (one that probes with `server/discover` and sends the
+protocol version in each request's `_meta`) gets the same rules and tools: `server/discover` carries the
+`instructions`, a change to the tool list comes on a `subscriptions/listen` stream that asks for it, and the question
+`connect_project` asks the user comes back as an `input_required` result. A request at a version the server doesn't
+serve gets `-32022`, naming the versions it does.
+
 ## The platform holds a request while you use the mailbox
 
 A request or question to a project that no session takes is handled by the platform (`hubbus dispatch`,
 `docs/design/mailbox-routing.md`). So that it doesn't send another agent onto a project you are working in through
 this server, the server records presence (`docs/design/mailbox-runtimes.md` A3):
 
-- At `initialize` and at every tool call it writes a presence row for its project: session `mcp:<server pid>:<start
+- At `initialize` (or `server/discover`, and a 2026-07-28 request) and at every tool call it writes a presence row for its project: session `mcp:<server pid>:<start
   time>` (stdio MCP has no session id), runtime `mcp:<clientInfo.name>`. If the server's environment carries a session
   id from the coding agent's runtime (the server inherits its client's environment), that id is used instead, in the
   platform's form (`<runtime>:<id>` unless it is `runtime.bare_ids`'s; with several runtimes in brunna.json

@@ -74,5 +74,7 @@
  "no such topic: {name}; rules with no topic lists them": "沒有這個主題:{name};rules 不給主題就會列出全部",
  "topics must be a list of strings": "topics 必須是字串的清單",
  "this run may declare the project's card only when it handles the platform's own request for it": "這次執行只有在處理平台自己發的名片請求時，才能宣告專案的名片",
- "too many service calls at once ({n}); try again when one has finished": "同時進行的服務呼叫太多({n} 個);等其中一個結束再試"
+ "too many service calls at once ({n}); try again when one has finished": "同時進行的服務呼叫太多({n} 個);等其中一個結束再試",
+ "the question's state doesn't verify (another server's, changed, or expired); nothing was connected": "這個問題的狀態驗證不過(是別的伺服器的、被改過，或已過期)，所以什麼都沒接上",
+ "the question wasn't answered; nothing was connected": "這個問題沒有得到回答，所以什麼都沒接上"
 }

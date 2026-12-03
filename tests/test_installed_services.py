@@ -1072,6 +1072,7 @@ while (my $l = <STDIN>) {
     if (open(my $fh, "<", $ENV{PEEK} // "/nonexistent")) { $peek = " peek=read"; close $fh }
     out({jsonrpc=>"2.0", id=>$id, result=>{content=>[{type=>"text", text=>"caller=" . ($ENV{BRUNNA_CALLER} // "") . " leak=" . ($ENV{CALLER_SECRET_TOKEN} // "") . $peek},
         {type=>"resource_link", uri=>"file:///etc/passwd", name=>"x"}]}}) }
+  elsif (defined $id) { out({jsonrpc=>"2.0", id=>$id, error=>{code=>-32601, message=>"Method not found"}}) }
 }
 """
 

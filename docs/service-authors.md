@@ -185,9 +185,17 @@ on a port. Its environment is built from nothing:
 A project whose registry entry has `consumes: [{contract: service, from: <your service>, v: <interface major>}]` sees
 your MCP tools in its agent sessions, through the platform's own MCP server, as `<service>__<tool>`. Keep tool names
 short: the whole name the client sees (`mcp__brunna__<service>__<tool>`) must fit in 64 characters, of letters,
-digits, `_` and `-`. Your server is started once per session (start fast: it has 20 seconds to answer `initialize`
-and `tools/list`), as your service, with `BRUNNA_CALLER` the calling project. Requests your server makes to the
-client (sampling, elicitation) aren't supported; a call has 15 minutes. Projects call your CLI too (`brunna service run <service> -- <args>` from a session's shell), with every option it
+digits, `_` and `-`. Your server is started once per session (start fast: it has 20 seconds to answer its first
+request and `tools/list`), as your service, with `BRUNNA_CALLER` the calling project. Both eras of MCP are served:
+the first request your server gets is `server/discover`. Answer it with a `DiscoverResult` naming 2026-07-28 and
+every request after it comes in that era (with the per-request `_meta`, no `initialize`); answer it with an error
+(`-32601`, as the SDKs do for a method they don't know) and the platform goes on with `initialize` at 2025-06-18 on
+the same connection. A server that exits on it is started again in the legacy era; one that answers nothing within the
+20 seconds is started again too and never sent `initialize` on the connection that read the probe, so it costs those
+20 seconds at every start. What it answered is remembered per version of your service. Requests your server makes to
+the client (sampling, elicitation; in the 2026-07-28 era an `input_required` with `inputRequests`) aren't supported:
+the call ends as an error saying so (an `input_required` with only `requestState` is sent again with it, three times
+at most); a call has 15 minutes. Projects call your CLI too (`brunna service run <service> -- <args>` from a session's shell), with every option it
 has: keep options that read or run arbitrary files out of it, or behind a check. The platform writes one line of its own
 first on stderr (that what follows comes from your service), and cuts output at 16 MB and a call at 15 minutes. The user decides which projects may
 call it (`brunna service callers`); a project the user keeps in a sandbox is served only when named there. What your tools

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -376,8 +377,9 @@ class Server(unittest.TestCase):
                            env=self.env, cwd=self.ws, capture_output=True, text=True, timeout=60)
         out = [json.loads(x) for x in r.stdout.splitlines()]
         self.assertEqual(out[0], {"jsonrpc": "2.0", "id": 5, "result": {}})
-        # a client probing the protocol's era with server/discover must read "not a modern server", never an empty result
-        self.assertEqual([(m["id"], m["error"]["code"]) for m in out[1:]], [(6, -32601), (7, -32601)])
+        # a dual-era client's probe is answered (step 13a), whatever _meta it carries; tasks/* not yet (13b)
+        self.assertEqual(out[1]["result"]["supportedVersions"], ["2026-07-28"])
+        self.assertEqual([(m["id"], m["error"]["code"]) for m in out[2:]], [(7, -32601)])
 
     # ---- the legacy era, byte for byte (docs/design/service-ecosystem.md step 13a): taken before 13a was built ----
     GOLDEN = ROOT / "tests" / "fixtures" / "mcp-legacy-golden.json"
@@ -421,6 +423,146 @@ class Server(unittest.TestCase):
             self.GOLDEN.write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n")
         self.assertEqual(got, json.loads(self.GOLDEN.read_text()))
         self.assertFalse((code / "notes" / ".git").exists(), "declined: nothing was done")
+
+
+    # ---- the modern era (docs/design/service-ecosystem.md step 13a) ----
+    @staticmethod
+    def meta(version="2026-07-28", caps=None, name="t"):
+        return {"io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": caps or {},
+                "io.modelcontextprotocol/clientInfo": {"name": name, "version": "0"}}
+
+    def modern(self, msgs, cwd=None, args=()):
+        r = subprocess.run([sys.executable, "-c", self.HIDDEN_OFF, str(BIN), str(BIN / "mcp_server.py"), *args],
+                           input="".join(json.dumps(m) + "\n" for m in msgs), env=self.env, cwd=cwd or self.ws,
+                           capture_output=True, text=True, timeout=120)
+        return [json.loads(x) for x in r.stdout.splitlines()]
+
+    def test_a_modern_session_discovers_calls_at_its_version_and_every_result_says_its_type(self):
+        m = self.meta()
+        out = self.modern([
+            {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": m}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": m}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"_meta": m, "name": "rules", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "ping", "params": {"_meta": m}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {"_meta": self.meta("2025-06-18")}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {"_meta": self.meta("2099-01-01")}},
+            {"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}])
+        by = {x["id"]: x for x in out}
+        d = by[1]["result"]
+        self.assertEqual(d["supportedVersions"], ["2026-07-28"])
+        self.assertEqual((d["ttlMs"], d["cacheScope"], d["resultType"]), (0, "private", "complete"))
+        self.assertEqual(d["capabilities"], {"tools": {"listChanged": True}})
+        self.assertEqual(d["instructions"], by[7]["result"]["instructions"], "the instructions initialize gives")
+        self.assertIn("demo", d["instructions"])
+        self.assertEqual({t["name"] for t in by[2]["result"]["tools"]}, self.PROJECT_TOOLS)
+        self.assertEqual((by[2]["result"]["ttlMs"], by[2]["result"]["cacheScope"]), (0, "private"))
+        self.assertFalse(by[3]["result"]["isError"])
+        for i in (1, 2, 3, 4):
+            self.assertEqual(by[i]["result"]["resultType"], "complete", i)
+        for i, asked in ((5, "2025-06-18"), (6, "2099-01-01")):
+            self.assertEqual(by[i]["error"]["code"], -32022)
+            self.assertEqual(by[i]["error"]["data"], {"supported": ["2026-07-28"], "requested": asked},
+                             "only modern versions")
+        self.assertNotIn("resultType", by[7]["result"], "an initialize in the same process is legacy")
+        self.assertEqual(self.presence()[0][1:3], ("demo", "mcp:t"), "presence from the modern request's _meta")
+
+    def test_a_run_s_modern_session_gets_the_run_s_instructions(self):
+        out = self.modern([{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": self.meta()}}],
+                          args=("--run", str(self.tmp / "nothing.json")))
+        import mcp_server
+        self.assertEqual(out[0]["result"]["instructions"], mcp_server.RUN_INSTRUCTIONS)
+
+    def test_a_listen_stream_is_acknowledged_with_its_id_and_never_answered_until_it_ends(self):
+        m = self.meta()
+        out = self.modern([
+            {"jsonrpc": "2.0", "id": "sub-1", "method": "subscriptions/listen",
+             "params": {"_meta": m, "notifications": {"toolsListChanged": True, "promptsListChanged": True}}},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "sub-1"}},
+            {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {"_meta": m}},
+            {"jsonrpc": "2.0", "id": 3, "method": "subscriptions/listen", "params": {"notifications": {}}}])
+        self.assertEqual(out[0], {"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged", "params": {
+            "_meta": {"io.modelcontextprotocol/subscriptionId": "sub-1"}, "notifications": {"toolsListChanged": True}}})
+        self.assertEqual([x.get("id") for x in out[1:]], [2, 3], "no answer to the stream; a legacy listen is refused")
+        self.assertEqual(out[2]["error"]["code"], -32601)
+
+    def test_tools_list_changed_goes_where_each_era_wants_it(self):
+        import mcp_server
+        sent = []
+        with mock.patch.object(mcp_server, "send", sent.append):
+            st = mcp_server.Streams()
+            st.changed()
+            self.assertEqual(sent, [], "a modern client with no stream yet: nothing unsolicited")
+            st.listen(1, {})
+            self.assertEqual(len(sent), 1, "acknowledged; it didn't ask for tool changes, so the kept one waits")
+            st.listen(2, {"toolsListChanged": True})
+            self.assertEqual(sent[1]["method"], "notifications/subscriptions/acknowledged")
+            self.assertEqual(sent[2], {"jsonrpc": "2.0", "method": "notifications/tools/list_changed",
+                                       "params": {"_meta": {"io.modelcontextprotocol/subscriptionId": 2}}},
+                             "the kept change, after the acknowledgment, with the stream's id")
+            del sent[:]
+            st.changed()
+            self.assertEqual([x["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"] for x in sent], [2])
+            self.assertTrue(st.end(2))
+            self.assertFalse(st.end(2))
+            del sent[:]
+            st.legacy = True
+            st.changed()
+            self.assertEqual(sent, [{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}],
+                             "a legacy session: unsolicited, as before")
+
+    def test_the_connect_question_is_asked_by_mrtr_and_its_retry_checked(self):
+        code = self.tmp / "code"
+        (code / "notes").mkdir(parents=True)
+        cfg = json.loads((self.tmp / "config" / "hub.json").read_text())
+        cfg["connect"] = {"roots": [str(code)]}
+        (self.tmp / "config" / "hub.json").write_text(json.dumps(cfg))
+        m = self.meta(caps={"elicitation": {"form": {}}})
+        args = {"path": str(code / "notes")}
+
+        def call(i, **extra):
+            return {"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                    "params": {"_meta": m, "name": "connect_project", "arguments": args, **extra}}
+        first = self.modern([call(1)], cwd=self.tmp)
+        self.assertEqual(len(first), 1, "nothing written to stdout but the answer")
+        res = first[0]["result"]
+        self.assertEqual(res["resultType"], "input_required")
+        q = res["inputRequests"]["connect"]
+        self.assertEqual((q["method"], q["params"]["mode"]), ("elicitation/create", "form"))
+        self.assertIn(str(code / "notes"), q["params"]["message"])
+        state = res["requestState"]
+        declined = {"connect": {"action": "decline"}}
+        # a state from this process only: each run here is a process of its own, so the retry goes in the same stream
+        out = self.modern([call(1), {"jsonrpc": "2.0", "id": 9, "method": "ping", "params": {"_meta": m}}], cwd=self.tmp)
+        self.assertEqual(out[0]["result"]["resultType"], "input_required")
+        same = out[0]["result"]["requestState"]
+        out = self.modern([
+            call(2, requestState=state, inputResponses=declined),          # another process's state
+            call(3, requestState=same + "0", inputResponses=declined),
+            call(4, requestState="0.abc", inputResponses=declined)], cwd=self.tmp)
+        for x in out:
+            self.assertTrue(x["result"]["isError"])
+            self.assertIn(T("mcp_server", "the question's state doesn't verify (another server's, changed, or expired); "
+                              "nothing was connected"), x["result"]["content"][0]["text"])
+        self.assertFalse((code / "notes" / ".git").exists())
+        # the retry in the same process: unanswered, then declined
+        import mcp_server
+        req = mock.Mock(modern=True, elicitation=True, responses=None)
+        real = (code / "notes").resolve()
+        req.state = mcp_server.seal(real, args)
+        with self.assertRaises(mcp_server.Refused):
+            mcp_server.ask_user(None, req, "q", real, args)
+        req.responses = declined
+        self.assertFalse(mcp_server.ask_user(None, req, "q", real, args))
+        req.responses = {"connect": {"action": "accept", "content": {"connect": True}}}
+        self.assertTrue(mcp_server.ask_user(None, req, "q", real, args))
+        with self.assertRaises(mcp_server.Refused):   # other arguments
+            mcp_server.ask_user(None, req, "q", real, {"path": str(code), "sandbox": True})
+        with mock.patch.object(mcp_server.time, "time", lambda: 10 ** 12):   # expired
+            with self.assertRaises(mcp_server.Refused):
+                mcp_server.ask_user(None, req, "q", real, args)
+        req.elicitation, req.state = False, None
+        self.assertIsNone(mcp_server.ask_user(None, req, "q", real, args), "a client that can't ask: no question")
 
 
 if __name__ == "__main__":

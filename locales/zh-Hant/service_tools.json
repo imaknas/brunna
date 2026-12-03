@@ -16,5 +16,8 @@
  "{service} is no longer installed: stopped": "{service} 已經不是裝著的服務了：已停止",
  "{service}: its new version didn't start ({why}); the one before keeps serving": "{service}:新版本沒有啟動成功({why});舊的繼續服務",
  "{service}: {project} no longer consumes it: stopped": "{service}:{project} 不再使用它，已停掉",
- "{service}: {project} is no longer among its callers: stopped": "{service}:{project} 不再在它的 callers 裡，已停掉"
+ "{service}: {project} is no longer among its callers: stopped": "{service}:{project} 不再在它的 callers 裡，已停掉",
+ "{service} answered with a result brunna doesn't serve ({kind})": "{service} 回了一個 brunna 不轉送的結果({kind})",
+ "{service} asked for {what} from the user, which brunna doesn't relay; the call ended": "{service} 要向使用者要 {what}，而 brunna 不轉送這種請求，所以這次呼叫結束了",
+ "{service} kept asking for the call again ({n} times); the call ended": "{service} 一直要求重新呼叫(已 {n} 次)，所以這次呼叫結束了"
 }
