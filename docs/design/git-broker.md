@@ -4705,6 +4705,39 @@ back its promotion. The git-fence check gets its own port, `git_fence`:
 - `cache_env`'s root;
 - the Seatbelt rendering without `repo_dirs`, with the marker under the cache root.
 
+**After the blind design review (12-04).** Two blocking findings, five should-fix and four nits. The build waits for
+the owner on the trade-off the blocking ones leave.
+- **B1:** `<instance>/project-caches/` is inside `deny_write` (the instance folders), and an `allowWrite` loses to an
+  Edit deny (M9), so sessions couldn't write it. The root must sit outside every denied tree. It has to be added to
+  other projects' denies (`project_paths`), and left out of the backup.
+- **B2:** wherever sessions may write `.git` names, a tree holding a gitfile can be built and renamed into the
+  workspace. Seatbelt checks a rename at its two ends only (verified by the review with `sandbox-exec`). So an
+  allowance for uv's marker in the cache root breaks "no git-dir name anywhere in the workspace".
+- **The trade-off for the owner** (asked, see the question below):
+  - **(1)** Allow `.git` names in a uv-only cache root and accept the move-in. `HEAD` stays denied everywhere, so no
+    new git dir can be made. A moved-in gitfile can only point at a git dir that already exists (the project's own
+    repos, whose config and hooks the platform controls), and the owner's git entering that folder works on that
+    repo.
+  - **(2)** Deny `.git` names there too, so uv can't use a cache in a switched-on project's sessions: uv runs, slower,
+    or fails. Not yet measured with `UV_NO_CACHE`.
+- **Should-fix, taken when it is built:**
+  - more users of the old folder to move: `who`'s requests, `PLAYWRIGHT_BROWSERS_PATH`, the test runner's output and
+    tier cache, `tiers`' runs and flaky logs and its store, `merge-branch`'s dry-run worktree, Codex's `session_tmp`;
+    the rebuild moves the old outbox, `inbox.json` and `who/` into `.brunna/`, and dispatch reads both places while
+    that happens;
+  - case spellings in a fence-only expansion, never in the shared `_folds`. `.git` has 8 spellings and `HEAD` 16;
+    APFS folds only ASCII case for these letters (the review scanned U+0020–U+2FFFF);
+  - a `HEAD` deny also refuses folders named `head` or `Head` (`components/Head`). Said, and counted by the canary;
+  - the gate fits `conformance.verdict`'s `holds` rather than a new port. A session the owner opens on a failing
+    version still writes `.git`. Switch-on refuses while the installed version failed the check;
+  - the canary adds renaming the top `.git` away, `head` and `Head`, a tree built elsewhere and moved in, the cache
+    root writable through both ways of writing, a hard link to `.git/config`, and that the file is taken;
+- **Nits:**
+  - `info/exclude` gets the spelling that resolves;
+  - a `git clean -fdx` drops unsent letters;
+  - uv's git dependencies fail like pip's;
+  - Codex's tmp.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
