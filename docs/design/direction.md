@@ -170,8 +170,16 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      namespace and lock, heads and tags only, fsck on); any other https URL whose host is in the project's network list
      by a new fetch profile (P1's rules with outbound IP and the name resolver) into a staging repo; the project gets what it lacks as a bundle P1 fetches, and
      the broker writes its refs and `FETCH_HEAD`. Every other transport, and `push`, is refused with the way. With it,
-     step 2 is done. Still no project switched on, no service declared, and every live rendering unchanged. **Left
-     before the owner switches a first project on:** steps 3–6 (the hook forwarder, the runtimes' session renderings,
+     step 2 is done. Still no project switched on, no service declared, and every live rendering unchanged. Step 3's
+     slice 1 built 12-03 ("Step 3 build list"): a commit through the broker in a project's own repo runs the
+     platform's checks (gate strict, commit_gate, the commit title, and B2 on the in-flight index) through a compiled
+     hook forwarder that git runs under P1 and that hands the request back over a pipe. The test runner's export
+     writes into its own object folder, which changes every project's gate today with the same tree ids. Against the
+     project's own processes those checks stay advisory, as today (`--no-verify`). Slices 2–4 (the project's own hooks
+     folder, the hook-tool token and `PRE_COMMIT_HOME`, named drivers) and the owner's points A–E are open. D is the
+     default branch enforced in step 5. E is the test pass store, which a sandboxed project can write today, apart
+     from step 3. **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
+     runtimes' session renderings,
      brunna's own git flows onto the broker, the service declared and a throwaway project switched on end to end), and
      `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Switching on is then the
      owner's: `enforce.git: platform` in the registry entry, then `brunna git-broker rebuild <project>` (refused while

@@ -3414,7 +3414,7 @@ two things:
 `merge-branch` checks again before main moves. That `main` itself refuses every write but `merge-branch`'s is open
 point D.
 
-**Slice 1, to build:**
+**Slice 1, built 12-03** (as listed here; what changed while building is under "Slice 1 as built"):
 - **The forwarder.** `bin/git-hook-forwarder.c`, about 90 lines, would be the repo's first C. The nit after r3 named
   it ("or a compiled helper").
   - **The build** (after the review, 3): the broker builds it when it starts, and again when the source's hash
@@ -3523,7 +3523,53 @@ point D.
 
   M1's second reason: an allowed `sh` would also let any config-driven `sh -c` run under P1.
 
-**Open points for the owner** (asked together; slice 1 needs none of them):
+**Slice 1 as built (12-03).** Commits 088efca2 (the export's characterization test), 9cfab6ca (the export),
+3213b22c (the runner's own git, `--project`) and 82684598 (the forwarder and the broker's side).
+- **Changes while building:**
+  - **The variable** is `HOOK_FORWARDER_FDS`, with no brand in it: the C program reads it, and the name ratchet
+    keeps the platform's name out of literals.
+  - **SIGPIPE.** The forwarder ignores it, so nobody reading the request is a 125 refusal, not a death by signal.
+    Measured: -13 before.
+  - **The guard.** The hook copies are on the exec guard of every profile, since they ride on `git_paths`. Only a
+    commit in the project's own repo is given the hooks folder.
+  - **The self-check** answers one verdict per served hook. It hung on the first try: `commit-msg` waited for a
+    second byte after `pre-commit` passed.
+  - **The put-back** also covers B2 for the forms whose index isn't the one checked before. A commit made with
+    `--no-verify -a` whose tree holds a HEAD path or a gitlink is put back by compare-and-swap; a first commit's
+    branch is deleted.
+  - **The runner's later git** (`tiers.affected`'s diff) reads the run's object folder as an alternate, and gets
+    its git (`real_git`) passed in.
+- **After the blind code review** (nothing blocking; all five should-fix items taken, with tests):
+  - **A detached HEAD** is checked and put back too (`update-ref --no-deref HEAD`). Before, it was skipped.
+  - **The gate's runner is stopped with a grace** longer than the runner's own (`GATE_GRACE`), so it stops its
+    tiers itself before the group is killed.
+  - **A caller that went away is noticed** during a silent check: an empty frame every 5 seconds fails to send,
+    and the runner is stopped.
+  - **An unexpected error in a check** refuses the commit with its message, and git is stopped and reaped whatever
+    is raised.
+  - **Under `commits: conventional`, `commit-msg`** must have run as well as `pre-commit`, or the commit is put back.
+  - **Nits taken:**
+    - the put-back acts only on this call's commit (its parent is the HEAD from before);
+    - after a request over the limit, the pipe isn't read any more;
+    - the self-check kills its git at its timeout;
+    - `GATE_TIMEOUT` covers the runner's worst case (slot wait, limit, grace, export);
+    - `real_git` also skips a PATH folder named `git-wrapper`;
+    - a repo with no index exports the empty tree, as before;
+    - the second pipe's failure closes the first.
+  - **Left, said here:**
+    - the self-check runs under `(allow default)` plus the exec guard, not P1 (the guard is what it measures);
+    - the build is reused by its marker (source and toolchain paths), not by the binary's digest or the
+      toolchain's version;
+    - the real runner driven by the gate for a sandboxed project is covered by the runner's own tests and the
+      gate's, not end to end in one test.
+- **Tests:** `tests/test_git_hooks.py`, 18 tests (real Seatbelt; the forwarder and the build on macOS), and
+  `tests/test_test_runner.py`'s new ones. The broker's other suites, 142 tests, are unchanged and pass with the
+  hooks in.
+- **The live check:** no file that renders a project's settings or profiles changed against main (`policy.py`,
+  `seatbelt.py`, `sandboxed-run`, `isolation.py`, `registry.py`, `runtime_claude.py`, `runtime_codex.py`,
+  `render-project-settings.py`). No project has `enforce.git: platform`.
+
+**Open points for the owner** (asked together, 12-03; slice 1 needs none of them):
 - **A. The project's own hooks folder.** The registry key would be `git_hooks: <tracked folder>`. Those hooks run as
   the project in its plain sandbox, with the in-flight index's copy. **Recommended:** a project field that
   `manifest.update` may set, since it runs only what the project can already run.

@@ -38,6 +38,11 @@ FAKE_RUNNER = textwrap.dedent("""\
                                "GIT_OBJECT_DIRECTORY": os.path.join(d, "objects"),
                                "GIT_ALTERNATE_OBJECT_DIRECTORIES": alt}).stdout.strip()
     open(os.environ["FAKE_SEEN"], "a").write(" ".join(sys.argv[1:]) + " " + tree + "\\n")
+    if os.environ.get("FAKE_PID"):
+        open(os.environ["FAKE_PID"], "w").write(str(os.getpid()))
+    if os.environ.get("FAKE_SLEEP"):
+        import time
+        time.sleep(float(os.environ["FAKE_SLEEP"]))
     if os.environ.get("FAKE_CALL"):
         r = subprocess.run(os.environ["FAKE_CALL"].split("|"), capture_output=True, text=True)
         open(os.environ["FAKE_SEEN"], "a").write("call " + str(r.returncode) + " " + r.stderr.strip() + "\\n")
@@ -181,6 +186,61 @@ class Hooks(Fixture):
         r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
         self.assertEqual(r.returncode, 0, r.stderr)   # control: with them, it is made
         self.assertNotEqual(self.head(), before)
+
+    def test_a_detached_head_is_put_back_too(self):
+        self.owner_git("checkout", "-q", "--detach")
+        before = self.head()
+        real = git_broker.Broker.hardened
+        with mock.patch.object(git_broker.Broker, "hardened", lambda b, hooks=False: real(b, False)):
+            r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("taken back", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        self.assertNotEqual(self.owner_git("symbolic-ref", "-q", "HEAD", check=False).returncode, 0, "still detached")
+
+    def test_commit_msg_must_have_run_under_conventional(self):
+        self.docs["pa"]["commits"] = "conventional"
+        before = self.head()
+        hooks = self.broker.etc / "hooks"
+        (hooks / "commit-msg").rename(hooks / "commit-msg.away")   # git skips it: as if the guard refused it (M2)
+        self.addCleanup(lambda: (hooks / "commit-msg.away").rename(hooks / "commit-msg"))
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "no type here")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("hooks didn't run", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+
+    def test_the_calls_timeout_waits_for_the_gate(self):
+        self.settings["timeout_s"] = 2
+        self.docs["pa"]["commit_gate"] = True
+        self.owner_git("checkout", "-q", "-b", "work")
+        with mock.patch.dict(os.environ, {"FAKE_SLEEP": "4"}):
+            r = self.wrapped("commit", "--allow-empty", "-q", "-m", "slow", timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_caller_gone_stops_the_gate(self):
+        self.docs["pa"]["commit_gate"] = True
+        self.owner_git("checkout", "-q", "-b", "work")
+        pidfile = self.tmp / "runner.pid"
+        with mock.patch.dict(os.environ, {"FAKE_SLEEP": "120", "FAKE_PID": str(pidfile)}):
+            p = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", self.service_profile(), str(WRAPPER), "commit",
+                                  "--allow-empty", "-q", "-m", "x"], cwd=str(self.ws), env=self.project_env(),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _i in range(200):
+                if pidfile.exists() and pidfile.read_text():
+                    break
+                __import__("time").sleep(0.1)
+            pid = int(pidfile.read_text())
+            p.kill()
+            p.wait()
+            for _i in range(300):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                __import__("time").sleep(0.1)
+            else:
+                os.kill(pid, 9)
+                self.fail("the gate's runner outlived its caller")
 
     def test_a_scratch_repo_runs_no_hook(self):
         self.docs["pa"]["gate"] = "strict"

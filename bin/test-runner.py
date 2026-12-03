@@ -92,7 +92,8 @@ def real_git() -> str:
     its commit holds the index's lock; git-broker.md, step 3)."""
     import shutil
     wrapper = os.path.realpath(BIN / "git-wrapper")
-    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if d and os.path.realpath(d) != wrapper)
+    path = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep)
+                           if d and os.path.realpath(d) != wrapper and pathlib.Path(d).name != "git-wrapper")
     return shutil.which("git", path=path or "/usr/bin:/bin") or "git"
 
 
@@ -248,8 +249,12 @@ def export(top: pathlib.Path, source: str, rev: str | None, run: pathlib.Path, s
         if index is None:
             named = os.environ.get("GIT_INDEX_FILE") or git(top, "rev-parse", "--path-format=absolute", "--git-path",
                                                              "index")
-            index = pathlib.Path(named).read_bytes()
-        (run / "staged-index").write_bytes(index)
+            try:
+                index = pathlib.Path(named).read_bytes()
+            except FileNotFoundError:   # no index yet: nothing staged; git reads a missing index file as empty
+                index = None
+        if index is not None:
+            (run / "staged-index").write_bytes(index)
         tree = git(top, "write-tree", env={**env, "GIT_INDEX_FILE": str(run / "staged-index")})
     else:
         git(top, "read-tree", "HEAD", env=idx)

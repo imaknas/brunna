@@ -625,3 +625,20 @@ class ProjectNamed(unittest.TestCase):
         r = self.run_("--project", "other", "--when", "nightly")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("isn't other's", r.stderr)
+
+
+class NoIndexYet(unittest.TestCase):
+    def test_a_repo_with_no_index_exports_the_empty_tree(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("test_runner_noindex", str(RUNNER))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(mod)
+        tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "init", "-q", str(tmp / "r")], check=True, env={**os.environ, **env})
+        run = tmp / "run"
+        run.mkdir()
+        with unittest.mock.patch.dict(os.environ, env):
+            self.assertEqual(mod.export(tmp / "r", "index", None, run), "4b825dc642cb6eb9a060e54bf8d69288fbee4904")

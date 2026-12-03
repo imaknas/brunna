@@ -57,7 +57,9 @@ REQUEST_MAX = 4096 * 11 + 16      # the forwarder's own cap (MAX_REQUEST)
 PASS, FAIL = 0, 1
 INDEX_NAME = re.compile(r"index|index\.lock|next-index-[0-9]{1,10}\.lock")
 MESSAGE_NAME = "COMMIT_EDITMSG"
-GATE_TIMEOUT = 1800 + 60          # the runner's own limit (test-runner.TIMEOUT) and its grace
+GATE_TIMEOUT = 60 + 1800 + 10 + 300   # the runner's worst case: its slot wait, its limit, its grace, the export
+GATE_GRACE = 10 + 5               # the runner's own stop (test-runner.GRACE) before the group is killed
+KEEPALIVE_S = 5                   # how often a silent check tells whether the caller is still there
 _BUILT: dict[str, bytes] = {}     # this process's builds, by key (a test suite starts many brokers)
 
 
@@ -157,6 +159,7 @@ class Gate:
     def __init__(self, broker, conn, ctx: dict, call):
         self.b, self.conn, self.ctx, self.call = broker, conn, ctx, call
         self.seen: list[str] = []
+        self.broken = False   # a request over the limit: the pipe is no longer read
         self.gd = str(ctx["git_dir"])
         self.doc = ctx["doc"]
 
@@ -181,10 +184,13 @@ class Gate:
             return self.refuse(_("git: the hook {hook} isn't one the platform serves; the commit is refused",
                                  hook=name))
         # the call's slot is given back while the check runs: the gate's tests may call the broker themselves
+        import git_broker
         sem = self.b.slot(self.ctx["project"])
         sem.release()
         try:
             return self.pre_commit(index) if name == "pre-commit" else self.commit_msg(args[0])
+        except git_broker.Answer as e:   # the git dir replaced meanwhile, say: refused, and git stopped by its hook
+            return self.refuse(str(e))
         finally:
             sem.acquire()
 
@@ -206,6 +212,8 @@ class Gate:
         fd = self.b.git_dir_fd(self.ctx)
         try:
             head = git_broker.read_at(fd, "HEAD", 4096) or b""
+        except OSError:
+            head = b""
         finally:
             os.close(fd)
         m = re.match(rb"ref: refs/heads/(\S+)\s*$", head)
@@ -276,11 +284,15 @@ class Gate:
         sel = selectors.DefaultSelector()
         sel.register(proc.stdout, selectors.EVENT_READ)
         deadline = time.monotonic() + timeout
+        alive = time.monotonic() + KEEPALIVE_S
         try:
             while sel.get_map():
                 left = deadline - time.monotonic()
+                if time.monotonic() >= alive:   # an empty frame: a caller gone fails the send (the stop below)
+                    git_broker.send(self.conn, b"E", b"")
+                    alive = time.monotonic() + KEEPALIVE_S
                 if left <= 0:
-                    git_broker._stop(proc)
+                    git_broker._stop(proc, GATE_GRACE)
                     self.say(_("git: the commit's check was stopped after {s} seconds", s=int(timeout)))
                     proc.wait()
                     return FAIL
@@ -290,8 +302,8 @@ class Gate:
                         sel.unregister(key.fileobj)
                         continue
                     git_broker.send(self.conn, b"E", chunk)
-        except OSError:
-            git_broker._stop(proc)   # the caller went away
+        except BaseException:
+            git_broker._stop(proc, GATE_GRACE)   # the caller went away: the runner stops its tiers itself first
             proc.wait()
             raise
         finally:

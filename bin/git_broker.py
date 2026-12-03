@@ -432,7 +432,12 @@ class Broker:
                     os.close(req_w)
                     os.close(ver_r)
                     req_w = ver_r = -1
-                    code = proc.wait(timeout=60)
+                    try:
+                        code = proc.wait(timeout=60)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                        raise
                     data = b""
                     while (chunk := os.read(req_r, 1 << 16)):
                         data += chunk
@@ -917,7 +922,12 @@ class Broker:
         fds = ()
         if gate is not None:
             req_r, req_w = os.pipe()
-            ver_r, ver_w = os.pipe()
+            try:
+                ver_r, ver_w = os.pipe()
+            except OSError:
+                os.close(req_r)
+                os.close(req_w)
+                raise
             env = {**env, git_hooks.FDS_VAR: f"{req_w},{ver_r}"}
             fds = (req_w, ver_r)
         try:
@@ -965,8 +975,8 @@ class Broker:
                         out += chunk
                     else:
                         send(conn, key.data, chunk)
-        except OSError:
-            _stop(proc)   # the caller went away
+        except BaseException:
+            _stop(proc)   # the caller went away, or a check failed unexpectedly: git never outlives its call
             proc.wait()
             raise
         finally:
@@ -989,8 +999,12 @@ class Broker:
         spent = 0.0
         while len(pending) >= 4:
             n = int.from_bytes(pending[:4], "big")
+            if gate.broken:
+                del pending[:]   # after a request over the limit, nothing more is read as a request
+                break
             if n > git_hooks.REQUEST_MAX:
                 verdict = gate.refuse(_("git: a hook's request is over its limit; the commit is refused"))
+                gate.broken = True
                 del pending[:]
             elif len(pending) < 4 + n:
                 break
@@ -1052,7 +1066,8 @@ class Broker:
         """git commit under P1, with the platform's hooks answered (git_hooks.Gate) in the project's own repo. After
         it, whatever made the commit: a new commit whose tree holds a path that folds to HEAD or a gitlink (B2, for the
         forms whose index isn't the one checked before, commit -a or a pathspec, with --no-verify), or one made in the
-        project's own repo without its pre-commit asked (a forwarder that didn't run, M2), has its branch put back."""
+        project's own repo without its hooks asked (a forwarder that didn't run, M2), has its branch (or a detached HEAD)
+        put back by compare-and-swap, when it is this call's commit (its parent is HEAD from before)."""
         verify = True
         for o, _v in call.opts:
             if o in ("-n", "--no-verify"):
@@ -1065,10 +1080,11 @@ class Broker:
         code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts, hooks=hooks), ctx["cwd"], env,
                             timeout, stdin_data=stdin, gate=gate)
         ref_after, after = self.head_of(ctx)
-        if code != 0 or after is None or after == before or ref_after != ref or ref is None:
-            return code
+        if code != 0 or after is None or after == before or ref_after != ref or self.parent(ctx, after) != before:
+            return code   # nothing new, or not this call's commit (another call moved the branch meanwhile)
         why = None
-        if hooks and verify and "pre-commit" not in gate.seen:
+        wanted = ["pre-commit", *(["commit-msg"] if ctx["doc"].get("commits") == "conventional" else [])]
+        if hooks and verify and any(h not in gate.seen for h in wanted):
             why = _("the platform's hooks didn't run for this commit")
         else:
             heads, links = self.tree_entries(ctx, after)
@@ -1078,19 +1094,30 @@ class Broker:
                 why = _("a submodule entry can't be committed through the platform ({path})", path=links[0])
         if why is None:
             return code
-        args = ["update-ref", "-m", "commit refused by the platform", ref, before, after] if before else \
-            ["update-ref", "-d", ref, after]   # a first commit: its branch goes, as before it
+        target = ref or "HEAD"   # a detached HEAD is put back itself
+        deref = [] if ref else ["--no-deref"]
+        args = ["update-ref", *deref, "-m", "commit refused by the platform", target, before, after] if before else \
+            ["update-ref", "-d", target, after]   # a first commit: its branch goes, as before it
         r = subprocess.run(self.p1_argv(ctx, args), cwd=str(ctx["cwd"]), env=env, capture_output=True, timeout=60,
                            stdin=subprocess.DEVNULL)
         put = r.returncode == 0
         send(conn, b"E", ((_("git: {why}; the commit {oid} was taken back, {ref} is where it was", why=why,
-                              oid=after[:12], ref=ref) if put else
+                              oid=after[:12], ref=target) if put else
                            _("git: {why}; the commit {oid} couldn't be taken back ({ref} moved meanwhile)", why=why,
-                             oid=after[:12], ref=ref)) + "\n").encode())
+                             oid=after[:12], ref=target)) + "\n").encode())
         return 1
 
+    def parent(self, ctx: dict, commit: str) -> str | None:
+        """A commit's first parent (None for a root commit), read under P1."""
+        env = self.env({}, {"GIT_DIR": str(ctx["git_dir"])})
+        r = subprocess.run(self.p1_argv(ctx, ["rev-parse", "-q", "--verify", f"{commit}^1^{{commit}}"]),
+                           cwd=str(ctx["cwd"]), env=env, capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        return r.stdout.strip() if r.returncode == 0 else None
+
     def head_of(self, ctx: dict) -> tuple[str | None, str | None]:
-        """(the branch HEAD names, its commit), read under P1 (None, None) when HEAD is detached or unborn."""
+        """(the branch HEAD names, HEAD's commit), read under P1: the branch None when HEAD is detached, the commit None
+        when it is unborn."""
         env = self.env({}, {"GIT_DIR": str(ctx["git_dir"])})
         r = subprocess.run(self.p1_argv(ctx, ["symbolic-ref", "-q", "HEAD"]), cwd=str(ctx["cwd"]), env=env,
                            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
