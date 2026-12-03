@@ -185,6 +185,25 @@ class Checks(Base):
         self.herdr(snapshots={"work": snap([], version="0.9.6")})
         self.assertEqual(self.outcomes()["snapshot-shape"].state, "fail")
 
+    def test_no_pane_anywhere_is_an_error_never_a_pass(self):
+        self.herdr(snapshots={"work": snap([])})
+        self.assertEqual(self.outcomes()["snapshot-shape"].state, "error")
+
+    def test_every_running_session_is_checked(self):
+        two = {"sessions": [{"name": "a", "running": True}, {"name": "b", "running": True}]}
+        bad = pane("w1:p1", "/w")
+        del bad["foreground_cwd"]
+        self.herdr(sessions=two, snapshots={"a": snap([]), "b": snap([bad])})
+        self.assertEqual(self.outcomes()["snapshot-shape"].state, "fail")
+
+    def test_a_look_stays_inside_its_budget(self):
+        many = {"sessions": [{"name": f"s{i}", "running": True} for i in range(3)]}
+        f = self.herdr(sessions=many, snapshots={f"s{i}": snap([]) for i in range(3)})
+        herdr.panes()
+        self.assertTrue(all(kw["timeout"] <= shp.CALL_TIMEOUT_S for _a, kw in f.calls))
+        with mock.patch.object(herdr, "CALL_BUDGET_S", -1), self.assertRaises(shp.HostUnknown):
+            herdr.panes()   # nothing is started past the budget
+
 
 class Counts(unittest.TestCase):
     def setUp(self):
@@ -249,6 +268,98 @@ class Counts(unittest.TestCase):
         self.assertEqual(minischema.errors(schema, {"v": 1, "set_up": True, "session_hosts": hosts}), [])
         surface_schema = json.loads((ROOT / "contracts" / "session-surface.v1.schema.json").read_text())
         self.assertEqual(minischema.errors(surface_schema["properties"]["host_panes"], {"fake": {"panes": 1, "agents": 1}}), [])
+
+
+class HostsJob(unittest.TestCase):
+    """conformance.py hosts (the job brunna/session-hosts)."""
+
+    def setUp(self):
+        fake.reset()
+        self.addCleanup(fake.reset)
+        shp.forget()
+        self.addCleanup(shp.forget)
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.runs = 0
+        real = conformance.host_run
+
+        def counted(name):
+            self.runs += 1
+            return real(name)
+        for p in (mock.patch.object(hubconf, "STATE", self.tmp), mock.patch.object(shp, "ALLOW_TEST_ONLY", True),
+                  mock.patch.object(hubconf, "lang_ui", lambda: "en"), mock.patch.object(hubconf, "worktree_lookup", lambda: None),
+                  mock.patch.object(hubconf, "get", lambda k, d=None: ["fake"] if k == "session_hosts" else d),
+                  mock.patch.object(conformance, "host_run", counted), mock.patch("sys.stdout", __import__("io").StringIO()),
+                  mock.patch("sys.stderr", __import__("io").StringIO())):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_new_version_is_checked_once(self):
+        self.assertEqual(conformance.hosts_main(), 0)
+        self.assertEqual(conformance.hosts_main(), 0)
+        self.assertEqual(self.runs, 1)
+
+    def test_not_running_waits(self):
+        fake.UNAVAILABLE = "no server"
+        self.assertEqual(conformance.hosts_main(), 0)
+        self.assertEqual(self.runs, 0)
+
+    def test_a_failed_version_keeps_failing_the_job_and_is_not_redone(self):
+        fake.BROKEN = True
+        self.assertEqual(conformance.hosts_main(), 1)
+        fake.BROKEN = False
+        self.assertEqual(conformance.hosts_main(), 1, "the installed version hasn't passed")
+        self.assertEqual(self.runs, 1)
+
+    def test_checks_that_erred_are_tried_again(self):
+        from runtime_ports import Check, Outcome
+        flaky = [Outcome("error", "slow"), Outcome("pass")]
+        with mock.patch.object(conformance, "host_checks", lambda n: [Check("c", "panes", "safety", lambda: flaky.pop(0))]):
+            self.assertEqual(conformance.hosts_main(), 1)
+            self.assertEqual(conformance.hosts_main(), 0)
+        self.assertEqual(self.runs, 2)
+
+
+class GlanceAndSurface(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.snapfile = self.tmp / "glance.json"
+        self.snapfile.write_text(json.dumps({"v": 1, "as_of": "2026-12-03T22:00:00+08:00", "alerts": [], "needs_you": [],
+                                             "session_hosts": [{"host": "herdr", "state": "ok", "why": None,
+                                                                "projects": {"box": {"panes": 2, "agents": 1}},
+                                                                "elsewhere": {"panes": 0, "agents": 0}}]}))
+
+    def test_glance_passes_the_counts_through(self):
+        import glance
+        with mock.patch.object(glance, "SNAPSHOT", self.snapfile), mock.patch.object(glance, "mail", lambda: {}), \
+                mock.patch.object(glance, "scheduler", lambda now: {"alive": True}), \
+                mock.patch.object(glance, "jobs_failed", lambda: []), mock.patch.object(glance, "status_page", lambda: {}), \
+                mock.patch.object(glance.upgrade, "pending", lambda: None), \
+                mock.patch.object(hubconf, "config_path", lambda: self.snapfile):
+            g = glance.glance()
+        self.assertEqual(g["session_hosts"][0]["projects"], {"box": {"panes": 2, "agents": 1}})
+
+    def test_surface_adds_its_projects_counts(self):
+        import glance
+        import surface
+        hb = mock.Mock()
+        hb.project_of.return_value = "box"
+        hb.now_named.side_effect = lambda n: n
+        hb.outboxed.return_value = False
+        hb.DB = self.snapfile
+        rec = self.tmp / "s.live"
+        rec.write_text("{}")
+        with mock.patch.object(glance, "SNAPSHOT", self.snapfile), mock.patch.object(glance, "_hubbus", lambda: hb), \
+                mock.patch.object(hubconf, "config_path", lambda: self.snapfile), \
+                mock.patch.object(hubconf, "session_file", lambda s, k: rec), \
+                mock.patch.object(surface.runtime_ports, "_read_record", lambda f: {"runtime": "claude", "project": "box"}), \
+                mock.patch.object(surface.runtime_ports, "gated", lambda s, r: False), \
+                mock.patch.object(surface, "mail", lambda hb, p, s: {"held": []}), \
+                mock.patch.object(surface, "band", lambda *a, **k: {}), mock.patch.object(surface, "held_show_min", lambda hb: 10), \
+                mock.patch.object(glance, "owner", lambda: {}):
+            out = surface.surface("claude", "abc", "/w/box")
+        self.assertEqual(out["host_panes"], {"herdr": {"panes": 2, "agents": 1}})
 
 
 class SocketRow(unittest.TestCase):

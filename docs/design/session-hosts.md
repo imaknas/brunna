@@ -348,8 +348,12 @@ merge.
    map to busy/waiting/idle/idle/unknown; any odd answer, or one session that can't be read, makes the whole look
    `HostUnknown` in fixed words. Remote machines are not read. Checks (`conformance_session_host_herdr.py`):
    `version-floor` (0.9.5, the version measured) and `snapshot-shape` (id, `foreground_cwd`, a known state, the
-   snapshot's version the one herdr says), both safety; the platform job `brunna/session-hosts` (every 15 minutes) checks
-   a newly installed version of each host in use (`conformance.py hosts`), and fails when one fails. Counts:
+   snapshot's version the one herdr says, over every running session, and no pane anywhere is an error, never a pass),
+   both safety; the platform job `brunna/session-hosts` (every 15 minutes) checks a newly installed version of each
+   host in use (`conformance.py hosts`), tries again a version whose checks only erred (a slow or stopping herdr), and
+   keeps failing while the installed version hasn't passed. One look at herdr has `CALL_BUDGET_S` (15 s) in all, and
+   every herdr command inside it. A pane in a worktree herdr made outside the project's folder counts as outside any
+   project (rule 5: no pointer file is read); step 6's worktree events are where such worktrees get mapped. Counts:
    `session_host_ports.pane_counts` maps each pane's folder to the registry workspace holding it (`gitdirs.holder` over
    `hubconf.workspace`), panes and claimed agents per project and outside any; the status page has a section, glance
    carries `session_hosts` (glance.v1) and `brunna surface` the session's own project's `host_panes`

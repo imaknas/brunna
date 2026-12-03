@@ -264,8 +264,8 @@ def _why(name: str, e: BaseException) -> str:
 _reads_off_cache: dict = {}
 
 
-def _timeout(deadline: float | None) -> float:
-    return CALL_TIMEOUT_S if deadline is None else min(CALL_TIMEOUT_S, deadline - time.monotonic())
+def _timeout(deadline: float | None, budget: float = CALL_TIMEOUT_S) -> float:
+    return budget if deadline is None else min(budget, deadline - time.monotonic())
 
 
 def reads_off(name: str, deadline: float | None = None) -> str | None:
@@ -326,7 +326,10 @@ def call(name: str, capability: str, fn: str, *args, deadline: float | None = No
         mod = load(name, (capability,))
     except Exception as e:
         return None, _why(name, e)
-    got, e = _bounded(lambda: getattr(mod, fn)(*args, **kwargs), _timeout(deadline))
+    # an adapter whose one call makes several of the host's own (one per session) declares its whole budget,
+    # CALL_BUDGET_S, and keeps its commands inside it, so none is left running past it
+    budget = getattr(mod, "CALL_BUDGET_S", CALL_TIMEOUT_S)
+    got, e = _bounded(lambda: getattr(mod, fn)(*args, **kwargs), _timeout(deadline, budget + 1))
     return (None, _why(name, e)) if e is not None else (got, None)
 
 
@@ -345,10 +348,17 @@ def pane_counts(deadline: float | None = None) -> list[dict]:
     import gitdirs
     import hubconf
     out = []
+    roots = {}
     try:
-        roots = {n: str(ws) for n in (hubconf.projects() or {}) if (ws := hubconf.workspace(n))}
+        names = list(hubconf.projects() or {})
     except Exception:
-        roots = {}
+        names = []
+    for n in names:   # one malformed entry leaves only itself out
+        try:
+            if ws := hubconf.workspace(n):
+                roots[n] = str(ws)
+        except Exception:
+            continue
     for name in configured():
         got, why = call(name, "panes", "panes", deadline=deadline)
         if why is not None or not isinstance(got, list):

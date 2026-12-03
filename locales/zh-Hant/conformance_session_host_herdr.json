@@ -4,5 +4,6 @@
  "no herdr session is running": "沒有在跑的 herdr session",
  "a pane has no id": "有窗格沒有 id",
  "a pane has no foreground_cwd": "有窗格沒有 foreground_cwd",
- "a pane's state is not one the adapter knows": "有窗格的狀態是轉接器不認得的"
+ "a pane's state is not one the adapter knows": "有窗格的狀態是轉接器不認得的",
+ "no pane is open to check": "沒有開著的窗格可以檢查"
 }

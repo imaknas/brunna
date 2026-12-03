@@ -482,7 +482,8 @@ def host_main(argv: list[str]) -> int:
 def hosts_main() -> int:
     """conformance.py hosts: each session host in use whose installed version has no result yet is checked and recorded
     (the platform job brunna/session-hosts). One not reachable now waits for a later run; an earlier result of a version
-    is never redone here (`host <name>` does that). 1 when a version failed or a host's check couldn't be run."""
+    is never redone here (`host <name>` does that), except one whose checks erred (a slow or stopping host), tried again
+    each run. 1 while the installed version of a host in use hasn't passed, or a check couldn't be run."""
     import session_host_ports as shp
     if hubconf.worktree_lookup():
         print(_("conformance: {root} is a linked worktree of the hub; results are recorded only from the main checkout "
@@ -497,7 +498,9 @@ def hosts_main() -> int:
             if mod.available():
                 continue   # not running now: nothing to read, checked once it runs
             version = mod.version()
-            if shp.result(name, version) is not None:
+            had = shp.result(name, version)
+            if had is not None and shp.result_verdict(had) in ("pass", "fail"):
+                worst = max(worst, 0 if shp.result_verdict(had) == "pass" else 1)
                 continue
             doc = host_run(name)
         except Exception as e:   # said by kind and the adapter's fixed words; the next host goes on

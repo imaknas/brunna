@@ -32,6 +32,7 @@ _ = i18n.domain(__file__)
 NAME = "herdr"
 MIN_VERSION = (0, 9, 5)   # the version measured (foreground_cwd, api snapshot, agent_session)
 MAX_SESSIONS = 8          # sessions read per look; more are said, not read (each is one command)
+CALL_BUDGET_S = 15        # what one look may take in all (session_host_ports.call): every command stays inside it
 # herdr's agent_status -> the platform's words (runtime_ports.SESSION_STATUSES): idle and done differ only by whether
 # the server has seen the pane
 STATES = {"working": "busy", "blocked": "waiting", "idle": "idle", "done": "idle", "unknown": "unknown"}
@@ -48,13 +49,17 @@ def _env() -> dict:
     return {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
 
 
-def _run(args: list[str], session: str | None = None) -> str:
+def _run(args: list[str], session: str | None = None, deadline: float | None = None) -> str:
+    import time
+    timeout = CALL_TIMEOUT_S if deadline is None else min(CALL_TIMEOUT_S, deadline - time.monotonic())
+    if timeout <= 0:
+        raise HostUnknown(_("herdr didn't answer in time"))
     exe = _exe()
     if not exe:
         raise HostUnknown(_("herdr is not installed"))
     argv = [exe, *(["--session", session] if session else []), *args]
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=CALL_TIMEOUT_S, stdin=subprocess.DEVNULL,
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
                            env=_env())
     except subprocess.TimeoutExpired:
         raise HostUnknown(_("herdr didn't answer in time")) from None
@@ -75,8 +80,8 @@ def _json(text: str) -> dict:
     return d
 
 
-def running_sessions() -> list[str]:
-    d = _json(_run(["session", "list", "--json"]))
+def running_sessions(deadline: float | None = None) -> list[str]:
+    d = _json(_run(["session", "list", "--json"], deadline=deadline))
     rows = d.get("sessions")
     if not isinstance(rows, list):
         raise HostUnknown(_("herdr's answer has an unexpected shape"))
@@ -100,9 +105,9 @@ def version() -> str:
     return m.group(1)
 
 
-def snapshot(session: str) -> dict:
+def snapshot(session: str, deadline: float | None = None) -> dict:
     """One session's snapshot (its `result.snapshot`)."""
-    d = _json(_run(["api", "snapshot"], session=session))
+    d = _json(_run(["api", "snapshot"], session=session, deadline=deadline))
     snap = (d.get("result") or {}).get("snapshot") if isinstance(d.get("result"), dict) else None
     if not isinstance(snap, dict) or not isinstance(snap.get("panes"), list):
         raise HostUnknown(_("herdr's answer has an unexpected shape"))
@@ -125,12 +130,14 @@ def _pane(session: str, p: dict) -> HostPane | None:
 def panes(machine=None) -> list[HostPane]:
     """Every pane of every running session on this computer. One that can't be read makes the whole look HostUnknown:
     a partial list would read as the whole."""
+    import time
     if machine is not None:
         raise HostUnknown(_("panes on another machine are not read"))
-    names = running_sessions()
+    deadline = time.monotonic() + CALL_BUDGET_S
+    names = running_sessions(deadline)
     if len(names) > MAX_SESSIONS:
         raise HostUnknown(_("more herdr sessions are running than are read in one look"))
     out = []
     for name in names:
-        out += [hp for p in snapshot(name)["panes"] if isinstance(p, dict) and (hp := _pane(name, p))]
+        out += [hp for p in snapshot(name, deadline)["panes"] if isinstance(p, dict) and (hp := _pane(name, p))]
     return out

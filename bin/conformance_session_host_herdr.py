@@ -4,8 +4,9 @@ command says so and records nothing).
 
 - version-floor (safety): the version measured or newer; an older one may lack the folder the operating system reports
   (foreground_cwd), and then the adapter would have only the folder a program in the pane printed.
-- snapshot-shape (safety): a session's snapshot still names its panes with an id, the operating system's folder and a
-  state herdr's adapter knows, and herdr's own version in it is the one it says.
+- snapshot-shape (safety): every running session's snapshot still names its panes with an id, the operating system's
+  folder and a state herdr's adapter knows, and herdr's own version in it is the one it says; with no pane anywhere
+  there is nothing to check, which is an error (checked again later), never a pass.
 
 Whether a sandboxed project's session can reach herdr's socket is the runtime's check (conformance_claude's sockets
 check holds that its sandbox denies local sockets) plus doctor's row when the owner's settings open them.
@@ -39,13 +40,16 @@ def _shape() -> Outcome:
         names = herdr.running_sessions()
         if not names:
             return Outcome("error", _("no herdr session is running"))
-        snap = herdr.snapshot(names[0])
+        snaps = [herdr.snapshot(n) for n in names[:herdr.MAX_SESSIONS]]
         said = herdr.version()
     except HostUnknown as e:
         return Outcome("error", str(e))
-    if snap.get("version") != said:
+    if any(s.get("version") != said for s in snaps):
         return Outcome("fail", _("the snapshot's version is not the one herdr says"))
-    for p in snap["panes"]:
+    panes = [p for s in snaps for p in s["panes"]]
+    if not panes:
+        return Outcome("error", _("no pane is open to check"))
+    for p in panes:
         if not isinstance(p, dict) or not isinstance(p.get("pane_id"), str):
             return Outcome("fail", _("a pane has no id"))
         if "foreground_cwd" not in p:

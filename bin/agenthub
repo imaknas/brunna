@@ -2534,12 +2534,12 @@ def doctor_session_hosts(add) -> None:
             add("bad", _("session host {name} is an adapter for tests, not for use", name=name),
                 _("remove it from {settings} session_hosts"))
             continue
+        doctor_host_socket(add, name)   # whether it runs now or not: the setting holds whenever it does
         why = shp.reads_off(name)
         if why:
             add("info", _("session host {name}: no host route now ({why})", name=name, why=why))
             continue
         add("ok", _("session host {name}: in use", name=name))
-        doctor_host_socket(add, name)
         for feat, state, miss in shp.feature_table(name):
             if state == "ok":
                 add("ok", _("{host}: {feature}: available", host=name, feature=feat))
