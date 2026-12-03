@@ -3576,7 +3576,9 @@ its recommendation says:
 - C: `hook-write` stops with step 5;
 - D: in step 5, a switched-on project's default branch takes no ref write but `merge-branch`'s own fast-forward;
 - E: the pass store moves where only the platform writes, for every sandboxed project, as a change of its own apart
-  from step 3. Until it lands, a sandboxed project can still forge a pass that `merge-branch` takes.
+  from step 3. Built 12-03 ("Open point E", below): a run started outside the sandbox takes no pass the project wrote.
+  A session's own `merge-branch` runs inside the sandbox and still takes the project's own claims, as it could move
+  main itself until D.
 
 **Open points for the owner** (asked together, 12-03; slice 1 needs none of them; decided above):
 - **A. The project's own hooks folder.** The registry key would be `git_hooks: <tracked folder>`. Those hooks run as
@@ -3594,6 +3596,104 @@ its recommendation says:
   takes a hit from it.
   - **Recommended:** passes recorded where only the platform writes, for every sandboxed project, switched on or not;
   - a change of its own, apart from step 3.
+
+### Open point E: the pass store where only the platform writes (12-03, built)
+
+**The hole.** `brunna test` (`bin/test-runner.py`) takes a recorded pass for a tree's key as a hit and skips the
+tier. The store was `<common>/brunna/test-results.jsonl` (`tiers.Store`) for every project. That is the repo's git dir,
+which a sandboxed project's sandbox writes, switched on or not (the git fence leaves `<repo>/.git/brunna/` writable).
+So any process of the project could append `{"key": K, "ok": true, …}` for a tree it was about to commit or merge. The
+next run that read the store then skipped the tests: the owner's commit hook, the broker's commit gate, or
+`merge-branch` run from the owner's terminal.
+
+**Who can say a tier passed.** A sandboxed project's tiers always run in its sandbox (`isolation.run_as_project`).
+A run gets there in one of two ways:
+- **wrapped**: the runner is started outside the sandbox and re-runs itself through `sandboxed-run`. That happens for
+  the owner's terminal or commit hook, the git broker's commit gate, and the nightly run (below). The outer runner is
+  the platform's process, out of the project's reach, and it sees the inner run start and end.
+- **confined**: the runner is started inside the sandbox already: a session's `brunna test` or `merge-branch`, whose
+  commands all run in it. No process outside the sandbox takes part. Everything such a run decides is the project's
+  own word. A confined `merge-branch` fast-forwards main from inside the same sandbox, so the project could move main
+  itself. That closes only with D, in step 5.
+
+**As built.**
+1. **The platform's store.** `hubconf.test_results(project)` is `<state>/test-results/<project>.jsonl`, in
+   `hubconf.STATE`, which no sandbox of a project reads or writes (`policy.platform_state`; the hub root is in
+   `deny_write`). It keeps the same format and the same `passed()` rule (30 days; a later nightly failure overrides).
+   There is one file per project.
+2. **A wrapped run talks to its outer runner, never to a store the outer believes.** The outer
+   (`run_wrapped`) opens two pipes and hands them to the inner run as inherited descriptors (`pass_fds`), named in
+   `TIER_RELAY_FDS` (`<keys>,<verdicts>`). The variable has no platform prefix, so `isolation.kept_env` never carries
+   a starter's stale one. Pipes rather than files: they have no path a profile could deny, and they are read and
+   written by threads, so they can't deadlock.
+   - On the keys pipe the outer writes the keys that pass now in the platform's store (`Store.passing()`; none with
+     `--force`).
+   - The inner run takes the variable out of its environment and marks both descriptors not inheritable as its
+     first statements, before any import of the platform's (`test-runner.py`, top). No tier, install or `cmd:` input
+     gets them.
+   - `tiers.RelayStore` takes hits only from those keys. It says hello first, then one JSON line per tier: the
+     hits, and every pass or fail with its moment and output. It also writes each result into the repo's store, so
+     the project's runs inside its sandbox keep their hits (the review's should-fix 3: otherwise the broker's commit
+     gate and a session's `merge-branch` would never share a hit).
+   - The outer reads what came back however the run ends: an exit, a signal, or a TERM (`Stopped`, after a grace).
+     `tiers.verdicts` caps the bytes and coerces every line. A result counts only for the claimed project (by folder,
+     `claimant`), the outer's own `--when`, and a 64-hex key. The output is kept as an opaque string of 300
+     characters, which no reader opens. Anything else is dropped with a line on stderr.
+   - **Fail closed:** an exit of 0 from a run that never said hello, or that claimed a hit it wasn't handed, is turned
+     into exit 2, "nothing passed". A relay variable the inner can't read is a setup error (exit 2), never a fall back
+     to the repo's store.
+3. **Which run keeps which store** (`platform_store`, `relay_in`):
+   - The outer keeps the platform's store only when it can: `.state` opens (`isolation.reads_blocked()` is false) and
+     the folder is writable. A Linux session is one where it can't (the review's blocking 1). Landlock can't tell the
+     session's own sandbox from others', so the session's run is wrapped from inside that sandbox. There the outer
+     hands no relay, and the inner keeps the repo's store as a confined run does.
+   - A confined run keeps the repo's store: its hits are the project's own claims, used only by runs that are the
+     project's own anyway.
+   - No wrapped run reads the repo's store.
+   - The owner was asked whether confined runs should take no hits at all (question `m12032124-1c59`), and this
+     default stands until they answer.
+4. **Sandboxed means `isolation.sandboxed()`** (the review's blocking 2). A project in `service_sandbox_exempt` has
+   its services and jobs run unsandboxed as the owner, so its processes could write `.state` as well. Its runs aren't
+   wrapped and keep the repo's store, as unsandboxed projects do.
+5. **The nightly run is wrapped.** `registry.nightly_test_jobs` now starts `cd <workspace> && <py> -I -B
+   test-runner.py --when nightly --force --rev HEAD` for every project, and the runner wraps itself. Before, the job
+   was `sandboxed-run … test-runner.py`, a confined run whose failures never reached the platform's store, so "a
+   nightly failure overrides" would have stopped applying to sandboxed projects.
+6. **Unsandboxed projects and brunna itself keep the repo's store.** There is no boundary to defend: every process of
+   theirs runs as the owner, unconfined, and can write `.state` as easily as `.git`. Moving them would change no one's
+   reach. It would also make a worktree's throwaway platform (`testguard`) miss the passes the main checkout holds.
+7. **The old records.** For a sandboxed project the platform's store starts empty and nothing is migrated from
+   `<common>/brunna/`, since every record there may be forged and none can be told apart. The first wrapped run of
+   each tree runs its tiers: a miss costs one run. The repo's file stays as the confined runs' store.
+8. **The run log and the flaky log stay in the repo's git dir.** They are measurements the project's own runs and
+   tiers write (`bin/run-tests` writes the flaky log from inside the tier), and the platform reads them as the project
+   through `project_git` (`test-runs`, `flaky`). They decide nothing, since what counts as a pass is the store's alone.
+   A project that forges them skews only its own waiting report. Their readers are unchanged.
+9. **A rename** (`rename-project.sh`) leaves `<state>/test-results/<old>.jsonl` behind, so the renamed project's
+   first wrapped run of each tree is a miss. A later project reusing the name would find records keyed by trees and
+   run commands it never had.
+
+**Residual, said here.** The verdict comes from the platform's runner inside the project's sandbox, which shares the
+sandbox with the tier's own processes. A tier that could reach into that process could still lie about its own
+result. The descriptors are never inherited; on macOS `task_for_pid` isn't allowed in the profile; on Linux a reopen
+through `/proc/<pid>/fd` isn't measured. This is the same trust the broker's commit gate already gives the inner
+runner's exit code. And a tier is the project's code anyway: `run: true` passes everything. The store's job is
+narrower: a tree passes only where its declared tier ran on it.
+
+**Tests** (`tests/test_test_runner.py`, `tests/test_registry_v2.py`):
+- With real Seatbelt, a wrapped run records its pass in `<state>/test-results/demo.jsonl` (and in the repo's store
+  for the project's own runs). The next wrapped run is a hit. With the platform's store gone and the repo's pass for
+  the very same key still there, the tier runs again.
+- With real Seatbelt, a run inside the project's sandbox keeps the repo's store, takes its own earlier pass, and
+  writes nothing to the platform's store.
+- The relay, with no sandbox needed (so `bin/linux-test` runs it):
+  - a run that says nothing passes nothing (exit 2);
+  - results go into the platform's store;
+  - a hit for a key not handed over is refused, while one handed over is taken;
+  - another project's or another moment's result, or a bad key, is not taken;
+  - a failure still overrides an earlier pass.
+- The nightly job's command is the runner itself in the workspace, isolated, not `sandboxed-run`, for a sandboxed
+  project too.
 
 ### Owner-run push, built first (11-15)
 

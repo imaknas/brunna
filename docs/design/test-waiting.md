@@ -469,6 +469,12 @@ where `test-gate`'s store already lives and which every session of the repo alre
   deploys.
 - Trust: any session of a repo can record a result for any project in that repo — the same trust domain that already
   shares the repo's hooks (`projects-and-repos.md` 2.1).
+- **Changed 12-03 for sandboxed projects** (`git-broker.md`, "Open point E"): their sandbox writes the repo's git dir,
+  so it could record a pass for a tree it never tested. A run started outside the sandbox (the owner's commit hook or
+  terminal, the git broker's gate, the nightly run) now keeps a store of the platform's own,
+  `<state>/test-results/<project>.jsonl`, and believes only what the run inside its sandbox reports on the relay. The
+  repo's store stays the project's own claims, used by its runs inside the sandbox. Unsandboxed projects and brunna
+  keep the one store per repo.
 
 ### B4. Where tests run, the runner and its callers
 
@@ -533,7 +539,9 @@ config), the `inputs`, the tier — runs with the authority of the project it te
   with `enforce.sandbox` (not run when the sandbox cannot be applied, as `sandboxed-run` does today), and with the
   user's authority for a project without one, which has no boundary to cross. The job returns its results on
   **stdout** (the `project_git` pattern, `projects-and-repos.md` section 4); the platform never evaluates a project's
-  commands or inputs itself.
+  commands or inputs itself. **Changed 12-03:** the nightly run starts the runner outside the sandbox and the runner
+  wraps its own run (`isolation.run_as_project`), so the tiers still run sandboxed while a failure reaches the
+  platform's store (`git-broker.md`, "Open point E").
 - **The platform never opens a file in a project-writable folder** (r11): the result store, the output files and the
   main guard's log all sit in the repo's git dir, which the project can turn into a symlink or a FIFO. Session-started
   callers read and write them as the session; the platform (the status page, B7, nightly reporting) reads them only

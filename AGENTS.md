@@ -613,7 +613,8 @@ file).
   all tests through `bin/run-tests`, one process per module, in parallel, the English goldens too, under a fresh HOME
   that no test may write into). Both go through the main checkout's runner, `brunna test` (`bin/test-runner.py`):
   the staged or merged content exported, the entry read from that tree, a recorded pass for the same tree a hit
-  (`bin/tiers.py`, the store in the repo's git common dir), the complete output in a file whose path it prints. A
+  (`bin/tiers.py`, the store in the repo's git common dir; a sandboxed project's, which its sandbox could forge, is the
+  platform's own, `hubconf.test_results`, for every run started outside that sandbox), the complete output in a file whose path it prints. A
   change to files outside `code` runs nothing. Commits on main that didn't come through `merge-branch` are counted on
   the status page. Behavior visible from outside is pinned with golden files before and after a refactor (e.g.
   `tests/fixtures/llm-golden.json`); don't rely on comparing by hand

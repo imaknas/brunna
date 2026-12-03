@@ -294,7 +294,7 @@ def git_fence(doc: dict, roots) -> dict | None:
     names      every entry of these names, and everything below it, wherever it is
     files      every entry of these names that isn't a folder, wherever it is
     repo_dirs  the platform's folder in each repo of the project (<root>/.git/<platform>/, both spellings, for its
-               workspace and its runtime folder): writable again, as today (its outbox, the test runner's store, its
+               workspace and its runtime folder): writable again, as today (its outbox, the test runner's own store and logs, its
                tool caches), its own entry pinned (not made, removed, renamed or replaced from inside), and none of
                the names above below it
     markers    [{root, glob}]: the one exception below a repo_dir, each a single file (glob's * = one name's part);
