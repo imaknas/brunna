@@ -349,7 +349,7 @@ def settings(pol: dict) -> tuple[dict, list[str], list[str]]:
         "failIfUnavailable": True,
         "allowUnsandboxedCommands": False,
         "filesystem": {
-            "allowWrite": list(dict.fromkeys([*pol["write"], *((pol.get("git_fence") or {}).get("repo_dirs") or [])])),
+            "allowWrite": list(pol["write"]),
             **({"denyWrite": list(dict.fromkeys([_tilde(x) for p in present for x in _entry_spellings(p)]
                                                 + [_tilde(x) for x in _spelled(others)]))}
                if present or others else {}),
@@ -442,11 +442,15 @@ def _protect_rules(pol: dict) -> list[str]:
 
 def _fence_rules(pol: dict) -> list[str]:
     """The git fence (policy.git_fence; docs/design/git-broker.md, step 4) for a project whose git goes through the
-    platform: Edit denies, which the sandbox takes in too (V-M9), on every git-dir name (a whole tree) and every file name
-    git takes as one (HEAD), at any depth under each place the session may write, in every spelling the volume folds to
-    them. The repo's platform folder (.git/<platform>/: its outbox, tool caches, the test runner's store) is in the
-    sandbox's allowWrite (settings()); whether that wins over these denies is the git-fence canary's measurement. None
-    for a project that isn't switched on: its rules are as before."""
+    platform: Edit denies, which the sandbox takes in too (V-M9), at any depth under each place the session may write
+    (the workspace, its runtime folder, the registry's allow_write, its push request folder, the temp area):
+    - every git-dir name as a whole tree, the entry and everything below it;
+    - every file name git takes as one (HEAD), the entry only (a folder named head or Head is refused too: said);
+    - in every spelling the volume opens as them: each ASCII case and _folds' (_case_folds, kept out of the shared
+      _folds, which other renderings use).
+    No exception anywhere: its platform folder is <top>/.brunna/, outside every .git (policy.platform_dir), so the
+    session writes no .git at all (M9: an allowWrite loses to an Edit deny). None for a project that isn't switched on:
+    its rules are as before."""
     fence = pol.get("git_fence")
     ws = pol.get("workspace")
     if not fence or not ws:
@@ -456,11 +460,21 @@ def _fence_rules(pol: dict) -> list[str]:
     out = []
     for root in roots:
         for name in fence.get("names") or []:
-            for f in _folds(name):
+            for f in _case_folds(name):
                 out += [f"Edit(/{root}/**/{f})", f"Edit(/{root}/**/{f}/**)"]
         for name in fence.get("files") or []:
-            out += [f"Edit(/{root}/**/{f})" for f in _folds(name)]
+            out += [f"Edit(/{root}/**/{f})" for f in _case_folds(name)]
     return list(dict.fromkeys(out))
+
+
+def _case_folds(name: str) -> list[str]:
+    """name in every spelling an APFS volume opens as it: each ASCII letter in both cases (.git has 8, HEAD 16; APFS
+    folds no other character to these letters, the design review's scan of U+0020–U+2FFFF), each through _folds. Only
+    for the git fence: the shared _folds stays as other renderings measured it."""
+    out = [""]
+    for ch in name:
+        out = [x + c for x in out for c in dict.fromkeys((ch.lower(), ch.upper()) if ch.isascii() and ch.isalpha() else (ch,))]
+    return list(dict.fromkeys(f for x in out for f in _folds(x)))
 
 
 def _other_controls(pol: dict) -> list[pathlib.Path]:
