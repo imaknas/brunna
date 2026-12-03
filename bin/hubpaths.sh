@@ -119,6 +119,16 @@ memory_finish() {
 # with pull.rebase set, git 2.30's --ff-only rebases. An ssh that can't connect gives up within a hook's time (unless the
 # user's settings say how to ssh). 2: the other side couldn't be asked
 memory_ff() {
+  if [ -n "$("$_hp_bin/py" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import names; print(names.env("GIT_SOCKET") or "")' "$_hp_bin" 2>/dev/null)" ]; then
+    # a project whose git goes through the platform: the memory repo is no path of its own; the broker fetches it
+    # (docs/design/git-broker.md, step 5, slice 5a), into the tracking ref the upstream names
+    local track dir=.
+    [ "${1:-}" = -C ] && dir="${2:-.}"
+    track=$(git "$@" rev-parse --symbolic-full-name '@{u}' 2>/dev/null) || return 2
+    (cd "$dir" && "$_hp_bin/py" "$_hp_bin/broker_op.py" memory-fetch "$track") || return 2
+    memory_git "$@" merge -q --ff-only '@{u}'
+    return
+  fi
   if [ -z "${GIT_SSH_COMMAND:-}${GIT_SSH:-}$(git config --get core.sshCommand)" ]; then
     GIT_SSH_COMMAND="ssh -o ConnectTimeout=10" memory_git "$@" fetch -q || return 2
   else

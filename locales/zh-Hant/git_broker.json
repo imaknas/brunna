@@ -70,5 +70,10 @@
  "{project} has more files than the platform checks for git drivers; the rest weren't checked": "{project} 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查",
  "the platform's git broker has no operation {op}; nothing was run": "平台的 git broker 沒有 {op} 這個操作;什麼都沒執行",
  "an exclude pattern is one line of at most 1024 bytes; nothing was run": "exclude 的 pattern 只能是一行，最多 1024 位元組;什麼都沒執行",
- "info/exclude couldn't be written ({why}); nothing was changed": "info/exclude 寫不進去({why});什麼都沒改"
+ "info/exclude couldn't be written ({why}); nothing was changed": "info/exclude 寫不進去({why});什麼都沒改",
+ "a memory branch holds only plain notes ({what})": "記憶分支只放純筆記({what})",
+ "memory-fetch runs only in the project's memory checkout; nothing was run": "memory-fetch 只在專案的記憶 checkout 裡執行;什麼都沒執行",
+ "memory-fetch writes only the memory branch's tracking ref; nothing was run": "memory-fetch 只寫記憶分支的 tracking ref;什麼都沒執行",
+ "{project}'s memory repo isn't there ({path}); nothing was run": "{project} 的記憶 repo 不在({path});什麼都沒執行",
+ "{project}'s memory repo couldn't be read ({why}); nothing was run": "讀不到 {project} 的記憶 repo({why});什麼都沒執行"
 }

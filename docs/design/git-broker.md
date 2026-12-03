@@ -4290,6 +4290,35 @@ check compared byte for byte.
     - `gate(remove_all)` leaves a switched-on project's `.git/hooks` alone, relying on the rebuild leaving none;
     - with-lock.sh asks by `$PWD`, so a caller with `GIT_DIR` set elsewhere would get that folder's answer. None does.
 
+**Slice 5a as built (12-04).** The memory branch through the broker. For a switched-on project only; the live check
+compared byte for byte.
+- **project-git-job:** when its sandbox names the broker's socket, every git it runs goes through the wrapper, and
+  memory_paths' plain `git` too, since the wrapper's folder goes first on PATH. Reads run in place there. Bundles keep
+  the real git (`git(…, real=True)`).
+- **The memory flows' `-c core.hooksPath=/dev/null`, `merge.autoStash=false` and `rebase.autoStash=false`** are
+  accepted and not passed on (`git_allow.DROPPED_KEYS`); any other value is refused as before.
+- **`symbolic-ref` with one name and only `-q`/`--short`/`--recurse`** is a read, run in place. It used to be refused for
+  `--short`, which the memory sync's own checkout test uses.
+- **The memory checkout** (`Broker.memory_worktree`): the linked worktree at `<workspace>/.agent-memory` of the
+  project's own repo, on the memory branch.
+  - A commit there runs no project hooks.
+  - After it, the whole tree is checked against what a memory branch may hold (`memory_paths._problems`, read under
+    P1), and a refused commit is put back.
+- **`memory-fetch {track}`:** a broker op asked by `broker_op.py`, from the memory checkout only.
+  - The bare repo comes from the registry (`paths.memory_bare`, or the default), never from the request.
+  - The only tracking refs allowed are `refs/remotes/<name>/agent-memory` and the platform's own.
+  - The bare is bundled by the platform's git, since it is the platform's own repo: a local fetch would run
+    `upload-pack` through a shell, which P1's exec guard refuses. P1 fetches that one file, readable for this call.
+- **The callers of `memory-fetch`:** project-git-job's memory sync, and memory-pull's `memory_ff` (`hubpaths.sh`), in
+  place of their own fetch.
+- **Tests:** `MemoryBranch` (real Seatbelt):
+  - project-git-job's memory sync run as the project, end to end: committed, merged with what the platform's side has
+    meanwhile, its bundle written, the project's gate never asked;
+  - a memory commit holding code, put back;
+  - `memory-fetch`'s refused refs, and its refusal outside the memory checkout;
+  - the dropped keys, and another value still refused.
+- **Left for 5d:** refusing to remove the memory worktree, or to rename or delete its branch (the one guard).
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

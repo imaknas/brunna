@@ -232,7 +232,7 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
 <project> 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查
 不服務 <project>:它的工作區在每個沙盒專案都能寫的暫存區;什麼都沒執行
-這次 commit 沒有跑平台的 hook
+記憶分支只放純筆記(<what>)
 不支援 submodule(擁有者的決定)
 <key>:push 只會送到平台算出的目的地
 <key>:<ref> 屬於預設分支
@@ -250,6 +250,9 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 請求格式不對;什麼都沒執行
 平台的 git broker 沒有 <op> 這個操作;什麼都沒執行
 exclude 的 pattern 只能是一行，最多 1024 位元組;什麼都沒執行
+memory-fetch 只在專案的記憶 checkout 裡執行;什麼都沒執行
+memory-fetch 只寫記憶分支的 tracking ref;什麼都沒執行
+<project> 的記憶 repo 不在(<path>);什麼都沒執行
 工作資料夾不是絕對路徑;什麼都沒執行
 <path> 不在 <project> 自己的資料夾裡,它的 git 只在那裡服務:請用專案裡的 worktree;什麼都沒執行
 不服務 <project>:<other> 的資料夾包含或共用它的資料夾,<other> 可以冒充它;什麼都沒執行
@@ -257,7 +260,7 @@ exclude 的 pattern 只能是一行，最多 1024 位元組;什麼都沒執行
 fatal:不是 git repository:<path>
 這個 worktree 的指標和它的 repo 對不上;什麼都沒執行
 這個 repo(<path>)不是平台替 <project> 建的;什麼都沒執行
-名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>)
+這次 commit 沒有跑平台的 hook
 平台記錄之後,這個 repo 的 git dir 被換掉了;什麼都沒執行
 分割的 index 沒辦法檢查;什麼都沒執行
 名為 HEAD 的追蹤路徑不能經由平台 commit(<path>):這個名字的檔案是 git dir 的形狀;什麼都沒執行
@@ -271,13 +274,14 @@ git init 失敗:<why>
 經由平台的 git 無法啟動:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
+讀不到 <project> 的記憶 repo(<why>);什麼都沒執行
 git:<s> 秒後停止(平台對單次呼叫的上限)
 這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
 git:hook 送來的請求超過上限;這次 commit 被拒絕
-submodule 項目不能透過平台 commit(<path>)
+名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>)
 這個 worktree 的 git 目錄不在它的 repo 裡;什麼都沒執行
 讀不了 index,沒辦法檢查;什麼都沒執行
 名為 HEAD 的追蹤路徑不能經由平台進入 index(<path>):這個名字的檔案是 git dir 的形狀;index 沒有改變
@@ -291,6 +295,7 @@ stdin 上的訊息超過 <n> 位元組;什麼都沒執行
 stdin 的輸入超過 <n> bytes;什麼都沒執行
 只有 commit 自己的 pre-commit hook 在執行時，才能寫它進行中的 index(<path>);什麼都沒執行
 <project> 已經有 <n> 個呼叫在排隊;什麼都沒執行
+submodule 項目不能透過平台 commit(<path>)
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 設定寫不進去:<why>
 (enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)

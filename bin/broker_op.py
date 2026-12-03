@@ -18,7 +18,7 @@ import git_broker  # noqa: E402
 import git_wrapper  # noqa: E402
 import names  # noqa: E402
 
-OPS = {"exclude-add": ("pattern",)}
+OPS = {"exclude-add": ("pattern",), "memory-fetch": ("track",)}
 
 
 def main(argv: list[str]) -> int:

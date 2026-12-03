@@ -745,8 +745,10 @@ class Broker:
                        file, the new content (the old bytes as they were, and the line) renamed over it from a lock
                        made exclusively under a lock of the broker's per repo"""
         op, cwd = req.get("op"), req.get("cwd")
-        if op != "exclude-add" or not isinstance(cwd, str):
+        if op not in ("exclude-add", "memory-fetch") or not isinstance(cwd, str):
             raise Answer(_("the platform's git broker has no operation {op}; nothing was run", op=op))
+        if op == "memory-fetch":
+            return self.memory_fetch(conn, project, doc, projects, cwd, req.get("track"))
         pattern = req.get("pattern")
         raw = pattern.encode("utf-8", errors="strict") if isinstance(pattern, str) else b""
         if not raw or len(raw) > 1024 or any(ch < 32 or ch == 0x7f for ch in raw) \
@@ -790,6 +792,58 @@ class Broker:
             finally:
                 os.close(fd)
         return self.finish(conn, 0)
+
+    def memory_worktree(self, ctx: dict) -> bool:
+        """The project's memory checkout: the linked worktree at <workspace>/.agent-memory of its own repo, on the memory
+        branch (git-broker.md step 5, slice 5a). Its commits are the platform's notes: no project hooks, and only what a
+        memory branch may hold (memory_paths)."""
+        import memory_paths
+        ws = registry_ws(ctx["doc"])
+        if not ws or not ctx.get("top") or not self.own_repo(ctx):
+            return False
+        if os.path.realpath(ctx["top"]) != os.path.realpath(pathlib.Path(ws) / ".agent-memory"):
+            return False
+        ref, _oid = self.head_of(ctx)
+        return ref == f"refs/heads/{memory_paths.BRANCH}"
+
+    def memory_fetch(self, conn, project: str, doc: dict, projects: dict, cwd, track) -> int:
+        """memory-fetch {track}: the platform's own memory bare repo's branch (from the registry, never from the request)
+        fetched into this repo's tracking ref, under P1 with that bare readable for this call (git-broker.md step 5,
+        slice 5a): what the memory sync and memory-pull fetched themselves, from a path no sandbox of the project reads."""
+        import memory_paths
+        ctx = self.context(project, doc, projects, cwd, git_allow.Call(git_allow.CONFIG, sub="memory-fetch"))
+        if not self.memory_worktree(ctx):
+            raise Answer(_("memory-fetch runs only in the project's memory checkout; nothing was run"))
+        if not isinstance(track, str) or not (track == names.repo_ref("memory-remote") or re.fullmatch(
+                r"refs/remotes/[A-Za-z0-9._-]+/" + re.escape(memory_paths.BRANCH), track)):
+            raise Answer(_("memory-fetch writes only the memory branch's tracking ref; nothing was run"))
+        bare = pathlib.Path(os.path.expanduser((doc.get("paths") or {}).get("memory_bare")
+                                               or f"~/git-origin/{project}-memory.git"))
+        if not (bare / "HEAD").is_file():
+            raise Answer(_("{project}'s memory repo isn't there ({path}); nothing was run", project=project, path=bare))
+        import shutil
+        private_tmp = self.tmp
+        work = pathlib.Path(tempfile.mkdtemp(prefix="memory-fetch-", dir=private_tmp()))
+        try:
+            # the bare repo is the platform's own: bundled by its own git (a local fetch would run upload-pack through a
+            # shell, which P1's exec guard refuses), and P1 fetches that one file, readable for this call
+            bundle = work / "memory.bundle"
+            r = subprocess.run(["git", "--git-dir", str(bare), "bundle", "create", "-q", str(bundle),
+                                f"refs/heads/{memory_paths.BRANCH}"], capture_output=True, text=True, timeout=120,
+                               stdin=subprocess.DEVNULL, cwd="/",
+                               env={**self.env({}), "GIT_CEILING_DIRECTORIES": "/"})
+            if r.returncode != 0:
+                raise Answer(_("{project}'s memory repo couldn't be read ({why}); nothing was run", project=project,
+                               why=r.stderr.strip()[-200:]))
+            rctx = {**ctx, "readable": [*ctx["readable"], bundle]}
+            env = self.env({}, {"GIT_DIR": str(ctx["git_dir"]), "GIT_WORK_TREE": str(ctx["top"])})
+            with self.queued(project):
+                code, _o = self.run(conn, self.p1_argv(rctx, ["fetch", "-q", "--no-tags", str(bundle),
+                                                             f"+refs/heads/{memory_paths.BRANCH}:{track}"]),
+                                    ctx["cwd"], env, setting("timeout_s", 600), stdin_from_conn=False)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return self.finish(conn, code)
 
     def message_stdin(self, conn, call) -> bytes | None:
         """A message given on stdin (-F -) is read whole before git starts (the slice's review, S1: git commit takes
@@ -1303,7 +1357,8 @@ class Broker:
                 verify = False
             elif o == "--verify":
                 verify = True
-        hooks = self.own_repo(ctx)
+        memory = self.memory_worktree(ctx)   # the platform's notes: no project hooks, only what a memory branch holds
+        hooks = self.own_repo(ctx) and not memory
         gate = git_hooks.Gate(self, conn, ctx, call) if hooks else None
         with self.holding(ctx["git_dir"]) if hooks else contextlib.nullcontext():
             ref, before = self.head_of(ctx)
@@ -1322,7 +1377,9 @@ class Broker:
                 return code   # nothing new, or not this call's commit (another call moved the branch meanwhile)
         why = None
         wanted = ["pre-commit", *(["commit-msg"] if ctx["doc"].get("commits") == "conventional" else [])]
-        if hooks and verify and any(h not in gate.seen for h in wanted):
+        if memory and (bad := self.memory_problems(ctx, after)):
+            why = _("a memory branch holds only plain notes ({what})", what=bad[0])
+        elif hooks and verify and any(h not in gate.seen for h in wanted):
             why = _("the platform's hooks didn't run for this commit")
         else:
             heads, links = self.tree_entries(ctx, after)
@@ -1344,6 +1401,22 @@ class Broker:
                            _("git: {why}; the commit {oid} couldn't be taken back ({ref} moved meanwhile)", why=why,
                              oid=after[:12], ref=target)) + "\n").encode())
         return 1
+
+    def memory_problems(self, ctx: dict, commit: str) -> list[str]:
+        """What a memory branch may not hold in a commit's whole tree (memory_paths' rule), read under P1."""
+        import memory_paths
+        env = self.env({}, {"GIT_DIR": str(ctx["git_dir"])})
+        r = subprocess.run(self.p1_argv(ctx, ["ls-tree", "-r", "-z", commit]), cwd=str(ctx["cwd"]), env=env,
+                           capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            return ["its tree can't be read"]
+        entries = set()
+        for rec in r.stdout.decode(errors="surrogateescape").split("\0"):
+            if rec:
+                meta, path = rec.split("\t", 1)
+                mode, _kind, obj = meta.split()
+                entries.add((mode, obj, path))
+        return memory_paths._problems(entries)
 
     def parent(self, ctx: dict, commit: str) -> str | None:
         """A commit's first parent (None for a root commit), read under P1."""

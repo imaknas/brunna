@@ -1114,5 +1114,85 @@ class PlatformOp(Fixture):
         self.assertNotEqual(r.returncode, 0)
 
 
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class MemoryBranch(HooksBase):
+    """Step 5 slice 5a: the platform's notes on the memory branch, written through the broker: project-git-job's memory
+    sync as the project (its writes through the wrapper, the bare repo fetched by memory-fetch), no project hooks, only
+    what a memory branch holds."""
+
+    def setUp(self):
+        super().setUp()
+        import shutil as _sh
+        self.docs["pa"]["commit_gate"] = True
+        self.bare = self.tmp / "pa-memory.git"
+        self.docs["pa"]["paths"]["memory_bare"] = str(self.bare)
+        # the memory branch as onboarding makes it: an orphan worktree at .agent-memory, its notes in the bare repo
+        self.owner_git("worktree", "add", "-q", "--orphan", "-b", "agent-memory", ".agent-memory")
+        self.mem = self.ws / ".agent-memory"
+        (self.mem / "memory").mkdir()
+        (self.mem / "memory" / "a.md").write_text("one\n")
+        self.owner_git("add", "memory", cwd=self.mem)
+        self.owner_git("commit", "-q", "-m", "notes", cwd=self.mem)
+        self.owner_git("clone", "-q", "--bare", "--single-branch", "-b", "agent-memory", str(self.ws), str(self.bare),
+                       cwd=self.tmp)
+        self.owner_git("remote", "add", "memory", str(self.bare))
+        self.owner_git("fetch", "-q", "memory", cwd=self.mem)
+        self.owner_git("branch", "-q", "--set-upstream-to=memory/agent-memory", cwd=self.mem)
+        self.addCleanup(_sh.rmtree, self.bare, ignore_errors=True)
+        self.verdict.write_text("1")   # the project's gate would refuse: a memory commit never asks it
+
+    def job(self, *args):
+        git = subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()
+        return self.as_project([PY, str(BIN / "project-git-job.py"), *args], cwd=self.mem,
+                               env=self.project_env(extra={"BRUNNA_GIT_BIN": os.path.realpath(git),
+                                                           "AGENT_HUB_GIT_BIN": os.path.realpath(git)}), timeout=120)
+
+    def test_the_memory_sync_runs_through_the_broker(self):
+        # the platform's side moved on meanwhile
+        other = self.tmp / "other"
+        self.owner_git("clone", "-q", "-b", "agent-memory", str(self.bare), str(other), cwd=self.tmp)
+        (other / "memory" / "b.md").write_text("theirs\n")
+        self.owner_git("add", "memory", cwd=other)
+        self.owner_git("commit", "-q", "-m", "theirs", cwd=other)
+        self.owner_git("push", "-q", "origin", "agent-memory", cwd=other)
+        (self.mem / "memory" / "a.md").write_text("one\ntwo\n")
+        r = self.job("memory-sync", str(self.mem), str(self.bare), "agent-memory")
+        self.assertEqual(r.returncode, 0, r.stderr.decode()[-800:])
+        self.assertTrue(r.stdout.startswith(b"# v2 git bundle") or r.stdout.startswith(b"# v3 git bundle"),
+                        "a bundle of what the bare lacks")
+        log = self.owner_git("log", "--format=%s", "agent-memory").stdout.split("\n")
+        self.assertIn("brunna: sync memory/STATE.md", log)
+        self.assertEqual((self.mem / "memory" / "b.md").read_text(), "theirs\n", "merged with the platform's")
+        self.assertEqual(self.ran(), [], "no project gate on a memory commit")
+
+    def test_a_memory_commit_holds_only_notes(self):
+        (self.mem / "code.py").write_text("x\n")
+        before = self.owner_git("rev-parse", "agent-memory").stdout.strip()
+        r = self.wrapped("add", "code.py", cwd=self.mem)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.wrapped("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "code", cwd=self.mem)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("a memory branch holds only plain notes", r.stderr.decode())
+        self.assertEqual(self.owner_git("rev-parse", "agent-memory").stdout.strip(), before)
+
+    def test_memory_fetch_takes_only_the_registrys_bare_into_the_tracking_ref(self):
+        op = lambda *a, cwd=None: self.as_project([PY, str(BIN / "broker_op.py"), *a], cwd=cwd or self.mem)  # noqa: E731
+        r = op("memory-fetch", "refs/remotes/memory/agent-memory")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for bad in ("refs/heads/agent-memory", "refs/heads/main", "refs/remotes/memory/main"):
+            with self.subTest(bad):
+                self.assertNotEqual(op("memory-fetch", bad).returncode, 0)
+        r = op("memory-fetch", "refs/remotes/memory/agent-memory", cwd=self.ws)
+        self.assertNotEqual(r.returncode, 0, "only in the memory checkout")
+        self.assertIn("only in the project's memory checkout", r.stderr.decode())
+
+    def test_the_memory_flows_keys_are_dropped_and_others_kept(self):
+        c = git_allow.classify(["-c", "core.hooksPath=/dev/null", "-c", "merge.autoStash=false", "-c",
+                                "rebase.autoStash=false", "commit", "-m", "x"], {})
+        self.assertEqual((c.kind, c.op, c.gopts), ("p1", "commit", []))
+        self.assertEqual(git_allow.classify(["-c", "core.hooksPath=/elsewhere", "commit", "-m", "x"], {}).kind,
+                         "refused")
+
+
 if __name__ == "__main__":
     unittest.main()

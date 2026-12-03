@@ -77,6 +77,9 @@ INERT_KEYS = {"user.name": None, "user.email": None, "core.quotepath": None, "in
               # no submodules (the platform serves none), pre-commit's patch applied without line-ending conversion
               "submodule.recurse": ("false", "0"), "core.autocrlf": "false"}
 INERT_PREFIXES = ("color.", "advice.")
+# accepted and not passed on (git-broker.md step 5, slice 5a): the platform's own memory flows set them for a git of
+# their own; the broker's git has its own hooks folder, and its composed operations never autostash
+DROPPED_KEYS = {"core.hookspath": "/dev/null", "merge.autostash": "false", "rebase.autostash": "false"}
 
 # ---------- subcommands by class ----------
 READS = {"status", "diff", "log", "show", "blame", "annotate", "grep", "rev-parse", "ls-files", "ls-tree", "cat-file",
@@ -371,10 +374,15 @@ def classify(argv: list[str], env: dict) -> Call:
         return refused(op, **base)
     if env_why:
         return refused(env_why, **base)
+    kept = []
     for pair in pairs:
+        key, _sep, val = pair.partition("=")
+        if DROPPED_KEYS.get(key.lower()) == val.lower():
+            continue
         if (why := _inert(pair)):
             return refused(why, **base)
-    base["gopts"] = [*gopts, *(x for p in pairs for x in ("-c", p))]
+        kept.append(pair)
+    base["gopts"] = [*gopts, *(x for p in kept for x in ("-c", p))]
     if (why := owner_decisions(sub, args)):
         return refused(why, **base)
     if kind == COMPOSED and op is None:
@@ -418,6 +426,11 @@ def kind_of(sub: str, args: list[str]) -> tuple[str, str | None]:
     if sub == "clone":
         pos = _positionals(sub, args)
         return (COMPOSED, "clone") if pos and is_path(pos[0]) else (NETWORK, "clone-net")
+    if sub == "symbolic-ref":   # one name and no -d: it only reads which branch HEAD names
+        pos = [a for a in head if not a.startswith("-")]
+        flags = {a for a in head if a.startswith("-")}
+        if len(pos) == 1 and flags <= {"-q", "--quiet", "--short", "--no-recurse", "--recurse"}:
+            return IN_PLACE, None
     if sub in BY_NAME and sub in COMPOSED_SUBS:   # the plumbing by name (branch and tag: by their form, below)
         return P1, sub
     if sub in COMPOSED_SUBS:

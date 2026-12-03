@@ -130,13 +130,23 @@ if os.path.isabs(GIT) and os.path.basename(GIT) == "git" and os.access(GIT, os.X
     os.environ["PATH"] = os.pathsep.join([os.path.dirname(GIT), *filter(None, [os.environ.get("PATH")])])
 else:
     GIT = "git"
+REAL_GIT = GIT   # bundles: the platform's own, never through the broker
+# a project whose git goes through the platform (its sandbox names the broker's socket): every git of this job goes
+# through the platform's wrapper (reads run in place there, writes reach the broker), and memory_paths' plain `git` too
+# (docs/design/git-broker.md, step 5, slice 5a)
+BROKER = bool(names.env("GIT_SOCKET"))
+if BROKER:
+    _WRAPPER = pathlib.Path(__file__).resolve().parent / "git-wrapper"
+    GIT = str(_WRAPPER / "git")
+    os.environ["PATH"] = os.pathsep.join([str(_WRAPPER), *filter(None, [os.environ.get("PATH")])])
 
 MEMORY_PATHS = ("memory", "STATE.md")
 NOTHING = 3
 
 
-def git(cwd, *args, check=False, env=None, text=True, **kw) -> subprocess.CompletedProcess:
-    r = subprocess.run([GIT, "-C", str(cwd), *args], capture_output="stdout" not in kw, text=text,
+def git(cwd, *args, check=False, env=None, text=True, real=False, **kw) -> subprocess.CompletedProcess:
+    """real: the real git even for a switched-on project (a bundle: the platform's own, never through the broker)."""
+    r = subprocess.run([REAL_GIT if real else GIT, "-C", str(cwd), *args], capture_output="stdout" not in kw, text=text,
                        env={**os.environ, **(env or {})}, **kw)
     if check and r.returncode != 0:
         sys.stderr.write(f"git {' '.join(args)}: {(r.stderr or '').strip()[-300:]}\n")
@@ -685,7 +695,7 @@ def op_hook_remove(repo: str, hook: str) -> int:
 
 
 def op_bundle_unpushed(ws: str) -> int:
-    r = git(ws, "bundle", "create", "-", "--branches", "--not", "--remotes", text=False, stdout=sys.stdout.buffer,
+    r = git(ws, "bundle", "create", "-", "--branches", "--not", "--remotes", text=False, real=True, stdout=sys.stdout.buffer,
             stderr=subprocess.PIPE)
     if r.returncode and b"empty bundle" in (r.stderr or b""):
         return NOTHING
@@ -753,7 +763,13 @@ def memory_sync(memdir: str, bare: str, branch: str) -> int:
         git(memdir, *MG, "--literal-pathspecs", "commit", "-q", "-m", "brunna: sync memory/STATE.md", "--", *files, check=True)
     up = out(memdir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").strip()
     track = f"refs/remotes/{up}" if up and "/" in up else names.repo_ref("memory-remote")
-    git(memdir, *MG, "fetch", "-q", bare, f"+refs/heads/{branch}:{track}", check=True)
+    if BROKER:   # the platform's memory bare repo is no path of the project's: the broker fetches it
+        r = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve().parent / "broker_op.py"),
+                            "memory-fetch", track], cwd=memdir)
+        if r.returncode != 0:
+            return 1
+    else:
+        git(memdir, *MG, "fetch", "-q", bare, f"+refs/heads/{branch}:{track}", check=True)
     head, remote = out(memdir, "rev-parse", "HEAD").strip(), out(memdir, "rev-parse", track).strip()
     if git(memdir, "merge-base", "--is-ancestor", remote, head).returncode != 0:
         if memory_paths.under_way(memdir):
@@ -773,8 +789,8 @@ def memory_sync(memdir: str, bare: str, branch: str) -> int:
     if head == remote:
         return 0
     sys.stdout.flush()
-    return git(memdir, "bundle", "create", "-q", "-", "HEAD", f"^{remote}", text=False,
-               stdout=sys.stdout.buffer).returncode
+    return subprocess.run([REAL_GIT, "-C", memdir, "bundle", "create", "-q", "-", "HEAD", f"^{remote}"],
+                          stdout=sys.stdout.buffer).returncode
 
 
 def op_memory_remotes(ws: str, branch: str) -> int:
@@ -910,7 +926,7 @@ def op_bundle_head(ws: str) -> int:
     b = out(ws, "symbolic-ref", "--short", "-q", "HEAD").strip()
     if not b:
         return 1
-    return git(ws, "bundle", "create", "-q", "-", f"refs/heads/{b}", text=False, stdout=sys.stdout.buffer).returncode
+    return git(ws, "bundle", "create", "-q", "-", f"refs/heads/{b}", text=False, real=True, stdout=sys.stdout.buffer).returncode
 
 
 NO_BRANCH = 4
@@ -933,7 +949,7 @@ def op_bundle_branch(ws: str, branch: str, *have: str) -> int:
         # may still have to move there, a new branch at a known commit, say
         sys.stdout.write(out(ws, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}").strip())
         return NOTHING
-    r = git(ws, "bundle", "create", "-q", "-", ref, *(f"^{h}" for h in known), text=False, stdout=sys.stdout.buffer,
+    r = git(ws, "bundle", "create", "-q", "-", ref, *(f"^{h}" for h in known), text=False, real=True, stdout=sys.stdout.buffer,
             stderr=subprocess.PIPE)
     sys.stderr.write((r.stderr or b"").decode(errors="replace"))
     return r.returncode
