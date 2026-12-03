@@ -89,7 +89,7 @@
  "✓ ready: anyone with brunna can add it from its URL": "✓ 好了：任何裝了 brunna 的人都能用網址安裝它",
  "{name} is not in the services catalog (brunna service list --available); give its URL": "{name} 不在服務目錄裡(brunna service list --available);請給它的網址",
  "{file} in {folder} isn't committed as it is: check reads the folder's last commit, so commit it first": "{folder} 裡的 {file} 還沒照現在的內容 commit:check 讀的是資料夾的最後一個 commit,請先 commit",
- "its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})": "它的 MCP 伺服器在 {s} 秒內回應 initialize 和 tools/list({n} 個工具)",
+ "its MCP server answers its first request and tools/list within {s} seconds ({n} {n:tool|tools})": "它的 MCP 伺服器在 {s} 秒內回應它的第一個請求和 tools/list({n} 個工具)",
  " (installed)": "(已安裝)",
  "its CLI answers --help": "它的 CLI 回應 --help",
  "it lists more than {n} tools": "它列了超過 {n} 個工具",

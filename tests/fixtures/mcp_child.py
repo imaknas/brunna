@@ -6,6 +6,7 @@ library only. Every message it reads is logged as one JSON line {pid, method, me
       legacy       server/discover is -32601; tools/list before initialize is -32002
       empty        server/discover answers {} (as brunna mcp did before 13a), then legacy
       unsupported  server/discover is -32022, naming only a version brunna doesn't speak
+      future       server/discover answers a DiscoverResult naming only a version brunna doesn't speak
       exits        it exits on server/discover, legacy otherwise
       silent       server/discover is never answered; legacy otherwise ($SLOW_INIT: seconds before initialize's answer)
 
@@ -62,6 +63,9 @@ for line in sys.stdin:
                 "io.modelcontextprotocol/tasks": {}}}, "ttlMs": 0, "cacheScope": "private"}, True)
         elif MODE == "empty":
             out({"jsonrpc": "2.0", "id": mid, "result": {}})
+        elif MODE == "future":
+            result(mid, {"supportedVersions": ["2099-01-01"], "capabilities": {}, "ttlMs": 0, "cacheScope": "private"},
+                   True)
         elif MODE == "unsupported":
             error(mid, -32022, "unsupported", {"supported": ["2099-01-01"], "requested": meta.get(M_VERSION)})
         elif MODE == "exits":

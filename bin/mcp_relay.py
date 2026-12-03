@@ -238,6 +238,8 @@ class Child:
         """The child's era settled (cached, or probed), then every page of tools/list, within timeout; a child that
         stays silent on the probe is started again and given timeout once more."""
         era = read_era(self.era_file)
+        if era is not None and era.get("era") == "modern" and era.get("protocol") not in MODERN:
+            era = None   # a -32022 kept, or a version brunna no longer speaks: probed again, on this same start
         if era is not None:
             try:
                 self._bring_up(era, timeout)
@@ -261,13 +263,14 @@ class Child:
             self.start()
             self._bring_up({"era": "legacy"}, timeout)
             return
-        except Stopped:   # it exits on a request it doesn't know: that is its version's answer
+        except Stopped:   # it exits on a request it doesn't know: that is its version's answer, kept only once the
+            # legacy start has worked (a crash at start that had nothing to do with the probe isn't taken for one)
             self.probe_s = time.monotonic() - start
             self.how = "exited"
-            write_era(self.era_file, {"era": "legacy"})
             self.stop()
             self.start()
             self._bring_up({"era": "legacy"}, timeout)
+            write_era(self.era_file, {"era": "legacy"})
             return
         except ChildError as e:
             self.probe_s = time.monotonic() - start
@@ -280,6 +283,9 @@ class Child:
         else:
             self.probe_s = time.monotonic() - start
             era = discovered(res)
+            if era is None:   # modern, but at no version brunna speaks: reported, never initialize after it
+                raise ChildError(f"{self.name}: its server speaks only {res.get('supportedVersions')}, none of "
+                                 f"{', '.join(MODERN)}")
         write_era(self.era_file, era)
         self._bring_up(era, max(AFTER_PROBE_S, start + timeout - time.monotonic()))
 
@@ -309,14 +315,16 @@ class Child:
         self.tools = tools
 
 
-def discovered(res: dict) -> dict:
-    """A probe's answer as an era: modern for a DiscoverResult naming a version brunna speaks, else legacy (an empty
-    {} included: brunna mcp itself answered that before 13a)."""
+def discovered(res: dict) -> dict | None:
+    """A probe's answer as an era: modern for a DiscoverResult naming a version brunna speaks; None for one naming
+    none (a modern server brunna can't speak to: no fallback, as for -32022); legacy for anything that isn't a
+    DiscoverResult (an empty {} included: brunna mcp itself answered that before 13a)."""
     vs = res.get("supportedVersions")
     if isinstance(vs, list) and isinstance(res.get("capabilities"), dict):
         mutual = [v for v in MODERN if v in vs]
         if mutual:
             return {"era": "modern", "protocol": mutual[-1], "caps": res["capabilities"]}
+        return None
     return {"era": "legacy"}
 
 

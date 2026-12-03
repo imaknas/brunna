@@ -1953,6 +1953,44 @@ The owner took each recommendation. Where this and the text above disagree, this
    client a task sooner, not bring its result sooner.
 5. **SIGINT is handled as SIGTERM and SIGHUP are** (the self-pipe of r5's blocking point): it is Claude Code's first signal.
 
+#### Built 12-03 (13a)
+
+`bin/mcp_server.py` serves each request in its own era (`Req`): an `initialize` is legacy and answered as before (the
+version asked for still echoed, r3 item 7; `tests/fixtures/mcp-legacy-golden.json`, taken before the build); a request
+whose `_meta` names the protocol version is modern. `server/discover` is answered whatever `_meta` it carries (it is a
+probe), with the instructions `initialize` gives (`RUN_INSTRUCTIONS` for a confined run), `ttlMs: 0`, `cacheScope:
+"private"` (tools/list too); `-32022` lists only modern versions; every modern result carries `resultType`. `Streams`
+sends `tools/list_changed` unsolicited only after an `initialize`, otherwise on each listen stream that asked for it,
+after its acknowledgment, one with nowhere to go kept for the first such stream; `notifications/cancelled` naming a
+stream ends it. The connect question is an `input_required` whose `requestState` is HMAC-bound (a key of the process's
+own) to the server's folder, the folder asked about, the arguments and `ASK_S` (300 s); a retry whose state doesn't
+verify, or whose `inputResponses` don't answer it, connects nothing. `bin/mcp_relay.py`'s `handshake` probes, falls
+back and restarts in one place (the four places that start a child call it); `bin/service_tools.py` keeps the era file
+per service and version (`<state>/services/eras/`), retries a state-only `input_required` (`MRTR_TRIES`, 3) and ends one
+with `inputRequests` as a tool error; `brunna service check` prints the era and the probe's time. Tests:
+`tests/test_mcp_eras.py` (every probe outcome against a stand-in, the cache and its re-probe, MRTR, a silent child routed
+late), `tests/test_mcp_server.py` (the golden, a modern session, listen streams, the connect question).
+
+The code's blind review (12-03) found nothing blocking; its should-fix items are taken: a `DiscoverResult` naming no
+version brunna speaks is reported as `-32022` is (no `initialize` after it, nothing kept); a child that exits on the
+probe is kept as legacy only once its legacy start has worked (a crash at start isn't taken for the version's answer); a
+kept `-32022` is probed again on the same start (no extra process); `server/discover` is answered at any version its
+`_meta` names.
+
+Measured against the worktree's server: Claude Code 2.1.334 (`claude -p`, a scratch config folder, no login, so up to
+its first model turn) probes, gets the `DiscoverResult`, opens a listen stream for tool changes (acknowledged with its
+id), discovers again and lists the tools at 2026-07-28, as M1 saw against the stand-in. Not measured on a real client:
+a `list_changed` after a swap, and the connect question by MRTR (both need a model turn).
+
+**Two points for the owner, built with a default and not decided here:**
+1. **A silent child's second start gets a `START_S` of its own**, so such a child may take up to twice `START_S`. One
+   that comes up after the first tool list was made is routed then and the client told with `list_changed`, as a
+   service consumed since is. The design gave the restart no budget.
+2. **A legacy server that ignores a request it doesn't know**, rather than answering `-32601`, is silent to the probe
+   and so costs `START_S` (20 s) at every start, since silence isn't cached (12-03, 2). The relay's own test stand-in did
+   this until it was given the `-32601` that SDK servers answer; `docs/service-authors.md` now tells authors. Whether to
+   keep "silent, then served legacy" per version, so it costs once, is the owner's.
+
 ## Steps
 
 Each gets its own blind review before it is built.
@@ -1990,7 +2028,8 @@ Each gets its own blind review before it is built.
     session within a minute, with `tools/list_changed`. Built 12-01.
 13. **Long calls as tasks, whatever the client supports**: 13a, `brunna mcp` and its relay in both protocol eras; 13b,
     MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r4 12-01,
-    after five blind reviews, the last with nothing blocking; a service's tasks end with their session (the owner).
+    after five blind reviews, the last with nothing blocking; a service's tasks end with their session (the owner). 13a
+    built 12-03.
 
 ## Decided by the owner (11-28), and open
 

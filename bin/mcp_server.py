@@ -631,7 +631,7 @@ def unseal(state: str, real: pathlib.Path, args: dict) -> bool:
         exp = int(exp_s)
     except ValueError:
         return False
-    return exp >= time.time() and hmac.compare_digest(mac, _sealed(real, args, exp))
+    return exp >= time.time() and hmac.compare_digest(mac.encode(), _sealed(real, args, exp).encode())
 
 
 class Refused(Exception):
@@ -1169,7 +1169,7 @@ def serve(run_file: str | None = None) -> int:
         def answer(result: dict, mid=mid, req=req) -> None:
             send({"jsonrpc": "2.0", "id": mid, "result": req.stamp(result)})
         if req.modern and mid is not None and method is not None:
-            if req.version not in MODERN:   # a request at a version this server doesn't serve
+            if req.version not in MODERN and method != "server/discover":   # a probe is answered at any version   # a request at a version this server doesn't serve
                 send({"jsonrpc": "2.0", "id": mid, "error": {
                     "code": UNSUPPORTED_VERSION, "message": f"Unsupported protocol version: {req.version}",
                     "data": {"supported": list(MODERN), "requested": req.version}}})

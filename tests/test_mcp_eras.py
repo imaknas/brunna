@@ -84,6 +84,21 @@ class Probe(Base):
         self.assertEqual(e.exception.code, -32022)
         self.assertIn("2099-01-01", str(e.exception))
         self.assertEqual([m["method"] for m in self.seen()], ["server/discover"], "no initialize after it")
+        self.logf.unlink()
+        d = self.child("unsupported")
+        d.start()
+        with self.assertRaises(mcp_relay.ChildError):
+            d.handshake(10)
+        self.assertEqual(len({m["pid"] for m in self.seen()}), 1, "the kept -32022 is probed again on the same start")
+
+    def test_a_discover_result_at_no_version_brunna_speaks_is_reported_never_a_fallback(self):
+        c = self.child("future")
+        c.start()
+        with self.assertRaises(mcp_relay.ChildError) as e:
+            c.handshake(10)
+        self.assertIn("2099-01-01", str(e.exception))
+        self.assertEqual([m["method"] for m in self.seen()], ["server/discover"], "no initialize after it")
+        self.assertIsNone(self.kept())
 
     def test_a_child_that_exits_on_the_probe_is_started_again_as_legacy_and_kept(self):
         c = self.child("exits")

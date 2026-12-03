@@ -446,6 +446,7 @@ class Server(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 4, "method": "ping", "params": {"_meta": m}},
             {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {"_meta": self.meta("2025-06-18")}},
             {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {"_meta": self.meta("2099-01-01")}},
+            {"jsonrpc": "2.0", "id": 8, "method": "server/discover", "params": {"_meta": self.meta("2099-01-01")}},
             {"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}])
         by = {x["id"]: x for x in out}
@@ -465,6 +466,7 @@ class Server(unittest.TestCase):
             self.assertEqual(by[i]["error"]["data"], {"supported": ["2026-07-28"], "requested": asked},
                              "only modern versions")
         self.assertNotIn("resultType", by[7]["result"], "an initialize in the same process is legacy")
+        self.assertEqual(by[8]["result"]["supportedVersions"], ["2026-07-28"], "a probe is answered at any version")
         self.assertEqual(self.presence()[0][1:3], ("demo", "mcp:t"), "presence from the modern request's _meta")
 
     def test_a_run_s_modern_session_gets_the_run_s_instructions(self):
@@ -539,7 +541,8 @@ class Server(unittest.TestCase):
         out = self.modern([
             call(2, requestState=state, inputResponses=declined),          # another process's state
             call(3, requestState=same + "0", inputResponses=declined),
-            call(4, requestState="0.abc", inputResponses=declined)], cwd=self.tmp)
+            call(4, requestState="0.abc", inputResponses=declined),
+            call(5, requestState="9999999999.é", inputResponses=declined)], cwd=self.tmp)
         for x in out:
             self.assertTrue(x["result"]["isError"])
             self.assertIn(T("mcp_server", "the question's state doesn't verify (another server's, changed, or expired); "

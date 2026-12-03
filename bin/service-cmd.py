@@ -1140,7 +1140,7 @@ def cmd_scratch_check(args: list[str]) -> int:
     try:
         child.start()
         child.handshake(service_tools.START_S)
-        say("✓ " + _("its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})",
+        say("✓ " + _("its MCP server answers its first request and tools/list within {s} seconds ({n} {n:tool|tools})",
                      s=int(service_tools.START_S), n=len(child.tools)))
         say("✓ " + era_line(child))
         if child.too_many:
@@ -1162,7 +1162,7 @@ def cmd_scratch_check(args: list[str]) -> int:
                 say("✗ " + _("told to drain while idle, its MCP server didn't exit in 30 seconds"))
                 failed = True
     except Exception as e:   # noqa: BLE001
-        say("✗ " + _("its MCP server answers initialize and tools/list within {s} seconds ({n} {n:tool|tools})",
+        say("✗ " + _("its MCP server answers its first request and tools/list within {s} seconds ({n} {n:tool|tools})",
                      s=int(service_tools.START_S), n=0) + f": {e}")
         failed = True
     finally:
