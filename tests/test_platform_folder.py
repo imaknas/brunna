@@ -313,8 +313,9 @@ class UvNetwork(Workspaces):
                                lambda key, phase: {"port": 41234, "token": "t"} if (key, phase) == ("uv.on", "run")
                                else None), mock.patch.object(seatbelt, "TMP", []):
             text = seatbelt.profile(pol, "uv")
-        net = [line for line in text.splitlines() if line.startswith("(allow network-outbound")]
-        self.assertEqual(net, ['(allow network-outbound (remote ip "localhost:41234"))'])
+        net = [line for line in text.splitlines() if line.startswith(("(allow network-outbound", "(deny network-outbound"))]
+        self.assertEqual(net[-1], '(allow network-outbound (remote ip "localhost:41234"))', "its proxy, the last rule")
+        self.assertEqual([x for x in net if x.startswith("(allow")], [net[-1]])
         with mock.patch.object(installed_services, "proxy_endpoint", lambda key, phase: None), \
                 mock.patch.object(seatbelt, "TMP", []):
             text = seatbelt.profile(pol, "uv")
@@ -345,12 +346,45 @@ class UvWhereTheRunnerCant(Workspaces):
         with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):
             self.assertEqual(rc.session_env(self.pol("on"))["PATH"].split(":")[0], str(BIN / "uv-wrapper"))
 
+    def test_the_report_says_why(self):
+        import isolation
+        rps = load(BIN / "render-project-settings.py", "rps_uv_report")
+        idx = {"projects": self.docs}
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "no runner here"):
+            got = rps.uv_unsupported("on", self.docs["on"], idx)
+            self.assertEqual(len(got), 1)
+            self.assertIn("no runner here", got[0])
+            self.assertEqual(rps.uv_unsupported("off", self.docs["off"], idx), [])
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):
+            self.assertEqual(rps.uv_unsupported("on", self.docs["on"], idx), [])
+
+    def test_a_bug_in_the_runners_check_is_not_hidden(self):
+        import isolation
+
+        def broken(cap, pol=None):
+            raise KeyError("a bug")
+        with mock.patch.object(isolation, "cap_refusal", broken), self.assertRaises(KeyError):
+            rc.session_env(self.pol("on"))
+
     def test_the_neutral_definition_takes_the_root_from_the_policy(self):
         import isolation
         spec = isolation.capability("uv", "on", self.pol("on"))
         self.assertEqual((spec["adapters"], spec["network"]), (["seatbelt", "landlock"], False))
         self.assertEqual(spec["write"], [self.uv("on")])
         self.assertEqual(isolation.capability("uv", "off", self.pol("off"))["write"], [])
+
+
+
+class OutboxPlaces(Workspaces):
+    """hubbus.outbox_rels: one outbox for a project not switched on; for one that is, its own and the old one in its
+    git dir, which its sessions wrote before the switch."""
+
+    def test_both_branches(self):
+        hb = load(BIN / "hubbus", "hubbus_outbox_places")
+        with mock.patch.object(hb.hubconf, "projects", lambda: self.docs):
+            self.assertEqual(hb.outbox_rels(self.ws["off"], "off"), [f"{OLD}/outbox"])
+            self.assertEqual(hb.outbox_rels(self.ws["on"], "on"), [f"{TOP}/outbox", f"{OLD}/outbox"])
+            self.assertEqual(hb.outbox_rels(self.ws["off"], None), [f"{OLD}/outbox"])
 
 
 if __name__ == "__main__":

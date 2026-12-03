@@ -457,8 +457,11 @@ def _fence_rules(pol: dict) -> list[str]:
         return []
     roots = list(dict.fromkeys([str(ws), *(os.path.expanduser(str(w)) for w in pol.get("write") or []),
                                 *temp_roots()]))
-    # its uv root, which only the runner writes, whole and in every spelling: the file tools are held only by denies
-    # (a person's approval, bypassPermissions), so without one they could plant a git dir there for the runner to move
+    # its uv root, which only the runner writes, denied whole: the file tools are held only by denies (a person's
+    # approval, bypassPermissions), so without one they could plant a git dir there for the runner to move. The rule
+    # names the path and what it resolves to (_edit); other spellings the volume opens as it (a long s, upper case) are
+    # covered by the tool's own resolution of the path, measured by the git-fence canary (12-04, 2.1.335: a .git/config
+    # in the root spelled Cacheſ or in upper case was refused, and written with the rules left out)
     out = list(_edit(fence["uv_root"], True)) if fence.get("uv_root") else []
     for root in roots:
         for name in fence.get("names") or []:
@@ -506,11 +509,12 @@ def _uv_env(pol: dict) -> dict[str, str]:
     """The uv wrapper's PATH for a switched-on project's sessions, where the runner can give the uv capability; none
     where it can't (Linux: the runner refuses every job of such a project, isolation.cap_refusal), and its uv then
     can't write the uv root either: said by uv_path's Unsupported, never run on."""
+    import runtime_ports
     if not pol.get("git_fence"):
         return {}
     try:
         return {"PATH": uv_path(pol)}
-    except Exception:   # runtime_ports.Unsupported: no wrapper, said by doctor and uv_path's callers
+    except runtime_ports.Unsupported:   # no wrapper: render-project-settings --report says why (uv_path)
         return {}
 
 

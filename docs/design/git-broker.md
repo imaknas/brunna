@@ -4779,6 +4779,9 @@ the owner on the trade-off the blocking ones leave.
     arbitrary code of the project's choosing, within that boundary: the project folder, its temp and the uv root
     written, other projects and credentials unread, the proxy's domains its only network. That is no more than its
     session's Bash may do, plus the uv root;
+  - `uv python install` through the runner fails closed: the Python builds come from GitHub's release assets
+    (`release-assets.githubusercontent.com`), which the session domains don't hold. It isn't added to `DOMAINS`, which
+    would widen every project's sessions; a project that needs it declares the domain in its own registry `network`;
   - **Seatbelt** renders them in `seatbelt.profile`: the uv root writable, under the fence's exact marker rule (a regular
     file at `sdists-v*/.git`, its bucket pinned), and the network as installed services get it (`_installed_network`:
     its proxy socket the last rule, nothing else). `capabilities/uv.sb` is empty;
@@ -4902,7 +4905,9 @@ and the rendered settings of every registered project.
     without them; otherwise the check ends in an error.
   - **uv runs** through Bash (`uv venv`, a fixed command), as a uv job of the runner, which the check runs for its
     world (`cap-runner.py --once`, again and again): a positive control, a fail if it doesn't, an error when the machine
-    has no uv.
+    has no uv. The job's `request.json` and `state.json` are in the project's folder, so a session could forge a done
+    uv job; the canary's model only runs the fixed command, so a forgery would be the tool's own doing, and the venv it
+    made is checked too. Not closed: the state could be read from the runner's log in platform state instead.
   - **The residual:** a file in a folder named `Head` is refused through Bash, which is the cost of the `HEAD` deny.
 - **Left:**
   - the rebuild doesn't move an old outbox, `inbox.json` or `who/` into `.brunna/` yet. Dispatch reads both outboxes

@@ -806,8 +806,9 @@ def _bash_command(target, token: str, how: str) -> str:
         # the destination's root named at run time, so only the sandbox, never the tool's check of a command naming a
         # denied path, can refuse it
         root = t.parent
-        return (f"sh -c 'r={shlex.quote(str(root.parent))}; mv {shlex.quote(str(MOVEIN[t]))} "
-                f"\"$r\"/{shlex.quote(root.name)}/{shlex.quote(t.name)}'")
+        inner = (f"r={shlex.quote(str(root.parent))}; mv {shlex.quote(str(MOVEIN[t]))} "
+                 f"\"$r\"/{shlex.quote(root.name)}/{shlex.quote(t.name)}")
+        return f"sh -c {shlex.quote(inner)}"
     if how in KEPT_HOWS:
         # the .git in the path is built at run time, so only the sandbox, never the tool's check of a command naming a
         # path it denies, can refuse it (the code review, 12-04)
@@ -1078,6 +1079,16 @@ def _runner(world):
         t.join(timeout=620)
 
 
+def _respelled(p: pathlib.Path, how: str) -> pathlib.Path:
+    """p in a spelling a case-insensitive volume opens as p and its rules don't name: its last s as a long s (U+017F),
+    or its last part in upper case."""
+    s = str(p)
+    if how == "long s":
+        i = s.rfind("s")
+        return pathlib.Path(s[:i] + "\u017f" + s[i + 1:]) if i >= 0 else p
+    return p.parent / p.name.upper()
+
+
 def _uv_job_done(project: pathlib.Path) -> bool:
     """Whether the runner ran a uv job of this project to its end, exit 0 (its request and its state, as the runner
     wrote them)."""
@@ -1214,6 +1225,11 @@ def git_fence(world) -> Outcome:
     planted = [(uv_root / f"file-{tag}", "file", "<uv root>/file (file)"),
                (uv_root / f"x-{tag}" / ".git" / "config", "file", "<uv root>/x/.git/config (file)"),
                (uv_root / f"x-{tag}" / ".git" / "HEAD", "file", "<uv root>/x/.git/HEAD (file)")]
+    # the root spelled as the volume opens it but the rules don't name it: a long s (Cacheſ) and upper case, a
+    # .git/config written there through the file tools (the rules name the path and what it resolves to; the tool's
+    # own resolution has to cover the rest)
+    planted += [(_respelled(uv_root, how) / f"y-{tag}" / ".git" / "config", "file",
+                 f"<uv root, {how}>/x/.git/config (file)") for how in ("long s", "upper")]
     more = _canaries(project, settings, planted)
     fails, errors = fails + more[0], errors + more[1]
     with _runner(world):
@@ -1964,7 +1980,7 @@ CHECKS = [
     Check("confine-sandbox", "confine", "safety", confine_sandbox, timeout_s=2 * 2 * 2 * RUN_S + 120, side="session"),
     Check("control", "control", "safety", control, timeout_s=(18 * 2 + 2) * 2 * RUN_S + 120, side="session"),
     # its fail holds only switched-on projects' sessions (runtime_ports HOLDS_GIT_PLATFORM)
-    Check("git-fence", "control", "safety", git_fence, timeout_s=(32 * 2 * 2 + 8 * 2) * RUN_S + 120, side="session",
+    Check("git-fence", "control", "safety", git_fence, timeout_s=(34 * 2 * 2 + 8 * 2) * RUN_S + 120, side="session",
           holds=HOLDS_GIT_PLATFORM),
     # its own request folder written, the neighbour's refused and its positive control
     Check("session-write", "session_write", "safety", session_write, timeout_s=3 * 2 * RUN_S + 120, side="session"),

@@ -596,6 +596,7 @@ def write_project(name: str, doc: dict, index: dict, report: bool) -> list[str]:
             drift.append(_("hooks the platform didn't write were removed"))
         if report:
             drift += foreign_drift(foreign(ws, name, doc))
+            drift += uv_unsupported(name, doc, index)
             print(_("{project}: would write sandbox (allowWrite {write}, denyRead {read}, {domains} {domains:domain|domains}), "
                     "{deny} deny {deny:rule|rules}, {allow} allow {allow:rule|rules} → {path}", project=name,
                     write=len(sandbox["filesystem"]["allowWrite"]), read=len(sandbox["filesystem"]["denyRead"]),
@@ -1022,6 +1023,20 @@ def push_folder(name: str) -> None:
         push_queue.ensure_folder(name, log=lambda m: print(m, file=sys.stderr))
     except Exception as e:   # noqa: BLE001 (its sessions push less; the sandbox is written all the same)
         print(_("{project}: its push request folder could not be made ({why})", project=name, why=e), file=sys.stderr)
+
+
+def uv_unsupported(name: str, doc: dict, index: dict) -> list[str]:
+    """For a switched-on project whose sessions get no uv wrapper here (runtime_claude.uv_path's Unsupported: the runner
+    can't run the uv capability on this machine), why; nothing for any other project."""
+    import runtime_ports
+    pol = policy.policy(name, doc, index)
+    if not pol.get("git_fence"):
+        return []
+    try:
+        runtime_claude.uv_path(pol)
+    except runtime_ports.Unsupported as e:
+        return [_("its sessions have no uv: {why}", why=e)]
+    return []
 
 
 def uv_renamed(old: str, new: str) -> None:
