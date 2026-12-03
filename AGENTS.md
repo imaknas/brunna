@@ -585,6 +585,18 @@ memory tracking and runs nothing long-lived (most projects) needs nothing under 
   `.agent-memory` worktree. This safety property must not be relaxed because "this project happens to have no external
   remote yet"
 
+## Keep going
+
+A brunna session carries its task through to the end without stopping to ask. Once the owner has approved a design
+(or asked for the work), its build steps follow one another: build, review, fix, merge, push, the next step. Stop and
+ask only for what is the owner's alone: a choice the design leaves open, a security field, something outward or
+irreversible. "Shall I start step N?", "done, what next?" and a report that ends the turn with work still left are
+not such a choice.
+
+Waiting is not a reason to end a turn either. Tests, a merge gate, a review agent or a Linux run that will finish
+within 10 minutes is waited for in the foreground (a long tool timeout, the review agent run in the foreground), so the
+session goes on from the result. Only longer work goes into the background.
+
 ## Child sessions
 
 When a child session opened by an brunna session is done and its result has been checked, archive it; don't leave it
@@ -624,7 +636,8 @@ file).
   no session edits in it. In a worktree the platform's code is the branch's, while `.hub-home`, `.state` and `.logs`
   are the main checkout's (`hubconf`, `hubpaths.sh`); from there the scheduler and `brunna config apply` refuse and
   `registry.refresh` writes nothing. Branch commits run the full commit gate; `merge-branch` runs it again on the
-  rebased tree (brunna's `runtime.test`; a rebase that changed nothing is a hit); push only when the owner says.
+  rebased tree (brunna's `runtime.test`; a rebase that changed nothing is a hit); then push merged main, after
+  checking the remote's main and telling the other sessions working on main.
   A session of another project that finds a problem in brunna only reports it (`brunna send --to brunna`, or
   tells the user) and does not change it directly. Commit only your own paths (`git commit -- <paths>`), never
   `git add -A`
