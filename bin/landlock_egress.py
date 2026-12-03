@@ -141,8 +141,9 @@ def assemble(rows: list) -> bytes:
     return out
 
 
-def program(supervised: bool) -> bytes:
-    """The installed service's one filter. supervised: connect goes to the listener; else it is refused."""
+def program(supervised: bool, connect_open: bool = False) -> bytes:
+    """The installed service's one filter. supervised: connect goes to the listener; else it is refused, or with
+    connect_open let through (a capability job that declares network: TCP out only, everything else as here)."""
     s = ARCH[platform.machine()]
     LD, JEQ, JGE, JSET, RET, AND = 0x20, 0x15, 0x35, 0x45, 0x06, 0x54
     arg = (lambda i: 16 + 8 * i)   # the argument's low 32 bits (little endian)
@@ -197,7 +198,7 @@ def program(supervised: bool) -> bytes:
         (JEQ, "deny", "allow", 6),               # IPV6_2292PKTOPTIONS
         ("seccomp", LD, None, None, arg(1)),     # seccomp(op, flags, …)
         (JSET, "deny", "allow", FLAG_NEW_LISTENER),
-        ("connect", RET, None, None, RET_NOTIF if supervised else deny),
+        ("connect", RET, None, None, RET_NOTIF if supervised else RET_ALLOW if connect_open else deny),
         ("allow", RET, None, None, RET_ALLOW),
         ("deny", RET, None, None, deny),
     ]
@@ -401,6 +402,16 @@ def exec_no_network(plan: dict, argv: list[str], env: dict):
     """No connect at all: the filter refuses it, Landlock handles TCP connect with no port allowed."""
     import landlock
     landlock.restrict({**plan, "connect": []}, seccomp=lambda: install(program(False), 0))
+    os.closerange(3, _maxfd())
+    _exec(argv, env)
+
+
+def exec_tcp_out(plan: dict, argv: list[str], env: dict):
+    """TCP out only (a capability job that declares network; bin/landlock-exec): the same filter with connect let
+    through, so no listen (which would bind a port by itself, past Landlock's bind rule), no UDP, no unix-domain socket
+    but a stream or seqpacket pair; Landlock handles TCP bind with no port allowed and leaves connect alone."""
+    import landlock
+    landlock.restrict(plan, seccomp=lambda: install(program(False, connect_open=True), 0))
     os.closerange(3, _maxfd())
     _exec(argv, env)
 

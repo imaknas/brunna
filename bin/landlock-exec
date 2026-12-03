@@ -6,8 +6,9 @@ cap_render, in platform state no project writes) to this process, then execs the
   landlock-exec <plan.json> -- <argv…>
 
 No network unless the plan says so: landlock_egress.exec_no_network (seccomp refuses every connect, every socket but
-TCP's and AF_UNIX's, Landlock handles TCP connect and bind with no port allowed). With network: landlock.restrict (TCP
-out open, binding refused, no unix-domain sockets). Every descriptor above 2 is closed before the exec. Fails closed:
+TCP's and a stream or seqpacket pair's, and listen; Landlock handles TCP connect and bind with no port allowed). With
+network: landlock_egress.exec_tcp_out (the same filter with connect let through: TCP out only, no listen, no UDP, no
+unix-domain socket; Landlock refuses every bind). Every descriptor above 2 is closed before the exec. Fails closed:
 a plan it can't read, or rules it can't apply, exit 78 / 71 without running anything; a command that can't start 127.
 """
 from __future__ import annotations
@@ -36,20 +37,11 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError) as e:
         return refuse(f"the plan can't be read ({e})")
     cmd, env = argv[2:], dict(os.environ)
-    try:
-        if not plan.pop("network"):
-            landlock_egress.exec_no_network(plan, cmd, env)   # execs, or raises before anything ran
-            return refuse("the adapter returned without running the command", 71)
-        landlock.restrict(plan)
+    try:   # each execs, or raises before anything ran
+        (landlock_egress.exec_tcp_out if plan.pop("network") else landlock_egress.exec_no_network)(plan, cmd, env)
     except OSError as e:
         return refuse(f"the sandbox could not be applied ({e.strerror or e})", 71)
-    os.closerange(3, landlock_egress._maxfd())
-    try:
-        os.execvpe(cmd[0], cmd, env)
-    except OSError as e:
-        print(f"landlock-exec: {cmd[0]}: {e.strerror}", file=sys.stderr, flush=True)
-        os._exit(127)
-    return 127
+    return refuse("the adapter returned without running the command", 71)
 
 
 if __name__ == "__main__":

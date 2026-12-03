@@ -55,6 +55,7 @@ import glob
 import os
 import pathlib
 import platform
+import stat
 import struct
 import sys
 
@@ -333,12 +334,17 @@ def exec_installed(pol: dict, argv: list[str]):
 
 # ---------- applying it ----------
 
-def _add_path(fd: int, path: pathlib.Path, access: int) -> None:
+def _add_path(fd: int, path: pathlib.Path, access: int, nofollow: bool = False) -> None:
+    """nofollow (a writable root, planned as what it resolved to): a link found there now was put in its place since
+    the plan was made, and is refused (OSError), never followed to grant its target."""
     try:
-        pfd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        pfd = os.open(path, os.O_PATH | os.O_CLOEXEC | (os.O_NOFOLLOW if nofollow else 0))
     except OSError:
         return   # gone between planning and now: nothing to allow
     try:
+        if nofollow and stat.S_ISLNK(os.fstat(pfd).st_mode):
+            import errno
+            raise OSError(errno.ELOOP, f"a writable folder became a link after the plan was made: {path}")
         if not os.path.isdir(path):
             access &= FILE_ONLY
         attr = struct.pack("=Qi", access, pfd)   # landlock_path_beneath_attr is packed
@@ -417,7 +423,7 @@ def restrict(p: dict, seccomp=None) -> None:
         for r in p["read"]:
             _add_path(fd, r, READ & fs)
         for w in p["write"]:
-            _add_path(fd, w, fs)
+            _add_path(fd, w, fs, nofollow=str(w) not in TMP)   # the temp areas are named, not resolved
         for d in p["devices"]:
             _add_path(fd, d, (FS["read_file"] | FS["write_file"] | FS["ioctl_dev"]) & fs)
         for right, ports in ((NET_BIND_TCP, p["bind"]), (NET_CONNECT_TCP, p.get("connect") or [])):
