@@ -4766,8 +4766,10 @@ the owner on the trade-off the blocking ones leave.
     adapter renders the same `runner_caps` fields, or says `Unsupported` for the uv capability until it can. Seatbelt's
     marker rule has no Landlock form (it can't deny a name inside a writable tree), so until one is measured the uv
     capability is unsupported on Linux, and a switched-on project's sessions there have no uv;
-  - **B2**: a writable root that is a link is refused when a profile is built (`seatbelt.own_root`), and the uv root's
-    entry is pinned (no unlink, no create, so no rename either), so it can't be moved whole into the workspace;
+  - **B2**: the uv root is a writable root like any other, so main's fix for the root-link hole covers it:
+    `seatbelt.pin_roots` pins its entry (no unlink, so no rename either, and no link made in its place), and
+    `refuse_link_roots` refuses a profile whose root is a link the sandbox could have made. So it can't be moved whole
+    into the workspace. Its parent is the platform's, and render-project-settings replaces a link there;
   - **services and jobs keep writing the root directly**, under the same exact marker rule, rather than through the
     runner. That is safe under Seatbelt: a repo moved into the root keeps its `.git/config` denied there, since only a
     regular file at exactly `sdists-v*/.git` is let through (measured in `test_git_dir_fence`), so the review's attack
@@ -4823,7 +4825,7 @@ and the rendered settings of every registered project.
   - only the root is resolved; the path below it is written as named, so a link the project made at a bucket never
     moves the exception;
   - the marker must be a regular file, and its bucket (`sdists-v*`) can't be removed, renamed or made a link. The root's
-    own entry is pinned, and a root that is a link is refused when the profile is built;
+    own entry is pinned as every writable root's is (`pin_roots`, `refuse_link_roots`);
   - of cap-run's capabilities only `uv` writes the uv root;
   - the old place (`.git/brunna/cache/uv`), `.brunna/cache/uv` and the other spelling get no exception;
   - the broker's P2 alone keeps one folder below the `.git`, its working folders in `.git/brunna/git-broker/`

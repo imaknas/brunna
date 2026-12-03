@@ -384,14 +384,14 @@ class Seatbelt(unittest.TestCase):
                     self.assertFalse(any(x.name == ".git" for x in (ws / ".git").rglob("*")))
                     self.assertFalse((ws / ".git" / "x").exists())
 
-    def test_a_link_at_the_uv_root_is_refused_when_the_profile_is_built(self):
-        """The review's B2: the writable roots are allowed as they resolve, so a link there would be an allow elsewhere."""
+    def test_the_uv_root_is_pinned_as_every_writable_root(self):
+        """The review's B2: its own entry is pinned by seatbelt.pin_roots in both profile kinds, so it can't be moved
+        away and left as a link the next profile would resolve and allow."""
         tmp, ws, t, _env = self.fixture()
-        (tmp / "uvroot").rmdir()
-        (tmp / "uvroot").symlink_to(ws)
+        root = (tmp / "uvroot").resolve()
         for kind in ("service", "cap"):
-            with self.subTest(kind), self.assertRaises(ValueError):
-                self.profile(ws, t, True, kind)
+            with self.subTest(kind):
+                self.assertIn(f'(deny file-write-unlink (literal "{root}"))', self.profile(ws, t, True, kind))
 
     def test_the_uv_root_itself_is_pinned(self):
         """It can't be moved whole into the workspace, removed, or made again (as a link) from inside."""
