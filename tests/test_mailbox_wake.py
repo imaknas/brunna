@@ -205,8 +205,29 @@ class Wake(Harness):
         self.rt.live.add("S1")
         self.seen("S1")
         self.send("m1", "proj", "info")                                   # to the project, no session asked
-        self.send("m2", "proj", "info", to_session="S1", minutes_ago=30)  # older than the wait: the hook has it
+        self.send("m2", "proj", "info", to_session="S1", minutes_ago=90)  # past the hour: the hook has it
         self.send("m3", "proj", "info", to_session="S9")                  # that session isn't running
+        self.dispatch()
+        self.assertEqual(self.rt.woken, [])
+
+    def test_a_notice_to_a_busy_session_waits_until_it_is_idle(self):
+        # 12-03: a busy session is told at its next tool's hook; a wake then only queued behind that tool, read as missed
+        self.rt.live.add("S1")
+        self.rt.statuses["S1"] = "busy"
+        self.send("m1", "proj", "info", to_session="S1", minutes_ago=20)
+        self.dispatch()
+        self.assertEqual(self.rt.woken, [])
+        self.assertEqual(self.woken_events(), [], "no wake spent, nothing recorded")
+        self.rt.statuses["S1"] = "idle"   # its turn ended with no tool after the letter, past the old five minutes
+        self.dispatch()
+        self.dispatch()
+        self.assertEqual([s for s, _t in self.rt.woken], ["S1"], "woken once, now")
+
+    def test_a_notice_to_a_session_with_a_dialog_or_unlisted_is_not_woken(self):
+        self.rt.live |= {"S1", "S2"}
+        self.rt.statuses.update({"S1": "waiting", "S2": "unlisted"})
+        self.send("m1", "proj", "info", to_session="S1")
+        self.send("m2", "proj", "info", to_session="S2")
         self.dispatch()
         self.assertEqual(self.rt.woken, [])
 

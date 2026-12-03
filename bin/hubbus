@@ -1155,6 +1155,12 @@ def woken_for(c, r, session) -> bool:
         and c.execute("SELECT 1 FROM events WHERE type='message.delivered' AND ref=? LIMIT 1", (r["id"],)).fetchone() is None
 
 
+def wake_tried(c, mid, session) -> bool:
+    """Whether a wake was tried for this letter on this session, reaching it or not: a letter is woken for once."""
+    return bool(c.execute("SELECT 1 FROM events WHERE type='message.woken' AND ref=? AND json_extract(payload,'$.session')=?"
+                          " LIMIT 1", (mid, session)).fetchone())
+
+
 def woken_at(c, mid, session) -> str | None:
     """When a wake reached this session for this letter; None: never."""
     e = c.execute("SELECT ts FROM events WHERE type='message.woken' AND ref=? AND json_extract(payload,'$.session')=?"
@@ -2739,8 +2745,7 @@ def wake(c, rt, proj: str, sid: str, rows: list) -> bool:
     fn = getattr(rt, "wake", None)
     if not callable(fn) or not sid or not wake_on(proj) or wakes_today(c, proj) >= DAILY_WAKES:
         return None
-    rows = [r for r in rows if not c.execute("SELECT 1 FROM events WHERE type='message.woken' AND ref=? AND"
-                                             " json_extract(payload,'$.session')=? LIMIT 1", (r["id"], sid)).fetchone()]
+    rows = [r for r in rows if not wake_tried(c, r["id"], sid)]
     if not rows:
         return None
     attempted, why, batch = True, "", f"w{now():%m%d%H%M%S}-{secrets.token_hex(2)}"
@@ -3222,11 +3227,14 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             p = payload(r)
             if p.get("type") not in ACTIONABLE:
                 # a notice answering a session (info, done, progress): nothing to handle, but the session that asked
-                # hears of it now, not at its next prompt (11-02: an info reply sat unseen while its session idled)
+                # hears of it now, not at its next prompt (11-02: an info reply sat unseen while its session idled).
+                # Only an idle one: a busy one is told by its next tool's hook, and a wake then only waits in its queue
+                # until that tool returns, spending a wake and reading as missed (12-03: all four misses of a week were
+                # sessions in one long tool call). It is woken once it is idle and still untold, within TAKE_TIMEOUT_MIN
                 to_s = p.get("to_session")
-                if to_s and not r["delivered"] and to_s in live and to_s not in leases and r["ts"] >= wait_cut \
-                        and t.of_project(to_s, proj) and t.wake_on(proj) and t.can_wake(to_s) \
-                        and (to_s in t.owed or t.room(proj)) and t.status(to_s) != "waiting":
+                if to_s and not r["delivered"] and to_s in live and to_s not in leases and r["ts"] >= hour_cut \
+                        and not wake_tried(c, r["id"], to_s) and t.of_project(to_s, proj) and t.wake_on(proj) and t.can_wake(to_s) \
+                        and (to_s in t.owed or t.room(proj)) and t.status(to_s) in ("idle", "unknown"):
                     t.owe(proj, to_s, r)
                 continue
             if not EVENT_ID.fullmatch(r["id"]):

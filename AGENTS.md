@@ -208,7 +208,7 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   handlers, so the background branch and the headless agent load only the platform's settings for the project, never
   its saved permissions (`settings: platform`, as event agent jobs; per point in mailbox-routing.md "11-02").
   When the branch is done, the original session receives the branch's reply and the letters it sent on its next
-  activity. Only request/question is handled; info is a notice (one that replies to a live session wakes it, nothing more).
+  activity. Only request/question is handled; info is a notice (one that replies to a live session wakes it once it is idle, nothing more).
   A request or question is told per session and the first session told holds it, until an ack, reply or done, its session
   closing, or 60 minutes from the telling; then the next session's hook gets it (design `docs/design/mailbox-session-first.md`,
   "The letter's state"). A session's ack lasts while the session runs. Platform runs start only for letters under 7 days old,

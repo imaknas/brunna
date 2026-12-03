@@ -342,8 +342,8 @@ host before the port has run with one.
 ## Open
 
 - **Step 5 is dropped; the owner may reopen it.** Reopening needs a way to know the composer is empty.
-- **The Claude Code wake misses** are explained (the notice path wakes busy sessions; see Step 0 results); closing the
-  warning is a choice for the owner, on the Claude Code side.
+- **The Claude Code wake misses** are closed (12-03): a notice now wakes only an idle session, within an hour of the
+  letter (`mailbox-session-first.md`, "nor while it is busy").
 - The name `session_hosts` and the adapter file names are proposals; settle at step 1.
 - Whether the join needs herdr's integration hook (owner-installed) or the process route is enough: step 0.
 - What the `pane_id` to session binding does when a pane is moved or the agent restarts in it (the session id changes on

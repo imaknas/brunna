@@ -698,6 +698,11 @@ been done.
 - **A notice a session was woken for is told when that session reads it, wherever** (`woken_for`), by `inbox` or `show`, and through a sandboxed session's
   outbox too: its view has no wakes, so its `told` file names notices as well and the platform tells only one it was woken for. A notice's flag is
   otherwise its hooks', and a notice isn't woken for while its session has a dialog open (it would spend a wake on a session that can't act).
+  **12-03: nor while it is busy.** A busy session is told by its next tool's hook. A wake then only waited in Claude Code's queue until that tool
+  returned, spent one of the day's wakes and read as woken-missed: all four misses of a week were sessions in one long tool call (`merge-branch`'s tests, a
+  590-second command), each told the moment the tool returned. So a notice wakes only an idle (or unknown) session, like a routed request, and the window is
+  `TAKE_TIMEOUT_MIN` from the letter instead of `CONVERSATION_WAIT_MIN`: a session busy past five minutes whose turn then ends with no tool after the letter is
+  still woken once it is idle. One tried wake per letter and session, as before.
 - **A forged name can't reach another project's session.** Candidates come from process records, so a `to_session`, a `reply_to` or a thread only picks among the recipient's own. A notice's
   `to_session` must be on record for the project too, which is new: before, any live session named in a reply was woken. So a session that wandered into another folder and sent a letter from there
   isn't woken for the reply, and its next hook shows it. From a sandbox, under its real profile: writing a `.live`, a waiter, `leases.json`, `project-renames.json` or the bus is refused (a test on macOS).

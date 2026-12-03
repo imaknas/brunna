@@ -409,7 +409,7 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   refuses a blocked agent, events, display metadata, remote machines), so phase 2 below is built on that, not on `hc`.
   Steps 0-6 in the design; step 0 is measured (12-03): herdr gives a terminal link and the OS can verify it, but no
   reliable way to know the composer is empty, so wake through herdr (step 5) is dropped; panes, the join and
-  annotate/notify (steps 1-4, 6) stand. The Claude Code wake misses (4 in 7 days) are explained: the notice path wakes busy sessions for `info`/`done` letters; closing the doctor warning is the owner's choice. Paseo, Orca and T3 Code wait until the port has run
+  annotate/notify (steps 1-4, 6) stand. The Claude Code wake misses (4 in 7 days) are closed: the notice path woke sessions busy in one long tool call for `info`/`done` letters, and now waits until they are idle (12-03). Paseo, Orca and T3 Code wait until the port has run
   with one host.
 - **herdr:** phase 2 (herdr as a session host): now `session-hosts.md` (12-03; was "only on demand"). Its own worktrees (`herdr worktree create`, root
   `~/.herdr/worktrees`) are outside a project's folder too, so a sandboxed project's session there has no sandbox
