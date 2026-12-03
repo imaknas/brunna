@@ -4402,6 +4402,57 @@ so P1, composed and network gits can all carry it.
   are refused;
 - the self-check's guard case.
 
+**Slice 5d, after the blind design review (12-04).** The review ran a logging, refusing `reference-transaction` hook
+like the guard on git 2.54 / APFS.
+
+**Confirmed:**
+- **The prepared phase catches every listed form:**
+  - `update-ref` (plain, `--stdin`, `-d`, `REFS/heads/main`, `refs/heads/MAIN`);
+  - `checkout -B`, `switch -C`, `worktree add -B`;
+  - a fetch into `refs/heads/main` or `MAIN`;
+  - `reset --hard`, `cherry-pick`, a commit on main.
+- **Through HEAD**, `prepared` lists the branch itself, never HEAD, so checking that phase is right. A symbolic-ref
+  update lists `HEAD` with the value `ref:refs/heads/main`.
+- **Prefixed names** (`main-worktree/…`, `worktrees/<id>/…`) don't alias main.
+- **The environment:** the request's `-c` pairs come before `hardened()`, so the broker's hooksPath wins; `REF_GUARD_*`
+  never passes from a request.
+
+**Blocking, taken:** APFS folds Unicode, not only ASCII case. `refs/heads/maſter` (long s) rewound master (measured),
+and so does the Kelvin sign, or an NFD spelling. So:
+- in a switched-on repo the guard refuses any updated ref name with a byte ≥ 0x80, and the broker refuses such a name
+  before running anything;
+- the guard folds the whole name, `refs/` included.
+
+**Should-fix, taken:**
+1. **Ref packing** lists every ref in one transaction, which the guard aborts. The broker's `gc` runs with
+   `-c gc.packRefs=false`, and `pack-refs` and `refs migrate` are refused.
+2. **Git's native `branch -c/-C/-m`** don't go through the transaction (`branch -C side MAIN` rewound main with no hook
+   call). The broker already composes `-m/-M` into one `update-ref --stdin` and refuses `-c/-C`; that is now said, and
+   pinned by a test.
+3. **The guard fails closed:**
+   - the broker checks its copy is there and executable before each git it runs with it;
+   - an empty or unset `REF_GUARD_PROTECTED` refuses every update.
+4. **`land` fast-forwards with a composed `merge --ff-only`** in the worktree that has the default branch checked out
+   (the main checkout or a linked one), so the files and the ref move together. Its mark names the one line it may
+   write, `REF_GUARD_LAND="<old> <new> refs/heads/<b>"`, and the guard gives the compare-and-swap. With no worktree
+   on it, an `update-ref` with the same mark.
+5. **`land` checks the memory history:** no commit of `old..commit` is in agent-memory's history (merge-branch's own
+   `git cherry` check).
+6. **A refused memory commit's put-back** carries `REF_GUARD_MEMORY`, decided inside the worktree's hold.
+7. **`land` has its own deadline**, the runner's worst case. merge-branch skips its own tier run for a switched-on
+   project and streams `land`'s instead: one run, recorded in the platform's store.
+8. **The owner's terminal:** `broker_op` finds no socket there. merge-branch then does the owner's own
+   `merge --ff-only`, as today, with no guard (the owner's git) and ordered against a concurrent `land` only by
+   fast-forward semantics. Said.
+9. **Case aliases of other branches:** a write whose folded name equals an existing ref spelled differently is
+   refused by the broker (`for-each-ref`, before running).
+
+**Nits, taken:**
+- under `REF_GUARD_MEMORY` a call in the memory checkout can rewind agent-memory: defence in depth only, said;
+- a `worktree add -B main` no-op line is refused as well;
+- `branch -M` stays one atomic transaction;
+- the test runner's literal `main`/`master` base is noted for E's follow-up.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
