@@ -41,5 +41,7 @@
  "[local] {dest} already existed: what it lacked was added, the old record kept as {backup}": "[本機] {dest} 本來就有：把它缺的補進去，舊的紀錄留成 {backup}",
  "[local] {old} left as a link to {new}, for sessions the app keeps there (remove it once none is left)": "[本機] {old} 留一個連到 {new} 的連結，給 app 還記在舊路徑的 session 用(那些 session 都不用了再刪)",
  "Rebuild these venvs at their new paths (their scripts still name the old one): {venvs}": "請在新路徑重建這些 venv(它們的腳本還寫著舊路徑):{venvs}",
- "[local] the coding agents' records of the folder moved to the new path, their old names linked to them": "[本機] coding agent 為這個資料夾留的紀錄搬到新路徑，舊的名字留連結指過去"
+ "[local] the coding agents' records of the folder moved to the new path, their old names linked to them": "[本機] coding agent 為這個資料夾留的紀錄搬到新路徑，舊的名字留連結指過去",
+ "moving the coding agents' records of the folder stopped partway (see above); the folder itself has moved: check their records folder before going on": "搬 coding agent 為這個資料夾留的紀錄時中途停了(見上面);資料夾本身已經搬了，繼續之前先檢查紀錄的資料夾",
+ "[local] the coding agents' records of the folder were left where they are: {why}": "[本機] coding agent 為這個資料夾留的紀錄沒有搬:{why}"
 }

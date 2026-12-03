@@ -98,9 +98,11 @@ REFS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-refs "$OLD" "$NEW") || fail "
 LITS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-literals "$OLD")
 # a venv writes its own absolute path into its scripts: one in a folder that moves keeps working only through the old
 # path, so each is rebuilt after the move (12-02: 65 scripts of two venvs ran through the transition links)
-VENVS=$(find "$OLD_PATH" -maxdepth 3 -name pyvenv.cfg -not -path "*/node_modules/*" 2>/dev/null | sed 's|/pyvenv.cfg$||' | sort)
-[ "$RUNTIME_STATE" = move ] && VENVS="$VENVS
-$(mini_sh "find $o -maxdepth 3 -name pyvenv.cfg 2>/dev/null" | sed 's|/pyvenv.cfg$||' | sort)"
+VENVS=$({ find "$OLD_PATH" -maxdepth 3 -name pyvenv.cfg -not -path "*/node_modules/*" 2>/dev/null || true; } | sed 's|/pyvenv.cfg$||' | sort)
+if [ "$RUNTIME_STATE" = move ]; then   # -L: a runtime folder that is a link (another disk) is searched too
+  VENVS="$VENVS
+$({ mini_sh "find -L $o -maxdepth 3 -name pyvenv.cfg 2>/dev/null" || true; } | sed 's|/pyvenv.cfg$||' | sort)"
+fi
 VENVS=$(echo "$VENVS" | sed '/^$/d' | tr '\n' ' ')
 
 # remote: the name of the git remote (a token)
@@ -248,12 +250,16 @@ git -C "$NEW_PATH/.agent-memory" fetch -q "$MEMORY_REMOTE"
 # names left as links (runtime_ports.folder_moved: each adapter's own): sessions the Desktop app keeps at the old path
 # then read the one copy there is (12-02: copied records forked)
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then
+  moved=$("$HUB/bin/py" "$HUB/bin/runtime_ports.py" folder-moved "$OLD_PATH" "$NEW_PATH") \
+    || fail "$(hub_msg "moving the coding agents' records of the folder stopped partway (see above); the folder itself has moved: check their records folder before going on")"
   while IFS=$'\t' read -r rec dest backup; do
     [ -n "$rec" ] || continue
-    if [ -n "$backup" ]; then
+    if [ "$rec" = skipped ]; then
+      hub_say "[local] the coding agents' records of the folder were left where they are: {why}" why="$dest"
+    elif [ -n "$backup" ]; then
       hub_say "[local] {dest} already existed: what it lacked was added, the old record kept as {backup}" dest="$dest" backup="$backup"
     fi
-  done < <("$HUB/bin/py" "$HUB/bin/runtime_ports.py" folder-moved "$OLD_PATH" "$NEW_PATH")
+  done <<<"$moved"
   hub_say "[local] the coding agents' records of the folder moved to the new path, their old names linked to them"
   hub_say "Note: if this project has project-scoped MCP servers (claude mcp list), their settings are stored under the old path; add them again in the new folder"
 fi
@@ -285,4 +291,7 @@ hub_say "Done: {old} → {new}. Open a new agent session in {path} (the old sess
 # its services come up under the new name at the next render (every 15 minutes); a sandboxed one is denied its moved
 # folder until then
 [ "$RUNTIME_STATE" = none ] || hub_say "Now run: brunna config apply (its services, under their new labels)"
-[ -z "$VENVS" ] || hub_say "Rebuild these venvs at their new paths (their scripts still name the old one): {venvs}" venvs="$VENVS"
+if [ -n "$VENVS" ]; then
+  now=$(echo "$VENVS" | tr ' ' '\n' | sed -e "s|^$OLD_PATH/|$NEW_PATH/|" ${RUNTIMES:+-e "s|^$RUNTIMES/$OLD/|$RUNTIMES/$NEW/|"} | tr '\n' ' ')
+  hub_say "Rebuild these venvs at their new paths (their scripts still name the old one): {venvs}" venvs="$now"
+fi

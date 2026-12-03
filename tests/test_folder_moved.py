@@ -56,6 +56,26 @@ class FolderMoved(unittest.TestCase):
         runtime_ports.folder_moved(self.old, self.new)
         self.assertEqual(runtime_ports.folder_moved(self.old, self.new), [])
 
+    def test_claude_codes_own_rule_for_the_name(self):
+        """Every character but a letter or digit is `-` (an underscore, a space): its records are found and moved."""
+        o = self.records / "-w-first-last-app"
+        o.mkdir()
+        runtime_ports.folder_moved("/w/first_last app", "/w/renamed")
+        self.assertTrue((self.records / "-w-renamed").is_dir() and o.is_symlink())
+
+    def test_renamed_back_is_no_loop(self):
+        runtime_ports.folder_moved(self.old, self.new)
+        runtime_ports.folder_moved(self.new, self.old)
+        self.assertTrue(self.o.is_dir() and not self.o.is_symlink(), "back at its old name")
+        self.assertEqual((self.o / "a.jsonl").read_text(), "one\n")
+        self.assertTrue(self.n.is_symlink() and self.n.resolve() == self.o.resolve())
+
+    def test_a_path_too_long_for_the_rule_is_left_and_said(self):
+        done = runtime_ports.folder_moved(self.old, "/w/" + "x" * 300)
+        self.assertEqual(len(done), 1)
+        self.assertIn("skipped", done[0])
+        self.assertTrue(self.o.is_dir() and not self.o.is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

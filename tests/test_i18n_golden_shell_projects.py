@@ -340,7 +340,7 @@ class Golden(unittest.TestCase):
         self.call("dry-run, new origin, same folder", s,
                   ["zeta", "zeta2", "--origin", self.remotes / "o" / "zeta2.git", "--path", zeta])
         self.call("folder busy", s, ["alpha", "beta", "--apply"], {"LSOF_BUSY": "1"})
-        slug = str(alpha).replace("/", "-").replace(".", "-")
+        slug = re.sub(r"[^a-zA-Z0-9]", "-", str(alpha))
         (self.home / ".claude" / "projects" / slug / "memory").mkdir(parents=True)
         (self.home / ".claude" / "projects" / slug / "memory" / "MEMORY.md").write_text("m\n")
         # the librarian's checkpoint for the project, in the hub's state, follows the new name: wherever the hub is
@@ -367,6 +367,10 @@ class Golden(unittest.TestCase):
         user1 = self.hub / "projects" / "user1.yaml"
         user1.write_text(user1.read_text() + "consumes:\n- contract: service\n  from: alpha  # its pool\n  v: 1\n"
                          "callers:\n- alpha\n- zeta  # the owner's\n")
+        locked = alpha / "locked"   # a folder the search can't read (a root-owned volume): the rename goes on
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(lambda: (self.ws / "beta" / "locked").chmod(0o755) if (self.ws / "beta" / "locked").exists() else None)
         (alpha / ".venv").mkdir()
         (alpha / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")   # a venv: listed, to be rebuilt after the move
         self.call("dry-run, a service project", s, ["alpha", "beta"])
@@ -377,7 +381,7 @@ class Golden(unittest.TestCase):
         self.assertEqual(alpha.resolve(), (self.ws / "beta").resolve())
         records = self.home / ".claude" / "projects"
         self.assertTrue((records / slug).is_symlink())
-        new_slug = str(self.ws / "beta").replace("/", "-").replace(".", "-")
+        new_slug = re.sub(r"[^a-zA-Z0-9]", "-", str(self.ws / "beta"))
         self.assertEqual((records / new_slug / "memory" / "MEMORY.md").read_text(), "m\n")
         self.assertEqual((records / slug / "memory" / "MEMORY.md").read_text(), "m\n", "the old name reads the same")
         runtimes = self.home / "services"

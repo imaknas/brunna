@@ -183,17 +183,30 @@ def _home() -> pathlib.Path:
     return pathlib.Path(_config_dir_var(os.environ) or pathlib.Path.home() / ".claude").expanduser()
 
 
+SLUG_MAX = 200   # Claude Code's own: a longer slug is cut and a hash of the path added (not reproduced here)
+
+
+def _slug(path: str) -> str | None:
+    """The record name Claude Code gives a folder: every character but a letter or digit made `-` (its own rule, read from
+    its code 12-03). None for one over SLUG_MAX: its real name carries a hash this doesn't make."""
+    import re
+    s = re.sub(r"[^a-zA-Z0-9]", "-", path)
+    return s if len(s) <= SLUG_MAX else None
+
+
 def folder_moved(old: str, new: str) -> list[dict]:
     """A project folder moved from old to new (rename-project.sh): Claude Code names a folder's records (its sessions'
     transcripts, its auto memory) after the folder's path, and the Desktop app keeps a session's folder as it was when
     the session started. So each record of old (and of the worktrees under its .claude/worktrees) moves to new's name and
     its old name is left as a link: one copy, whichever path a session opens (12-02: copied records forked). A record of
-    new that is already there gets what it lacks, and the old one is kept beside as <name>.before-rename. Returns
-    [{"from", "to", "backup"}] for each record handled."""
+    new that is already there gets what it lacks, and the old one is kept beside as <name>.before-rename; a link at new's
+    name left by an earlier rename back the other way is taken out first (it would make a loop). Returns
+    [{"from", "to", "backup"}] for each record handled, and {"skipped": why} for a path whose record name it can't make."""
     import shutil
-    def slug(path: str) -> str:
-        return path.replace("/", "-").replace(".", "-")
-    so, sn = slug(old), slug(new)
+    so, sn = _slug(old), _slug(new)
+    if so is None or sn is None:
+        return [{"skipped": f"a path over {SLUG_MAX} characters as a record name: Claude Code's records of it stay where "
+                            f"they are"}]
     done = []
     for home in dict.fromkeys([_home(), pathlib.Path.home() / ".claude-personal"]):
         root = home / "projects"
@@ -203,19 +216,22 @@ def folder_moved(old: str, new: str) -> list[dict]:
             if not rec.is_dir() or rec.is_symlink():
                 continue
             dest = root / (sn + rec.name[len(so):])
+            if dest.is_symlink() and dest.resolve() == rec.resolve():
+                dest.unlink()   # the link a rename the other way left: the record goes back to its name
             backup = None
             if not dest.exists():
                 rec.rename(dest)
             else:
-                for item in rec.rglob("*"):
+                dest = dest.resolve()
+                for item in sorted(rec.rglob("*")):
                     target = dest / item.relative_to(rec)
-                    if item.is_dir():
+                    if item.is_dir() and not item.is_symlink():
                         target.mkdir(exist_ok=True)
-                    elif not target.exists():
-                        shutil.copy2(item, target)
+                    elif not target.exists() and not target.is_symlink():
+                        shutil.copy2(item, target, follow_symlinks=False)
                 backup = rec.with_name(rec.name + ".before-rename")
                 rec.rename(backup)
-            rec.symlink_to(dest.name)
+            rec.symlink_to(dest.name if dest.parent == root else dest)
             done.append({"from": str(rec), "to": str(dest), "backup": str(backup) if backup else None})
     return done
 

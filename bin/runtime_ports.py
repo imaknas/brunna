@@ -1785,6 +1785,6 @@ if __name__ == "__main__":
     # rename-project.sh: `runtime_ports.py folder-moved <old> <new>` prints from<TAB>to<TAB>backup, one record a line
     if sys.argv[1:2] == ["folder-moved"] and len(sys.argv) == 4:
         for r in folder_moved(sys.argv[2], sys.argv[3]):
-            print("\t".join([r["from"], r["to"], r["backup"] or ""]))
+            print("\t".join([r["from"], r["to"], r["backup"] or ""]) if "skipped" not in r else f"skipped\t{r['skipped']}\t")
         sys.exit(0)
     sys.exit("runtime_ports.py folder-moved <old> <new>")

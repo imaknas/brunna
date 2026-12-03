@@ -188,7 +188,7 @@ registry: user1's references to alpha now name beta
 commit-hub-files (stand-in): rename project alpha → beta (rename-project.sh)
 Done: alpha → beta. Open a new agent session in <TMP>/home/workspace/beta (the old session's working directory is gone).
 Now run: brunna config apply (its services, under their new labels)
-Rebuild these venvs at their new paths (their scripts still name the old one): <TMP>/home/workspace/alpha/.venv 
+Rebuild these venvs at their new paths (their scripts still name the old one): <TMP>/home/workspace/beta/.venv  
 --- stderr
 
 === again

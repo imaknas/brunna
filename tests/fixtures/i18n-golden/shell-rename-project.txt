@@ -188,7 +188,7 @@ rename-project: alpha → beta
 commit-hub-files (stand-in): rename project alpha → beta (rename-project.sh)
 完成:alpha → beta。在 <TMP>/home/workspace/beta 開新的 Claude session(舊 session 的工作目錄已經不在了)。
 接著跑:brunna config apply(讓它的服務用新的 label 起來)
-請在新路徑重建這些 venv(它們的腳本還寫著舊路徑):<TMP>/home/workspace/alpha/.venv 
+請在新路徑重建這些 venv(它們的腳本還寫著舊路徑):<TMP>/home/workspace/beta/.venv  
 --- stderr
 
 === again
