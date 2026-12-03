@@ -184,8 +184,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      partially staged file fails its run with nothing changed. Slice 4 built 12-03: running named drivers waits for a project
      that needs one (git-lfs writes the git dir and needs the network; none is used here), and meanwhile a project whose
      attributes select a driver git defines is refused at switch-on and named in doctor (`enforce.git_drivers` is
-     accepted). Open: `PRE_COMMIT_HOME` and the framework's remote hook repos (a merge of their own, its measurement
-     waiting for the owner's approval in the session). The owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
+     accepted). `PRE_COMMIT_HOME` and the framework's remote hook repos built 12-04 (git-broker.md, "Step 3, the
+     pre-commit framework's own repos"): `<workspace>/.brunna/pre-commit/` in a switched-on project's policy env, its
+     clone served through the broker (M8's calls, the owner's scratch-https for `remote add` in scratch repos only,
+     `submodule update` a no-op where there is no submodule), and `scratch-remove` for what the framework's own removal
+     can't take away. Left: nothing calls that op for the framework yet, and the real `pre-commit` hasn't run under it. The owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
      built 12-03 as a change of its own ("Open point E"): a run started outside the project's sandbox keeps
      `<state>/test-results/<project>.jsonl` and believes only what the run inside reports on a pipe; a session's own run
      inside the sandbox keeps the repo's store (the owner's decision, 12-03: "keep", since that path can move main itself until D). **Step 4's Claude rendering built 12-04:** a switched-on project's

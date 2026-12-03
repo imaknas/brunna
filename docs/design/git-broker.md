@@ -4608,6 +4608,75 @@ owner's decision on the blocking one; nothing of it is built yet.
   - the whole-clone fallback downloads every head and tag;
   - the repos file grows by one record per clone.
 
+**As built (12-04).** For a switched-on project only; every other project's policy and rendering are as before (the
+live check: `render-project-settings.py --report` and every registered project's `policy()` dump, byte for byte the
+same before and after).
+- **`PRE_COMMIT_HOME`** is `policy.pre_commit_env`: `<workspace>/.brunna/pre-commit/`, merged into `policy()`'s env
+  behind `git_platform`, and kept out of `cache_env`. It is `platform_dir`'s current spelling, not `names.resolve`:
+  step 4 settled that a switched-on project's platform folder is never chosen by what exists, since the project could
+  make the other spelling, or a link, first.
+- **`git_allow`:**
+  - `core.usebuiltinfsmonitor` and `protocol.version` are inert keys, stored lowercase and pinned to `false` and `2`;
+  - `init --template=` takes only an empty value, and a bare `--template` or a path is refused;
+  - `submodule update` is a kind of its own (`SUBMODULE`, op `submodule-update`), with an exact table (`--init`,
+    `--recursive`, `--depth <n>`) and no path. Every other `submodule` form is still refused by name.
+- **The broker:**
+  - **Scratch-https.** `remote add` (any plain remote name, not only `origin`) in a scratch repo (a recorded repo
+    whose record isn't the workspace's, so a linked worktree of the workspace's repo isn't one) takes an https URL that `git_network.HTTPS` matches (no credentials,
+    no spaces), with a host that passes `git_network.host_allowed`. That is now one function shared with the fetch
+    path. `remote set-url`, `config remote.<name>.url` and every push URL stay registry-only, and a fetch from that
+    remote goes through slice d's fetch profile.
+  - **`submodule update`** is answered as done, with nothing run, unless one of these holds, when it is refused:
+    - the worktree's index has a gitlink or a `.gitmodules` entry (read through the git dir's descriptor);
+    - the worktree has a `.gitmodules` entry of any kind, a link included (read through a no-follow walk from the
+      project's root).
+  - **Removal** is a broker op, `scratch-remove <path>` (`bin/broker_op.py`), not a sweep: a sweep would have the
+    platform parse the project's `db.db`. It removes only a hook repo of the framework's:
+    - a recorded scratch repo directly in `PRE_COMMIT_HOME`, matched by device and inode. A session's own clone
+      elsewhere keeps history only it has, so it is refused;
+    - with no linked worktree, and no call running in it. Every call with a git dir, commits included, is counted in
+      `Broker.running`, and new calls are refused while the removal runs;
+    - through no-follow descriptors: read-only folders are made writable, links are removed and never followed, and
+      the depth is capped;
+    - what can't be removed is answered ("couldn't be removed whole"), with the record kept; else the record is dropped.
+
+    The op is reachable wherever `sandboxed-run` sets the broker's socket variable: the project's hooks (the framework
+    runs there), services and jobs. Sessions don't get that variable yet.
+  - **The repos file** drops a scratch repo's record whose `.git` is gone or replaced whenever the next repo is
+    recorded. The workspace's record is never dropped.
+- **`.brunna/` out of the project's status** was already done: the rebuild writes `/.brunna/` and `/.agent-hub/` into
+  `info/exclude` at switch-on (`git_rebuild_write.copy_files`). A switched-on workspace repo is made only by the
+  rebuild, so `make_repo` writes no exclude.
+- **Tests:**
+  - `tests/test_git_allow.py` `PreCommitClone` runs on every OS;
+  - `tests/test_git_hooks.py` `PreCommitRepos` runs under the real Seatbelt. In it, a pre-commit hook replays M8's
+    sequence, with `GIT_*` unset as the framework's `no_git_env` does, against the network tests' https server into
+    `PRE_COMMIT_HOME`, during a real commit. Checked:
+    - the clone lands at the tag;
+    - the shallow fetch is refused with its reason;
+    - both `submodule update` forms are no-ops;
+    - nothing lands in the workspace's repo, and `add -A` stages no gitlink;
+    - `submodule update` is refused on a gitlink, `.gitmodules` in the worktree, in the index only, and as a link;
+    - the remote's refusals: http, credentials, a host off the list, scp-like, a path, set-url, pushurl, and the
+      workspace's repo and its linked worktree;
+    - `scratch-remove`: the framework's own `rmtree` is refused under the fence, the op takes the repo whole, and a link
+      in it isn't followed. It refuses the workspace's repo, a folder it didn't make, a repo with a linked worktree,
+      and a scratch repo outside `PRE_COMMIT_HOME`. A call running in the repo holds it off, a call during the removal
+      is refused, and a failed removal is answered with the record kept;
+    - a gone repo's record is dropped.
+- **The nits:**
+  - the inert keys are stored lowercase and pinned;
+  - `--template` takes only an empty value;
+  - the whole-clone fallback still downloads every head and tag, as git's own would: unchanged, and said;
+  - the repos file no longer grows: a gone scratch repo's record is dropped.
+- **Left:**
+  - the framework itself doesn't call `scratch-remove`. Its own `rmtree` (a failed clone, `gc`, `clean`) still fails
+    under the fence, and the folder stays until a session or the owner runs the op. A sweep needs a safe reading of
+    `db.db` first;
+  - not run against the real framework: the replay is M8's sequence, without `pre-commit` itself;
+  - a hook repo's language environment (`py_env-*`, `node_env-*`) is written by the framework inside the scratch repo's
+    worktree, under the hook's own sandbox, and isn't measured yet.
+
 ### Step 4: the runtimes' session renderings (12-04, in progress)
 
 **Claude first.** The fence goes into `runtime_claude.settings()`, so a switched-on project's leases have it too, and
