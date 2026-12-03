@@ -35,7 +35,9 @@ request's git dir writable minus the names git runs or reads elsewhere, the proj
 exec guard), with the worktree read-only to it: add, rm --cached, commit, hash-object -w, apply --cached, notes
 add|append -m, gc; the config op (config set/unset, remote add/set-url/remove: the value rules of
 git_fence.check_key narrowed by r2 S3, only the registry's own URL, config.lock taken first, the edit made on a copy
-in the private temp folder, installed by a rename). Every other forwarded subcommand answers "not built yet".
+in the private temp folder, installed by a rename). The composed operations (slice b) are bin/git_compose.py's; the
+network reads (slice d: fetch, pull, clone <URL>, ls-remote) are bin/git_network.py's, run through the same path.
+Every other forwarded subcommand answers "not built yet".
 B2's check here (r1 S8): no tracked path whose last component folds to HEAD, in the index a commit is written from
 (read through the git dir's descriptor before git commits) and in the index apply --cached would leave (P1 applies to
 a copy in the git dir under the broker's index.lock; the copy is read and checked, and only then renamed into place).

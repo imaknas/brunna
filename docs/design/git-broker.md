@@ -6,7 +6,8 @@ where the text above disagrees: chiefly, no process writes both the worktree and
 over both: an unsandboxed checkout can be raced into writing anywhere the owner can write, and how far to go against
 that is the owner's choice; B-1's mitigation 3 built 11-14, mitigation 2 built and removed 11-15, the last sections);
 approved by the owner 11-15; step 1 (the fence, behind the per-project switch) built 11-15, "Step 1 as built"; step
-2's build list after it (four slices, open points; not built), and slice d's push half as an owner-run command,
+2's build list after it (four slices, open points), its slices built 11-15 to 12-03 ("Slice a/b/c/d as
+built"; d without its push half), and slice d's push half as an owner-run command,
 built 11-15 ("Owner-run push, built first", at the end); slice d's session push superseded by
 `platform-push.md` (design, 11-15; "Platform push supersedes slice d's session push", at the very end). It takes over the prevention half of
 `git-config-fence.md` (the per-name fence, the narrow `brunna git` runner and the one-time install). That doc's scan stays
@@ -3125,9 +3126,207 @@ blocking one is tested:
   running in the folders of four of them. It found the `.agent-memory` worktree in each, and a runtime folder's repo
   in one. Nothing was written: no change under `<state>/git-broker`.
 
-**Left:** slice d (the URL network); the hooks the platform keeps for the owner's git, re-rendered once step 5 moves
+**Left:** slice d (the URL network: built 12-03, "Slice d as built"); the hooks the platform keeps for the owner's git, re-rendered once step 5 moves
 the hook installer onto the broker (a rebuilt repo has none until then); the runtime folder's deploy `git pull`
 (step 5); and turning the switch on (the owner's own edit).
+
+### Slice d as built (12-03)
+
+Built without its push half, as "Platform push supersedes slice d's session push" says, with the owner's decisions 1 and
+2. **No project is switched on;** the broker is still started only by tests, no service is declared, and every live
+rendering is unchanged (below). Measured on macOS with real Seatbelt and git 2.54.0 (Apple Git-157).
+
+**What landed:**
+- `bin/git_network.py`: the network forms, a mixin of `git_compose.Ops`, so they reuse slice b's machinery (P1, the
+  broker's writes through the git dir's descriptor, the pull's merge or rebase, the clone's checkout).
+- `bin/git_allow.py`: `fetch`, `pull` and `ls-remote` with a URL or a remote's name, and `clone` with a URL, are
+  `network` calls with an op (`fetch-net`, `pull-net`, `clone-net`, `ls-remote`) and an exact option table each
+  (`NETWORK_TABLES`). The forms refused with their way are in `NETWORK_REFUSED`.
+- `bin/seatbelt.py`: `git_fetch_profile`, the fetch profile (the slice text's "slice a's `fetch_profile`", which slice a
+  left for this slice).
+- `bin/git_remote.py`, additive only (nothing on the push path changed): `run_owned`, the start point of the broker's
+  owner-side network git (the call's own deadline, the whole process group stopped at its end, so `git-remote-https`
+  and `ssh` too), and `check_origin(origin, writes=None)`, so the broker checks the registry's remote against its own
+  registry.
+- `bin/git_broker.py`: network calls routed like composed ones (`clone-net`, and `ls-remote` given a URL, run without a
+  repo, as `init` and `clone` do). `config_value_ok` passes the registry's own URL to `git_fence.check_key` as `own`,
+  so a clone of a local registry remote can record it in `remote.origin.url` (`url_ok` allows a platform-owned path,
+  as it does the memory bare repos).
+- `bin/git_compose.py`: pull's second half (`pull_into`) and clone's checkout (`checkout_cloned`) split out of the path
+  forms, unchanged, for both.
+- Tests: `tests/test_git_network.py`, and network pull and clone in `tests/test_git_compose_race.py`.
+
+**Where a source goes.** A remote's name is read from the repo's config through the common dir's descriptor; a URL
+is taken as given. Then:
+- **The registry's remote:** the URL equal, as a string, to `paths.origin` (owner-only). It is checked as `brunna push`
+  checks it (`check_origin`: no `ext::` / `fd::`, a local path only absolute and outside every folder a sandboxed project
+  writes and every temp area). The owner's git then runs in `<state>/git-broker/<project>/remote.git`, the repo `brunna
+  push` uses, named with `--git-dir` from its folder. Its environment is `git_remote.owner_env()`, from the broker's own
+  environment: the owner's HOME, PATH, global config, ssh agent and proxies, and nothing from the request. It runs with
+  `git_remote.SAFE` (hooks off, fsck on, `ext` and `fd` off, no submodules), `protocol.allow=never`, and only the
+  remote's own protocol (`https`, `ssh` or `file`) allowed. The broker's own refspecs: the remote's heads and tags into
+  `refs/<platform>/fetched/heads/*` and `…/tags/*`, `--prune`. Nothing else is fetched: no `refs/replace/`, no
+  `refs/pull/`, no notes.
+- **Any other https URL:** host, optional port and path, no credentials and no whitespace. It goes through the fetch
+  profile into a fresh staging bare repo, `<state>/git-broker/<project>/fetch/<id>.git`, made by the broker with
+  `init --bare --template=` and `OWNED_CONFIG`, and removed at the end of the call. Its environment is the broker's from
+  scratch (`Broker.env`: no helper, no askpass, no prompt) with `credential.helper=` and only `https` allowed, so the
+  fetch is anonymous.
+- **Refused, with the way:** `file://` (name the path: slice b reads it under the project's own sandbox), ssh to any
+  other remote, `http://`, `git://`, `ext::`, `fd::`, an https URL with credentials in it, and a remote whose URL is
+  none of these. A remote's name must be a plain name (no `..`, no `.lock`).
+
+**What the project gets.**
+1. The broker reads the project's ref tips under P1 (`for-each-ref`), and asks the source repo which of them it has
+   (`cat-file --batch-check`, object ids only, on stdin).
+2. Of the tips the call needs, the ones the project lacks go into one bundle, made in the source repo (`bundle create
+   - --stdin`: the refs by the broker's own names, the shared tips as prerequisites, all on stdin). It goes out on
+   stdout into the private temp folder, as slice b's bundles do. Nothing is bundled when the project has everything.
+3. P1 fetches the bundle (fsck on, the bundle readable for that call only), objects only.
+4. P1's `update-ref --stdin` makes every ref change of the call at once. The changes are computed by the broker:
+   - a remote's heads into `refs/remotes/<name>/*`, forced, as the default refspec does;
+   - tags into `refs/tags/*`, never forced: a tag the remote moved is refused ("would clobber existing tag", exit 1, as
+     git), unless named with `+`;
+   - an explicit refspec's destination only in `refs/heads/`, `refs/tags/` or `refs/remotes/` (never a branch checked
+     out in any worktree), fast-forward unless `+`;
+   - a pattern only as `refs/heads/…/*` or `refs/tags/…/*` to a destination ending in `/*`;
+   - `--prune` deletes a tracking ref whose branch is gone, only when asked and only for a remote's name.
+5. `FETCH_HEAD` is written by the broker through the git dir's descriptor, in git's format. The merge candidates are
+   the explicit sources, or the current branch's upstream when it is on this remote, or, for a URL with no refspec,
+   the branch the remote's `HEAD` names.
+
+**The forms** (each end to end through the wrapper from inside the fenced service profile):
+- `fetch [<remote> | <URL>] [<refspec>…]` with `-q`, `-v`, `--tags`, `--no-tags`, `--prune`, `--no-write-fetch-head`,
+  `--progress`;
+- `pull [<remote> [<branch>]]` with slice b's options (`--rebase`, `--ff-only`, `--no-rebase`…): the fetch of that one
+  branch (its tracking ref too, for a remote's name), then slice b's merge or rebase;
+- `clone <URL> [<folder>]` with `-b`, `--no-checkout`, `--no-tags`, `-q`: the network step first, then the repo made
+  and recorded (`make_repo`), the objects brought in, the refs, `remote.origin.url` and its fetch refspec for the
+  registry's remote (the config op takes only that URL), and the checkout;
+- `ls-remote [<remote> | <URL>] [<pattern>…]` with `--heads`, `--branches`, `--tags`, `--refs`, `--symref`,
+  `--exit-code`, `--get-url`.
+
+**Refused, with the way said:** `push` in every form, on both sockets ("the platform pushes for the project: run
+brunna push"); `remote show` without `-n`, `remote prune`, `remote update`; `--depth` and every shallow option, `--filter`,
+`--upload-pack`, `--recurse-submodules`, `--all` / `--multiple`, `--refmap`, server options, `--force` (name a `+`
+refspec), and clone's `--mirror`, `--bare`, `--reference`, `--origin`, `-c` and their kin.
+
+**The fetch profile** (`seatbelt.git_fetch_profile`): P1's rules (`_isolation` without the temp area, the project's
+own read rules, P1's denied names and pins below the staging repo, the exec guard last), with the staging repo the only
+writable folder. Outbound IP is open. Every Unix socket is denied but the name resolver's,
+`/private/var/run/mDNSResponder`. Nothing is bound or accepted.
+- **Measured (12-03):** with every Unix socket denied, `git ls-remote https://<a real host>` fails with "Could not
+  resolve host". With the resolver's socket allowed, it lists the refs, and TLS works with the Keychain services
+  denied.
+- **What it widens:** nothing a sandboxed project's own processes lack: `service_profile` already leaves outbound open,
+  since Seatbelt can't filter by domain, so the project's `network` list isn't enforced here either.
+
+**Measured** (`tests/test_git_network.py`; real Seatbelt). Every refused probe has a positive control that lands:
+- **Fetch by a remote's name:** the tracking refs, the tags and `FETCH_HEAD`; a second fetch says nothing and brings no
+  bundle; a fast-forward; a rewound remote (a forced tracking update); the repo fscks clean.
+- **Tags and `--prune`:**
+  - `--prune` removes a gone branch's tracking ref, and only when asked;
+  - a moved tag is refused, while the rest of the fetch lands; with `+` it moves;
+  - `main:refs/heads/side` lands and marks `FETCH_HEAD` for merge.
+- **Refspecs refused:** the checked-out branch, `refs/replace/x`, `refs/notes/x`, `refs/pull/1/head` and
+  `refs/replace/*`, each with the refs unchanged; an unknown branch gives exit 128.
+- **`refs/replace/`:** a remote's replace ref never reaches the project. Control: plain git's mirror clone brings it.
+- **N1 at the owned fetch:** a remote branch whose tree holds a `.git` entry is refused by fsck ("the remote's objects
+  failed git's checks"), and no tracking ref is made. Control: a bare repo without `transfer.fsckObjects` takes it.
+- **The owned repo under the precondition:** every owner-side step works with `safe.bareRepository=explicit` in the
+  owner's temp global config. Control: `git -C <owned repo>` is refused by git.
+- **`ls-remote`:** `--symref`, `--tags`, `--get-url`, `--exit-code`'s 2, with nothing written.
+- **Pull:** a diverged merge (two parents, `FETCH_HEAD` for merge), `--ff-only`, and `--rebase` (one line of history on
+  the remote's tip). Without tracking information, `pull` and `pull <remote>` say the way, exit 1.
+- **The registry's remote over https** (a `git http-backend` behind basic auth on 127.0.0.1, a throwaway CA in the
+  owner's temp global config):
+  - the owner's credential helper is asked, and only from the owned repo's folder;
+  - fetch of the URL as given (`FETCH_HEAD` only), `ls-remote --symref` of it, clone (checked out, the tags,
+    `remote.origin.url`, `status` clean, `fsck` clean), a fetch in the clone afterwards, `clone --no-checkout
+    --no-tags`, and a clone into a folder that exists (refused, exit 128).
+- **Another https URL** (the same server, a path that needs no auth; the CA given to the broker, never through the
+  wrapper):
+  - fetch, `ls-remote`, clone (no `remote.origin.url`: the config op takes only the registry's) and pull;
+  - the helper is never asked, and a path needing auth fails there. The control is the owner's side above, which the
+    same server asks for credentials.
+- **The canary** `http.extraHeader` in the broker's own environment (`GIT_CONFIG_COUNT`) never reaches the server,
+  from either side. Control: plain git with that environment sends it.
+- **Other transports:** `file://`, `ssh://` to another host and `ext::` are each refused with nothing fetched, each
+  with a plain-git control that fetches the same repo (`ssh` through a stand-in `core.sshCommand`). `http://`,
+  `git://`, an https URL with credentials and `fd::` are refused. No owner-side fetch ran for any of them.
+- **A remote whose URL isn't the registry's** (an ssh URL the owner wrote into the config): refused, and no owner-side
+  git ran.
+- **A registry remote inside another sandboxed project's folder** is refused before any git runs. Control: the same
+  repo outside it is fetched.
+- **The fetch profile:**
+  - it writes its staging repo, but not the workspace, the temp area, the project's `.git`, the staging repo's
+    `config` or `hooks/`;
+  - it can't connect to a Unix listener, while the service profile can;
+  - it connects over TCP;
+  - it reads no other project's file;
+  - control: with no profile, each write lands.
+- **No owner git in the project's repo:** every owner-side git, recorded at `run_owned` and `run_git`, names the owned
+  repo or a staging repo with `--git-dir`, from a folder outside the project's, never with `-C`.
+- **Nothing is left:** no bundle in the private temp folder and no staging repo after any form.
+- **The session socket:** fetch, ls-remote, pull and clone each work over it, and push is refused there. The stand-in
+  is the fenced service profile with the broker rule naming the session socket: no runtime's session rendering exists
+  until step 4.
+- **The allowlist** (any OS): the classes and the refused forms. The i18n goldens hold the new texts in both
+  languages.
+
+**The race.** `tests/test_git_compose_race.py` `Network`: `pull --ff-only origin big` and `clone -q -b big
+<registry https URL>` under the swap of `d` with `ln -s .git d`, against the registry's remote served over https.
+The `full` tier runs 2 rounds of each.
+
+**Deviations from the slice text, each the safer or the only reading:**
+- **The credential is the owner's own**, as the slice text and the owner's decision 1 say: not the push grant's
+  per-repo key, which is for writes and only for GitHub. With the screen locked, a Keychain helper may not answer:
+  the fetch then fails with the classified reason.
+- **The owned repo is shared with `brunna push`**, in its own namespace (`refs/<platform>/fetched/`), with its own lock
+  (`fetch.lock`, one owner-side network call at a time per project). Push reads only `refs/remotes/origin/*` there,
+  and its lock refuses the owner's form at once when held, so neither is shared.
+- **The staging repo** is in the broker's state (`<state>/git-broker/<project>/fetch/`), read-denied to every project.
+  The profile allows it back as its own folder.
+- **Tags:** a fetch from a remote's name brings every tag (git brings the tags that point into what it fetched),
+  unless `--no-tags`, and an explicit refspec brings none unless `--tags`.
+- **A local registry remote given as a path** (`git fetch /path/to/remote.git`) is slice b's path form, read under the
+  project's own sandbox. The owner's route is taken by the remote's name (or an https or ssh URL equal to
+  `paths.origin`).
+- **A clone sets no upstream:** `branch.<default>.merge` is refused by the config op (r2 S3). So `git pull` on the
+  default branch says the way (`git pull origin <branch>`), as git does with no tracking information. No default is
+  invented.
+- **The owner side's own words never reach the caller.** A failure there is said in the platform's words (`git_remote.
+  classify` / `class_reason`, or "the remote's objects failed git's checks"), and the broker's log gets the class. The
+  fetch profile's own errors are passed on, since nothing of the owner's is in them.
+- **`push` is refused on both sockets**, not only the service socket: platform push takes requests through the
+  session request folder (`platform-push.md`), never through the broker.
+
+**The live check (12-03).** `bin/policy.py`, `bin/sandboxed-run`, `bin/isolation.py`, `bin/registry.py` and
+`bin/runtime_claude.py` are byte-identical to main. `bin/seatbelt.py` only gains `git_fetch_profile` and
+`RESOLVER_SOCKET`. For all 32 registered projects, the renderings were compared back to back from the same checkout,
+`seatbelt.py` from main against the branch's: 76 renderings (the policy, the Claude settings, and each sandboxed
+project's service profile per port and cap-run profile per capability, 12 Seatbelt profiles), all byte-identical. No
+project has `enforce.git: platform`.
+
+**Left before the owner switches a first project on** (the order of work, steps 3–6). `git_broker.FINISHED` stays
+`False`, so the rebuild refuses every project and doctor's row stays `bad` until then:
+- step 3: the hook forwarder, with the commit gate on it;
+- step 4: each runtime's session rendering (PATH, the session socket rule, its canary);
+- step 5: brunna's own git flows onto the broker (`project_git`'s write ops, memory sync, `merge-branch`,
+  `with-lock.sh`, `sync-local-setup`, `session_worktree`, the runtime folder's deploy `git pull`);
+- step 6: the service declared in the sandbox module (with the broker folder's socket deny rendered into every
+  sandboxed project's profiles first, slice a's review S2), and a throwaway project switched on end to end.
+
+**What switching on then involves** (the owner's decision 7, slice c):
+1. the owner sets `enforce.git: platform` in the project's registry entry (owner-only; a `manifest.update` can't);
+2. from then on, the broker answers "not rebuilt" and every git write in the project fails loudly;
+3. the owner runs `brunna git-broker rebuild <project>`, which refuses while doctor's row for the project shows anything
+   but "not rebuilt", and while the project has worktrees the platform doesn't know (`--accept-detached <path>` leaves
+   one for the owner to re-attach);
+4. `brunna git-broker restore` refuses while the switch is on: switching off is the owner's own edit.
+
+After that, the owner's decision of 12-01 lets the project's Codex sessions count as confined (`runtime-codex.md`;
+the order's step 7).
 
 ### Owner-run push, built first (11-15)
 

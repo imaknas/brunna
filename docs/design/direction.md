@@ -164,7 +164,19 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      with their flags, stashes, recorded worktrees and the platform folder carried, swapped in with one
      `RENAME_SWAP`, the old one kept for `restore`. Its preconditions refuse every live project (none is switched on,
      and the broker isn't finished: `git_broker.FINISHED`), and `--check`, run against each under a profile that
-     denies every write, wrote nothing. Left: slice d, then steps 3–6. Still open: B-1's option 4. **Built ahead of the slices (11-15, the
+     denies every write, wrote nothing. Slice d built 12-03 ("Slice d as built", without its push half: platform push
+     does that): a session's or service's `fetch`, `pull`, `clone <URL>` and `ls-remote` go through the broker. The
+     registry's remote is fetched by the owner's git in the platform-owned bare repo `brunna push` uses (its own
+     namespace and lock, heads and tags only, fsck on); any other https URL by a new fetch profile (P1's rules with
+     outbound IP and the name resolver) into a staging repo; the project gets what it lacks as a bundle P1 fetches, and
+     the broker writes its refs and `FETCH_HEAD`. Every other transport, and `push`, is refused with the way. With it,
+     step 2 is done. Still no project switched on, no service declared, and every live rendering unchanged. **Left
+     before the owner switches a first project on:** steps 3–6 (the hook forwarder, the runtimes' session renderings,
+     brunna's own git flows onto the broker, the service declared and a throwaway project switched on end to end), and
+     `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Switching on is then the
+     owner's: `enforce.git: platform` in the registry entry, then `brunna git-broker rebuild <project>` (refused while
+     doctor's row shows anything but "not rebuilt", or while the project has worktrees the platform doesn't know);
+     after that its Codex sessions count as confined (the owner, 12-01). Still open: B-1's option 4. **Built ahead of the slices (11-15, the
      owner's decision): `brunna push`**, slice d's push half run by the owner (`git_remote.py`): a sandboxed project's branch is bundled as the project and
      pushed from a platform-owned bare repo, fast-forward only, `.github/` changes only with `enforce.git_ci`, for
      every sandboxed project whether switched on or not ("Owner-run push, built first"). Sessions' own pushes
