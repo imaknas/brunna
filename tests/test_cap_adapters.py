@@ -72,7 +72,7 @@ class SeatbeltUnchanged(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with fx.fixed_machine(), on("seatbelt", seatbelt), \
                 mock.patch.object(policy, "for_project", lambda name: fx.fake_policy()), \
-                mock.patch.object(cr, "DIR", tmp):
+                mock.patch.object(cr, "DIR", tmp), mock.patch.object(isolation, "_walk_folder", lambda *a, **k: None):
             p = cr.make_profile("proj", "gpu", "j1")
             argv = isolation.cap_argv(p, ["/bin/true"])
         self.assertEqual(p.name, "j1.sb")
@@ -174,7 +174,7 @@ class Definitions(unittest.TestCase):
 
     def test_a_git_fenced_project_is_refused_where_the_fence_cant_be_made(self):
         spec = {"adapters": ["landlock"], "why_not": "", "network": False, "write": [], "read": []}
-        with on("landlock", landlock), mock.patch.object(isolation, "capability", lambda cap, project=None: spec):
+        with on("landlock", landlock), mock.patch.object(isolation, "capability", lambda cap, project=None, pol=None: spec):
             self.assertIn("git-dirs-fenced", isolation.cap_refusal("uv", {"git_fence": {"x": 1}}))
             self.assertIsNone(isolation.cap_refusal("uv", {"git_fence": None}))
             with self.assertRaises(OSError):
@@ -247,6 +247,39 @@ class Definitions(unittest.TestCase):
         with self.assertRaises(ValueError):
             landlock.load_plan(self.tmp / "p.json")
 
+    def test_policy_denies_are_off_limits_too(self):
+        self.define("uv", "write: ['/fake/home/.ssh/x']\n")
+        pol = {"credentials": [pathlib.Path("/fake/home/.ssh")], "deny_read": ["/fake/copies/*/memory"]}
+        self.assertEqual(self.capability("uv", "proj")["write"], [pathlib.Path("/fake/home/.ssh/x")], "no policy: no denies")
+        for text in ("write: ['/fake/home/.ssh/x']\n", "read: ['/fake/copies/a/memory/n']\n", "read: ['/fake/copies']\n",
+                     f"read: ['{self.tmp}/bin']\n", f"write: ['{hubconf.config_dir()}']\n"):
+            with self.subTest(text=text):
+                self.define("uv", text)
+                with mock.patch.object(isolation.hubconf, "ROOT", self.tmp), self.assertRaises(ValueError):
+                    isolation.capability("uv", "proj", pol)
+
+    def test_folders_are_walked_to_without_following_a_project_made_link(self):
+        ws, owner = self.tmp / "ws", self.tmp / "owner-real"
+        for d in (ws, owner):
+            d.mkdir()
+        (ws / "cache").symlink_to(owner)
+        with self.assertRaises(OSError) as e:
+            isolation._walk_folder(ws / "cache" / "proj", [ws], make=True)
+        self.assertIn("where the project can write", str(e.exception))
+        self.assertFalse((owner / "proj").exists(), "nothing made through the link")
+        (self.tmp / "alias").symlink_to(owner)   # the owner's own alias, outside what the project writes
+        isolation._walk_folder(self.tmp / "alias" / "a" / "b", [ws], make=True)
+        self.assertTrue((owner / "a" / "b").is_dir())
+        self.assertEqual((owner / "a" / "b").stat().st_mode & 0o777, 0o700)
+        with self.assertRaises(FileNotFoundError):
+            isolation._walk_folder(self.tmp / "missing", [ws], make=False)
+
+    def test_seatbelt_refuses_a_workspace_swapped_for_a_link(self):
+        (self.tmp / "real").mkdir()
+        (self.tmp / "ws").symlink_to(self.tmp / "real")
+        with mock.patch.object(seatbelt, "TMP", [str(self.tmp)]), self.assertRaises(OSError):
+            seatbelt.profile(fx.fake_policy(workspace=self.tmp / "ws"), "gpu")
+
     def test_pdf_is_refused_off_macos(self):
         with mock.patch.object(pdf_renderer, "platform_name", lambda: None):
             self.assertIn("macOS", pdf_renderer.refusal())
@@ -299,7 +332,20 @@ t("write-capw", lambda: write(os.path.join(capw, "made.txt")))
 t("write-outside", lambda: write(os.path.join(outside, "made.txt")))
 t("read-other", lambda: read(os.path.join(other, "secret")))
 t("connect", lambda: socket.create_connection(("127.0.0.1", int(port)), timeout=5).close())
+t("bind", lambda: socket.create_server(("127.0.0.1", 0)).close())
+def listen():   # listen() on an unbound socket binds a port by itself
+    s = socket.socket()
+    s.listen()
+    s.close()
+t("listen", listen)
+t("unix", lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close())
+def udp():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.sendto(b"x", ("127.0.0.1", int(port)))
+    s.close()
+t("udp", udp)
 """
+NETWORK = {"bind", "listen", "unix", "udp"}   # refused with or without network
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and isolation.can_sandbox() is None,
@@ -320,7 +366,7 @@ class LinuxJob(unittest.TestCase):
         pol = {"workspace": self.ws, "other_projects": [self.other], "credentials": [], "credential_files": [],
                "deny_read": [], "platform_state": [], "read": [], "write": [], "git_fence": None}
 
-        def spec(cap, project=None):
+        def spec(cap, project=None, pol=None):
             return {"adapters": ["landlock"], "why_not": "", "network": self.network,
                     "write": [self.capw] if project else [], "read": []}
         for target, name, value in [
@@ -362,12 +408,12 @@ class LinuxJob(unittest.TestCase):
                             str(self.outside), str(self.listener.getsockname()[1])], capture_output=True, text=True,
                            timeout=60)
         self.assertEqual(set(r.stdout.split()), {"write-ws-ok", "write-capw-ok", "write-outside-ok", "read-other-ok",
-                                                 "connect-ok"}, r.stderr)
+                                                 "connect-ok", *(f"{x}-ok" for x in NETWORK)}, r.stderr)
 
     def test_writes_inside_refused_outside_no_network(self):
         got, err = self.run_job("j1")
         self.assertEqual(got, {"write-ws-ok", "write-capw-ok", "write-outside-refused", "read-other-refused",
-                               "connect-refused"}, err)
+                               "connect-refused", *(f"{x}-refused" for x in NETWORK)}, err)
         self.assertTrue((self.ws / "made.txt").is_file())
         self.assertTrue((self.capw / "made.txt").is_file(), "the capability's folder, made for the job")
         self.assertFalse((self.outside / "made.txt").exists())
@@ -375,9 +421,20 @@ class LinuxJob(unittest.TestCase):
     def test_network_only_when_the_capability_declares_it(self):
         self.network = True
         got, err = self.run_job("j2")
-        self.assertIn("connect-ok", got, err)
-        self.assertIn("write-outside-refused", got, err)
-        self.assertIn("read-other-refused", got, err)
+        self.assertEqual(got, {"write-ws-ok", "write-capw-ok", "write-outside-refused", "read-other-refused",
+                               "connect-ok", *(f"{x}-refused" for x in NETWORK)},
+                         f"TCP out only: no bind, no listen, no unix-domain or UDP socket: {err}")
+
+    def test_a_write_root_that_became_a_link_is_refused_when_applied(self):
+        """A plan names writable folders as they resolved; one swapped for a link since is refused by landlock-exec."""
+        import subprocess
+        (self.tmp / "swapped").symlink_to(self.outside)
+        plan = self.tmp / "p.plan.json"
+        plan.write_text(json.dumps({"v": 1, "cap": "probe", "network": False, "read": ["/"],
+                                    "write": [str(self.ws), str(self.tmp / "swapped")], "devices": [], "bind": []}))
+        r = subprocess.run([*isolation.cap_argv(plan, ["/bin/true"])], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 71, r.stderr)
+        self.assertIn("link", r.stderr)
 
 
 if __name__ == "__main__":

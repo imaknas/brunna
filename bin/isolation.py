@@ -401,13 +401,41 @@ def exec_service(pol: dict, dirs: list, port: int | None, argv: list[str], entry
 #   write: [<path>]                  folders the job may write besides the project folder and the temp area
 #   read: [<path>]                   folders the job may read besides what a sandboxed project's service reads
 # A path is absolute or starts with ~; {project} stands for the project's name (a per-project folder). It is never
-# taken from the request, never inside the platform's state, secrets or bus, or the workspace or services root.
+# taken from the request, never in or above the platform's state, secrets, bus, code, config or data, the workspace or
+# services root, or (with the project's policy) anything its policy denies: other projects, credentials, deny_read,
+# platform state.
 CAP_FIELDS = {"adapters", "why_not", "network", "write", "read"}
 
 
-def capability(cap: str, project: str | None = None) -> dict:
+def _off_limits(pol: dict | None) -> tuple[list[pathlib.Path], list[str]]:
+    """(folders, glob patterns) no capability folder may be in or above."""
+    plain = [hubconf.STATE, hubconf.secrets_dir(), hubconf.BUS_DIR, hubconf.p("workspace_root"),
+             hubconf.p("services_root"), hubconf.ROOT, hubconf.config_dir(), hubconf.data_dir()]
+    globs = []
+    if pol is not None:
+        plain += [*pol.get("other_projects", []), *pol.get("credentials", []), *pol.get("credential_files", []),
+                  *(pol.get("platform_state") or [])]
+        for x in pol.get("deny_read", []):
+            (globs if "*" in str(x) else plain).append(x)
+    folders = sorted({pathlib.Path(os.path.realpath(x)) for x in plain if x})
+    return folders, [os.path.realpath(str(g).split("*")[0]) + str(g)[len(str(g).split("*")[0]):] for g in globs]
+
+
+def _reaches(real: pathlib.Path, folders: list[pathlib.Path], globs: list[str]) -> bool:
+    import fnmatch
+    if any(real == x or x in real.parents or real in x.parents for x in folders):
+        return True
+    for g in globs:
+        prefix = pathlib.Path(g.split("*")[0])
+        if real == prefix or real in prefix.parents or any(fnmatch.fnmatch(str(q), g) for q in [real, *real.parents]):
+            return True
+    return False
+
+
+def capability(cap: str, project: str | None = None, pol: dict | None = None) -> dict:
     """The capability's neutral definition, resolved for project: {adapters, why_not, network, write: [Path],
-    read: [Path]} (write and read only with a project). Raises ValueError for a malformed one."""
+    read: [Path]} (write and read only with a project; pol, the project's policy, adds its denies to what the folders
+    may not reach). Raises ValueError for a malformed one."""
     folder = hubconf.ROOT / "capabilities"
     neutral = folder / f"{cap}.yaml"
     spec = {}
@@ -428,9 +456,7 @@ def capability(cap: str, project: str | None = None) -> dict:
            "write": [], "read": []}
     if project is None:
         return out
-    off_limits = [pathlib.Path(os.path.realpath(x)) for x in (hubconf.STATE, hubconf.secrets_dir(), hubconf.BUS_DIR,
-                                                              hubconf.p("workspace_root"), hubconf.p("services_root"))
-                  if x]
+    folders, globs = _off_limits(pol)
     for key in ("write", "read"):
         items = spec.get(key) or []
         if not (isinstance(items, list) and all(isinstance(x, str) for x in items)):
@@ -440,7 +466,7 @@ def capability(cap: str, project: str | None = None) -> dict:
             if not p.is_absolute() or ".." in p.parts:
                 raise ValueError(f"capabilities/{cap}.yaml: {raw} is not an absolute path")
             real = pathlib.Path(os.path.realpath(p))
-            if any(real == x or x in real.parents or real in x.parents for x in off_limits):
+            if _reaches(real, folders, globs):
                 raise ValueError(f"capabilities/{cap}.yaml: {raw} is in or above a folder no capability may reach")
             out[key].append(p)
     return out
@@ -461,18 +487,64 @@ def cap_refusal(cap: str, pol: dict | None = None) -> str | None:
     return unmet(pol) if pol is not None else None
 
 
+def project_writable(pol: dict) -> list[pathlib.Path]:
+    """Every place the project's own processes can write (resolved): its workspace, policy.write (its runtime folder,
+    allow_write, the bus where it still writes it), its sessions' extra folders, the temp areas of every adapter."""
+    import landlock
+    import seatbelt
+    places = [pol["workspace"], *(hubconf.path(str(w)) for w in pol.get("write") or []),
+              *(pol.get("session_write") or []), *seatbelt.TMP, *landlock.TMP]
+    return sorted({pathlib.Path(os.path.realpath(x)) for x in places if x})
+
+
+def _walk_folder(path: pathlib.Path, writable: list[pathlib.Path], make: bool) -> None:
+    """Walk to path one entry at a time, never following a link that sits where the project can write (OSError, ELOOP:
+    it could have put it there, and the folder's rule would grant its target); a link elsewhere (the owner's, the system's temp link on
+    macOS) is followed. make: a missing folder is made there (mode 700), by its parent's descriptor."""
+    import errno
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    here, fd = pathlib.Path("/"), os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for name in pathlib.Path(path).parts[1:]:
+            try:
+                nfd = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not make:
+                    raise
+                os.mkdir(name, 0o700, dir_fd=fd)
+                nfd = os.open(name, flags, dir_fd=fd)
+            except OSError as e:
+                if e.errno not in (errno.ELOOP, errno.ENOTDIR) or not os.path.islink(here / name):
+                    raise
+                if any(here == w or w in here.parents for w in writable):
+                    raise OSError(errno.ELOOP, f"{here / name} is a link where the project can write; a capability's "
+                                               "folder is never reached through it") from None
+                target = pathlib.Path(os.path.realpath(here / name))
+                nfd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+                os.close(fd)
+                here, fd = target, nfd
+                continue
+            os.close(fd)
+            here, fd = here / name, nfd
+    finally:
+        os.close(fd)
+
+
 def cap_render(pol: dict, cap: str, project: str) -> tuple[str, str]:
     """(file suffix, text) of what the adapter applies to one job of the capability: a Seatbelt profile, a Landlock
-    plan. The capability's writable folders are made first (a Landlock rule needs the folder to exist). Raises OSError
-    when it can't be run here."""
+    plan. First the workspace and the capability's writable folders are walked to (_walk_folder: no link where the
+    project can write), the folders made on the way (a Landlock rule needs the folder to exist). Raises OSError when it
+    can't be run here."""
     if (why := cap_refusal(cap, pol)):
         raise OSError(0, why)
     try:
-        spec = capability(cap, project)
+        spec = capability(cap, project, pol)
     except ValueError as e:
         raise OSError(0, str(e))
+    writable = project_writable(pol)
+    _walk_folder(pathlib.Path(pol["workspace"]), writable, make=False)
     for w in spec["write"]:
-        w.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _walk_folder(w, writable, make=True)
     return adapter()[1].cap_render(pol, cap, spec)
 
 

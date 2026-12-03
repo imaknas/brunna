@@ -405,9 +405,10 @@ def _isolation(pol: dict, writable: list[pathlib.Path], writable_extra: list[pat
 
 def profile(pol: dict, cap: str, spec: dict | None = None) -> str:
     """One cap-runner job's profile. spec: the capability's neutral definition resolved for the project
-    (isolation.capability): its writable and readable folders, and network: true leaving the network open (Seatbelt
-    can't filter by domain). A capability with none of them (gpu) renders exactly as before they existed."""
-    ws = pathlib.Path(pol["workspace"]).resolve()
+    (isolation.capability): its writable and readable folders, and network: true opening outbound IP only (Seatbelt
+    can't filter by domain). A capability with none of them (gpu) renders exactly as before they existed. The workspace
+    goes to _isolation as configured (it resolves the allows itself), so its link check sees a link put in its place."""
+    ws = pathlib.Path(pol["workspace"])
     spec = spec or {}
     # network: true is outbound IP only, as the git broker's fetch and as Linux gives it: no unix socket but the name
     # resolver's, nothing bound or accepted (Seatbelt can't filter by domain)

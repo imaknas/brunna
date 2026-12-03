@@ -996,13 +996,21 @@ Beside the Seatbelt fragment `capabilities/<name>.sb`, which keeps only what is 
 
 A path is absolute or starts with `~`; `{project}` stands for the project's name, so one line declares a per-project
 folder (the uv cache) for both adapters. The project comes from the folder the request was found in, never from the
-request. A path inside or above the platform's state, secrets or bus, the workspace root or the services root is refused
-(the definition is then malformed and the capability refused). That check is a guard against a slip in a file the
-platform ships, not the boundary: a definition is the platform's code, reviewed like it. The runner makes the writable folders before the job
-(`mkdir -p`, mode 700): a Landlock rule needs the folder to exist.
-Each writable root is held as for services (1f8d2eac): on macOS `_isolation` pins its entry (`pin_roots`) and refuses a
-root that is a link the sandbox could have made; on Linux `landlock.cap_plan` refuses the same (`refuse_link_roots`) before
-the plan is written, so the job isn't run.
+request. A path inside or above the platform's state, secrets, bus, code, config or data, the workspace root or the
+services root is refused, and, once the project's policy is known, anything it denies (other projects, credentials,
+`deny_read`, platform state): the definition is then malformed and the job refused. That check is a guard against a slip
+in a file the platform ships, not the boundary: a definition is the platform's code, reviewed like it.
+
+Before the rules are rendered, the runner walks to the workspace and to each writable folder one entry at a time
+(`isolation._walk_folder`, by the parent's descriptor, `O_NOFOLLOW`): a link sitting anywhere the project can write
+(`isolation.project_writable`: its workspace, `policy.write` with its runtime folder and `allow_write`, its sessions'
+extra folders, every adapter's temp area) is refused, never followed, since the project could have put it there and the
+folder's rule would grant its target; a link elsewhere (the owner's own alias, `/tmp` on macOS) is followed. A missing
+folder is made on the way, mode 700 (a Landlock rule needs the folder to exist). Each writable root is then held as for
+services (1f8d2eac): on macOS `_isolation` pins its entry (`pin_roots`) and refuses a root that is a link the sandbox
+could have made (the workspace reaches it as configured, not resolved); on Linux `landlock.cap_plan` refuses the same
+(`refuse_link_roots`), and `bin/landlock-exec` opens each writable root with `O_NOFOLLOW` when it adds the rule, so one
+swapped for a link after the plan was written is refused (exit 71), not followed.
 
 Seatbelt renders `write` and `read` through `_isolation`'s `writable_extra` and `readable`, and `network: true` as the
 git broker's fetch has it: outbound IP open, no Unix socket but the name resolver's, nothing bound or accepted (what
@@ -1017,7 +1025,7 @@ pins the `gpu` profile of a fixed policy, taken before the change). `capabilitie
 | write | the project folder, the capability's `write` folders, `/tmp`, `/var/tmp`, `/dev/shm`, a few devices. Not `policy.write` (as on macOS: a job writes neither the bus nor the shared caches) |
 | read | what a sandboxed project's service reads (the complement walk of `landlock.denied`: no other project, platform state, bus, credentials), `policy.read`, the capability's `read` folders |
 | network, `network: false` | none: `landlock_egress.exec_no_network` (seccomp: only TCP sockets, every `connect` refused, no `listen`; Landlock handles TCP connect and bind with no port allowed). UDP and DNS refused too |
-| network, `network: true` | TCP out open, to any address (no domain filtering, as on macOS); no bind; no unix-domain sockets (seccomp) |
+| network, `network: true` | TCP out to any address (no domain filtering, as on macOS): `landlock_egress.exec_tcp_out`, the no-network filter with `connect` let through, so no `listen` (which binds a port by itself, past Landlock's bind rule), no UDP, no unix-domain socket; Landlock refuses every bind |
 | other | no mounts, no `io_uring`, `no_new_privs`; signals to the owner's other processes refused only with Landlock ABI ≥ 6 |
 
 ### What is refused on Linux
@@ -1053,3 +1061,9 @@ pins the `gpu` profile of a fixed policy, taken before the change). `capabilitie
   outside every sandbox), `Restart=always`. Nothing in the declaration needed to change.
 
 Not verified: a Linux host outside a container (systemd user manager, the runner as a real service); Landlock ABI ≥ 6.
+
+Open: a refusal is told as `rejected` with its reason, the same state as a malformed request; a state of its own for "this
+machine can't give it" (so a client can tell the two apart without reading the text) is not built.
+
+The platform's own runs (model calls, agent calls, a service's CLI) get `TMPDIR` in a folder under
+`hubconf.private_tmp()`, which no sandbox reaches; only a capability job gets the adapter's temp area.
