@@ -325,13 +325,16 @@ merge.
    (step 2's conformance).
 1. **The port and a fake**: `session_host_ports.py`, `session_host_fake.py`, the registry, the config key and schema, the
    boundary test, the doctor rows ("no session host" is a state), the `conformance.py` extension. No behaviour change.
-   **Built 12-03.** As built: an adapter is found by its module name (`session_host_<name>.py`), so a new host edits no
-   file of the port (no list of names to add to); `TEST_ONLY` keeps the fake out of what doctor offers. Capabilities are
-   inferred from the functions an adapter has, as a runtime's ports are, and a half-implemented one is `MissingFunctions`.
-   A host's version is used only once `conformance.py host <name>` recorded a pass for it
-   (`<state>/session-host-conformance/<host>/<version>.json`): unchecked, failed or unreachable, `reads_off` says why and
-   every capability is off. Every call goes through `session_host_ports.call`, caught per host and said by the error's
-   kind, never its text. Config: `session_hosts`, a list of adapter names. Doctor: one info row when none is in use; per
+   **Built 12-03.** As built: an adapter is found by its module name (`session_host_<name>.py`) and counts only when its
+   `NAME` is that name (a helper module beside them is not one), so a new host edits no file of the port; one that fails
+   to load is `BrokenAdapter`, left out of the list and a bad row in doctor, never a crash. `TEST_ONLY` keeps the fake out
+   of what doctor offers and refuses it in use. Capabilities are inferred from the functions an adapter has, as a
+   runtime's ports are, and a half-implemented one is `MissingFunctions`. A host's version is used only once
+   `conformance.py host <name>` recorded a result with no fail or error and at least one check run to a pass
+   (`<state>/session-host-conformance/<host>/<version>.json`): unchecked, failed or unreachable, `reads_off` says why
+   (kept 60 s, so a tick asks once) and every capability is off. Every call goes through `session_host_ports.call`: only
+   the named capability's own functions, bounded by `CALL_TIMEOUT_S` or the caller's deadline, caught per host, an
+   adapter's error said by its kind (`HostUnknown`'s text is the adapter's fixed words). Config: `session_hosts`, a list of adapter names. Doctor: one info row when none is in use; per
    host, a bad row for an unknown name, an info row for "no host route now (why)", else its feature table (each feature
    "not built yet" until its step sets `BUILT`). The boundary test looks for a host's use (its command as a list item or
    with a subcommand, its environment variables, its socket), not its name, so the mentions in words stay.

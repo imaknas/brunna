@@ -6,38 +6,47 @@ or ids: what it says about a pane (what runs there, its state, a session id) is 
 pick candidates and never authorise anything.
 
 Adapters: bin/session_host_<name>.py, the only place a host's commands, JSON fields, state words and error codes
-appear (tests/test_session_host_boundary.py). An adapter is found by its module name, so adding a host edits no file
-here. One is in use when {settings} session_hosts names it; none named is a state ("no session host"), said by doctor,
-never an error.
+appear (tests/test_session_host_boundary.py). A module there is an adapter when its NAME is that <name> (a helper module
+beside them, with no NAME, is not one), so adding a host edits no file here. One is in use when the settings'
+session_hosts names it; none named is a state ("no session host"), said by doctor, never an error.
 
 Each adapter has:
-  NAME                        its name in session_hosts (the module's suffix)
-  available() -> str | None   None when it can be reached now; else why not (not installed, no server running)
+  NAME                        its name in session_hosts: the module's suffix, lowercase ASCII (NAME_RE)
+  available() -> str | None   None when it can be reached now; else why not, in fixed words (not installed, no server)
   version() -> str            the installed version (raises HostUnknown when it can't be told)
   and the functions of the capabilities it has (CAPABILITIES; every one is optional): a capability is inferred from
   the functions it implements, as a runtime's ports are, and one only partly implemented is a bug (MissingFunctions).
-  TEST_ONLY = True keeps an adapter (the fake) out of what doctor offers the owner.
+  HostUnknown's text is the adapter's own fixed words (it is shown to the owner): never a pane's text or the host's output.
+  TEST_ONLY = True marks an adapter for tests (the fake): never offered, and refused in use unless a test allows it.
 
-Every call to a host is bounded (CALL_TIMEOUT_S, the adapter's own subprocess timeouts) and goes through call(), which
-catches per host: a host that fails or can't be reached means "no host route" for that call, never an exception into
-the caller (rule 7). A version is used only once its checks passed (bin/conformance.py host <name>, the adapter's
-bin/conformance_session_host_<name>.py): reads_off() says why not otherwise, and every capability is off meanwhile.
+Every call to a host goes through call(): bounded (CALL_TIMEOUT_S, or less of the caller's deadline), caught per host,
+an adapter's error said by its kind (rule 7: a host that fails or can't be reached means "no host route" for that call,
+never an exception into the caller). A version is used only once its checks passed (bin/conformance.py host <name>, the
+adapter's bin/conformance_session_host_<name>.py) with at least one check run to a pass: reads_off() says why not
+otherwise, and every capability is off meanwhile. reads_off is kept for READS_OFF_TTL_S, so one tick asks a host once.
 """
 from __future__ import annotations
 
 import importlib
+import json
 import pathlib
+import re
 import sys
+import threading
+import time
 from typing import NamedTuple
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import i18n  # noqa: E402
-from runtime_ports import MissingFunctions, SESSION_STATUSES, Unsupported  # noqa: E402,F401
+from runtime_ports import MissingFunctions, SESSION_STATUSES, Unsupported, checkable_version  # noqa: E402,F401
 
 _ = i18n.domain(__file__)
 
 PREFIX = "session_host_"
-CALL_TIMEOUT_S = 5   # what one host call may take; the existing session lookups take 5 to 10 s
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+CALL_TIMEOUT_S = 5     # what one host call may take; the existing session lookups take 5 to 10 s
+READS_OFF_TTL_S = 60   # how long one answer of reads_off holds (a status page tick asks it once per host)
+ALLOW_TEST_ONLY = False   # tests set it to use the fake
 
 # capability -> the functions it is made of
 #   panes     panes(machine=None) -> [HostPane]; raises HostUnknown when the look fails (never [] for "couldn't look")
@@ -58,7 +67,12 @@ REQUIRED = ("available", "version")
 
 
 class HostUnknown(Exception):
-    """The host couldn't be read (it says nothing about any pane): "unlisted", never an empty list."""
+    """The host couldn't be read (it says nothing about any pane): "unlisted", never an empty list. Its text is fixed
+    words of the adapter's."""
+
+
+class BrokenAdapter(Exception):
+    """An adapter's module fails to load (a syntax error, a missing import, an error at import): a bug, said by kind."""
 
 
 class HostPane(NamedTuple):
@@ -79,38 +93,42 @@ class HostEvent(NamedTuple):
 
 # ---------- finding adapters ----------
 
-def _module_name(name: str) -> str | None:
-    return PREFIX + name if isinstance(name, str) and name.isidentifier() and not name.startswith("_") else None
-
-
 def module(name: str):
-    """The adapter's module; KeyError when there is none by that name."""
-    mod_name = _module_name(name)
-    if mod_name is None or mod_name in ("session_host_ports",):
+    """The adapter's module: KeyError when there is none by that name, BrokenAdapter when it fails to load."""
+    if not isinstance(name, str) or not NAME_RE.match(name) or name == "ports":
         raise KeyError(_("no session host adapter: {name}", name=name))
+    mod_name = PREFIX + name
     try:
-        return importlib.import_module(mod_name)
+        mod = importlib.import_module(mod_name)
     except ModuleNotFoundError as e:
         if e.name == mod_name:
             raise KeyError(_("no session host adapter: {name}", name=name)) from None
-        raise
+        raise BrokenAdapter(_("session host {name} fails to load: {error}", name=name, error=type(e).__name__)) from None
+    except Exception as e:
+        raise BrokenAdapter(_("session host {name} fails to load: {error}", name=name, error=type(e).__name__)) from None
+    if getattr(mod, "NAME", None) != name:   # a helper module beside the adapters is not one
+        raise KeyError(_("no session host adapter: {name}", name=name))
+    return mod
 
 
 def adapters(listed_only: bool = True) -> list[str]:
-    """The adapters this checkout has, by name (the fake only when listed_only is False)."""
+    """The adapters this checkout has, by name (TEST_ONLY ones only when listed_only is False). One that fails to load
+    is left out (doctor says so when it is named in session_hosts)."""
     out = []
     for f in sorted(pathlib.Path(__file__).resolve().parent.glob(PREFIX + "*.py")):
         name = f.stem[len(PREFIX):]
-        if name == "ports" or not name.isidentifier():
+        try:
+            mod = module(name)
+        except (KeyError, BrokenAdapter):
             continue
-        if listed_only and getattr(module(name), "TEST_ONLY", False):
+        if listed_only and getattr(mod, "TEST_ONLY", False):
             continue
         out.append(name)
     return out
 
 
 def configured() -> list[str]:
-    """The hosts {settings} session_hosts names, in order, each once."""
+    """The hosts the settings' session_hosts names, in order, each once."""
     try:
         import hubconf
         got = hubconf.get("session_hosts") or []
@@ -126,7 +144,8 @@ def capabilities(name: str) -> set[str]:
 
 def load(name: str, capabilities_needed=()):
     """The adapter, checked: its required functions and every capability it has in full (MissingFunctions otherwise, a
-    bug); a capability asked for that it lacks is Unsupported, with the reason in words."""
+    bug); a capability asked for that it lacks is Unsupported, with the reason in words. KeyError, BrokenAdapter: as
+    module()."""
     mod = module(name)
     missing = [fn for fn in REQUIRED if not callable(getattr(mod, fn, None))]
     for cap, fns in CAPABILITIES.items():
@@ -154,8 +173,8 @@ def capability_labels() -> dict[str, str]:
 
 
 def features() -> tuple:
-    """(feature, the capabilities it needs): doctor's table for a host. Step 1 of the design builds none of them yet;
-    each says off until the step that builds it (BUILT)."""
+    """(feature, the capabilities it needs): doctor's table for a host. Each says "not built yet" until the step of the
+    design that builds it adds its capability to BUILT."""
     return (
         (_("panes counted per project on the status page and in brunna surface"), ("panes",)),
         (_("each project's open letters shown in the host's sidebar"), ("annotate",)),
@@ -180,51 +199,135 @@ def feature_table(name: str) -> list[tuple[str, str, str]]:
     return out
 
 
-# ---------- whether a host may be used now ----------
+# ---------- a version's checks (written by bin/conformance.py host <name>) ----------
 
-def reads_off(name: str) -> str | None:
-    """Why this host's capabilities are off now (it can't be reached, or its installed version hasn't passed its checks),
-    or None: it may be used. Never raises: an adapter that breaks here is off, with its error's kind."""
+def results_file(name: str, version: str) -> pathlib.Path | None:
+    """<state>/session-host-conformance/<host>/<version>.json; None for a name or version that isn't one."""
+    if not isinstance(name, str) or not NAME_RE.match(name) or not checkable_version(version):
+        return None
+    import hubconf
+    return hubconf.STATE / "session-host-conformance" / name / f"{version}.json"
+
+
+def result(name: str, version: str) -> dict | None:
+    """The recorded result of this host's version, or None (never checked, or unreadable)."""
+    f = results_file(name, version)
+    try:
+        doc = json.loads(f.read_text()) if f else None
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("checks"), dict) else None
+
+
+def result_verdict(doc: dict) -> str:
+    """pass only when no check failed or erred and at least one ran to a pass (a result of not-checkable checks only
+    says nothing); else fail, error or unchecked."""
+    states = [c.get("state") for c in doc.get("checks", {}).values() if isinstance(c, dict)]
+    for s in ("fail", "error"):
+        if s in states:
+            return s
+    return "pass" if "pass" in states else "unchecked"
+
+
+# ---------- whether a host may be used now, and calling it ----------
+
+def _bounded(fn, timeout: float):
+    """fn() within timeout seconds: (value, None), or (None, exception) (TimeoutError past it). A call still running
+    past it is left to the adapter's own timeouts, on a daemon thread."""
+    box = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:
+            box["e"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(max(0.0, timeout))
+    if t.is_alive():
+        return None, TimeoutError()
+    return box.get("v"), box.get("e")
+
+
+def _why(name: str, e: BaseException) -> str:
+    if isinstance(e, TimeoutError):
+        return _("{name} didn't answer in time", name=name)
+    if isinstance(e, HostUnknown):
+        return _("{name} can't be read: {why}", name=name, why=e)
+    if isinstance(e, KeyError):
+        return str(e.args[0]) if e.args else str(e)
+    if isinstance(e, (MissingFunctions, BrokenAdapter, Unsupported)):
+        return str(e)
+    return _("{name} broke: {error}", name=name, error=type(e).__name__)   # its text may hold a pane's
+
+
+_reads_off_cache: dict = {}
+
+
+def _timeout(deadline: float | None) -> float:
+    return CALL_TIMEOUT_S if deadline is None else min(CALL_TIMEOUT_S, deadline - time.monotonic())
+
+
+def reads_off(name: str, deadline: float | None = None) -> str | None:
+    """Why this host's capabilities are off now (a test adapter, can't be reached, its installed version hasn't passed
+    its checks), or None: it may be used. Never raises. Kept READS_OFF_TTL_S."""
+    now = time.monotonic()
+    hit = _reads_off_cache.get(name)
+    if hit and now - hit[0] < READS_OFF_TTL_S:
+        return hit[1]
+    why = _reads_off(name, deadline)
+    _reads_off_cache[name] = (time.monotonic(), why)
+    return why
+
+
+def forget() -> None:
+    """Drop what reads_off kept (tests; a check just recorded)."""
+    _reads_off_cache.clear()
+
+
+def _reads_off(name: str, deadline: float | None) -> str | None:
     try:
         mod = load(name)
+    except Exception as e:
+        return _why(name, e)
+    if getattr(mod, "TEST_ONLY", False) and not ALLOW_TEST_ONLY:
+        return _("{name} is an adapter for tests, not for use", name=name)
+
+    def look():
         why = mod.available()
-        if why:
-            return why
-        version = mod.version()
-    except KeyError as e:
-        return str(e.args[0]) if e.args else str(e)
-    except HostUnknown as e:
-        return _("{name} can't be read: {why}", name=name, why=e)
-    except MissingFunctions as e:
-        return str(e)
-    except Exception as e:   # the adapter's own bug: said by kind (its text may hold a pane's)
-        return _("{name} broke: {error}", name=name, error=type(e).__name__)
-    import conformance
-    doc = conformance.host_result(name, version)
+        return (why, None) if why else (None, mod.version())
+    got, e = _bounded(look, _timeout(deadline))
+    if e is not None:
+        return _why(name, e)
+    why, version = got
+    if why:
+        return str(why)
+    doc = result(name, version)
     if doc is None:
-        return _("{name} {version} hasn't been checked yet (bin/conformance.py host {name})", name=name, version=version)
-    verdict = conformance.verdict(doc)
+        return _("{name} {version} hasn't been checked yet (bin/conformance.py host {name})", name=name,
+                 version=version if checkable_version(version) else "?")
+    verdict = result_verdict(doc)
     if verdict != "pass":
         return _("{name} {version} failed its checks ({verdict}): what the platform reads from it is off",
                  name=name, version=version, verdict=verdict)
     return None
 
 
-def call(name: str, capability: str, fn: str, *args, **kwargs):
-    """One call to a host, caught per host (rule 7): (result, None), or (None, why) when the host is off, lacks the
-    capability or fails. Never raises."""
-    why = reads_off(name)
+def call(name: str, capability: str, fn: str, *args, deadline: float | None = None, **kwargs):
+    """One call to a host's capability, bounded and caught per host (rule 7): (result, None), or (None, why) when the
+    host is off, lacks the capability, takes too long or fails. fn must be one of the capability's functions. Never
+    raises. deadline: time.monotonic() the caller's budget ends at."""
+    if fn not in CAPABILITIES.get(capability, ()):
+        return None, _("{fn} is not part of {capability}", fn=fn, capability=capability)
+    why = reads_off(name, deadline)
     if why:
         return None, why
     try:
         mod = load(name, (capability,))
-        return getattr(mod, fn)(*args, **kwargs), None
-    except Unsupported as e:
-        return None, str(e)
-    except HostUnknown as e:
-        return None, _("{name} can't be read: {why}", name=name, why=e)
     except Exception as e:
-        return None, _("{name} broke: {error}", name=name, error=type(e).__name__)
+        return None, _why(name, e)
+    got, e = _bounded(lambda: getattr(mod, fn)(*args, **kwargs), _timeout(deadline))
+    return (None, _why(name, e)) if e is not None else (got, None)
 
 
 def checked_state(state: str) -> str:

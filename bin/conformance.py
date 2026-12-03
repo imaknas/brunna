@@ -373,11 +373,7 @@ def login_unrun(doc: dict) -> list[str]:
 
 # ---------- session hosts (docs/design/session-hosts.md) ----------
 # A host's checks read the host the owner runs (no throwaway world: the platform never installs or starts a host), each
-# in this process, bounded by the adapter's own call timeouts. Results: <state>/session-host-conformance/<host>/<version>.json.
-
-def _host_results() -> pathlib.Path:
-    return hubconf.STATE / "session-host-conformance"
-
+# in this process, bounded by its timeout_s. Results: session_host_ports.results_file, read by session_host_ports.reads_off.
 
 def host_checks(name: str) -> list[Check]:
     import importlib
@@ -402,7 +398,7 @@ def host_run(name: str) -> dict:
         raise RuntimeError(why)
     version = mod.version()
     if not runtime_ports.checkable_version(version):
-        raise RuntimeError(_("{exe} does not say its version", exe=name))
+        raise RuntimeError(_("{name} does not say its version", name=name))
     todo = host_checks(name)
     if not todo:
         raise RuntimeError(_("the session host {name} has no checks", name=name))
@@ -417,47 +413,36 @@ def host_run(name: str) -> dict:
 
 
 def _host_one(check: Check) -> Outcome:
+    import session_host_ports
     if check.run is None:
         return Outcome("not-checkable", _short(check.measurement))
-    try:
-        got = check.run()
-    except Exception as e:   # said by its kind only: its text may hold a pane's
+    got, e = session_host_ports._bounded(check.run, check.timeout_s)
+    if isinstance(e, TimeoutError):
+        return Outcome("error", _("the check didn't finish in {s} s", s=check.timeout_s))
+    if e is not None:   # said by its kind only: its text may hold a pane's
         return Outcome("error", _("the check broke: {error}", error=type(e).__name__))
     if not isinstance(got, Outcome) or got.state not in runtime_ports.CHECK_STATES:
         return Outcome("error", _("the check answered no state"))
     return Outcome(got.state, _short(got.reason))
 
 
-def host_results_file(name: str, version: str) -> pathlib.Path | None:
-    if not name.isidentifier() or not runtime_ports.checkable_version(version):
-        return None
-    return _host_results() / name / f"{version}.json"
-
-
 def host_record(doc: dict) -> pathlib.Path:
-    f = host_results_file(doc["host"], doc["version"])
+    import session_host_ports
+    f = session_host_ports.results_file(doc["host"], doc["version"])
     if f is None:
         raise RuntimeError(_("not a version: {version!r}", version=doc.get("version")))
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
     tmp.replace(f)
+    session_host_ports.forget()
     return f
 
 
-def host_result(name: str, version: str) -> dict | None:
-    """The recorded result of this host's version, or None (never checked, or unreadable)."""
-    f = host_results_file(name, version)
-    try:
-        doc = json.loads(f.read_text()) if f else None
-    except (OSError, ValueError):
-        return None
-    return doc if isinstance(doc, dict) and isinstance(doc.get("checks"), dict) else None
-
-
 def show_host(doc: dict) -> str:
+    import session_host_ports
     lines = [_("{host} {version}: {verdict} (checked {at})", host=doc["host"], version=doc["version"],
-               verdict=verdict(doc), at=doc["at"])]
+               verdict=session_host_ports.result_verdict(doc), at=doc["at"])]
     for name, c in doc["checks"].items():
         lines.append(f"  {c['state']:<13} {name} ({c['port']}, {c['kind']})" + (f": {c['reason']}" if c["reason"] else ""))
     return "\n".join(lines)
@@ -484,10 +469,11 @@ def host_main(argv: list[str]) -> int:
     except Exception as e:   # the host couldn't be read (HostUnknown) or the adapter broke
         print(f"conformance: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
+    import session_host_ports
     print(show_host(doc))
     if not report:
         print(_("recorded: {file}", file=host_record(doc)))
-    return 0 if verdict(doc) == "pass" else 1
+    return 0 if session_host_ports.result_verdict(doc) == "pass" else 1
 
 
 # ---------- the child ----------

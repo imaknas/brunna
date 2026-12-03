@@ -16,5 +16,9 @@
  "a platform run's state shown on its pane": "在平台執行的窗格上顯示它的狀態",
  "a sandboxed project's worktree made in the host noticed at once": "沙箱專案在 host 裡建的 worktree 立刻察覺",
  "{name} can't be read: {why}": "{name} 讀不到:{why}",
- "{name} broke: {error}": "{name} 出錯:{error}"
+ "{name} broke: {error}": "{name} 出錯:{error}",
+ "{name} didn't answer in time": "{name} 沒有及時回應",
+ "{name} is an adapter for tests, not for use": "{name} 是測試用的轉接器，不能拿來用",
+ "{fn} is not part of {capability}": "{fn} 不屬於 {capability}",
+ "session host {name} fails to load: {error}": "session host {name} 載入失敗:{error}"
 }

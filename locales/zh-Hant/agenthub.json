@@ -426,5 +426,8 @@
  "remove it from {settings} session_hosts, or use one of: {names}": "把它從 {settings} 的 session_hosts 拿掉，或改用其中一個:{names}",
  "{host}: {feature}: available": "{host}:{feature}:可用",
  "{host}: {feature}: not built yet": "{host}:{feature}:還沒做",
- "{host}: {feature}: off (has no {missing})": "{host}:{feature}:關閉(沒有{missing})"
+ "{host}: {feature}: off (has no {missing})": "{host}:{feature}:關閉(沒有{missing})",
+ "session host {name} is an adapter for tests, not for use": "session host {name} 是測試用的轉接器，不能拿來用",
+ "remove it from {settings} session_hosts": "把它從 {settings} 的 session_hosts 拿掉",
+ "session host {name}: its adapter broke ({error})": "session host {name}:它的轉接器出錯({error})"
 }

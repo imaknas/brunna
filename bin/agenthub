@@ -2519,13 +2519,20 @@ def doctor_session_hosts(add) -> None:
         return
     for name in names:
         try:
-            shp.load(name)
+            mod = shp.load(name)
         except KeyError:
             add("bad", _("session host {name}: there is no adapter by that name", name=name),
                 _("remove it from {settings} session_hosts, or use one of: {names}", names=", ".join(shp.adapters()) or "-"))
             continue
-        except shp.MissingFunctions as e:
+        except (shp.MissingFunctions, shp.BrokenAdapter) as e:
             add("bad", str(e))
+            continue
+        except Exception as e:   # the adapter's own bug, by kind: doctor goes on
+            add("bad", _("session host {name}: its adapter broke ({error})", name=name, error=type(e).__name__))
+            continue
+        if getattr(mod, "TEST_ONLY", False) and not shp.ALLOW_TEST_ONLY:
+            add("bad", _("session host {name} is an adapter for tests, not for use", name=name),
+                _("remove it from {settings} session_hosts"))
             continue
         why = shp.reads_off(name)
         if why:

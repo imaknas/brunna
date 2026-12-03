@@ -11,8 +11,6 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCOPE = ("bin", "modules", "contracts")
-ALLOWED = ("bin/session_host_*.py", "bin/conformance_session_host_*.py")
-NEUTRAL = "session_host_ports.py"   # matches the first pattern, and is the port: scanned
 
 # per host: its command run (as a list item, or a command line naming one of its subcommands), its environment
 # variables, its socket. A host added later adds its row here with its adapter
@@ -26,12 +24,22 @@ HOSTS = {
 }
 
 
+def adapter_files() -> set[str]:
+    """Only real adapters (session_host_ports.adapters: NAME matches) and their checks are exempt: a helper module beside
+    them is scanned like any other."""
+    import sys
+    sys.path.insert(0, str(ROOT / "bin"))
+    import session_host_ports
+    names = session_host_ports.adapters(listed_only=False)
+    return {f"bin/session_host_{n}.py" for n in names} | {f"bin/conformance_session_host_{n}.py" for n in names}
+
+
 def scanned() -> list[pathlib.Path]:
-    out = []
+    out, exempt = [], adapter_files()
     for d in SCOPE:
         for f in sorted((ROOT / d).rglob("*")):
-            rel = f.relative_to(ROOT)
-            if not f.is_file() or "__pycache__" in f.parts or (f.name != NEUTRAL and any(rel.match(g) for g in ALLOWED)):
+            rel = str(f.relative_to(ROOT))
+            if not f.is_file() or "__pycache__" in f.parts or rel in exempt:
                 continue
             out.append(f)
     return out
