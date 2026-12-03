@@ -1194,6 +1194,35 @@ class Consumers(Instance):
         # four 3-second calls one after another answer 3 s apart; together, within moments of each other
         self.assertLess(max(at.values()) - min(at.values()), 2.5)
 
+    GOLDEN = ROOT / "tests" / "fixtures" / "mcp-legacy-services-golden.json"
+
+    def test_a_legacy_session_with_a_service_is_answered_byte_for_byte_as_before(self):
+        """Pinned before step 13b (tasks): a legacy session's tool list, a call, the services tool, an unknown method
+        and its call record, as they were."""
+        import re
+        self.register()
+        msgs = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo-svc__whoami"}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "services"}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tasks/get", "params": {"taskId": "x"}},
+                {"jsonrpc": "2.0", "id": 5, "method": "ping"}]
+        e = {**self.env}
+        e.pop("CLAUDECODE", None)
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "mcp_server.py")], cwd=self.ws, env=e,
+                           input="".join(json.dumps(m) + "\n" for m in msgs), text=True, capture_output=True,
+                           timeout=120)
+        out = [x for x in r.stdout.splitlines() if x.strip().startswith("{")]
+        out = sorted((x.replace(str(self.tmp), "<TMP>") for x in out if '"id": 0' not in x),   # initialize's: the mailbox's
+                     key=lambda x: json.loads(x).get("id"))   # the call answers from a thread of its own
+        calls = [{k: v for k, v in json.loads(x).items() if k not in ("at", "ms")}
+                 for x in (self.tmp / "state" / "services" / "calls.jsonl").read_text().splitlines()]
+        got = {"stream": out, "calls": calls}
+        if os.environ.get("UPDATE_MCP_GOLDEN"):
+            self.GOLDEN.write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n")
+        self.assertEqual(got, json.loads(self.GOLDEN.read_text()))
+        self.assertTrue(all(not re.search(r'"ended"', json.dumps(c)) for c in calls))
+
     def test_a_ping_is_answered_during_a_long_call(self):
         self.register()
         msgs = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}},
