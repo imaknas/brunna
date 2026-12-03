@@ -153,6 +153,20 @@ class Definitions(unittest.TestCase):
         self.assertIn('(subpath "/fake/cache/proj")', text.split("(allow file-write*")[1].split("\n")[0])
         self.assertIn('(allow file-read* (subpath "/fake/workspace/proj") (subpath "/fake/cache/proj") '
                       '(subpath "/fake/tools"))', text)
+        self.assertIn('(deny file-write-unlink (literal "/fake/cache/proj"))', text, "its folder pinned like the project's")
+
+    def test_a_writable_folder_the_job_could_have_linked_is_refused(self):
+        ws, elsewhere = self.tmp / "ws", self.tmp / "elsewhere"
+        for d in (ws, elsewhere):
+            d.mkdir()
+        (ws / "cache").symlink_to(elsewhere)   # a capability folder inside the project folder, swapped for a link
+        pol = {"workspace": ws, "other_projects": [], "credentials": [], "credential_files": [], "deny_read": [],
+               "platform_state": [], "read": [], "write": []}
+        with mock.patch.object(landlock, "read_roots", lambda deny, root=None: []):
+            with self.assertRaises(OSError) as e:
+                landlock.cap_plan(pol, {"write": [ws / "cache"]})
+            self.assertIn("link", str(e.exception))
+            self.assertEqual(landlock.cap_plan(pol, {"write": [elsewhere]})["write"][1], elsewhere)
 
     def test_the_landlock_plan(self):
         spec = {"network": False, "write": [self.tmp / "cache"], "read": [self.tmp / "tools"]}

@@ -251,7 +251,11 @@ def cap_plan(pol: dict, spec: dict) -> dict:
     """One cap-runner job's plan: writes only to the project folder, the temp area and the capability's writable
     folders (not policy.write: like Seatbelt's, a job writes neither the bus nor the shared caches); reads what a
     sandboxed project's service reads, plus the capability's readable folders; binds nothing. network: whether it may
-    connect out (bin/landlock-exec: otherwise no network at all, landlock_egress.exec_no_network)."""
+    connect out (bin/landlock-exec: otherwise no network at all, landlock_egress.exec_no_network). A writable root
+    that is a link the sandbox could have made (refuse_link_roots: the project folder, a capability folder inside it
+    or the temp area) is refused with OSError, as for services: the rule would grant what it points to."""
+    roots = [pathlib.Path(pol["workspace"]), *map(pathlib.Path, spec.get("write") or [])]
+    refuse_link_roots(roots)
     ws = pathlib.Path(os.path.realpath(pol["workspace"]))
     write = [ws, *[pathlib.Path(os.path.realpath(w)) for w in spec.get("write") or []], *[pathlib.Path(t) for t in TMP]]
     readable = [pathlib.Path(os.path.realpath(r)) for r in [*(pol.get("read") or []), *(spec.get("read") or [])]]

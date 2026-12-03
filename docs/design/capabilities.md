@@ -999,6 +999,9 @@ folder (the uv cache) for both adapters. The project comes from the folder the r
 request. A path inside or above the platform's state, secrets or bus, the workspace root or the services root is refused
 (the definition is then malformed and the capability refused). The runner makes the writable folders before the job
 (`mkdir -p`, mode 700): a Landlock rule needs the folder to exist.
+Each writable root is held as for services (1f8d2eac): on macOS `_isolation` pins its entry (`pin_roots`) and refuses a
+root that is a link the sandbox could have made; on Linux `landlock.cap_plan` refuses the same (`refuse_link_roots`) before
+the plan is written, so the job isn't run.
 
 Seatbelt renders `write` and `read` through `_isolation`'s `writable_extra` and `readable`, and `network: true` by leaving
 out the four network denies. With none of them the profile is byte for byte what it was (`tests/test_cap_adapters.py`
