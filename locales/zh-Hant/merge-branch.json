@@ -47,5 +47,6 @@
  "git couldn't rebase onto {base}: {output}": "git 沒辦法 rebase 到 {base}:{output}",
  "merge-branch: {path} is a link; nothing was merged": "merge-branch:{path} 是連結;什麼都沒合併",
  "run by the platform's land": "由平台的 land 執行",
- "the platform's land refused it:\n{output}": "平台的 land 拒絕了:\n{output}"
+ "the platform's land refused it:\n{output}": "平台的 land 拒絕了:\n{output}",
+ "the registry's branch is {branch}, but this merge rebased onto {base}": "registry 的分支是 {branch},但這次 merge 是 rebase 到 {base}"
 }

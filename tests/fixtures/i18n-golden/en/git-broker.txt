@@ -258,8 +258,10 @@ land is for the project's own repo; nothing was run
 <commit> isn't a commit of this repo; nothing was run
 <ref> isn't there; nothing was run
 <commit> isn't a fast-forward of <ref>; nothing was landed
+<commit>'s history couldn't be checked against the memory branch whole; nothing was landed
 <commit> carries commits of the memory branch; nothing was landed
 <commit>'s tree is a memory branch's; nothing was landed
+<ref> moved while <commit> was checked; nothing was landed, run it again
 the working folder isn't an absolute path; nothing was run
 <path> isn't inside <project>'s own folders, where its git is served: use a worktree inside the project; nothing was run
 <project> isn't served: <other>'s folders hold or share its own, so <other> could act as it; nothing was run

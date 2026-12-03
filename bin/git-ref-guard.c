@@ -51,17 +51,20 @@ static int param(const char *key, char *out, size_t cap) {
                 if (!*p)
                     return found;
                 if (*p == '\'') {
-                    if (strncmp(p, "'\\''", 4) == 0) {
-                        if (n < MAX_LIST)
-                            bufs[part][n++] = '\'';
+                    /* git closes the quote, writes \X for a few characters (\' and \!), and opens it again */
+                    if (p[1] == '\\' && p[2] && p[3] == '\'') {
+                        if (n >= MAX_LIST)
+                            return 0;   /* too long to read whole: nothing is taken from it */
+                        bufs[part][n++] = p[2];
                         p += 4;
                         continue;
                     }
                     p++;
                     break;
                 }
-                if (n < MAX_LIST)
-                    bufs[part][n++] = *p;
+                if (n >= MAX_LIST)
+                    return 0;
+                bufs[part][n++] = *p;
                 p++;
             }
             bufs[part][n] = '\0';
@@ -95,7 +98,7 @@ static int read_refs(void) {
         dup2(fd[1], 1);
         close(fd[0]);
         close(fd[1]);
-        char *argv[] = {"git", "for-each-ref", "--format=%(refname)", NULL};
+        char *argv[] = {"git", "for-each-ref", "--format=%(refname) %(objectname)", NULL};
         execvp("git", argv);
         _exit(127);
     }
@@ -111,7 +114,8 @@ static int read_refs(void) {
     return r == 0 && n < MAX_REFS && WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
-/* An existing ref spelled otherwise than raw whose folded name is folded (0 when none, or when raw itself exists). */
+/* An existing ref spelled otherwise than raw whose folded name is folded (0 when none, or when raw itself exists).
+ * Each listed line is "<refname> <objectname>". */
 static int aliased(const char *raw, const char *folded) {
     static char one[MAX_LINE + 2];
     const char *p = refs;
@@ -119,6 +123,9 @@ static int aliased(const char *raw, const char *folded) {
     while (*p) {
         const char *end = strchr(p, '\n');
         size_t len = end ? (size_t)(end - p) : strlen(p);
+        const char *sp = memchr(p, ' ', len);
+        if (sp)
+            len = (size_t)(sp - p);
         if (len <= MAX_LINE) {
             memcpy(one, p, len);
             one[len] = '\0';
@@ -137,6 +144,22 @@ static int aliased(const char *raw, const char *folded) {
 
 /* land's line "<old> <new> <ref>" against an update's: the same new value and ref, and the old value either land's or
  * all zeros (a composed merge writes its ref without naming the old value; land checked the fast-forward from old). */
+/* The ref's current value, as listed, equal to old (its first n bytes). */
+static int current_is(const char *ref, const char *old, size_t n) {
+    size_t rl = strlen(ref);
+    const char *p = refs;
+    while (*p) {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (len == rl + 1 + n && strncmp(p, ref, rl) == 0 && p[rl] == ' ' && strncmp(p + rl + 1, old, n) == 0)
+            return 1;
+        if (!end)
+            break;
+        p = end + 1;
+    }
+    return 0;
+}
+
 static int land_matches(const char *land, const char *line) {
     const char *l1 = strchr(land, ' '), *u1 = strchr(line, ' ');
     if (!l1 || !u1 || strcmp(l1, u1) != 0)
@@ -147,7 +170,10 @@ static int land_matches(const char *land, const char *line) {
     for (size_t i = 0; i < n; i++)
         if (line[i] != '0')
             return 0;
-    return n > 0;
+    /* zeros (a composed merge names no old value): the compare-and-swap here, against the ref as it is now (the ref is
+     * locked in the prepared phase, so it can't move between this look and the write) */
+    const char *l2 = strchr(l1 + 1, ' ');
+    return n > 0 && l2 && refs_read == 1 && current_is(l2 + 1, land, (size_t)(l1 - land));
 }
 
 static int listed(const char *list, const char *name) {
@@ -197,6 +223,8 @@ int main(int argc, char **argv) {
             continue;
         }
         strcpy(name, sp2 + 1);
+        if (refs_read < 0)
+            refs_read = read_refs();
         int wide = 0;
         for (const unsigned char *c = (const unsigned char *)name; *c; c++)
             if (*c >= 0x80)
@@ -209,8 +237,6 @@ int main(int argc, char **argv) {
         char raw[sizeof name];
         strcpy(raw, name);
         fold(name);
-        if (refs_read < 0)
-            refs_read = read_refs();
         if (!refs_read) {
             fprintf(stderr, "the platform's ref guard couldn't list the refs; nothing is written\n");
             refused = 1;

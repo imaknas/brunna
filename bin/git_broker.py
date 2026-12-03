@@ -429,6 +429,7 @@ class Broker:
         self.writers: dict[str, int] = {}                  # other calls running, per worktree git dir
         self.windows: dict[str, dict] = {}                 # a commit's pre-commit window, per worktree git dir
         self.exclude_locks: dict[str, threading.Lock] = {}   # exclude-add, one at a time per repo
+        self.land_locks: dict[str, threading.Lock] = {}      # land's move, one at a time per repo
         self.window_done = threading.Condition(self.lock)
 
     # ---------- start ----------
@@ -879,7 +880,6 @@ class Broker:
         that has it checked out (files and ref together), or by update-ref where none does, with the ref guard's land
         mark naming exactly that update (its compare-and-swap)."""
         import commit_title
-        import git_compose
         import memory_paths
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
             raise Answer(_("land takes the commit's full id; nothing was run"))
@@ -905,9 +905,13 @@ class Broker:
             return self.finish(conn, 0)
         if read("merge-base", "--is-ancestor", old, commit) is None:
             raise Answer(_("{commit} isn't a fast-forward of {ref}; nothing was landed", commit=commit[:12], ref=ref))
-        new_ones = (read("rev-list", "--max-count=10000", f"{old}..{commit}") or "").split()
-        mem = read("rev-list", "--max-count=100000", f"refs/heads/{memory_paths.BRANCH}")
-        if mem and set(new_ones) & set(mem.split()):
+        listed = read("rev-list", "--max-count=10001", f"{old}..{commit}")
+        has_mem = read("rev-parse", "-q", "--verify", f"refs/heads/{memory_paths.BRANCH}")
+        mem = read("rev-list", "--max-count=200001", f"refs/heads/{memory_paths.BRANCH}") if has_mem else ""
+        if listed is None or mem is None or len(listed.split()) > 10000 or len(mem.split()) > 200000:
+            raise Answer(_("{commit}'s history couldn't be checked against the memory branch whole; nothing was landed",
+                           commit=commit[:12]))   # fails closed: a read that failed, or a cap reached
+        if set(listed.split()) & set(mem.split()):
             raise Answer(_("{commit} carries commits of the memory branch; nothing was landed", commit=commit[:12]))
         if not self.memory_problems(ctx, commit):
             raise Answer(_("{commit}'s tree is a memory branch's; nothing was landed", commit=commit[:12]))
@@ -922,6 +926,18 @@ class Broker:
             gate = git_hooks.Gate(self, conn, ctx, call)
             if gate.child(gate.land_argv(commit), ctx["top"], None, git_hooks.GATE_TIMEOUT) != git_hooks.PASS:
                 raise Answer(_("the merge tiers didn't pass on {commit}; nothing was landed", commit=commit[:12]), 1)
+        with self.lock:   # one land per repo at a time, from here to the move (5d's code review, 1)
+            mine = self.land_locks.setdefault(os.path.realpath(ctx["common"]), threading.Lock())
+        with mine:
+            return self._land_move(conn, project, doc, projects, ctx, read, env, ref, old, commit)
+
+    def _land_move(self, conn, project, doc, projects, ctx, read, env, ref, old, commit) -> int:
+        """land's move, under its repo's land lock: the default branch read again (it may have moved while the tiers
+        ran: refused, never landed past what was checked), then moved with the guard's land mark."""
+        import git_compose
+        if (read("rev-parse", "-q", "--verify", ref) or "").strip() != old:
+            raise Answer(_("{ref} moved while {commit} was checked; nothing was landed, run it again", ref=ref,
+                           commit=commit[:12]))
         line = f"{old} {commit} {ref}"
         where = None
         for block in (read("worktree", "list", "--porcelain") or "").split("\n\n"):
@@ -934,7 +950,8 @@ class Broker:
                 if merge.kind != git_allow.COMPOSED or merge.op is None:
                     raise Answer(_("land's merge isn't served ({why}); nothing was landed", why=merge.reason or merge.kind))
                 wctx = {**self.context(project, doc, projects, where, merge), "land": line}
-                code = git_compose.run(self, conn, wctx, merge, None)
+                with self.writing(wctx, merge):   # a commit holding that worktree refuses this, and the other way round
+                    code = git_compose.run(self, conn, wctx, merge, None)
             else:
                 code, _o = self.run(conn, self.p1_argv({**ctx, "land": line}, ["update-ref", "-m", "land", ref, commit,
                                                                                 old]),
@@ -1792,7 +1809,7 @@ class Broker:
             if not origin or value.strip() != origin:
                 return _("{key}: only the URL the registry declares for {project}", key=key, project=ctx["project"])
             own = (origin,)   # a local registry remote (a platform-owned path, as url_ok allows the memory repos)
-        if section == "branch" and name == "merge" and value in self.protected(ctx):
+        if section == "branch" and name == "merge" and value.lower() in {r.lower() for r in self.protected(ctx)}:
             return _("{key}: {ref} is the default branch's", key=key, ref=value)
         why = git_fence.check_key(key, value, remotes, own)
         if why == "key":

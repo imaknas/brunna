@@ -326,7 +326,11 @@ def main() -> int:
         # hit; the hub's own declaration is read from the tree under test; docs/design/test-waiting.md B4).
         # A project whose git goes through the platform, from its sandbox (the broker's socket is there): land runs
         # them itself, on this commit, and moves the default branch (docs/design/git-broker.md, slice 5d)
-        via_land = policy.git_platform({**info, "name": proj}) and bool(names.env("GIT_SOCKET"))
+        via_land = policy.git_platform({**info, "name": proj}) and bool(names.env("GIT_SOCKET")) and not a.dry_run
+        landing = (info.get("paths") or {}).get("branch")
+        if via_land and landing and landing != base:   # land moves the registry's branch: the one rebased onto
+            return fail("main", _("the registry's branch is {branch}, but this merge rebased onto {base}",
+                                  branch=landing, base=base))
         if via_land:
             report["tests"] = {"cmd": "land", "ok": None, "tail": _("run by the platform's land")}
         elif info.get("tests") or proj == hubconf.hub_project():
@@ -352,13 +356,17 @@ def main() -> int:
             return 0
         # 4. fast-forward main
         if via_land:
-            r = subprocess.run([*hubconf.launch(hubconf.MAIN / "bin" / "broker_op.py"), "land", head], cwd=wt, text=True,
-                               capture_output=True)
-            out = (r.stdout + r.stderr).strip()
-            if out:
-                print(out)
-            report["tests"]["ok"] = r.returncode == 0 or None
-            if r.returncode != 0:
+            # land's output as it comes (its merge tiers can run for a long time), kept for the report's tail
+            p = subprocess.Popen([*hubconf.launch(hubconf.MAIN / "bin" / "broker_op.py"), "land", head], cwd=wt,
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            kept = []
+            for line_ in p.stdout:
+                print(line_, end="", flush=True)
+                kept = (kept + [line_])[-40:]
+            rc = p.wait()
+            out = "".join(kept).strip()
+            report["tests"].update(ok=(rc == 0) if info.get("tests") else None, tail=out)
+            if rc != 0:
                 return fail("main", _("the platform's land refused it:\n{output}", output=out[-1500:]))
             report["merged"] = True
         elif git(main_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != base:

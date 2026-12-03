@@ -258,8 +258,10 @@ land 只用在專案自己的 repo;什麼都沒執行
 <commit> 不是這個 repo 的 commit;什麼都沒執行
 <ref> 不在;什麼都沒執行
 <commit> 不是 <ref> 的 fast-forward;什麼都沒 land
+<commit> 的歷史沒辦法完整地跟記憶分支比對;什麼都沒 land
 <commit> 帶有記憶分支的 commit;什麼都沒 land
 <commit> 的樹是記憶分支的;什麼都沒 land
+檢查 <commit> 的時候 <ref> 移動了;什麼都沒 land,請再跑一次
 工作資料夾不是絕對路徑;什麼都沒執行
 <path> 不在 <project> 自己的資料夾裡,它的 git 只在那裡服務:請用專案裡的 worktree;什麼都沒執行
 不服務 <project>:<other> 的資料夾包含或共用它的資料夾,<other> 可以冒充它;什麼都沒執行

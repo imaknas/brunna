@@ -4359,7 +4359,8 @@ so P1, composed and network gits can all carry it.
   - `REF_GUARD_MEMORY=1` for a call in the memory checkout. Its writes to `refs/heads/agent-memory` pass; the default
     branch never does.
 
-  A request can't set either variable: `Broker.env` passes on only `ENV_PASS`. Any other phase passes.
+  (As built, these travel as `-c refguard.*` pairs, not environment variables: see "the ref guard as built".) Any
+  other phase passes.
 - **The hooks folders:**
   - `hooks/` (the forwarder's copies) gains a `reference-transaction` copy of the guard;
   - a new `guard/` holds the guard alone, for every other git the broker runs in the project's own repo: P1 ops,
@@ -4514,6 +4515,33 @@ and so does the Kelvin sign, or an NFD spelling. So:
     which is step 6's throwaway project;
   - `--no-overwrite-ignore` isn't served, so `land`'s composed merge treats an ignored file in the way as the composed
     checkout does. To measure in step 6.
+
+**Slice 5d, after the blind code review (12-04).** One blocking finding, five should-fix and five nits:
+- **Blocking: two lands at once could move main backwards.** The composed merge writes its ref without an old value,
+  and the guard took zeros on trust (reproduced by the review). Now:
+  - `land` takes a per-repo land lock for its move, re-reads the branch under it, and refuses when the branch moved
+    while the tiers ran;
+  - for an update whose old value is zeros, the guard compares the ref's current value (its listing now carries each
+    ref's object) with land's old value, while git holds the ref's lock.
+- **Should-fix:**
+  - `land`'s composed merge counts as a writer of that worktree, so a hooked commit there refuses it and the other way
+    round. A move refused halfway still leaves that checkout's files ahead of its ref: said here, and rare with the lock;
+  - the guard reads git's `'\X'` quoting (`!` is written so) and refuses a value too long to read whole;
+  - `land`'s memory-history check fails closed when a read fails or a cap is reached;
+  - merge-branch streams `land`'s output, says the tests passed only when the project declares tests and `land`
+    passed, keeps its dry run on the old path (tests in the session), and refuses when the registry's branch isn't the
+    base it rebased onto;
+  - the memory mark covers every op from the memory checkout: defence in depth only (`fetch_bundle` checks what
+    reaches the platform), as said in 5a.
+- **Nits taken:**
+  - the upstream rule compares folded names;
+  - the design text's old environment-variable wording is corrected.
+- **Nits left:** `_place` reuses copies by marker, not bytes (`etc/` is the owner's); more than 1 MB of ref names
+  refuses every write (it fails closed, and only the project can do it to itself).
+- **Tests added:**
+  - main moving while the tiers run, refused;
+  - the guard's compare-and-swap on a zero-old line;
+  - a `!` in another `-c` value.
 
 ### Owner-run push, built first (11-15)
 

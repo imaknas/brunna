@@ -1373,6 +1373,38 @@ class Land(RefGuardBase):
         self.assertEqual((self.ws / "wt-main" / "g").read_text(), "g\n", "the files moved with the ref")
         self.assertEqual(self.owner_git("status", "--porcelain", cwd=self.ws / "wt-main").stdout, "")
 
+    def test_main_moving_while_the_tiers_run_isnt_landed_past(self):
+        """5d's code review, 1: two lands at once, or main moved meanwhile, never move main backwards."""
+        new = self.commit_on_work()
+        other = self.owner_git("commit-tree", "main^{tree}", "-p", "main", "-m", "meanwhile").stdout.strip()
+        real = git_hooks.Gate.child
+
+        def child(g, argv, *a, **k):
+            code = real(g, argv, *a, **k)
+            self.owner_git("update-ref", "refs/heads/main", other)   # another land got there first
+            return code
+        with mock.patch.object(git_hooks.Gate, "child", child):
+            r = self.land(new)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("moved while", r.stderr.decode())
+        self.assertEqual(self.main(), other)
+
+    def test_the_guard_does_the_compare_and_swap_for_a_line_without_an_old_value(self):
+        guard = self.broker.etc / "guard"
+        old = self.main()
+        a = self.owner_git("commit-tree", "main^{tree}", "-p", old, "-m", "a").stdout.strip()
+        b = self.owner_git("commit-tree", "main^{tree}", "-p", old, "-m", "b").stdout.strip()
+        self.owner_git("update-ref", "refs/heads/main", a)   # main moved on past old
+        r = subprocess.run(["git", "-c", f"core.hooksPath={guard}", "-c", "refguard.protected=refs/heads/main",
+                            "-c", f"refguard.land={old} {b} refs/heads/main", "update-ref", "refs/heads/main", b],
+                           cwd=self.ws, capture_output=True, env=plain_env(self.home, self.owner_cfg))
+        self.assertNotEqual(r.returncode, 0, "the old value isn't what main is now")
+        self.assertEqual(self.main(), a)
+
+    def test_a_bang_in_another_setting_doesnt_hide_the_guards(self):
+        r = self.wrapped("-c", "user.name=Bo!b", "update-ref", "refs/heads/other", "side")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_land_refuses_what_merge_branch_refuses(self):
         before = self.main()
         side = self.owner_git("rev-parse", "side").stdout.strip()

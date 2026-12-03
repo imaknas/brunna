@@ -89,5 +89,7 @@
  "these commit titles are not Conventional Commits; nothing was landed:\n{titles}": "這些 commit 標題不是 Conventional Commits;什麼都沒 land:\n{titles}",
  "the merge tiers didn't pass on {commit}; nothing was landed": "{commit} 的 merge tiers 沒有通過;什麼都沒 land",
  "land's merge isn't served ({why}); nothing was landed": "land 的 merge 不被服務({why});什麼都沒 land",
- "{ref} landed at {commit}": "{ref} 已 land 到 {commit}"
+ "{ref} landed at {commit}": "{ref} 已 land 到 {commit}",
+ "{commit}'s history couldn't be checked against the memory branch whole; nothing was landed": "{commit} 的歷史沒辦法完整地跟記憶分支比對;什麼都沒 land",
+ "{ref} moved while {commit} was checked; nothing was landed, run it again": "檢查 {commit} 的時候 {ref} 移動了;什麼都沒 land,請再跑一次"
 }
