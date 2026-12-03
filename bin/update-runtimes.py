@@ -81,9 +81,14 @@ def _set_held(runtime: str, value: dict | None) -> None:
 def _problems(doc: dict) -> tuple[list[str], list[str]]:
     """(the alert's lines, their stable ids: check and reason, never the version)."""
     lines, ids = [], []
+    on = None
     for name, c in doc.get("checks", {}).items():
-        if c.get("holds") == "sessions" and c.get("state") == "fail":
+        if c.get("holds") == runtime_ports.HOLDS_SESSIONS and c.get("state") == "fail":
             continue   # it holds the user's sessions only, never the copy (doctor's confined row names it)
+        if c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") == "fail":
+            on = runtime_ports.git_platform_on() if on is None else on
+            if not on:
+                continue   # it holds switched-on projects only, and there is none (switching one on refuses it)
         if c.get("state") in ("fail", "error"):
             lines.append(_("{runtime} {version}: {check} {state}: {reason}", runtime=doc["runtime"],
                            version=doc["version"], check=name, state=c["state"], reason=c.get("reason") or "-"))

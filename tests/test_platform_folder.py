@@ -1,0 +1,194 @@
+"""A switched-on project's platform folder leaves its git dir (docs/design/git-broker.md, step 4): for a project whose git
+goes through the platform (enforce.git: platform) every place a sandbox of it wrote under .git/<platform>/ is under
+<top>/.brunna/, its sessions are rendered whole-tree denies on every .git and HEAD with no exception, and they run uv
+with no cache; for every other project each path, rendering and environment is as before. Switching on refuses while
+the platform's checked copy failed the session git fence.
+
+    bin/py -m unittest tests.test_platform_folder
+"""
+import importlib.machinery
+import importlib.util
+import json
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
+sys.path.insert(0, str(BIN))
+import hubconf  # noqa: E402
+import names  # noqa: E402
+import policy  # noqa: E402
+import runtime_claude as rc  # noqa: E402
+import runtime_codex  # noqa: E402
+import runtime_ports  # noqa: E402
+import tiers  # noqa: E402
+import who  # noqa: E402
+
+ON = {"enforce": {"sandbox": True, "git": "platform"}}
+OFF = {"enforce": {"sandbox": True}}
+TOP = f".{names.current('product')}"
+OLD = f".git/{names.current('repo_dir')}"
+
+
+def load(path: pathlib.Path, name: str):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(m)
+    return m
+
+
+class Workspaces(unittest.TestCase):
+    """Two registered projects: `on` (switched on) and `off` (sandboxed, not switched on)."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ws = {n: self.tmp / n for n in ("on", "off")}
+        for ws in self.ws.values():
+            (ws / ".git").mkdir(parents=True)
+        self.docs = {n: {"v": 2, "name": n, "paths": {"workspace": str(ws)}, **(ON if n == "on" else OFF)}
+                     for n, ws in self.ws.items()}
+        p = mock.patch.object(hubconf, "projects", lambda: self.docs)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def pol(self, name: str) -> dict:
+        return policy.policy(name, self.docs[name], {"projects": self.docs})
+
+
+class Paths(Workspaces):
+    def test_the_platform_folder(self):
+        on, off = self.ws["on"], self.ws["off"]
+        self.assertEqual(policy.platform_dir(on, self.docs["on"]), on / TOP)
+        self.assertEqual(policy.platform_dir(off, self.docs["off"]), off / OLD)
+        # a worktree: its own top for a switched-on project, its git dir for any other
+        self.assertEqual(policy.platform_dir(on / "wt", self.docs["on"], on / ".git" / "worktrees" / "wt"), on / "wt" / TOP)
+        self.assertEqual(policy.platform_dir(off / "wt", self.docs["off"], off / ".git" / "worktrees" / "wt"),
+                         off / ".git" / "worktrees" / "wt" / names.current("repo_dir"))
+        # found by a folder, through the registry
+        self.assertEqual(policy.project_at(on / "sub")["name"], "on")
+        self.assertIsNone(policy.project_at(self.tmp))
+
+    def test_the_tool_caches(self):
+        self.assertEqual(policy.cache_env(self.ws["on"], self.docs["on"])["UV_CACHE_DIR"], str(self.ws["on"] / TOP / "cache" / "uv"))
+        self.assertEqual(policy.cache_env(self.ws["off"], self.docs["off"])["UV_CACHE_DIR"],
+                         str(self.ws["off"] / OLD / "cache" / "uv"))
+        self.assertEqual(policy.cache_env(self.ws["off"]), policy.cache_env(self.ws["off"], self.docs["off"]))
+        self.assertEqual(self.pol("on")["env"], policy.cache_env(self.ws["on"], self.docs["on"]))
+        self.assertEqual(self.pol("off")["env"], policy.cache_env(self.ws["off"]))
+
+    def test_who_requests(self):
+        self.assertEqual(who.folder_rel(self.ws["on"]), f"{TOP}/who")
+        self.assertEqual(who.folder_rel(self.ws["off"]), f"{OLD}/who")
+
+    def test_codex_session_tmp(self):
+        self.assertEqual(runtime_codex.session_tmp(self.pol("on")), self.ws["on"] / TOP / "tmp")
+        self.assertEqual(runtime_codex.session_tmp(self.pol("off")), self.ws["off"] / OLD / "tmp")
+
+    def test_the_test_store_run_log_and_flaky_logs(self):
+        common = self.ws["on"] / ".git"
+        at = policy.platform_dir(self.ws["on"], self.docs["on"], common)
+        self.assertEqual(tiers.Store(common, at=at).path, self.ws["on"] / TOP / "test-results.jsonl")
+        self.assertEqual(tiers.RunLog(common, at).path, self.ws["on"] / TOP / "test-runs.jsonl")
+        self.assertEqual(tiers.Store(common).path, common / names.current("repo_dir") / "test-results.jsonl")
+        self.assertEqual(tiers.RunLog(common).path, common / names.current("repo_dir") / "test-runs.jsonl")
+        flaky = at / "tier-cache" / "on-full"
+        flaky.mkdir(parents=True)
+        (flaky / "flaky.jsonl").write_text(json.dumps({"at": "x", "module": "m"}) + "\n")
+        self.assertEqual(tiers.flaky_records(common, at), [{"at": "x", "module": "m", "tier": "on-full"}])
+        self.assertEqual(tiers.flaky_records(common), [])
+
+    def test_the_test_runners_environment(self):
+        tr = load(BIN / "test-runner.py", "test_runner_platform_folder")
+        for name, where in (("on", TOP), ("off", OLD)):
+            with self.subTest(name), mock.patch.dict("os.environ", {"UV_NO_CACHE": "1"}):
+                run = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+                with mock.patch.object(tr, "tier_tmp", lambda run, doc: str(run)):
+                    env, _identity = tr.base_env(self.ws[name], run, False, self.docs[name])
+                self.assertEqual(env["UV_CACHE_DIR"], str(self.ws[name] / where / "cache" / "uv"))
+                self.assertEqual(env["PLAYWRIGHT_BROWSERS_PATH"], str(self.ws[name] / where / "cache" / "playwright"))
+                # a session's uv choice reaches its tiers only for a switched-on project
+                self.assertEqual(env.get("UV_NO_CACHE"), "1" if name == "on" else None)
+
+
+class Rendering(Workspaces):
+    def test_a_switched_on_projects_session_fence(self):
+        sandbox, deny, _allow = rc.settings(self.pol("on"))
+        ws = str(self.ws["on"])
+        for spelled in rc._case_folds(".git"):
+            self.assertIn(f"Edit(/{ws}/**/{spelled})", deny)
+            self.assertIn(f"Edit(/{ws}/**/{spelled}/**)", deny)
+        for spelled in rc._case_folds("HEAD"):
+            self.assertIn(f"Edit(/{ws}/**/{spelled})", deny)
+            self.assertNotIn(f"Edit(/{ws}/**/{spelled}/**)", deny, "a folder named HEAD isn't a tree deny")
+        for root in rc.temp_roots():
+            self.assertIn(f"Edit(/{root}/**/.git)", deny)
+            self.assertIn(f"Edit(/{root}/**/HEAD)", deny)
+        # no exception anywhere: nothing under a .git is in allowWrite
+        self.assertFalse([w for w in sandbox["filesystem"]["allowWrite"] if "/.git" in str(w)])
+        self.assertEqual(sandbox["filesystem"]["allowWrite"], list(self.pol("on")["write"]))
+
+    def test_case_spellings_stay_out_of_the_shared_folds(self):
+        self.assertEqual(len(rc._case_folds(".git")), 8)
+        self.assertEqual(len(rc._case_folds("HEAD")), 16)
+        self.assertEqual(rc._folds(".git"), [".git"])
+
+    def test_nothing_changes_for_a_project_not_switched_on(self):
+        pol = self.pol("off")
+        self.assertIsNone(pol["git_fence"])
+        self.assertEqual(rc._fence_rules(pol), [])
+        sandbox, deny, _allow = rc.settings(pol)
+        self.assertFalse([r for r in deny if ".git)" in r or r.endswith("/HEAD)")])
+        self.assertEqual(sandbox["filesystem"]["allowWrite"], list(pol["write"]))
+
+    def test_uv_runs_without_a_cache_only_in_a_switched_on_projects_sessions(self):
+        self.assertEqual(rc.session_env(self.pol("on")).get("UV_NO_CACHE"), "1")
+        self.assertNotIn("UV_NO_CACHE", rc.session_env(self.pol("off")))
+
+
+class SwitchOn(unittest.TestCase):
+    """Switching on refuses while the platform's checked copy failed a check that holds switched-on projects only."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        import conformance
+        import git_broker
+        import runtime_store
+        self.gb, self.conformance = git_broker, conformance
+        entry = type("E", (), {"version": "2.1.400"})()
+        for target, name, value in ((runtime_store, "current", lambda rt: entry if rt == "claude" else None),
+                                    (conformance, "_results", lambda: self.tmp)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def result(self, **checks):
+        f = self.conformance.results_file("claude", "2.1.400")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "checks": checks}))
+
+    def test_refused_only_on_a_recorded_fail_of_such_a_check(self):
+        self.assertEqual(self.gb.session_fence_failures(), [], "no result recorded: the gate holds sessions later")
+        held = {"port": "control", "kind": "safety", "holds": runtime_ports.HOLDS_GIT_PLATFORM}
+        self.result(**{"git-fence": {**held, "state": "error"}, "control": {"kind": "safety", "state": "fail"}})
+        self.assertEqual(self.gb.session_fence_failures(), [], "an error or another check's fail isn't this")
+        self.result(**{"git-fence": {**held, "state": "fail"}})
+        got = self.gb.session_fence_failures()
+        self.assertEqual(len(got), 1)
+        self.assertIn("git-fence", got[0])
+        self.assertIn("2.1.400", got[0])
+
+    def test_not_ready_says_it(self):
+        self.result(**{"git-fence": {"kind": "safety", "state": "fail", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
+        with mock.patch.object(self.gb, "driver_gaps", lambda project, doc: []), \
+                mock.patch.object(self.gb, "owner_setting", lambda k: "explicit"):
+            why = self.gb.not_ready("proj", {"name": "proj", **ON})
+        self.assertTrue(any("git-fence" in w for w in why), why)
+
+
+if __name__ == "__main__":
+    unittest.main()

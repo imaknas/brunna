@@ -696,8 +696,15 @@ class Check(NamedTuple):
     login: bool = False
     # "sessions": what it holds is a property of the user's sessions of that version only: its fail gates those sessions
     # (gated) but doesn't hold back the platform's copy, whose runs never start where the property matters (the adapter's
-    # own rule, tested). An error still holds the copy back (runtime-codex.md, Step 1 r2, S7)
+    # own rule, tested). An error still holds the copy back (runtime-codex.md, Step 1 r2, S7).
+    # HOLDS_GIT_PLATFORM: what it holds matters only to a project whose git goes through the platform (its sessions,
+    # and the platform's runs for it: a lease renders the same fence). Its fail gates those projects' sessions only, and
+    # holds back the platform's copy only while one project is switched on (docs/design/git-broker.md, step 4)
     holds: str = ""
+
+
+HOLDS_SESSIONS = "sessions"
+HOLDS_GIT_PLATFORM = "git-platform"
 
 
 CHECK_STATES = ("pass", "fail", "error", "not-checkable")
@@ -1609,29 +1616,55 @@ def check_state(runtime: str, version: str, check: str) -> str | None:
     return c.get("state") if isinstance(c, dict) else None
 
 
-def _sessions_sandboxed(project) -> bool:
-    """Whether this project's sessions are sandboxed (policy.mail_outbox: enforce.sandbox), by its name now or one it had."""
+def _project_doc(project) -> dict | None:
+    """This project's registry entry, by its name now or one it had."""
     import hubconf
-    import policy
     docs = hubconf.projects()
     doc = docs.get(project) if isinstance(project, str) else None
     if doc is None and isinstance(project, str):
         doc = next((d for n, d in docs.items() if project in hubconf.former_names(n)), None)
-    return policy.mail_outbox(doc)
+    return doc
+
+
+def _sessions_sandboxed(project) -> bool:
+    """Whether this project's sessions are sandboxed (policy.mail_outbox: enforce.sandbox), by its name now or one it had."""
+    import policy
+    return policy.mail_outbox(_project_doc(project))
+
+
+def holding(result: dict | None, failed: list[str], doc: dict | None) -> list[str]:
+    """Of a result's failed checks, those that hold this project's sessions: a check that holds HOLDS_GIT_PLATFORM only
+    when the project's git goes through the platform (policy.git_platform; docs/design/git-broker.md, step 4)."""
+    import policy
+    checks = (result or {}).get("checks") or {}
+    on = policy.git_platform(doc)
+    return [n for n in failed if on or ((checks.get(n) or {}).get("holds")) != HOLDS_GIT_PLATFORM]
+
+
+def git_platform_on() -> bool:
+    """Whether any project's git goes through the platform (the registry; one that can't be read counts as yes)."""
+    try:
+        import hubconf
+        import policy
+        return any(policy.git_platform(d) for d in hubconf.projects().values())
+    except Exception:
+        return True
 
 
 def gated(session: str, rec: dict | None = None) -> list[str]:
     """The safety checks this session's version failed, when its project's sessions are sandboxed: the platform starts no
-    work in it. [] when not gated. A registry that can't be read then gates it (a recorded failure, and nothing to say the
+    work in it. [] when not gated. A check that holds only switched-on projects' sessions (HOLDS_GIT_PLATFORM) counts
+    only for such a project. A registry that can't be read then gates it (a recorded failure, and nothing to say the
     project isn't sandboxed)."""
     v = session_version(session, rec)
     if not v or not checkable_version(v.get("version")):
         return []
-    failed = failed_checks(session_result(v["runtime"], v["version"]), "safety")
+    result = session_result(v["runtime"], v["version"])
+    failed = failed_checks(result, "safety")
     if not failed:
         return []
     try:
-        return failed if _sessions_sandboxed(v.get("project")) else []
+        return holding(result, failed, _project_doc(v.get("project"))) if _sessions_sandboxed(v.get("project")) else []
     except Exception:
         return failed
 

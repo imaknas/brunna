@@ -338,10 +338,36 @@ def not_ready(project: str, doc: dict) -> list[str]:
         out.append(_("safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository "
                      "explicit): no project's git fence holds without it"))
     out += driver_gaps(project, doc)
+    out += session_fence_failures()
     if not FINISHED:
         out.append(_("the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and "
                      "the platform's own git work for it doesn't go through the broker (steps 3 and 5)",
                      project=project))
+    return out
+
+
+def session_fence_failures() -> list[str]:
+    """Why a switched-on project's sessions wouldn't be fenced: the platform's checked copy of a runtime (the version its
+    runs use, and the one the user's own copy is raised to) failed a check that holds only switched-on projects
+    (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence, docs/design/git-broker.md step 4). A copy with no recorded
+    result, or one whose check didn't run to a fail, refuses nothing here: the per-version gate holds its sessions once a
+    fail is recorded. Only reads."""
+    import conformance
+    import runtime_ports
+    import runtime_store
+    out = []
+    for rt in runtime_ports.RUNTIMES:
+        try:
+            cur = runtime_store.current(rt)
+            got = json.loads(conformance.results_file(rt, cur.version).read_text()) if cur else None
+        except (OSError, ValueError, RuntimeError, runtime_ports.Unsupported):
+            continue
+        checks = (got or {}).get("checks") or {}
+        failed = sorted(n for n, c in checks.items() if isinstance(c, dict) and c.get("state") == "fail"
+                        and c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM)
+        if failed:
+            out.append(_("the platform's {runtime} {version} failed {checks}: its sessions in a project switched on "
+                         "wouldn't be fenced", runtime=rt, version=cur.version, checks=", ".join(failed)))
     return out
 
 

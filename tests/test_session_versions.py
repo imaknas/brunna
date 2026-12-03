@@ -40,7 +40,8 @@ import test_mailbox_wake as tmw  # noqa: E402
 
 A, B, C = tcsr.A, tcsr.B, tcsr.C
 OLD, NEW = "2.1.300", "2.1.400"   # a version the user's sessions run; the platform's current copy (store_fixture's)
-DOCS = {"box": {"v": 2, "name": "box", "enforce": {"sandbox": True}}, "open": {"v": 2, "name": "open"}}
+DOCS = {"box": {"v": 2, "name": "box", "enforce": {"sandbox": True}}, "open": {"v": 2, "name": "open"},
+        "fenced": {"v": 2, "name": "fenced", "enforce": {"sandbox": True, "git": "platform"}}}
 
 
 class Instance(unittest.TestCase):
@@ -262,6 +263,23 @@ class Gate(Instance):
         self.result(control=("safety", "fail"))
         with mock.patch.object(hubconf, "former_names", lambda n: ["oldbox"] if n == "box" else []):
             self.assertEqual(runtime_ports.gated("S1"), ["control"])
+
+    def test_a_check_that_holds_switched_on_projects_gates_only_theirs(self):
+        """The session git fence (git-broker.md step 4): its fail holds the sessions of a project whose git goes through
+        the platform, never another sandboxed project's; any other safety fail still holds both."""
+        doc = self.result(control=("safety", "fail"), git_fence=("safety", "fail"))
+        doc["checks"]["git-fence"]["holds"] = runtime_ports.HOLDS_GIT_PLATFORM
+        runtime_ports.session_result_file("claude", OLD).write_text(json.dumps(doc))
+        self.version_file("S1", project="box")
+        self.version_file("S2", project="fenced")
+        self.assertEqual(runtime_ports.gated("S1"), ["control"])
+        self.assertEqual(runtime_ports.gated("S2"), ["control", "git-fence"])
+        doc["checks"]["control"]["state"] = "pass"
+        runtime_ports.session_result_file("claude", OLD).write_text(json.dumps(doc))
+        self.assertEqual(runtime_ports.gated("S1"), [])
+        self.assertEqual(runtime_ports.gated("S2"), ["git-fence"])
+        with mock.patch.object(hubconf, "projects", side_effect=OSError("unreadable")):
+            self.assertEqual(runtime_ports.gated("S1"), ["git-fence"], "unreadable: held")
 
     def test_a_registry_that_cant_be_read_gates_a_recorded_failure(self):
         self.version_file("S1", project="box")
@@ -934,7 +952,7 @@ class Results(Instance):
                          sorted(["lifecycle-events", "lifecycle-deny", "lifecycle-context", "instructions-reach",
                                  "sessions-read", "sessions-fork", "confine-sandbox", "control", "session-status",
                                  "session-summary", "wake", "worktree-maker", "session-write", "settings-taken",
-                                 "session-neutral", "nested-settings"]))
+                                 "session-neutral", "nested-settings", "git-fence"]))
         self.assertTrue(set(sides.values()) <= set(runtime_ports.CHECK_SIDES))
 
 

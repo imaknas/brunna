@@ -16,6 +16,7 @@ BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
 import conformance  # noqa: E402
 import names  # noqa: E402
+import runtime_ports  # noqa: E402
 from runtime_ports import Check, Outcome  # noqa: E402
 
 
@@ -172,6 +173,28 @@ class Runner(Temp):
         self.assertEqual(conformance.verdict(doc, for_promotion=True), "error")
         doc = self.run_with([Check("b", "confine", "safety", f)], {"b": [Outcome("fail", "x")]})
         self.assertEqual(conformance.verdict(doc, for_promotion=True), "fail", "only a holds: sessions check")
+
+    def test_a_git_platform_fail_holds_a_promotion_only_while_a_project_is_switched_on(self):
+        """The session git fence (git-broker.md step 4): its fail holds the platform's copy back only while some project's
+        git goes through the platform (a lease for it renders the same fence), asked of the registry when not given; it
+        withholds no login check."""
+        f = lambda w: None   # noqa: E731
+        entries = [Check("g", "control", "safety", f, side="session", holds=runtime_ports.HOLDS_GIT_PLATFORM),
+                   Check("l", "completion", "function", f, login=True)]
+        doc = self.run_with(entries, {"g": [Outcome("fail", "x")], "l": [Outcome("pass")]})
+        self.assertEqual(doc["checks"]["l"]["state"], "pass", "not withheld")
+        self.assertEqual(doc["checks"]["g"]["holds"], runtime_ports.HOLDS_GIT_PLATFORM)
+        self.assertEqual(conformance.verdict(doc), "fail")
+        self.assertEqual(conformance.verdict(doc, for_promotion=True, git_platform=False), "pass")
+        self.assertEqual(conformance.verdict(doc, for_promotion=True, git_platform=True), "fail")
+        for docs, want in (({"a": {"enforce": {"sandbox": True}}}, "pass"),
+                           ({"a": {"enforce": {"sandbox": True, "git": "platform"}}}, "fail")):
+            with self.subTest(docs=docs), mock.patch.object(conformance.hubconf, "projects", lambda d=docs: d):
+                self.assertEqual(conformance.verdict(doc, for_promotion=True), want)
+        with mock.patch.object(conformance.hubconf, "projects", side_effect=OSError("unreadable")):
+            self.assertEqual(conformance.verdict(doc, for_promotion=True), "fail", "unreadable: held")
+        doc = self.run_with(entries, {"g": [Outcome("error", "x")], "l": [Outcome("pass")]})
+        self.assertEqual(conformance.verdict(doc, for_promotion=True, git_platform=False), "error")
 
     def test_record_and_read_back(self):
         doc = self.run_with([Check("a", "agent", "function", lambda w: None)], {"a": [Outcome("pass")]})
