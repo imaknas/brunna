@@ -51,7 +51,7 @@ needing a guarantee it lacks (the git fence on Linux), or a machine that can't s
 asked for, never run unsandboxed.
 argv is exec'd directly (`sandbox-exec -f <profile> <argv>`, `bin/landlock-exec <plan> -- <argv>`), no shell string in
 between; the environment gets only PATH, HOME, TMPDIR, LANG (TMPDIR: a capability job's is one its adapter lets it write;
-the platform's own runs get a folder under hubconf.private_tmp(), which no sandbox reaches).
+the platform's own runs get .state/cap-runner/<project>/<id>.tmp, which no sandbox reaches, removed when they end).
 On a timeout the whole process group is killed; at most cap_runner.concurrency at a time, 1 per project (the rest
 queue).
 Each job logs one line in .state/cap-runner/log.jsonl; jobs/ and profiles finished more than 7 days ago are cleaned up.
@@ -741,9 +741,11 @@ class Runner:
             env = {"PATH": hubconf.LAUNCHD_PATH, "HOME": str(pathlib.Path.home()),
                    "LANG": os.environ.get("LANG", "en_US.UTF-8")}
             if r.get("kind") in ("complete", "agent", "service"):
-                # the platform's own runs get a temp folder of their own no sandbox reaches, removed when they end; a
-                # capability job one its sandbox lets it write (below), a print its scratch
-                job.tmp = hubconf.private_tmp() / f"cap-runner-{job.project}-{job.id}"
+                # the platform's own runs get a temp folder of their own in platform state, which no sandbox reaches
+                # (as their .in.json), removed when they end; a capability job one its sandbox lets it write (below), a
+                # print its scratch
+                job.tmp = DIR / job.project / f"{job.id}.tmp"
+                job.tmp.parent.mkdir(parents=True, exist_ok=True)
                 job.tmp.mkdir(mode=0o700)
                 env["TMPDIR"] = str(job.tmp)
             if r.get("kind") == "complete":
@@ -965,6 +967,9 @@ class Runner:
         for p in [*DIR.glob("*/*.sb"), *DIR.glob("*/*.plan.json"), *DIR.glob("*/*.in.json")]:
             if p.stat().st_mtime < cutoff:
                 p.unlink(missing_ok=True)
+        for p in DIR.glob("*/*.tmp"):   # a platform run's temp folder its end didn't remove (a restart)
+            if p.is_dir() and not p.is_symlink() and p.stat().st_mtime < cutoff:
+                shutil.rmtree(p, ignore_errors=True)
 
     def note_active(self) -> None:
         """ACTIVE when the number of jobs in flight changed: a restart now would mark them lost (render-services

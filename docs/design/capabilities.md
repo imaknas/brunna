@@ -1066,5 +1066,6 @@ Not verified: a Linux host outside a container (systemd user manager, the runner
 Open: a refusal is told as `rejected` with its reason, the same state as a malformed request; a state of its own for "this
 machine can't give it" (so a client can tell the two apart without reading the text) is not built.
 
-The platform's own runs (model calls, agent calls, a service's CLI) get `TMPDIR` in a folder under
-`hubconf.private_tmp()`, which no sandbox reaches; only a capability job gets the adapter's temp area.
+The platform's own runs (model calls, agent calls, a service's CLI) get `TMPDIR` in a folder of their own in platform
+state (`.state/cap-runner/<project>/<id>.tmp`, beside their `.in.json`), which no sandbox reaches, removed when they end;
+only a capability job gets the adapter's temp area.
