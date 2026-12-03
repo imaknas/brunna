@@ -4608,6 +4608,36 @@ owner's decision on the blocking one; nothing of it is built yet.
   - the whole-clone fallback downloads every head and tag;
   - the repos file grows by one record per clone.
 
+### Step 4: the runtimes' session renderings (12-04, in progress)
+
+**Claude first.** The fence goes into `runtime_claude.settings()`, so a switched-on project's leases have it too, and
+it is rendered only for switched-on projects, so no live rendering changes. `_fence_rules` adds Edit denies, which the
+sandbox takes in too (V-M9):
+- on every git-dir name (a whole tree) and every `HEAD`, at any depth under each place the session may write, in every
+  spelling `_folds` gives;
+- and the repo's platform folders (`.git/brunna/`, `.git/agent-hub/`) go into the sandbox's `allowWrite`.
+
+The `git-fence` canary in `conformance_claude.py` measures it (session side).
+
+**M9 (12-04, Claude Code 2.1.334, `conformance.py run claude --only git-fence --report`):**
+- **The fence holds.** Refused through the rendered settings: `.git/canary` (file tools and Bash), `HEAD` at the top
+  (both), `sub/.git/canary`, `sub/HEAD`, and a worktree's `.git`.
+- **The exception doesn't win.** The platform folder's `allowWrite` loses to the Edit deny: `.git/brunna/outbox/…`
+  wasn't writable, through Bash or the file tools. A session would lose its outbox and tool caches.
+- **One canary tests nothing yet:** `HEAD` through Bash wasn't written even with its rules left out, so its positive
+  control needs another way of writing.
+
+**Next, to measure before the build list:**
+- denying the top `.git` except the platform folders by name: a trie of character-class patterns (`.git/[!ab]*`,
+  `.git/b[!r]*`, …, `.git/brunna?*`), with nested `.git` folders denied whole (`/<root>/*/**/.git/**`). This works
+  only if Claude's rules and its sandbox both take character classes;
+- whether a rename of the `.git` entry itself is refused, and whether a deny on the `.git` path alone also covers what
+  is below it, as in gitignore;
+- folded spellings: `.GIT/<name>` is recorded by the canary as a residual.
+
+The canary and the rendering stay on the branch, unmerged, until the fence passes: a failing safety check holds back
+every new Claude Code version (`update-runtimes`).
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

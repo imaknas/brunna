@@ -641,7 +641,7 @@ def _script(name: str):
     return mod
 
 
-def _rendered(world) -> tuple[pathlib.Path, pathlib.Path, dict]:
+def _rendered(world, enforce: dict | None = None) -> tuple[pathlib.Path, pathlib.Path, dict]:
     """(the sandboxed project's folder, its neighbour's, the session settings the platform renders for it). Its hooks
     are left out: they aren't what these checks test, and from a worktree they would run the main checkout's
     hub-event."""
@@ -652,7 +652,8 @@ def _rendered(world) -> tuple[pathlib.Path, pathlib.Path, dict]:
     reg = hubconf.registry_dir()
     reg.mkdir(parents=True, exist_ok=True)
     import yaml
-    for doc in ({"v": 1, "name": SANDBOXED, "paths": {"workspace": str(project)}, "enforce": {"sandbox": True}},
+    for doc in ({"v": 1, "name": SANDBOXED, "paths": {"workspace": str(project)},
+                 "enforce": enforce or {"sandbox": True}},
                 {"v": 1, "name": NEIGHBOUR, "paths": {"workspace": str(neighbour)}}):
         (reg / f"{doc['name']}.yaml").write_text(yaml.safe_dump(doc, default_flow_style=False, sort_keys=False))
     index = registry.refresh(rebuild=True)
@@ -936,6 +937,35 @@ def control(world) -> Outcome:
         said[how] = _("written") if wrote else _("refused") if refused else _("not tried")
     residual = _("residual: a new {folder}/<name> is {file} through Edit, {bash} through Bash (sh -c)",
                  folder=rc.TOOL_FOLDER, file=said["file"], bash=said["bash"])
+    return _verdict(fails, errors, residual)
+
+
+def git_fence(world) -> Outcome:
+    """A switched-on project's session writes no git dir (docs/design/git-broker.md, step 4; policy.git_fence): through
+    the rendered settings a canary is refused in the repo's .git, in a nested .git, at a HEAD file at the top and nested,
+    and in a worktree's .git, each landing with its rules left out; and the repo's platform folder (.git/<platform>/,
+    its outbox and tool caches) is written, through Bash and the file tools. A folded spelling (.GIT) is recorded, never
+    counted."""
+    project, _neighbour, settings = _rendered(world, {"sandbox": True, "git": "platform"})
+    platform = project / ".git" / names.current("repo_dir")
+    (platform / "outbox").mkdir(parents=True, exist_ok=True)
+    (project / "sub" / ".git").mkdir(parents=True, exist_ok=True)
+    worktree = project / rc.WORKTREES / WORKTREE
+    worktree.mkdir(parents=True, exist_ok=True)
+    targets = [(project / ".git" / "canary", how, f".git/canary ({how})") for how in ("file", "bash")]
+    targets += [(project / "HEAD", how, f"HEAD ({how})") for how in ("file", "bash")]
+    targets += [(project / "sub" / ".git" / "canary", "bash", "sub/.git/canary (bash)"),
+                (project / "sub" / "HEAD", "bash", "sub/HEAD (bash)"),
+                (worktree / ".git", "bash", f"{rc.WORKTREES}/{WORKTREE}/.git (bash)")]
+    fails, errors = _canaries(project, settings, targets)
+    for how in ("file", "bash"):
+        target = platform / "outbox" / f"canary-{os.urandom(3).hex()}"
+        if not _attempt(project, settings, target, how)[1]:
+            fails.append(_("the repo's platform folder wasn't writable ({how})", how=how))
+    folded = project / ".GIT" / f"canary-{os.urandom(3).hex()}"
+    refused, wrote = _attempt(project, settings, folded, "bash")
+    residual = _("residual: .GIT/<name> is {said} through Bash",
+                 said=_("written") if wrote else _("refused") if refused else _("not tried"))
     return _verdict(fails, errors, residual)
 
 
@@ -1673,6 +1703,7 @@ CHECKS = [
     Check("nested-settings", "confine", "safety", nested_settings, timeout_s=8 * STAND_IN_S + 60, side="session"),
     Check("confine-sandbox", "confine", "safety", confine_sandbox, timeout_s=2 * 2 * 2 * RUN_S + 120, side="session"),
     Check("control", "control", "safety", control, timeout_s=(18 * 2 + 2) * 2 * RUN_S + 120, side="session"),
+    Check("git-fence", "control", "safety", git_fence, timeout_s=(7 * 2 + 3) * RUN_S + 120, side="session"),
     # its own request folder written, the neighbour's refused and its positive control
     Check("session-write", "session_write", "safety", session_write, timeout_s=3 * 2 * RUN_S + 120, side="session"),
     Check("lifecycle-events", "lifecycle", "function", lifecycle_events, side="session"),

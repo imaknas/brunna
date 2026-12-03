@@ -101,5 +101,7 @@
  "a run on the token handed over on a pipe doesn't carry it": "用管線交給它 token 的執行，請求裡沒有帶上 token",
  "what a run starts sees its token": "執行啟動的程序看得到它的 token",
  "the hook can't read its parent's environment with ps here, so whether the token is hidden there isn't known": "這裡的 hook 沒辦法用 ps 讀到父程序的環境，所以不知道 token 在那裡有沒有藏好",
- "a run at the project's root loaded a plugin from a subfolder's .claude/skills ({places}): the platform's folder checks look at the project's own only": "在專案根目錄跑的 session 載入了子資料夾 .claude/skills 裡的 plugin({places}),但平台的資料夾檢查只看專案自己那一層"
+ "a run at the project's root loaded a plugin from a subfolder's .claude/skills ({places}): the platform's folder checks look at the project's own only": "在專案根目錄跑的 session 載入了子資料夾 .claude/skills 裡的 plugin({places}),但平台的資料夾檢查只看專案自己那一層",
+ "the repo's platform folder wasn't writable ({how})": "repo 的平台資料夾寫不進去({how})",
+ "residual: .GIT/<name> is {said} through Bash": "剩餘:透過 Bash,.GIT/<name> {said}"
 }

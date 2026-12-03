@@ -325,6 +325,7 @@ def settings(pol: dict) -> tuple[dict, list[str], list[str]]:
     # as them, and where else the session may write (_protect_rules)
     ws = pol.get("workspace")
     deny += _protect_rules(pol)
+    deny += _fence_rules(pol)
     # and every other entry present in its tool folder, the workspace's and each worktree's (V-M9: the folder can't be
     # one rule for sessions), for the file tools and Bash both
     present = present_controls(ws).paths if ws else []
@@ -348,7 +349,7 @@ def settings(pol: dict) -> tuple[dict, list[str], list[str]]:
         "failIfUnavailable": True,
         "allowUnsandboxedCommands": False,
         "filesystem": {
-            "allowWrite": list(pol["write"]),
+            "allowWrite": list(dict.fromkeys([*pol["write"], *((pol.get("git_fence") or {}).get("repo_dirs") or [])])),
             **({"denyWrite": list(dict.fromkeys([_tilde(x) for p in present for x in _entry_spellings(p)]
                                                 + [_tilde(x) for x in _spelled(others)]))}
                if present or others else {}),
@@ -437,6 +438,29 @@ def _protect_rules(pol: dict) -> list[str]:
     return list(dict.fromkeys(r for c in pol.get("protect") or [] if c["tree"] for name in _folds(c["name"])
                               for root in roots
                               for r in (f"Edit(/{root}/**/{name})", f"Edit(/{root}/**/{name}/**)")))
+
+
+def _fence_rules(pol: dict) -> list[str]:
+    """The git fence (policy.git_fence; docs/design/git-broker.md, step 4) for a project whose git goes through the
+    platform: Edit denies, which the sandbox takes in too (V-M9), on every git-dir name (a whole tree) and every file name
+    git takes as one (HEAD), at any depth under each place the session may write, in every spelling the volume folds to
+    them. The repo's platform folder (.git/<platform>/: its outbox, tool caches, the test runner's store) is in the
+    sandbox's allowWrite (settings()); whether that wins over these denies is the git-fence canary's measurement. None
+    for a project that isn't switched on: its rules are as before."""
+    fence = pol.get("git_fence")
+    ws = pol.get("workspace")
+    if not fence or not ws:
+        return []
+    roots = list(dict.fromkeys([str(ws), *(os.path.expanduser(str(w)) for w in pol.get("write") or []),
+                                *temp_roots()]))
+    out = []
+    for root in roots:
+        for name in fence.get("names") or []:
+            for f in _folds(name):
+                out += [f"Edit(/{root}/**/{f})", f"Edit(/{root}/**/{f}/**)"]
+        for name in fence.get("files") or []:
+            out += [f"Edit(/{root}/**/{f})" for f in _folds(name)]
+    return list(dict.fromkeys(out))
 
 
 def _other_controls(pol: dict) -> list[pathlib.Path]:
