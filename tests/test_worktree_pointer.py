@@ -241,6 +241,36 @@ class RealWorktrees(Fixture):
         self.assertEqual(self.scope(wt, self.ws["box"]), (0, str(self.ws["box"] / ".agent-memory")))
 
 
+class SandboxedWorktreeOutsideItsFolder(Fixture):
+    """A worktree an app (Paseo, Orca, herdr…) made for a sandboxed project outside its folder gets nothing from the hook, and
+    the session there is told so (docs/design/workspace-apps.md, "Sandboxed projects"): no sandbox, no hooks, no memory. What
+    is said names the project as the platform knows it and nothing from the folder."""
+
+    def outside(self):
+        self.tree("box")
+        real = self.tmp / "outside" / "real-folder-name"
+        real.parent.mkdir()
+        self.git("-C", self.ws["box"], "worktree", "add", "-q", real, "-b", "outside")
+        return real
+
+    def test_the_start_says_there_is_no_sandbox_and_does_nothing_else(self):
+        real = self.outside()
+        self.assertEqual(self.scope(real, self.ws["box"])[0], 0, "the platform knows whose it is")
+        r = self.run_hook("start", real, "SessionStart")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("box", r.stdout)
+        self.assertIn("sandbox", r.stdout)
+        self.assertNotIn("real-folder-name", r.stdout, "nothing from the folder is printed")
+        self.assertFalse((real / ".agent-memory").exists() or (real / ".agent-memory").is_symlink(), "no link made")
+        self.assertFalse((real / ".claude").exists(), "no settings written")
+
+    def test_no_other_event_says_it(self):
+        real = self.outside()
+        for what, name in (("end", "SessionEnd"), ("prompt", "UserPromptSubmit"), ("nudge", "PostToolUse")):
+            r = self.run_hook(what, real, name)
+            self.assertNotIn("sandbox", r.stdout, what)
+
+
 class BackPointer(Fixture):
     def test_main_checkout_believes_only_what_it_can(self):
         wt = self.tree("open")

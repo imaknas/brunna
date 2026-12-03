@@ -103,7 +103,12 @@ if [ -z "${HUB_AS_PROJECT:-}" ]; then
        # write them there itself (the sandbox's protect list), so they are a plain file written here, not a link
        [ "$event" = start ] || exit 0   # a prompt or a tool call has nothing left to do as the project
        # a folder swapped for a link elsewhere isn't this project's to run in, nor another's to print from into this session
-       case "$top/" in "$owner/"*) ;; *) exit 0 ;; esac
+       # (a folder outside the project's own, such as a worktree an app made elsewhere, is left as it is: nothing is run or
+       # printed from it. The session there has no sandbox and no hooks, so it is told, in words that name only the project
+       # the platform knows it by and nothing from the folder: docs/design/workspace-apps.md, "Sandboxed projects")
+       case "$top/" in "$owner/"*) ;; *)
+         hub_say "(brunna: this session is in a git worktree of {project}, outside {project}'s own folder, and {project} runs in a sandbox. A session here has none of that sandbox, its deny rules or the platform's hooks, and gets no memory, mail or rules. To keep them, open the session in {project}'s own folder, or use the coding agent's own worktree mode there.)" project="$project"
+         exit 0 ;; esac
        "$HUB/bin/py" "$HUB/bin/render-project-settings.py" --worktree "$top" 2>/dev/null
        AGENT_HUB_OFFLINE=1 "$HUB/bin/py" "$HUB/bin/project_git.py" run-as "$project" "$top" -- \
          /bin/bash -p "$HUB/bin/worktree-memory.sh" --as-project "$event" </dev/null

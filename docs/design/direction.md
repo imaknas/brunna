@@ -379,10 +379,11 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   `~/.herdr/worktrees`) are outside a project's folder too, so a sandboxed project's session there has no sandbox
   (measured 12-03, `workspace-apps.md`); no veto route known.
 - **Paseo, Orca, T3 Code** (`workspace-apps.md`, 12-02): researched and measured (worktrees, the start hook, letters,
-  `merge-branch`, delete; a sandboxed project in Paseo and Orca); nothing built. Left: the project rule for
+  `merge-branch`, delete; a sandboxed project in Paseo and Orca); no panel or plugin built. Left: the project rule for
   `.worktreeinclude`; **a sandboxed project's session in these apps' worktrees runs with no sandbox** (the start hook
-  exits silently outside the project's folder; an Orca plugin that vetoes the create was measured to work, a Paseo one
-  is untried); a Paseo panel first; Orca's worker plugin runs `brunna glance`, polls and shows a status item (a
+  exits silently outside the project's folder; built 12-03 as saying so, not a ban: the start hook prints a notice and
+  the status page and glance list such worktrees; an Orca plugin that vetoes the create was measured to work and could
+  be an opt-in, a Paseo one is untried); a Paseo panel first; Orca's worker plugin runs `brunna glance`, polls and shows a status item (a
   notification needs a capability not granted); T3 Code layer 1 only; a whole turn, the prompt and stop hooks and
   Linux not run.
 - **Two designs never moved here:** the schedule-hardening phase 1 and phase 2 designs (10-21/22: the central registry,

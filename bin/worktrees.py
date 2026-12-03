@@ -57,6 +57,7 @@ import unicodedata
 import gitdirs
 import hubconf
 import i18n
+import isolation
 import nofollow
 import project_git
 import runtime_ports
@@ -129,6 +130,19 @@ def ungated_main_commits(shas: list[str], project: str) -> int:
     return sum(1 for s in shas if s not in gated)
 
 
+def outside_its_folder(project: str, wts: list[dict]) -> list[dict]:
+    """The worktrees that exist of a project that runs in a sandbox and are not under its own folder, such as the ones
+    Paseo, Orca or herdr make elsewhere: the start hook leaves them alone (worktree-memory.sh), so a session there has no
+    sandbox, no deny rules and none of the platform's hooks (docs/design/workspace-apps.md, "Sandboxed projects"). The
+    paths are what git recorded, read as the project, and are compared as text with the project's folder as written and as it resolves."""
+    entry, ws = hubconf.projects().get(project), hubconf.workspace(project)
+    if not entry or not ws or not isolation.sandboxed(entry):
+        return []
+    roots = {os.path.normpath(str(ws)), os.path.normpath(os.path.realpath(ws))}
+    return [w for w in wts if w.get("exists")
+            and not any(os.path.normpath(w["path"]) == r or os.path.normpath(w["path"]).startswith(r + os.sep) for r in roots)]
+
+
 def summary(project: str, f: dict) -> dict:
     wts = f.get("worktrees", [])
     touched: dict[str, list[str]] = {}
@@ -136,7 +150,7 @@ def summary(project: str, f: dict) -> dict:
         if not w["merged"]:
             for p in w["files"]:
                 touched.setdefault(p, []).append(w["branch"])
-    return {"worktrees": wts, "overlaps": {p: bs for p, bs in touched.items() if len(bs) > 1},
+    return {"worktrees": wts, "outside": outside_its_folder(project, wts), "overlaps": {p: bs for p, bs in touched.items() if len(bs) > 1},
             "ungated_main_7d": ungated_main_commits(f.get("main", []), project),
             **({"unavailable": f["unavailable"]} if "unavailable" in f else {})}
 

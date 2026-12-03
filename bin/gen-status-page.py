@@ -751,6 +751,11 @@ def main() -> None:
             if info.get("unavailable"):   # its git runs only as the project, and that didn't work: said, not hidden
                 alerts.append(("bad", _("{project}: its worktrees could not be read ({why})", project=proj,
                                         why=info["unavailable"][:200])))
+            if info.get("outside"):   # the start hook leaves these alone: a session there has no sandbox (workspace-apps.md)
+                alerts.append(("notify", _("{project}: {n} {n:worktree|worktrees} outside its own folder ({branches}); a "
+                                           "session in {n:it|them} has none of the project's sandbox, its deny rules or "
+                                           "the platform's hooks", project=proj, n=len(info["outside"]),
+                                           branches=", ".join(w["branch"][:60] for w in info["outside"][:5]))))
             for w in info["worktrees"]:
                 state_txt = _("merged") + (_(", can be cleaned up (bin/prune-worktrees)") if w["clean"]
                                            else _(", has uncommitted changes")) if w["merged"] \

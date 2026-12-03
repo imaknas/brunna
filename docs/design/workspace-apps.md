@@ -2,7 +2,7 @@
 
 Status (12-02): researched from each app's own documentation, then measured on macOS: Paseo 0.18.2, Orca 1.4.285 and
 T3 Code 0.1.13, each against an onboarded scratch project that is not sandboxed, and Paseo and Orca against one that
-is. Nothing is built.
+is. No panel or plugin is built; the one thing the platform does is say it when a sandboxed project's worktree is outside its folder (see Sandboxed projects).
 
 Added 12-03: **herdr itself** has the same sandboxed-project gap, measured on herdr 0.9.5 (see "Sandboxed projects").
 
@@ -107,7 +107,22 @@ Two routes exist, one per app, neither built:
   still runs as the owner there, which is the race the platform closes.
 
 Until one is built the rule is: **a sandboxed project's sessions use its coding agent's own worktree mode, not these
-apps' (herdr's included)** (the app can still show its agents). Nothing enforces that today.
+apps' (herdr's included)** (the app can still show its agents). That is guidance for the owner and nothing forbids it:
+the platform does not stop an app from making the worktree, and no rule file says so, because a session in such a
+worktree gets no rules file and the one who clicks "new worktree" reads none. What the platform does instead is **say
+it** (decided 12-03, the owner chose this over a ban, which would change how people already work):
+
+- **At the session's start** `worktree-memory.sh` prints one fixed notice in a sandboxed project's worktree that is
+  outside its folder: it runs in a sandbox, a session here has none of it and gets no memory, mail or rules, and what
+  to do (open the session in the project's own folder, or use the coding agent's own worktree mode). It names only
+  the project as the platform knows it, nothing taken from the folder, and still runs and links nothing there.
+- **On the status page and in `brunna glance`** a notify-level alert per such project: how many of its worktrees are
+  outside its own folder, with the branch names (`worktrees.outside_its_folder`, from the same facts the worktree table
+  uses, so no extra git). It stays while the worktree exists and goes with it.
+
+Not done, on purpose: refusing the creation (Orca's plugin would do it; it could be offered as an opt-in), and writing
+the sandbox into the outside worktree (the settings are per project folder, and git still ran as the owner when it was
+made).
 
 ## Layer 2: a panel
 
@@ -191,16 +206,16 @@ does not apply to them as it does to Orca's terminal send. Still only on demand,
 
 ## Decided and open
 
-- Nothing is built, as with herdr: the reason to support an app is its users' reach.
+- No panel or plugin is built, as with herdr: the reason to support an app is its users' reach.
 - Order if built: **Paseo** panel first (the plugin runs on the hub machine; the phone is the new reach), the rule for
   `.worktreeinclude` in the project rules, then Orca (its worker plugin is measured to run brunna, poll, show a status
   item and veto), then T3 Code's layer 1 notes only.
-- Open: **sandboxed projects**. The session in a worktree outside the project has no sandbox. Guards, in order of
-  cost: `worktree-memory.sh` saying so (one line printed into the session, and an alert) instead of exiting silently;
-  `render-project-settings` or doctor listing a sandboxed project's worktrees that are outside its folder; an Orca
-  guard plugin (measured to work) and a Paseo worktree-manager plugin, which would need a way for a client to ask
-  brunna which projects are sandboxed.
-- Open: what the project rules say about these apps' worktrees (`.worktreeinclude`, the sandbox rule above).
+- **Sandboxed projects** (12-03): the two cheapest guards are built, as saying and not as a ban: `worktree-memory.sh`
+  prints a notice instead of exiting silently, and the status page and glance list a sandboxed project's worktrees that
+  are outside its folder. Open, and an opt-in if built: an Orca guard plugin (measured to work) and a Paseo
+  worktree-manager plugin, which would need a way for a client to ask brunna which projects are sandboxed.
+- Open: what the project rules say about these apps' worktrees (`.worktreeinclude`). The sandbox guidance is not a
+  rule file's business: a session in such a worktree reads none, see Sandboxed projects.
 - Open: the owner's decision on adding GitHub topics or a mods listing for Paseo, as `herdr-mod` was for herdr.
 - Open: the aborted-hook lock (a stale `agent-hub-op.lock` that nothing clears), if it should be cleared by the next
   sync once no process holds it.
