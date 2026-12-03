@@ -178,8 +178,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      project's own processes those checks stay advisory, as today (`--no-verify`). Slice 2 built 12-03: a
      project's own hooks folder (registry `git_hooks`), its `pre-commit`, `prepare-commit-msg`, `commit-msg` and
      `post-commit` run inside its sandbox before the platform's checks read the result, with the worktree's index and
-     HEAD held for the commit. Slices 3–4 (the hook-tool token and `PRE_COMMIT_HOME`, named drivers) are open; the
-     owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
+     HEAD held for the commit. Slice 3 built 12-03: hook tools (lint-staged, the pre-commit framework) write the
+     commit's in-flight index while its pre-commit runs, a window of named forms pinned to that index, and
+     lint-staged's revert works; whether lint-staged's patch inside `.git` is served is the owner's question
+     (m12032307-108b, refused meanwhile with nothing changed). Open: `PRE_COMMIT_HOME` and the framework's remote hook
+     repos (a merge of their own), slice 4 (named drivers). The owner decided A–E as recommended on 12-03. D is the default branch enforced in step 5. E, the test pass store, which a sandboxed project could write, is
      built 12-03 as a change of its own ("Open point E"): a run started outside the project's sandbox keeps
      `<state>/test-results/<project>.jsonl` and believes only what the run inside reports on a pipe; a session's own run
      inside the sandbox keeps the repo's store (the owner's decision, 12-03: "keep", since that path can move main itself until D). **Left before the owner switches a first project on:** step 3's other slices, steps 4–6 (the
