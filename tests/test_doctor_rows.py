@@ -191,9 +191,11 @@ class Doctor(unittest.TestCase):
     def doctor(self, no_sandbox=None) -> list[tuple[str, str, str]]:
         rows = []
         import appliers
+        import git_hooks
         import isolation
         import upgrade
         patches = [
+            mock.patch.object(git_hooks, "toolchain", self.toolchain),   # the compiler's lookup: the machine's
             mock.patch.dict(os.environ, {"AGENT_HUB_CONFIG": str(self.tmp / "config"),
                                          "AGENT_HUB_SECRETS": str(self.tmp / "secrets"), "HOME": str(self.tmp / "home")}),
             mock.patch.object(hubconf, "_cfg", self.cfg),
@@ -394,6 +396,22 @@ class Doctor(unittest.TestCase):
                        '"at": "2026-11-15T10:00:00+08:00"}]}')
         self.assertEqual(self.git_rows()[1], ("bad", T(self.GIT_ON, project="boxed", rebuilt=T(
             "rebuilt {time}", time="2026-11-15T10:00:00+08:00")), T(self.GIT_ON_FIX)))
+
+    def toolchain(self):
+        if getattr(self, "no_compiler", None):
+            import git_hooks
+            raise git_hooks.Unavailable(self.no_compiler)
+        return "/dev/clang", "/dev/sdk"
+
+    def test_a_switched_on_project_without_a_compiler_is_told_the_broker_wont_start(self):
+        self.projects = {"boxed": {"name": "boxed", "enforce": {"sandbox": True, "git": "platform"}}}
+        self.guarantees = [*self.guarantees, "git-dirs-fenced"]
+        row = ("bad", T("the platform's git broker can't build its hook forwarder, so it won't start: {why}",
+                        why="no C compiler"), "xcode-select --install")
+        self.no_compiler = "no C compiler"
+        self.assertIn(row, self.doctor())
+        self.no_compiler = None
+        self.assertNotIn(row[1], [r[1] for r in self.doctor()], "with one, no such row")
 
     def test_an_exempt_switched_on_project_is_said_unfenced(self):
         self.projects = {"boxed": {"name": "boxed", "enforce": {"sandbox": True, "git": "platform"}}}
