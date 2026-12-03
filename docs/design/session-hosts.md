@@ -4,7 +4,8 @@ Status (12-03): design, revised after two blind review rounds (architecture, saf
 nothing blocking for steps 0 to 4), **step 0 measured** (see "Step 0 results") and **step 1 built** (the port, a fake, the config key, doctor's rows, the conformance form; no behaviour change) and
 **step 2 built** (herdr's panes, read only, counted per project) and **step 3 built** (agent panes matched to recorded
 sessions, verified from the operating system, shown as counts) and **step 4 built** (open-letter counts and notices
-inside herdr, shown where the owner's herdr settings ask). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
+inside herdr, shown where the owner's herdr settings ask) and **step 6's report built** (a background answer to a
+session's mail shown on its pane; herdr's worktree events left to the owner). The owner's decision (12-03): brunna supports **Claude Code** (a runtime) and **herdr** (a session host)
 completely, as the two it is built and measured against; every other agent or workspace app (Codex, Paseo, Orca, T3
 Code, a future terminal manager) joins as an adapter. The aim is that **once the port exists, adding a host or a runtime
 edits no core file** (open for extension, closed for modification). Building the port itself does edit core, once, in
@@ -401,10 +402,29 @@ merge.
    delivery` is set (measured: `shown: false, reason: disabled` by default); doctor says both, and the platform never
    edits herdr's settings. Measured on the probe: the token set and cleared, the notice refused while off. Not seen:
    the token drawn in the sidebar (that needs the owner's setting).
+   After the code review (same day): `display` works from the tick's own look (`pane_counts(looked=…)`), so the host is
+   read once a tick; a part the page couldn't read this tick (the bus, what needs the owner) is left as it was, never
+   shown as nothing; what was seen moves on only when the notice was shown or the host's notices are off, so news
+   isn't lost to a slow host; the notice goes first; the counts of projects sharing one workspace are added up and a
+   workspace set last tick and now at 0 is cleared (annotate takes every project's panes at once and returns the places
+   it set); nothing is started past the deadline, every herdr command inside the call's budget; one run at a time (a
+   lock), a host no longer in use forgotten (`<state>/session-hosts/shown.json`); what failed is kept for doctor
+   (`problems.json`).
 5. **Wake through herdr: dropped** (step 0 results: no reliable check that the composer is empty, and typing into a
    draft is the one failure that costs the owner their words). Kept here with its prerequisites in case a way appears:
    rules 1 to 3 and 2b, opt-in per project, the `can_wake` and `wake_gap` decisions above.
 6. **report** (a platform run shows in a pane) and **worktree events** feeding the sandboxed-worktree notice.
+   **report built 12-03.** `report(pane_id, key, value)`: while the platform answers a session's mail with its context
+   in a background fork (a `resume` within `RESUME_TIMEOUT_MIN`, its letter not yet replied to or closed:
+   `hubbus status --json`'s `resuming`), the pane joined to that session gets the fixed word `mail` under `brunna_run`
+   (herdr: a pane token, `pane report-metadata <pane> --source brunna --token brunna_run=mail --ttl-ms`, never the
+   agent-state route), taken away when the fork is done; only joined panes, so a claim alone never earns one. herdr
+   draws it on the agent's row where the owner's `[ui.sidebar.agents] rows` name `$brunna_run` (doctor says so).
+   Measured on the probe: set and cleared. **Worktree events: not built.** herdr gives them only on its socket
+   (`events.subscribe`, no command), so a notice sooner than the status page's tick needs a long-running client of
+   herdr's socket protocol as a platform service; the status page already finds a sandboxed project's worktrees outside
+   its folder, herdr's included, every tick (`worktrees.outside_its_folder`, 12-03). The gain is minutes, the cost a
+   second herdr interface to keep in step with its versions; left for the owner to ask for (Open).
 
 Not on this list on purpose: refusing herdr's worktree creation (no veto exists, and the 12-03 decision is to say, not
 ban), installing herdr's integration for the owner, remote presence and wake, starting sessions in panes, and any second
@@ -413,6 +433,8 @@ host before the port has run with one.
 ## Open
 
 - **Step 5 is dropped; the owner may reopen it.** Reopening needs a way to know the composer is empty.
+- **herdr's worktree events are not built** (step 6): the status page's tick already says when a sandboxed project's
+  worktree is outside its folder; a sooner notice needs a client of herdr's socket as a service. The owner's call.
 - **The Claude Code wake misses** are closed (12-03): a notice now wakes only an idle session, within an hour of the
   letter (`mailbox-session-first.md`, "nor while it is busy").
 - The name `session_hosts` and the adapter file names are proposals; settle at step 1.

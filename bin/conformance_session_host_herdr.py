@@ -58,7 +58,8 @@ def _shape() -> Outcome:
         if p.get("agent_status") not in herdr.STATES:
             return Outcome("fail", _("a pane's state is not one the adapter knows"))
         # annotate finds a pane's workspace (its place in the sidebar) in the pane's own id
-        if not (isinstance(p.get("workspace_id"), str) and p["pane_id"].startswith(p["workspace_id"] + ":")):
+        if not (isinstance(p.get("workspace_id"), str) and herdr.WORKSPACE.fullmatch(p["workspace_id"])
+                and p["pane_id"].startswith(p["workspace_id"] + ":")):
             return Outcome("fail", _("a pane's id doesn't start with its workspace's"))
     return Outcome("pass")
 

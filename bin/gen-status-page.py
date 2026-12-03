@@ -792,7 +792,8 @@ def main() -> None:
     except Exception as e:  # a broken overview does not affect the rest of the page
         wt_html = f"<div class=sub>{_('Worktree overview failed: {e}', e=esc(repr(e)))}</div>"
 
-    hosts, hosts_html = session_hosts_html()
+    looked: dict = {}   # this tick's look at the hosts, shown inside them below (session_host_ports.display)
+    hosts, hosts_html = session_hosts_html(looked)
     usage_html = model_usage_html(now)
     try:
         waiting = waiting_html()
@@ -887,9 +888,12 @@ def main() -> None:
         try:
             import session_host_ports
             import time
-            for why in session_host_ports.display({p: v.get("open", 0) for p, v in mail_projects.items()},
-                                                  [x.get("id") for x in needs if x.get("id")],
-                                                  deadline=time.monotonic() + 15):
+            # a part read wrong this tick is left as it was (None), never shown as nothing
+            for why in session_host_ports.display(
+                    looked, {p: v.get("open", 0) for p, v in mail_projects.items()} if bus else None,
+                    None if needs_error else [x.get("id") for x in needs if x.get("id")],
+                    resuming=bus.get("resuming") if bus and isinstance(bus.get("resuming"), dict) else None,
+                    deadline=time.monotonic() + 15):
                 print(_("session hosts: {why}", why=why), file=sys.stderr)
         except Exception as e:   # never the page's failure
             print(_("session hosts: {why}", why=type(e).__name__), file=sys.stderr)
@@ -1042,14 +1046,14 @@ def needs_you() -> tuple[list[dict], str]:
     return out, ""
 
 
-def session_hosts_html() -> tuple[list[dict], str]:
+def session_hosts_html(looked: dict | None = None) -> tuple[list[dict], str]:
     """The session hosts in use (docs/design/session-hosts.md step 2): their panes counted per project, as
     session_host_ports.pane_counts gives them (counts only: no pane's name or folder), and the section that shows them.
     None in use: nothing. One that can't be read now: said, with why."""
     try:
         import session_host_ports
         import time
-        hosts = session_host_ports.pane_counts(deadline=time.monotonic() + 15)
+        hosts = session_host_ports.pane_counts(deadline=time.monotonic() + 15, looked=looked)
     except Exception as e:   # a broken host never stops the page
         return [], f"<div class=sub>{esc(_('Session hosts could not be read: {e}', e=type(e).__name__))}</div>"
     if not hosts:

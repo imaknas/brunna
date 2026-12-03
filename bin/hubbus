@@ -4077,6 +4077,21 @@ def wake_gaps() -> dict | None:
     return {"open": len(opened), "n": len(gaps), "why": {g: gaps.count(g) for g in sorted(set(gaps))}}
 
 
+def resuming(c) -> dict:
+    """{session: letters} the platform is answering with that session's context in a background fork now (a resume within
+    RESUME_TIMEOUT_MIN, its letter not yet replied to or closed): what a session host shows on that session's pane
+    (docs/design/session-hosts.md step 6)."""
+    out = {}
+    for e in c.execute("SELECT ref, payload FROM events WHERE type='message.delivered' AND"
+                       " json_extract(payload,'$.via')='resume' AND ts >= ?",
+                       (iso(now() - datetime.timedelta(minutes=RESUME_TIMEOUT_MIN)),)).fetchall():
+        sid = payload(e).get("session")
+        r = get_message(c, e["ref"])
+        if isinstance(sid, str) and sid and r is not None and not answered(c, r):
+            out[sid] = out.get(sid, 0) + 1
+    return out
+
+
 def cmd_status(as_json: bool) -> None:
     c = db()
     per: dict[str, dict] = {}
@@ -4122,7 +4137,8 @@ def cmd_status(as_json: bool) -> None:
     conflicts = record_conflicts(c, iso(now() - datetime.timedelta(days=CONFLICT_DAYS)))
     out = {"projects": per, "stuck": stuck, "held": held, "waiting": waiting, "letters": delivery_paths(c),
            "to_muninn": {"n": len(items), "oldest": items[0]["ts"] if items else None},
-           "job_failed_24h": failed, "corrupt": corrupt, "record_conflicts": conflicts, "no_wake": wake_gaps()}
+           "job_failed_24h": failed, "corrupt": corrupt, "record_conflicts": conflicts, "no_wake": wake_gaps(),
+           "resuming": resuming(c)}
     if as_json:
         print(json.dumps(out, ensure_ascii=False))
         return

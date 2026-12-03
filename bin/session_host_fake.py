@@ -50,8 +50,9 @@ def server_process(args) -> bool:
     return args == "fake-server"
 
 
-def annotate(pane_ids, key, value) -> None:
-    SHOWN.append(("annotate", (tuple(pane_ids), key, value)))
+def annotate(groups, key, previous) -> list:
+    SHOWN.append(("annotate", (tuple((tuple(ids), n) for ids, n in groups), key, tuple(previous))))
+    return sorted({ids[0] for ids, n in groups if n and ids})
 
 
 NOTIFY_OFF: str | None = None   # why notify() shows nothing (tests)
@@ -62,5 +63,5 @@ def notify(title, body) -> str | None:
     return NOTIFY_OFF
 
 
-def report(target, text) -> None:
-    SHOWN.append(("report", (target, text)))
+def report(pane_id, key, value) -> None:
+    SHOWN.append(("report", (pane_id, key, value)))

@@ -143,35 +143,71 @@ def pane_shell(pane_id: str) -> int | None:
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{1,32}")
 
 
-def annotate(pane_ids, key: str, value: str | None) -> None:
-    """The value as the token `key` on each herdr workspace holding one of these panes (`workspace report-metadata
-    <workspace> --source brunna --token key=value --ttl-ms …`; None clears it). herdr draws a workspace's token in its
+WORKSPACE = re.compile(r"w[0-9]{1,6}")   # a workspace id, the part of a pane id before ":" (snapshot-shape checks it)
+PLACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}/w[0-9]{1,6}")   # "<session>/<workspace>", as annotate returns
+
+
+def _place(pane_id) -> str | None:
+    """"<session>/<workspace>" of one of panes()' pane ids, or None."""
+    session, sep, pane = pane_id.partition("/") if isinstance(pane_id, str) else ("", "", "")
+    workspace = pane.split(":", 1)[0]
+    if sep and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session) and WORKSPACE.fullmatch(workspace):
+        return f"{session}/{workspace}"
+    return None
+
+
+def annotate(groups, key: str, previous) -> list[str]:
+    """Each workspace holding a group's panes gets the sum of those groups' counts as its token `key`
+    (`workspace report-metadata <workspace> --source brunna --token key=N --ttl-ms …`); one in previous now at 0 is
+    cleared (`--clear-token`). Returns the "<session>/<workspace>" places set. herdr draws a workspace's token in its
     sidebar only where the owner's own sidebar rows name it ($key: notes())."""
+    import time
+    from session_host_ports import ANNOTATE_TTL_S
+    if not isinstance(key, str) or not _TOKEN.fullmatch(key):
+        raise HostUnknown(_("herdr refused the read"))
+    deadline = time.monotonic() + CALL_BUDGET_S
+    sums = {}
+    for pane_ids, count in groups or []:
+        n = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+        for place in {pl for pid in pane_ids or [] if (pl := _place(pid))}:
+            sums[place] = sums.get(place, 0) + n
+    now = {pl for pl, n in sums.items() if n > 0}
+    clear = {pl for pl in previous or [] if isinstance(pl, str) and PLACE.fullmatch(pl) and pl not in now}
+    for place in sorted(now | clear):
+        session, _sl, workspace = place.partition("/")
+        args = ["workspace", "report-metadata", workspace, "--source", "brunna"]
+        args += ["--token", f"{key}={sums[place]}", "--ttl-ms", str(ANNOTATE_TTL_S * 1000)] if place in now \
+            else ["--clear-token", key]
+        _run(args, session=session, deadline=deadline)
+    return sorted(now)
+
+
+def report(pane_id: str, key: str, value: str | None) -> None:
+    """The value as the token `key` on one pane (`pane report-metadata <pane> --source brunna --token key=value
+    --ttl-ms …`; None clears it): display only, never the agent-state route. herdr draws a pane's token in its sidebar's
+    agent rows only where the owner's own rows name it ($key: notes())."""
     from session_host_ports import ANNOTATE_TTL_S
     if not isinstance(key, str) or not _TOKEN.fullmatch(key) or (value is not None and not _TOKEN.fullmatch(str(value))):
         raise HostUnknown(_("herdr refused the read"))
-    places = set()
-    for pid in pane_ids or []:
-        session, sep, pane = pid.partition("/") if isinstance(pid, str) else ("", "", "")
-        if not sep or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session):
-            continue
-        workspace = pane.split(":", 1)[0]
-        if re.fullmatch(r"w[0-9]{1,6}", workspace):
-            places.add((session, workspace))
-    for session, workspace in sorted(places):
-        args = ["workspace", "report-metadata", workspace, "--source", "brunna"]
-        args += ["--clear-token", key] if value is None else ["--token", f"{key}={value}", "--ttl-ms",
-                                                              str(ANNOTATE_TTL_S * 1000)]
-        _run(args, session=session)
+    session, sep, pane = pane_id.partition("/") if isinstance(pane_id, str) else ("", "", "")
+    if not sep or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", session) \
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]{0,63}", pane):
+        raise HostUnknown(_("herdr refused the read"))
+    import time
+    args = ["pane", "report-metadata", pane, "--source", "brunna"]
+    args += ["--clear-token", key] if value is None else ["--token", f"{key}={value}", "--ttl-ms", str(ANNOTATE_TTL_S * 1000)]
+    _run(args, session=session, deadline=time.monotonic() + CALL_BUDGET_S)
 
 
 def notify(title: str, body: str) -> str | None:
     """herdr's own notice (`notification show`, no sound) in each running session; None when one showed it, else why
     not: herdr shows none while its notices are off (ui.toast.delivery, the owner's setting)."""
+    import time
+    deadline = time.monotonic() + CALL_BUDGET_S
     shown, why = False, None
-    for session in running_sessions():
+    for session in running_sessions(deadline):
         d = _json(_run(["notification", "show", str(title)[:60], "--body", str(body)[:200], "--sound", "none"],
-                       session=session))
+                       session=session, deadline=deadline))
         res = d.get("result") if isinstance(d.get("result"), dict) else {}
         if res.get("shown") is True:
             shown = True
@@ -185,7 +221,9 @@ def notes() -> list[str]:
     return [_("to see each project's open letters in herdr's sidebar, add \"$brunna_mail\" to [ui.sidebar.spaces] rows "
               "in herdr's settings"),
             _("to see herdr's own notice when something new needs you, set [ui.toast] delivery to \"herdr\" in herdr's "
-              "settings")]
+              "settings"),
+            _("to see on an agent's row when brunna is answering that session's mail in the background, add \"$brunna_run\" "
+              "to [ui.sidebar.agents] rows in herdr's settings")]
 
 
 def server_process(args: str) -> bool:

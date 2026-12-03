@@ -52,14 +52,18 @@ ALLOW_TEST_ONLY = False   # tests set it to use the fake
 #   panes     panes(machine=None) -> [HostPane]; raises HostUnknown when the look fails (never [] for "couldn't look")
 #   wake      can_wake(pane_id) -> bool, wake(pane_id, text) -> bool (not built: step 5 of the design is dropped)
 #   watch     events(since) -> iterator of HostEvent, bounded by the adapter
-#   annotate  annotate(pane_ids, key, value): display only, a short value (a count) by the place in the host's sidebar
-#             that holds these panes (one project's), under the name key; value None takes it away. It must not outlive
-#             the platform: the adapter gives it a lifetime of ANNOTATE_TTL_S where the host has one
+#   annotate  annotate(groups, key, previous) -> [place]: display only. groups: [(pane_ids, count)], one per project;
+#             by each place in the host's sidebar holding any of a group's panes, the counts of the groups there added
+#             up, under the name key; a place in previous (what the last call returned) now at 0 is cleared. Returns the
+#             places now set (opaque to the platform). It must not outlive the platform: a lifetime of ANNOTATE_TTL_S
+#             where the host has one
 #   notify    notify(title, body) -> str | None: the host's own notice; None when shown, else why not in fixed words
 #             (the owner turned the host's notices off, say)
 #   An adapter may also have notes() -> [str]: what the owner can do in the host's own settings for these to show
 #             (fixed words), which doctor shows
-#   report    report(target, text): display-only text on a pane, through the host's metadata route
+#   report    report(pane_id, key, value): display only, a short fixed word on one pane (value None takes it away),
+#             through the host's metadata route, never its agent-state route (which claims authority over the pane);
+#             with ANNOTATE_TTL_S where the host has a lifetime
 #   join      pane_shell(pane_id) -> int | None: the pid of the shell the host started for the pane, whose terminal the
 #             platform then reads from the operating system (join(), below); None when the pane has none now.
 #             server_process(args) -> bool: whether a process's command line is the host's own server, the only parent
@@ -197,9 +201,11 @@ def features() -> tuple:
     )
 
 
-BUILT: set[str] = {"panes", "join", "annotate", "notify"}
+BUILT: set[str] = {"panes", "join", "annotate", "notify", "report"}
 ANNOTATE_TTL_S = 45 * 60   # three status page ticks: a count the platform stopped writing goes away by itself
-MAIL_KEY = "brunna_mail"   # the name the open-letter count is shown under   # the capabilities a platform feature uses so far (each step of the design adds its own)
+MAIL_KEY = "brunna_mail"   # the name the open-letter count is shown under
+RUN_KEY = "brunna_run"     # the name a platform run for a pane's session is shown under
+RUN_MAIL = "mail"          # its value while the platform answers that session's mail in a background fork
 
 
 def feature_table(name: str) -> list[tuple[str, str, str]]:
@@ -334,6 +340,8 @@ def call(name: str, capability: str, fn: str, *args, deadline: float | None = No
     raises. deadline: time.monotonic() the caller's budget ends at."""
     if fn not in CAPABILITIES.get(capability, ()):
         return None, _("{fn} is not part of {capability}", fn=fn, capability=capability)
+    if deadline is not None and deadline <= time.monotonic():   # nothing is started past the caller's budget
+        return None, _why(name, TimeoutError())
     why = reads_off(name, deadline)
     if why:
         return None, why
@@ -355,11 +363,13 @@ def checked_state(state: str) -> str:
 
 # ---------- what is shown: counts only (rule 8) ----------
 
-def pane_counts(deadline: float | None = None) -> list[dict]:
+def pane_counts(deadline: float | None = None, looked: dict | None = None) -> list[dict]:
     """Per host in use: {host, state: "ok" | "off", why, projects: {project: {panes, agents}}, elsewhere: {panes, agents}}.
     A pane's project is the registry's workspace holding the folder the operating system gives for it (gitdirs.holder,
     rule 5: never a pointer file the folder holds); agents are the panes the host says run an agent (a claim, counted as
-    one). Nothing about a pane but these counts leaves here: a sandboxed project can read what glance carries."""
+    one). Nothing about a pane but these counts leaves here: a sandboxed project can read what glance carries. looked:
+    a dict filled, per host read, with {projects: {pane_id: project or None}, joined: {pane_id: (state, session)} or
+    None}, for display() in the same tick (never written anywhere)."""
     import gitdirs
     import hubconf
     out = []
@@ -391,8 +401,12 @@ def pane_counts(deadline: float | None = None) -> list[dict]:
             slot = projects.setdefault(proj, _slot(joined is not None)) if proj else elsewhere
             slot["panes"] += 1
             slot["agents"] += 1 if p.claimed_kind or p.claimed_session else 0
-            if joined is not None and (state := joined.get(p.pane_id, "none")) != "none":
+            if joined is not None and (state := joined.get(p.pane_id, ("none", None))[0]) != "none":
                 slot[state] += 1
+            if looked is not None:
+                looked.setdefault(name, {"projects": {}, "joined": joined})["projects"][p.pane_id] = proj
+        if looked is not None:
+            looked.setdefault(name, {"projects": {}, "joined": joined})
         row = {"host": name, "state": "ok", "why": None, "projects": dict(sorted(projects.items())), "elsewhere": elsewhere}
         if join_why:
             row["join_why"] = join_why
@@ -405,8 +419,8 @@ def _slot(with_join: bool) -> dict:
 
 
 def _joins(name: str, panes: list, deadline: float | None) -> tuple[dict | None, str | None]:
-    """{pane_id: join state} for this host's panes, or (None, why) when it can't be told: the host has no join (no why),
-    or the platform's own session records can't be read now."""
+    """{pane_id: (join state, session)} for this host's panes, or (None, why) when it can't be told: the host has no join
+    (no why), or the platform's own session records can't be read now."""
     import runtime_ports
     try:
         if "join" not in capabilities(name):
@@ -423,7 +437,7 @@ def _joins(name: str, panes: list, deadline: float | None) -> tuple[dict | None,
         return None, _("matching panes to sessions didn't finish in time")
     except Exception as e:   # the join's own bug: said by kind, never into doctor or the page
         return None, _("matching panes to sessions broke: {error}", error=type(e).__name__)
-    return {p.pane_id: state for p, state, _sid in got}, None
+    return {p.pane_id: (state, sid) for p, state, sid in got}, None
 
 
 # ---------- the join: a pane to a session the platform recorded (design, "The join"; step 3) ----------
@@ -546,83 +560,120 @@ def join(name: str, panes: list, sessions: dict, deadline: float | None = None) 
 
 # ---------- what is shown inside the host (step 4): counts and fixed words only (rule 8) ----------
 
-def _seen_file():
+def _state_dir():
     import hubconf
-    return hubconf.STATE / "session-hosts" / "notified.json"
+    return hubconf.STATE / "session-hosts"
 
 
-def display(letters: dict, needs_ids: list, deadline: float | None = None) -> list[str]:
-    """For each host in use: each project's open-letter count by its place in the host's sidebar (annotate), and the
-    host's own notice when items needing the owner appeared since the last time (notify; counts only, never an item's
-    text). The first time for a host only remembers what is there. Best effort (rule 8): what went wrong comes back as
-    lines for a log, never raised. letters: {project: open letters}; needs_ids: the ids of what needs the owner now."""
+def _read_json(f) -> dict:
     import json
-    import gitdirs
-    import hubconf
-    problems = []
     try:
-        seen = json.loads(_seen_file().read_text())
-        seen = seen if isinstance(seen, dict) else {}
+        got = json.loads(f.read_text())
     except (OSError, ValueError):
-        seen = {}
-    changed = False
-    roots = {}
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _write_json(f, doc: dict) -> None:
+    import json
+    import os
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(doc))
+    tmp.replace(f)
+
+
+def last_problems() -> list[str]:
+    """What went wrong showing things inside the hosts at the last status page tick (doctor shows it)."""
+    got = _read_json(_state_dir() / "problems.json").get("problems")
+    return [str(x) for x in got][:10] if isinstance(got, list) else []
+
+
+def display(looked: dict, letters: dict | None, needs_ids: list | None, resuming: dict | None = None,
+            deadline: float | None = None) -> list[str]:
+    """What the platform shows inside each host in use, from this tick's look (looked: pane_counts' second argument):
+    - the host's own notice when items needing the owner appeared since the last notice (notify; their number, never an
+      item's text or id). The first time for a host only remembers what is there; what was seen moves on only when the
+      notice was shown or the host's notices are off, so news isn't lost to a slow host;
+    - on the pane joined to each session the platform is answering mail for in a background fork, a fixed word (report),
+      taken away when the fork is done;
+    - each project's open-letter count by its place in the host's sidebar (annotate), the counts of projects sharing a
+      place added up, and a place set last time and now without letters cleared.
+    letters, needs_ids or resuming None: that part couldn't be read this tick and is left as it was. Best effort (rule 8):
+    what went wrong comes back as lines and is kept for doctor (last_problems), never raised. One run at a time: a second
+    run while one holds the lock does nothing."""
+    import fcntl
+    state = _state_dir()
     try:
-        names = list(hubconf.projects() or {})
-    except Exception:
-        names = []
-    for n in names:
-        try:
-            if ws := hubconf.workspace(n):
-                roots[n] = str(ws)
-        except Exception:
-            continue
-    for name in configured():
-        try:
-            have = capabilities(name)
-        except Exception as e:
-            problems.append(_why(name, e))
-            continue
-        if "annotate" in have and "panes" in have:
-            got, why = call(name, "panes", "panes", deadline=deadline)
-            if why:
-                problems.append(why)
-            else:
-                by_project = {}
-                for p in got or []:
-                    if isinstance(p, HostPane) and p.machine is None and p.cwd:
-                        try:
-                            proj = gitdirs.holder(p.cwd, roots)
-                        except Exception:
-                            proj = None
-                        if proj:
-                            by_project.setdefault(proj, []).append(p.pane_id)
-                for proj, ids in sorted(by_project.items()):
-                    n = letters.get(proj) or 0
-                    _r, why = call(name, "annotate", "annotate", ids, MAIL_KEY, str(n) if n else None, deadline=deadline)
+        state.mkdir(parents=True, exist_ok=True)
+        lock = open(state / ".lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return []
+    try:
+        seen = _read_json(state / "shown.json")
+        problems = []
+        for name in configured():
+            mine = seen.get(name) if isinstance(seen.get(name), dict) else {}
+            try:
+                have = capabilities(name)
+            except Exception as e:
+                problems.append(_why(name, e))
+                continue
+            look = looked.get(name)
+            if "notify" in have and needs_ids is not None:
+                now_ids = sorted({str(i) for i in needs_ids})
+                before = mine.get("needs")
+                new = [i for i in now_ids if isinstance(before, list) and i not in set(before)]
+                moved_on = True
+                if new:
+                    off, why = call(name, "notify", "notify", "brunna",
+                                    _("{n} new {n:thing needs|things need} you", n=len(new)), deadline=deadline)
+                    if why:   # not delivered (slow, down): told next time
+                        problems.append(why)
+                        moved_on = False
+                    elif off:   # the host's notices are off: the owner's choice, said once a tick
+                        problems.append(str(off))
+                if moved_on:
+                    mine["needs"] = now_ids
+            if "report" in have and look and look.get("joined") is not None and resuming is not None:
+                before = set(mine.get("reported") or [])
+                now = {pid for pid, (state_, sid) in look["joined"].items() if state_ == "joined" and resuming.get(sid)}
+                done = set(before)
+                for pid in sorted(now - before):
+                    _r, why = call(name, "report", "report", pid, RUN_KEY, RUN_MAIL, deadline=deadline)
                     if why:
                         problems.append(why)
-        if "notify" in have:
-            now_ids = sorted({str(i) for i in needs_ids})
-            before = seen.get(name)
-            new = [i for i in now_ids if before is not None and i not in set(before)]
-            if new:
-                why_not, why = call(name, "notify", "notify", "brunna",
-                                    _("{n} new {n:thing needs|things need} you", n=len(new)), deadline=deadline)
-                if why or why_not:
-                    problems.append(why or str(why_not))
-            if before != now_ids:
-                seen[name], changed = now_ids, True
-    if changed:
-        try:
-            f = _seen_file()
-            f.parent.mkdir(parents=True, exist_ok=True)
-            tmp = f.with_name(f".{f.name}.tmp")
-            tmp.write_text(json.dumps(seen))
-            tmp.replace(f)
-        except OSError as e:
-            problems.append(type(e).__name__)
-    return problems
+                    else:
+                        done.add(pid)
+                for pid in sorted(before - now):
+                    _r, why = call(name, "report", "report", pid, RUN_KEY, None, deadline=deadline)
+                    if why:
+                        problems.append(why)
+                    else:
+                        done.discard(pid)
+                mine["reported"] = sorted(done)
+            if "annotate" in have and look and letters is not None:
+                groups = {}
+                for pid, proj in look["projects"].items():
+                    if proj:
+                        groups.setdefault(proj, []).append(pid)
+                pairs = [(ids, int(letters.get(proj) or 0)) for proj, ids in sorted(groups.items())]
+                placed, why = call(name, "annotate", "annotate", pairs, MAIL_KEY, list(mine.get("annotated") or []),
+                                   deadline=deadline)
+                if why:
+                    problems.append(why)
+                elif isinstance(placed, list):
+                    mine["annotated"] = sorted(str(x) for x in placed)
+            seen[name] = mine
+        seen = {k: v for k, v in seen.items() if k in configured()}   # a host no longer in use is forgotten
+        _write_json(state / "shown.json", seen)
+        _write_json(state / "problems.json", {"problems": problems})
+        return problems
+    except Exception as e:   # never the page's failure
+        return [type(e).__name__]
+    finally:
+        lock.close()
 
 
 def notes(name: str) -> list[str]:

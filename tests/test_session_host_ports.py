@@ -205,11 +205,14 @@ class Gate(Base):
 
 
 class Features(Base):
-    def test_panes_are_built_the_rest_not_yet_and_what_it_lacks_is_off(self):
+    def test_what_it_has_is_built_and_what_it_lacks_is_off(self):
         states = [s for _f, s, _m in shp.feature_table("fake")]
-        self.assertEqual(states[:2], ["ok", "ok"], "the pane counts (step 2) and the join (step 3)")
         self.assertEqual(states.count("off"), 1, "the fake has no watch")
-        self.assertIn("unbuilt", states)
+        self.assertEqual(states.count("ok"), len(states) - 1)
+
+    def test_a_capability_not_built_says_so(self):
+        with mock.patch.object(shp, "BUILT", {"panes"}):
+            self.assertIn("unbuilt", [s for _f, s, _m in shp.feature_table("fake")])
 
     def test_a_built_capability_is_available(self):
         with mock.patch.object(shp, "BUILT", {"panes"}):

@@ -86,9 +86,9 @@ class Base(unittest.TestCase):
 
 
 class Adapter(Base):
-    def test_it_is_an_adapter_with_panes_and_the_join_only(self):
+    def test_it_is_an_adapter_with_everything_but_wake_and_watch(self):
         self.assertIs(shp.load("herdr"), herdr)
-        self.assertEqual(shp.capabilities("herdr"), {"panes", "join", "annotate", "notify"})
+        self.assertEqual(shp.capabilities("herdr"), {"panes", "join", "annotate", "notify", "report"})
         self.assertIn("herdr", shp.adapters())
 
     def test_panes_of_each_running_session_with_the_os_folder_and_claims(self):

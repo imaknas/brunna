@@ -1,6 +1,8 @@
-"""What the platform shows inside a session host (session_host_ports.display, docs/design/session-hosts.md step 4): each
-project's open-letter count by its place in the host's sidebar, and the host's own notice when something new needs the
-owner, counts and fixed words only; herdr's side against recorded answers.
+"""What the platform shows inside a session host (session_host_ports.display, docs/design/session-hosts.md steps 4 and
+6): each project's open-letter count by its place in the host's sidebar (projects sharing a place added up), the host's
+own notice when something new needs the owner, and a fixed word on the pane of a session the platform answers mail for
+in the background; counts and fixed words only, nothing lost to a slow host or an unreadable tick; herdr's side against
+recorded answers.
 
     bin/py -m unittest tests.test_session_host_display
 """
@@ -10,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -30,59 +33,110 @@ class Display(unittest.TestCase):
         self.addCleanup(shp.forget)
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        (self.tmp / "ws" / "a").mkdir(parents=True)
-        (self.tmp / "ws" / "b").mkdir(parents=True)
-        docs = {"a": {"paths": {"workspace": str(self.tmp / "ws" / "a")}},
-                "b": {"paths": {"workspace": str(self.tmp / "ws" / "b")}}}
         for p in (mock.patch.object(hubconf, "STATE", self.tmp / "state"), mock.patch.object(shp, "ALLOW_TEST_ONLY", True),
-                  mock.patch.object(hubconf, "projects", lambda: docs), mock.patch.object(hubconf, "lang_ui", lambda: "en"),
+                  mock.patch.object(hubconf, "lang_ui", lambda: "en"),
                   mock.patch.object(hubconf, "get", lambda k, d=None: ["fake"] if k == "session_hosts" else d)):
             p.start()
             self.addCleanup(p.stop)
         conformance.host_record(conformance.host_run("fake"))
-        fake.PANES.extend([shp.HostPane("p1", cwd=str(self.tmp / "ws" / "a")),
-                           shp.HostPane("p2", cwd=str(self.tmp / "ws" / "a")),
-                           shp.HostPane("p3", cwd=str(self.tmp / "ws" / "b")),
-                           shp.HostPane("p4", cwd=str(self.tmp / "elsewhere")),
-                           shp.HostPane("p5", machine="laptop", cwd=str(self.tmp / "ws" / "a"))])
+        # this tick's look (pane_counts' looked): p1, p2 in a; p3 in b; p4 outside any project
+        self.looked = {"fake": {"projects": {"p1": "a", "p2": "a", "p3": "b", "p4": None},
+                                "joined": {"p1": ("joined", "s1"), "p3": ("joined", "s3"), "p2": ("none", None)}}}
 
     def shown(self, cap):
         return [args for c, args in fake.SHOWN if c == cap]
 
+    def show(self, letters=None, needs=None, resuming=None, deadline=None):
+        return shp.display(self.looked, letters, needs, resuming, deadline)
+
     def test_each_projects_open_letters_by_its_panes(self):
-        self.assertEqual(shp.display({"a": 3, "c": 9}, []), [])
-        self.assertEqual(self.shown("annotate"), [(("p1", "p2"), shp.MAIL_KEY, "3"), (("p3",), shp.MAIL_KEY, None)],
-                         "no letters takes the count away; a project with no panes and remote panes get nothing")
+        self.assertEqual(self.show(letters={"a": 3, "c": 9}), [])
+        self.assertEqual(self.shown("annotate"), [((((("p1", "p2"), 3), (("p3",), 0))), shp.MAIL_KEY, ())])
+        self.show(letters={"a": 0})
+        self.assertEqual(self.shown("annotate")[-1][2], ("p1",), "what was set last time is handed back to clear")
 
-    def test_the_first_look_only_remembers_then_new_items_are_counted(self):
-        shp.display({}, ["x1", "x2"])
-        self.assertEqual(self.shown("notify"), [], "what was already there is not news")
-        shp.display({}, ["x1", "x2"])
+    def test_letters_unreadable_this_tick_leave_the_counts_alone(self):
+        self.show(letters={"a": 3})
+        self.show(letters=None)
+        self.assertEqual(len(self.shown("annotate")), 1)
+
+    def test_the_first_look_only_remembers_then_new_items_are_counted_once(self):
+        self.show(needs=["x1", "x2"])
+        self.show(needs=["x1", "x2"])
         self.assertEqual(self.shown("notify"), [])
-        shp.display({}, ["x2", "x3", "x4"])
+        self.show(needs=["x2", "x3", "x4"])
         self.assertEqual(self.shown("notify"), [("brunna", "2 new things need you")])
-        shp.display({}, ["x2", "x3", "x4"])
-        self.assertEqual(len(self.shown("notify")), 1, "once")
+        self.show(needs=["x2", "x3", "x4"])
+        self.assertEqual(len(self.shown("notify")), 1)
 
-    def test_the_notice_never_carries_an_items_text_or_id(self):
-        shp.display({}, [])
-        shp.display({}, ["m12031142-secret-id"])
-        self.assertNotIn("secret", json.dumps(self.shown("notify")))
+    def test_items_unreadable_this_tick_are_no_news_next_tick(self):
+        self.show(needs=["x1"])
+        self.show(needs=None)   # needs_you() failed: never "nothing needs you"
+        self.show(needs=["x1"])
+        self.assertEqual(self.shown("notify"), [])
 
-    def test_a_host_that_shows_nothing_is_said_not_raised(self):
-        shp.display({}, [])
+    def test_a_notice_not_delivered_is_tried_again(self):
+        self.show(needs=[])
+        with mock.patch.object(fake, "notify", side_effect=TimeoutError()):
+            problems = self.show(needs=["x1"])
+        self.assertTrue(problems)
+        self.show(needs=["x1"])
+        self.assertEqual(self.shown("notify"), [("brunna", "1 new thing needs you")])
+
+    def test_notices_off_moves_on_and_is_said(self):
+        self.show(needs=[])
         fake.NOTIFY_OFF = "notices are off"
-        self.assertEqual(shp.display({}, ["n1"]), ["notices are off"])
-        fake.BROKEN = True
-        problems = shp.display({"a": 1}, ["n2"])
-        self.assertTrue(any("can't be read" in p for p in problems))
+        self.assertEqual(self.show(needs=["x1"]), ["notices are off"])
+        self.assertEqual(shp.last_problems(), ["notices are off"], "kept for doctor")
+        fake.NOTIFY_OFF = None
+        self.show(needs=["x1"])
+        self.assertEqual(len(self.shown("notify")), 1, "not asked again for the same item")
 
-    def test_a_host_not_checked_shows_nothing(self):
+    def test_the_notice_carries_only_a_count(self):
+        self.show(needs=[])
+        self.show(needs=["m12031142-secret-id", "x-other"])
+        body = json.dumps(self.shown("notify"))
+        self.assertNotIn("secret", body)
+        self.assertIn("2 new", body)
+
+    def test_a_session_answered_in_the_background_is_shown_on_its_own_pane_and_taken_away(self):
+        self.show(resuming={"s1": 1, "s9": 2})
+        self.assertEqual(self.shown("report"), [("p1", shp.RUN_KEY, shp.RUN_MAIL)], "only a joined pane's session")
+        self.show(resuming={"s1": 1})
+        self.assertEqual(len(self.shown("report")), 1, "set once, not every tick")
+        self.show(resuming=None)
+        self.assertEqual(len(self.shown("report")), 1, "unreadable: left as it was")
+        self.show(resuming={})
+        self.assertEqual(self.shown("report")[-1], ("p1", shp.RUN_KEY, None), "taken away when the fork is done")
+
+    def test_past_the_deadline_nothing_is_started(self):
+        self.show(needs=[])
+        problems = self.show(letters={"a": 1}, needs=["x"], resuming={"s1": 1}, deadline=time.monotonic() - 1)
+        self.assertEqual(fake.SHOWN, [])
+        self.assertTrue(all("in time" in p for p in problems))
+
+    def test_a_host_that_isnt_read_or_checked_shows_nothing(self):
+        fake.BROKEN = True
+        self.assertEqual(shp.display({}, {"a": 1}, ["n2"], {"s1": 1}), [])
+        self.assertEqual(fake.SHOWN, [], "no look at the host this tick: nothing is shown in it")
         shp.forget()
         with mock.patch.object(fake, "VERSION", "9.9.9"):
-            problems = shp.display({"a": 1}, ["n1"])
+            self.assertTrue(self.show(letters={"a": 1}, needs=["n1"]))
         self.assertEqual(fake.SHOWN, [])
-        self.assertTrue(problems)
+
+    def test_one_run_at_a_time(self):
+        import fcntl
+        (self.tmp / "state" / "session-hosts").mkdir(parents=True)
+        with open(self.tmp / "state" / "session-hosts" / ".lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(self.show(letters={"a": 1}), [])
+        self.assertEqual(fake.SHOWN, [])
+
+    def test_a_host_no_longer_in_use_is_forgotten(self):
+        self.show(needs=["x1"])
+        with mock.patch.object(hubconf, "get", lambda k, d=None: [] if k == "session_hosts" else d):
+            shp.display({}, None, None)
+        self.assertEqual(json.loads((self.tmp / "state" / "session-hosts" / "shown.json").read_text()), {})
 
 
 class HerdrDisplay(unittest.TestCase):
@@ -100,25 +154,42 @@ class HerdrDisplay(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_annotate_sets_a_token_with_a_lifetime_on_each_workspace_once(self):
-        herdr.annotate(["work/w3:p1", "work/w3:p2", "work/w4:p1"], "brunna_mail", "3")
-        self.assertEqual(self.calls, [
-            ["--session", "work", "workspace", "report-metadata", "w3", "--source", "brunna", "--token", "brunna_mail=3",
-             "--ttl-ms", str(shp.ANNOTATE_TTL_S * 1000)],
-            ["--session", "work", "workspace", "report-metadata", "w4", "--source", "brunna", "--token", "brunna_mail=3",
-             "--ttl-ms", str(shp.ANNOTATE_TTL_S * 1000)]])
+    def token(self, ws, n):
+        return ["--session", "work", "workspace", "report-metadata", ws, "--source", "brunna", "--token", f"brunna_mail={n}",
+                "--ttl-ms", str(shp.ANNOTATE_TTL_S * 1000)]
 
-    def test_none_clears_it(self):
-        herdr.annotate(["work/w3:p1"], "brunna_mail", None)
-        self.assertEqual(self.calls[0][-2:], ["--clear-token", "brunna_mail"])
+    def test_projects_sharing_a_workspace_add_up(self):
+        placed = herdr.annotate([(["work/w3:p1", "work/w4:p1"], 3), (["work/w3:p2"], 0), (["work/w3:p9"], 2)],
+                                "brunna_mail", [])
+        self.assertEqual(self.calls, [self.token("w3", 5), self.token("w4", 3)])
+        self.assertEqual(placed, ["work/w3", "work/w4"])
+
+    def test_a_place_set_before_and_now_at_zero_is_cleared_once(self):
+        placed = herdr.annotate([(["work/w3:p1"], 0)], "brunna_mail", ["work/w3", "--evil/w9", "work/x"])
+        self.assertEqual(self.calls, [["--session", "work", "workspace", "report-metadata", "w3", "--source", "brunna",
+                                       "--clear-token", "brunna_mail"]])
+        self.assertEqual(placed, [])
 
     def test_nothing_odd_reaches_the_command_line(self):
-        for pane_ids, key, value in ((["--x/w3:p1", "work/--y", "w3:p1", None], "brunna_mail", "3"),):
-            herdr.annotate(pane_ids, key, value)
+        herdr.annotate([(["--x/w3:p1", "work/--y", "w3:p1", None], 3), (None, 1)], "brunna_mail", None)
         self.assertEqual(self.calls, [])
-        for key, value in (("a=b", "3"), ("k", "3 --evil"), ("k", "x" * 40)):
+        with self.assertRaises(shp.HostUnknown):
+            herdr.annotate([(["work/w3:p1"], 1)], "a=b", [])
+
+    def test_report_sets_a_token_on_one_pane_never_its_agent_state(self):
+        herdr.report("work/w3:p1", "brunna_run", "mail")
+        herdr.report("work/w3:p1", "brunna_run", None)
+        self.assertEqual(self.calls, [
+            ["--session", "work", "pane", "report-metadata", "w3:p1", "--source", "brunna", "--token", "brunna_run=mail",
+             "--ttl-ms", str(shp.ANNOTATE_TTL_S * 1000)],
+            ["--session", "work", "pane", "report-metadata", "w3:p1", "--source", "brunna", "--clear-token", "brunna_run"]])
+        self.assertFalse(any("report-agent" in c for call in self.calls for c in call))
+        for bad in ("w3:p1", "work/--x", "--s/w3:p1"):
             with self.assertRaises(shp.HostUnknown):
-                herdr.annotate(["work/w3:p1"], key, value)
+                herdr.report(bad, "brunna_run", "mail")
+        for key, value in (("a=b", "x"), ("k", "x --evil"), ("k", "x" * 40)):
+            with self.assertRaises(shp.HostUnknown):
+                herdr.report("work/w3:p1", key, value)
 
     def test_notices_off_is_said_in_fixed_words(self):
         why = herdr.notify("brunna", "2 new things need you")
@@ -127,9 +198,10 @@ class HerdrDisplay(unittest.TestCase):
                        "none"], self.calls)
 
     def test_notes_say_what_the_owner_can_set(self):
-        self.assertEqual(len(herdr.notes()), 2)
-        self.assertIn("$brunna_mail", herdr.notes()[0])
-        self.assertEqual(shp.MAIL_KEY, "brunna_mail", "the note names the key annotate writes")
+        notes = herdr.notes()
+        self.assertEqual(len(notes), 3)
+        self.assertIn("$" + shp.MAIL_KEY, notes[0])
+        self.assertIn("$" + shp.RUN_KEY, notes[2])
 
 
 if __name__ == "__main__":
