@@ -375,7 +375,9 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 - **Principal Handoff:** sending 0.6 waits on the principal side reading it, then on one settings change.
 - **LLM providers:** a full nightly run on a local model in an isolated home (`llm-providers.md` step 7).
 - **Newcomer path:** the dry run of story 2 in both desktop apps.
-- **herdr:** phase 2 (herdr as a session host), only on demand.
+- **herdr:** phase 2 (herdr as a session host), only on demand. Its own worktrees (`herdr worktree create`, root
+  `~/.herdr/worktrees`) are outside a project's folder too, so a sandboxed project's session there has no sandbox
+  (measured 12-03, `workspace-apps.md`); no veto route known.
 - **Paseo, Orca, T3 Code** (`workspace-apps.md`, 12-02): researched and measured (worktrees, the start hook, letters,
   `merge-branch`, delete; a sandboxed project in Paseo and Orca); nothing built. Left: the project rule for
   `.worktreeinclude`; **a sandboxed project's session in these apps' worktrees runs with no sandbox** (the start hook

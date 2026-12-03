@@ -4,6 +4,8 @@ Status (12-02): researched from each app's own documentation, then measured on m
 T3 Code 0.1.13, each against an onboarded scratch project that is not sandboxed, and Paseo and Orca against one that
 is. Nothing is built.
 
+Added 12-03: **herdr itself** has the same sandboxed-project gap, measured on herdr 0.9.5 (see "Sandboxed projects").
+
 ## Why
 
 `herdr.md` gives brunna reach into herdr's users: people who run many agents at once and then lose track of what each
@@ -72,6 +74,21 @@ folder. The worktree has **no `.claude/settings.local.json` at all**, so a Claud
 sandbox, no deny rules and none of the platform's hooks, and gets no memory, no mail and no rules block. (The same is
 true of any worktree the owner makes by hand outside a sandboxed project; these apps make it one click.)
 
+**herdr has it too (measured 12-03, herdr 0.9.5).** herdr is the app brunna already supports, and it makes worktrees:
+a sidebar action on a Git workspace, and `herdr worktree create --cwd <repo> --branch <name>` (`list`, `open`, `remove`
+beside it; the CLI needs a running server, which `herdr` or `herdr server` starts). Its default root is
+`~/.herdr/worktrees/<repo>/<branch>`, outside the project, the same place the config key `[worktrees] directory`
+moves (not tried). Git runs as the owner. It writes **nothing** into `.git/config` (the config of a scratch repo was
+identical before and after; Orca and T3 Code write keys there). On a project onboarded with `enforce.sandbox` and its
+settings rendered, a worktree made by `herdr worktree create` had a `.git` pointer file and nothing else; Claude Code
+started there ran its start hooks, all of which ended with empty output, and still no `.claude` folder appeared. Same
+result as Paseo and Orca: no sandbox, no deny rules, no memory, mail or rules block, and no sign of it. A session
+that is only opened in the project's own folder (a herdr pane there) has none of this. `herdr worktree remove
+--force` took the folder away and left the branch. herdr has no plugin API of the Orca kind; its mods draw a panel,
+so there is no veto route, only the rule below. Not measured: the sidebar action and its keybinding (the CLI was
+used, and the docs do not say the sidebar goes through the same code), an unsandboxed project in herdr (brunna's hook
+is location-independent, as in the other three), Linux.
+
 Two routes exist, one per app, neither built:
 
 - **Orca: a plugin can refuse the creation.** Its plugin typings (not its docs) list hooks a trusted worker answers
@@ -90,7 +107,7 @@ Two routes exist, one per app, neither built:
   still runs as the owner there, which is the race the platform closes.
 
 Until one is built the rule is: **a sandboxed project's sessions use its coding agent's own worktree mode, not these
-apps'** (the app can still show its agents). Nothing enforces that today.
+apps' (herdr's included)** (the app can still show its agents). Nothing enforces that today.
 
 ## Layer 2: a panel
 
