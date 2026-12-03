@@ -1,9 +1,9 @@
 # Merging through a pull request
 
-> Design r3 (12-03), not built. Asked by the owner (12-03): brunna's own sessions merge straight into `main`, but other
-> owners may want their changes to land through pull requests. How do both paths get faster? Section 1 answers the
-> direct path with measurements. The rest is a pull-request path, sized for a first version. The owner's decisions are
-> in section 7.
+> Design r3 (12-03), not built: the owner decided (12-03) to build it when another owner asks for it. Asked by the
+> owner (12-03): brunna's own sessions merge straight into `main`, but other owners may want their changes to land
+> through pull requests. How do both paths get faster? Section 1 answers the direct path with measurements. The rest
+> is a pull-request path, sized for a first version. The owner's decisions are in section 7.
 >
 > **How it got here.** r1 also had the hub post its own test results as commit statuses on the PR, keep PRs up to date
 > itself, and rebase each attempt onto `main`. One round of three blind reviews (section 8) found four blocking
@@ -267,7 +267,9 @@ up-to-date branches without a merge queue is flagged, because every PR then wait
    - What it serves: other owners who land through PRs.
    - Neither brunna nor any project registered here needs it today, and brunna's own sessions keep the direct path.
    - The recommendation is to build it when the first such owner, or a project of yours, asks.
-2. **Is `merge.via` owner-only?** The recommendation is yes (section 5).
+   - Decided 12-03: not now. The owner doesn't need it and doesn't know yet whether other owners will; it is built
+     when one asks.
+2. **Is `merge.via` owner-only?** The recommendation is yes (section 5). Settled when it is built.
 3. **The dry-run line for `merge.md`** (section 1). Decided 12-03: it is in `merge.md`.
 
 `merge_tests: touched` (merge running only the tiers a change touches) is a separate question that belongs to
