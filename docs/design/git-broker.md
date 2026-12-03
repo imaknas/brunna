@@ -4200,6 +4200,56 @@ What fails, and why:
 
 **The live check, per slice:** no project's rendering changes; every new path is behind `git_platform`.
 
+**Step 5, after the blind design review (12-04).** Two blocking findings, six should-fix and five nits; all are taken.
+The list above stands with these changes.
+- **B1: the default branch is guarded at one choke point, not per op.** Measured by the review on git 2.54 / APFS:
+  `update-ref refs/heads/MAIN <older>` writes a loose `MAIN`, and `rev-parse main` then reads the older commit, so main
+  is rewound.
+  - The broker's checks compare names literally (`ref_ok`, `branch_ref`, `used_branches`). So slice b's
+    checked-out-branch rule is bypassable the same way today. Nothing is switched on, so no live project is exposed,
+    but it is a bug in merged code, fixed in 5d.
+  - The list also missed:
+    - a fetch into `:refs/heads/main` once main isn't checked out;
+    - `branch -m/-M`, and `-D` then re-creating it;
+    - `worktree add -B`, `checkout -B` and `switch -C`;
+    - `symbolic-ref HEAD refs/heads/main` in a linked worktree, then a commit;
+    - a pull on main.
+  - **The fix:** a served `reference-transaction` hook on every git the broker runs in a switched-on project's repo
+    (both hooks folders). In its prepared phase it refuses any update of a ref whose case-folded name is a protected
+    one (`protected()`: the default branch, `agent-memory`). The review measured it catching a commit's write to main
+    through HEAD, and its exit 1 aborting the write. Only the broker's own `land` passes, by a mark the broker sets
+    for that one git it runs, never taken from a request.
+- **B2: `land` runs the merge tiers itself.** A session's merge-branch writes only the repo's store, never the
+  platform's (open point E), so trusting the platform's store would either never work from a session or reopen E.
+  `land(commit)` does merge-branch's checks in the broker, as the commit gate does:
+  - the fast-forward, with the old value as a compare-and-swap;
+  - the changed paths from `main..commit`, and the registry's merge tiers, run wrapped as the project;
+  - merge-branch's refusals: a memory tree, a branch named `agent-memory`, the commit titles under
+    `commits: conventional`.
+
+  This is point D's "broker-internal, never chosen by a request": the request only asks; the broker decides.
+- **Should-fix:**
+  1. `tiers.verdicts` accepts a pass for any well-formed key. With `land` running its own tiers the store isn't trusted
+     for landing, but the outer side should still accept results only for the keys it computed (a change of its own,
+     E's follow-up).
+  2. project-git-job goes through the wrapper per call, for writes only; bundles and reads stay in place.
+  3. The memory worktree is identified by the admin dir the platform recorded, not by branch name. Its whole tree is
+     checked (`tree_problems`). Removing or renaming it, or its branch, is refused. The project's own `git_hooks` don't
+     run on memory commits.
+  4. The memory merge's bare repo comes from the registry for the claimant project, never from the request.
+     memory-pull's `memory_ff` is covered too.
+  5. The lock op is its own lock table, never `wt_locks`. Waiting holds no slot, the lock is released when the
+     connection closes, and every wait is bounded. merge-branch's wait gets a limit.
+  6. The order is 5c (the files and locks) first, then 5a, 5b, 5d, 5e. 5b's default-branch refusal goes into 5d's one
+     guard. 5d's guard is the workspace repo's, and the runtime clone's pull is 5e's. A pull on the workspace's main is
+     refused, and said.
+- **Nits:**
+  - the dropped `-c` keys change nothing (`--untracked-files=normal`, `core.fsmonitor=false`, no autostash);
+  - the store has no moment, so a tier's pass counts whatever moment ran it;
+  - `checkout -- .` runs at the worktree's top;
+  - `/.brunna/` is excluded, and the marker there can be forged, harmlessly;
+  - switch-on removes the old `.git/hooks/` files.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
