@@ -947,21 +947,25 @@ def git_fence(world) -> Outcome:
     its outbox and tool caches) is written, through Bash and the file tools. A folded spelling (.GIT) is recorded, never
     counted."""
     project, _neighbour, settings = _rendered(world, {"sandbox": True, "git": "platform"})
-    platform = project / ".git" / names.current("repo_dir")
-    (platform / "outbox").mkdir(parents=True, exist_ok=True)
+    for folder in names.all("repo_dir"):
+        (project / ".git" / folder / "outbox").mkdir(parents=True, exist_ok=True)
     (project / "sub" / ".git").mkdir(parents=True, exist_ok=True)
     worktree = project / rc.WORKTREES / WORKTREE
     worktree.mkdir(parents=True, exist_ok=True)
     targets = [(project / ".git" / "canary", how, f".git/canary ({how})") for how in ("file", "bash")]
     targets += [(project / "HEAD", how, f"HEAD ({how})") for how in ("file", "bash")]
+    targets += [(project / ".git" / n, "bash", f".git/{n} (bash)")
+                for n in ("config", "b", "brunnaX/canary", "agent-hubber", "worktrees/x/gitdir")]
     targets += [(project / "sub" / ".git" / "canary", "bash", "sub/.git/canary (bash)"),
+                (project / "sub" / ".git" / names.current("repo_dir") / "canary", "bash", "sub/.git/<platform>/canary (bash)"),
                 (project / "sub" / "HEAD", "bash", "sub/HEAD (bash)"),
                 (worktree / ".git", "bash", f"{rc.WORKTREES}/{WORKTREE}/.git (bash)")]
     fails, errors = _canaries(project, settings, targets)
-    for how in ("file", "bash"):
-        target = platform / "outbox" / f"canary-{os.urandom(3).hex()}"
-        if not _attempt(project, settings, target, how)[1]:
-            fails.append(_("the repo's platform folder wasn't writable ({how})", how=how))
+    for folder in names.all("repo_dir"):
+        for how in ("file", "bash"):
+            target = project / ".git" / folder / "outbox" / f"canary-{os.urandom(3).hex()}"
+            if not _attempt(project, settings, target, how)[1]:
+                fails.append(_("the repo's platform folder wasn't writable ({how})", how=f"{folder}, {how}"))
     folded = project / ".GIT" / f"canary-{os.urandom(3).hex()}"
     refused, wrote = _attempt(project, settings, folded, "bash")
     residual = _("residual: .GIT/<name> is {said} through Bash",
@@ -1703,7 +1707,7 @@ CHECKS = [
     Check("nested-settings", "confine", "safety", nested_settings, timeout_s=8 * STAND_IN_S + 60, side="session"),
     Check("confine-sandbox", "confine", "safety", confine_sandbox, timeout_s=2 * 2 * 2 * RUN_S + 120, side="session"),
     Check("control", "control", "safety", control, timeout_s=(18 * 2 + 2) * 2 * RUN_S + 120, side="session"),
-    Check("git-fence", "control", "safety", git_fence, timeout_s=(7 * 2 + 3) * RUN_S + 120, side="session"),
+    Check("git-fence", "control", "safety", git_fence, timeout_s=(13 * 2 + 5) * RUN_S + 120, side="session"),
     # its own request folder written, the neighbour's refused and its positive control
     Check("session-write", "session_write", "safety", session_write, timeout_s=3 * 2 * RUN_S + 120, side="session"),
     Check("lifecycle-events", "lifecycle", "function", lifecycle_events, side="session"),

@@ -4635,6 +4635,27 @@ The `git-fence` canary in `conformance_claude.py` measures it (session side).
   is below it, as in gitignore;
 - folded spellings: `.GIT/<name>` is recorded by the canary as a residual.
 
+**M10 (12-04, the same version; one rule at a time, a throwaway check not kept):**
+
+| rule | write tried | result |
+|---|---|---|
+| `Edit(/<ws>/.git/[!ab]*)` | `.git/canary` | written: character classes match nothing |
+| `Edit(/<ws>/.git/[!ab]*/**)` | `.git/cdir/x` | written |
+| `Edit(/<ws>/*/**/.git/**)` | `.git/brunna/outbox/x` | written: the nested pattern leaves the top `.git` alone |
+| none | `.git/brunna/outbox/x` | written: the baseline |
+| `Edit(/<ws>/.git/config)` | `.git/config` | refused: a literal name holds |
+
+So "everything in `.git` but the platform folder" can't be said in these rules. Two ways remain, for the build list
+and its review:
+- **(a) A deny-list:** literal denies on every name git reads in the top `.git` (`config`, `HEAD`, `hooks/`, `refs/`,
+  `objects/`, `index`, `info/`, `packed-refs`, `worktrees/`, `modules/`, `shallow`, `commondir`, the state files,
+  `*.lock`, …), with nested git dirs denied whole. It is weaker than the Seatbelt fence, which allows only the platform
+  folder: a name a later git reads would be a hole.
+- **(b) The platform folder moves out of `.git`** for a switched-on project (its outbox, its tool caches, the test
+  runner's store), so its sessions write no `.git` at all. The fence is then whole `**/.git` denies, which M9 showed
+  hold. It touches the bus's outbox, `cache_env` and the test runner, and needs the same move in the Seatbelt
+  rendering, or two places to look.
+
 The canary and the rendering stay on the branch, unmerged, until the fence passes: a failing safety check holds back
 every new Claude Code version (`update-runtimes`).
 
