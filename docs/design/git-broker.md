@@ -3891,6 +3891,84 @@ this slice touches `registry.py`. No project has `enforce.git: platform`.
     A whole hook run through it needs a registered project, so it waits for step 6's throwaway project switched on
     end to end.
 
+### Step 3 slice 3: hook tools inside a commit (12-03)
+
+S7's first half: lint-staged and the pre-commit framework, run from a project's own `pre-commit` (slice 2), work under
+the broker as they do locally. `PRE_COMMIT_HOME` and the framework's remote hook repos are a separate merge after this
+one (below). Written before building; the blind design review comes next.
+
+**Measured first.**
+- **M6, what the tools run** (lint-staged 16 and pre-commit 4.7, plain git, no sandbox, a relative `GIT_DIR`; a
+  "fixer" rewrote the staged `.js` files). Every call carries git's `GIT_INDEX_FILE`, the in-flight index.
+  - lint-staged reads with `diff --staged`, `ls-files` and `status`. It writes with:
+    - `stash create` and `stash store`, its backup;
+    - `add -- <paths>`, the fixed files;
+    - `stash drop`;
+    - in the partially staged case, `checkout --force -- <paths>` and `apply` (worktree only), plus
+      `diff --output <gitdir>/lint-staged_unstaged.patch`, a file it writes inside the git dir.
+
+    The commit got the fixed content in all three forms (plain, `-a`, pathspec), and the unstaged part survived.
+  - pre-commit reads with `diff`, `diff-index` and `ls-files`. It writes with:
+    - `write-tree`, objects only;
+    - with unstaged changes, `checkout -- .` and later `apply` of a patch it keeps in `PRE_COMMIT_HOME`.
+
+    A fixer that changes files fails the hook, as the framework means it to.
+  - Limits: no sandbox, and `GIT_DIR` not absolute. Under the broker the in-flight index is always `<GIT_DIR>/<name>`
+    (M4).
+- **M7a, the in-flight index is readable in place** (the real project profile, 12-03). With `GIT_INDEX_FILE` at
+  `index.lock` or `next-index-<n>.lock`, `diff --cached` reads it in place. `write-tree` fails at the fence
+  (`<name>.lock`), so the tools' writes need the broker.
+- Slice 2's index copy can't serve the tools: lint-staged's `diff --staged` after its `add` must see the `add`. The hook
+  gets the real in-flight index, as git gives it.
+
+**The build:**
+- **The project's hooks get git's `GIT_INDEX_FILE`** (`<GIT_DIR>/<name>`), not a copy, in every served hook. The
+  launcher no longer writes an index copy; the message copy stays. Reads run in place (M7a).
+- **The window.** While the project's own `pre-commit` runs, and only then, the commit's hold has one opening.
+  - A forwarded call whose `GIT_INDEX_FILE` names exactly this commit's in-flight index (`<GIT_DIR>/<name>`, the name
+    from the `pre-commit` request, resolved against the call's working folder) goes through.
+  - It must be in the same worktree, of the same project, and of an allowlisted form. Every other call is refused as
+    in slice 2.
+  - When the launcher exits, the window closes. The broker then waits for the window's calls still running before the
+    platform's checks read the index, so what the checks read is final.
+- **No token.** S7's token would be in the hook's environment, which any process of the project can read during the
+  window, so it would add nothing to "names the in-flight index, during the window". The window and the allowlist are
+  what hold.
+- **The allowlist** (M6's writes, nothing more):
+  - `add [-- <paths>]`, `write-tree`;
+  - `stash create`, `stash store`, `stash drop`;
+  - `checkout [--force] -- <paths>`, which changes the index and the worktree for those paths only;
+  - `apply` without `--index` or `--cached`, which writes the worktree only.
+  - Refused in the window, each with a test, as anything that moves HEAD or a branch: `switch`, `checkout <branch>`,
+    `reset`, `symbolic-ref`, `update-ref`, `commit`, `merge`, `rebase`, `stash push`/`pop`/`apply`, `branch`.
+- **The wrapper.** A call whose only selector is `GIT_INDEX_FILE` and whose form isn't a read is forwarded with that
+  variable (`git_allow`: `GIT_INDEX_FILE` leaves `ENV_SELECT` for a write form). Reads still run in place. Outside a
+  window the broker refuses such a call with the reason ("only a commit's own pre-commit hook writes its in-flight
+  index"), where before it failed at the fence.
+- **The in-flight index in the broker's operations.**
+  - The P1 ones (`add`, `write-tree`, `stash create/store/drop`) run with `GIT_INDEX_FILE=<GIT_DIR>/<name>`. Git takes
+    `<name>.lock` itself, as it did in M6.
+  - The composed `checkout -- <paths>` takes `<name>.lock` (not `index.lock`, which git holds for `-a`), and renames it
+    over `<name>`. `Compose` takes the index name, `index` by default, and its other uses are unchanged.
+  - A plain commit's in-flight index is `index` itself, so its calls are today's operations.
+- **lint-staged's patch inside the git dir:** asked of the owner (m12032234-87c8). The default, built now: refused. The
+  `diff --output` into the git dir runs in place and fails at the fence. The project rules for switched-on projects
+  name `--no-hide-partially-staged`.
+
+**Tests** (a script hook replays M6's exact sequences; the real tools aren't installed in tests; one manual run of
+each real tool is recorded here when built):
+- lint-staged's sequence: plain, `-a` and pathspec commits get the fixed content, with the unstaged part preserved;
+- pre-commit's: `write-tree` and `diff-index`, its `checkout -- .` and `apply` with unstaged changes;
+- in the window, each refused form is refused, and HEAD and the branch don't move;
+- outside the window (a `commit-msg` hook, after `pre-commit`, another worktree's process), a call naming the
+  in-flight index is refused;
+- a call naming another index (`index` during `-a`, a file elsewhere) is refused;
+- the platform's checks read the index after the window's calls end: a fixer's change is what `commit_gate` sees.
+
+**`PRE_COMMIT_HOME` and remote hook repos** (a separate merge after this one):
+- set only for `enforce.git: platform` projects, so no live rendering changes;
+- the framework's clone of a remote hook repo measured under the broker before it is designed.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
