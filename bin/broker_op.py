@@ -7,6 +7,9 @@ on the socket sandboxed-run names (<prefix>GIT_SOCKET), with the same proof of t
   broker_op.py memory-fetch <track>    the platform's memory repo's branch into this memory checkout's tracking ref
   broker_op.py land <commit>           the default branch fast-forwarded to this commit, once the broker's own checks
                                        and the merge tiers pass (merge-branch, for a switched-on project)
+  broker_op.py scratch-remove <path>   a scratch repo of the project's (one the platform made, not its workspace's)
+                                       removed whole: a hook repo of the pre-commit framework's that its own removal
+                                       can't take away under the fence
 
 Exit: the broker's code; 2 when there is no socket or it can't be reached (a project whose git doesn't go through the
 platform has no socket: its callers write the file themselves)."""
@@ -21,7 +24,7 @@ import git_broker  # noqa: E402
 import git_wrapper  # noqa: E402
 import names  # noqa: E402
 
-OPS = {"exclude-add": ("pattern",), "memory-fetch": ("track",), "land": ("commit",)}
+OPS = {"exclude-add": ("pattern",), "memory-fetch": ("track",), "land": ("commit",), "scratch-remove": ("path",)}
 
 
 def main(argv: list[str]) -> int:

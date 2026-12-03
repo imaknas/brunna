@@ -92,5 +92,16 @@
  "{ref} landed at {commit}": "{ref} 已 land 到 {commit}",
  "{commit}'s history couldn't be checked against the memory branch whole; nothing was landed": "{commit} 的歷史沒辦法完整地跟記憶分支比對;什麼都沒 land",
  "{ref} moved while {commit} was checked; nothing was landed, run it again": "檢查 {commit} 的時候 {ref} 移動了;什麼都沒 land,請再跑一次",
- "the platform's {runtime} {version} failed {checks}: its sessions in a project switched on wouldn't be fenced": "平台的 {runtime} {version} 沒通過 {checks}:已開啟的專案,它的 session 會沒有圍欄"
+ "the platform's {runtime} {version} failed {checks}: its sessions in a project switched on wouldn't be fenced": "平台的 {runtime} {version} 沒通過 {checks}:已開啟的專案,它的 session 會沒有圍欄",
+ "a git call is running in {path}; nothing was removed": "{path} 裡還有 git 呼叫在跑;什麼都沒移除",
+ "scratch-remove takes the repo's folder; nothing was removed": "scratch-remove 要給 repo 的資料夾;什麼都沒移除",
+ "submodules aren't served (the owner's decision): this repo has one ({path})": "不支援 submodule(擁有者的決定):這個 repo 有一個({path})",
+ "this repo is being removed; nothing was run": "這個 repo 正在被移除;什麼都沒執行",
+ "{host} isn't in {project}'s network list (the registry's network, which the owner sets)": "{host} 不在 {project} 的網路清單裡(登記的 network,由擁有者設定)",
+ "{path} couldn't be removed whole ({why}); its record was kept": "{path} 沒辦法整個移除({why});它的紀錄保留著",
+ "{path} has linked worktrees: remove them first (git worktree remove); nothing was removed": "{path} 還有連結的 worktree:請先移除它們(git worktree remove);什麼都沒移除",
+ "{path} isn't a scratch repo the platform made for {project} (its workspace's repo is never removed); nothing was removed": "{path} 不是平台替 {project} 建的暫用 repo(工作區本身的 repo 從不移除);什麼都沒移除",
+ "{path}'s git dir was replaced since the platform recorded it; nothing was removed": "平台記錄之後,{path} 的 git dir 被換掉了;什麼都沒移除",
+ "{url}: a scratch repo's remote is an https URL without credentials (the registry's own URL is the only other)": "{url}:暫用 repo 的 remote 只能是不含帳密的 https URL(另外只接受登記的那個 URL)",
+ "only a hook repo of the pre-commit framework's ({home}/<repo>) is removed this way; nothing was removed": "這樣只能移除 pre-commit 框架的 hook repo({home}/<repo>);什麼都沒移除"
 }

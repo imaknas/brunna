@@ -112,7 +112,8 @@ class Paths(Workspaces):
         self.assertEqual(policy.cache_env(self.ws["off"], self.docs["off"])["UV_CACHE_DIR"],
                          str(self.ws["off"] / OLD / "cache" / "uv"))
         self.assertEqual(policy.cache_env(self.ws["off"]), policy.cache_env(self.ws["off"], self.docs["off"]))
-        self.assertEqual(self.pol("on")["env"], policy.cache_env(self.ws["on"], self.docs["on"]))
+        self.assertEqual(self.pol("on")["env"], {**policy.cache_env(self.ws["on"], self.docs["on"]),
+                                                 "PRE_COMMIT_HOME": str(self.ws["on"] / TOP / "pre-commit")})
         self.assertEqual(self.pol("off")["env"], policy.cache_env(self.ws["off"]))
 
     def test_who_requests(self):

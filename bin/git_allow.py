@@ -14,6 +14,9 @@ Pure: no git runs, no file is read; any OS. Both the wrapper (bin/git_wrapper.py
                       registry's remote through the owner's git in a bare repo the platform owns, other https URLs
                       through the fetch profile (bin/git_network.py)
            config     forwarded, the config op (slice a: op says which)
+           submodule  forwarded, `submodule update` (op submodule-update): answered as done, with nothing run, only
+                      in a repo whose index and worktree hold no submodule (the pre-commit framework's clone of a hook
+                      repo calls it; git-broker.md, "Step 3, the pre-commit framework's own repos")
            refused    nothing runs: reason says why
     op     for p1 and config: add, rm-cached, commit, hash-object, apply-cached, notes-add, gc, config-set,
            config-unset, remote-add, remote-set-url, remote-remove
@@ -43,6 +46,7 @@ import i18n  # noqa: E402
 _ = i18n.domain(__file__)
 
 IN_PLACE, P1, COMPOSED, NETWORK, CONFIG, REFUSED = "in_place", "p1", "composed", "network", "config", "refused"
+SUBMODULE = "submodule"
 
 # ---------- the environment ----------
 ENV_PASS = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
@@ -75,7 +79,10 @@ INERT_KEYS = {"user.name": None, "user.email": None, "core.quotepath": None, "in
               "commit.gpgsign": "false", "log.showsignature": "false",
               # what hook tools put on their calls (git-broker.md step 3 slice 3, M6): lint-staged's and pre-commit's
               # no submodules (the platform serves none), pre-commit's patch applied without line-ending conversion
-              "submodule.recurse": ("false", "0"), "core.autocrlf": "false"}
+              "submodule.recurse": ("false", "0"), "core.autocrlf": "false",
+              # what the pre-commit framework puts on its clone of a hook repo (git-broker.md, step 3, M8): the
+              # broker's git has no fsmonitor, and protocol version 2 is git's default
+              "core.usebuiltinfsmonitor": "false", "protocol.version": "2"}
 INERT_PREFIXES = ("color.", "advice.")
 # accepted and not passed on (git-broker.md step 5, slice 5a): the platform's own memory flows set them for a git of
 # their own; the broker's git has its own hooks folder, and its composed operations never autostash
@@ -393,6 +400,8 @@ def classify(argv: list[str], env: dict) -> Call:
     try:
         if kind == NETWORK:
             return network_checked(op, sub, args, base)
+        if kind == SUBMODULE:
+            return submodule_checked(op, args, base)
         return checked(kind, op, sub, args, editor, base)
     except Refused as e:
         return refused(str(e), **base)
@@ -401,6 +410,8 @@ def classify(argv: list[str], env: dict) -> Call:
 def kind_of(sub: str, args: list[str]) -> tuple[str, str | None]:
     """(class, op or the reason): by subcommand, then by the form it takes."""
     head = _before_dashdash(args)
+    if sub == "submodule" and next((a for a in head if not a.startswith("-")), None) == "update":
+        return SUBMODULE, "submodule-update"
     if sub in REFUSED_SUBS:
         return REFUSED, refused_sub(sub)
     if sub.startswith(("credential-", "remote-")):
@@ -692,7 +703,7 @@ COMPOSED_TABLES = {
     "mv": {"-f": 0, "--force": 0, "-k": 0, "-n": 0, "--dry-run": 0, "-v": 0, "--verbose": 0},
     "clone": {"-b": 1, "--branch": 1, "-n": 0, "--no-checkout": 0, "--no-tags": 0, "--single-branch": 0,
               "--no-single-branch": 0, "-v": 0, "--verbose": 0, **_QUIET, **_PROGRESS},
-    "init": {"-b": 1, "--initial-branch": 1, **_QUIET},
+    "init": {"-b": 1, "--initial-branch": 1, "--template": "=", **_QUIET},
     "pull-path": {"--rebase": "=", "-r": 0, "--no-rebase": 0, "--ff": 0, "--no-ff": 0, "--ff-only": 0, "--no-edit": 0,
                   "--no-tags": 0, "-v": 0, "--verbose": 0, "--stat": 0, "-n": 0, "--no-stat": 0, **_QUIET,
                   **_PROGRESS},
@@ -773,6 +784,27 @@ def network_checked(op: str, sub: str, args: list[str], base: dict) -> Call:
     if op == "pull-net" and len(pos) > 2:
         raise Refused(_("pull takes a remote and one branch"))
     return Call(NETWORK, op=op, opts=opts, pos=pos, **base)
+
+
+# submodule update, the one submodule form served (as a no-op, git_broker.submodule_update): exactly what the pre-commit
+# framework passes; any path, or another option, is refused
+SUBMODULE_UPDATE = {"--init": 0, "--recursive": 0, "--depth": 1}
+
+
+def submodule_checked(op: str, args: list[str], base: dict) -> Call:
+    """`submodule update [--init] [--recursive] [--depth=<n>]` with no path (the rest is the broker's: it answers done
+    only where there is no submodule)."""
+    head = _before_dashdash(args)
+    k = next(i for i, a in enumerate(head) if not a.startswith("-"))
+    if k:
+        raise Refused(_("submodules aren't served (the owner's decision)"))
+    opts, pos = parse(args[k + 1:], SUBMODULE_UPDATE)
+    if pos:
+        raise Refused(_("submodules aren't served (the owner's decision)"))
+    for o, v in opts:
+        if o == "--depth" and not re.fullmatch(r"[1-9][0-9]{0,8}", v or ""):
+            raise Refused(_("--depth takes a number"))
+    return Call(SUBMODULE, op=op, opts=opts, pos=pos, **base)
 
 
 # refused with the way said (git_allow's own words, never "unknown option")
@@ -885,6 +917,11 @@ def composed_checked(kind: str, op: str, sub: str, args: list[str], editor: bool
         if o in refusals:
             raise Refused(composed_refusal(refusals[o], o))
     names = {o for o, _v in opts}
+    if op == "init":
+        for o, v in opts:
+            if o == "--template" and v != "":
+                raise Refused(_("--template is served only empty (--template=): the platform makes the repo without "
+                                "a template"))
     if op == "tag" and names & {"-a", "--annotate"} and not names & {"-m", "--message", "-F", "--file"}:
         raise Refused(_("tag -a without -m opens an editor, which the platform's git can't run yet"))
     if op == "update-index":

@@ -13,7 +13,8 @@ a URL is taken as given, and then
     own protocol allowed; the broker's own refspecs: the remote's heads and tags into refs/<platform>/fetched/, pruned
     (never refs/replace/ or any other namespace). One such fetch at a time per project (fetch.lock, its own: brunna
     push's lock is left alone, and push reads only refs/remotes/origin/);
-  - any other https URL: the fetch profile (seatbelt.git_fetch_profile: P1's rules, outbound IP open, no Unix socket
+  - any other https URL (given, or a scratch repo's remote: the config op takes one whose host passes the same
+    network list, git_broker.scratch_url): the fetch profile (seatbelt.git_fetch_profile: P1's rules, outbound IP open, no Unix socket
     but the resolver's), the broker's from-scratch environment (no helper: an anonymous fetch), only https allowed,
     into a fresh staging bare repo of the broker's (<state>/git-broker/<project>/fetch/<id>.git), removed afterwards;
   - anything else is refused with its reason: file:// (a path runs under the project's own sandbox: slice b), ssh to
@@ -215,16 +216,7 @@ class Network:
         raise gb.Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=why)))
 
     def host_allowed(self, host: str) -> bool:
-        """The fetch profile reaches only what the project's sessions may: its policy's network list (the platform's
-        domains and the registry's network), a name or its subdomain; "*.x" as x's subdomains."""
-        for entry in self.ctx["pol"].get("network") or []:
-            e = str(entry).lower().strip().rstrip(".")
-            if e.startswith("*."):
-                if host.endswith(e[1:]):
-                    return True
-            elif e and (host == e or host.endswith("." + e)):
-                return True
-        return False
+        return host_allowed(host, self.ctx["pol"].get("network") or [])
 
     def owner_schemes(self, src: Source, env: dict, repo: pathlib.Path) -> list[str]:
         """The protocols the owner's git may use for the registry's remote: the URL's own, and the one the owner's own
@@ -658,6 +650,20 @@ class Network:
             raise side.failed("ls-remote", r)
         self.echo(r.out)
         return r.code
+
+
+def host_allowed(host: str, network) -> bool:
+    """The fetch profile reaches only what the project's sessions may: its policy's network list (the platform's
+    domains and the registry's network), a name or its subdomain; "*.x" as x's subdomains. The broker's config op
+    asks the same of a scratch repo's remote (git_broker.scratch_url)."""
+    for entry in network:
+        e = str(entry).lower().strip().rstrip(".")
+        if e.startswith("*."):
+            if host.endswith(e[1:]):
+                return True
+        elif e and (host == e or host.endswith("." + e)):
+            return True
+    return False
 
 
 def _short(ref: str) -> str:

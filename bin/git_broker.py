@@ -35,8 +35,13 @@ request's git dir writable minus the names git runs or reads elsewhere, the proj
 exec guard), with the worktree read-only to it: add, rm --cached, commit, hash-object -w, apply --cached, notes
 add|append -m, gc; the config op (config set/unset, remote add/set-url/remove: the value rules of
 git_fence.check_key narrowed by r2 S3, only the registry's own URL, config.lock taken first, the edit made on a copy
-in the private temp folder, installed by a rename). The composed operations (slice b) are bin/git_compose.py's; the
-network reads (slice d: fetch, pull, clone <URL>, ls-remote) are bin/git_network.py's, run through the same path.
+in the private temp folder, installed by a rename). One exception to the URL rule (git-broker.md, "Step 3, the
+pre-commit framework's own repos", the owner's scratch-https, 12-04): in a scratch repo of the project's (any recorded
+repo but its workspace's), `remote add` takes an https URL whose host passes the project's network list, the same rule
+as a fetch from a URL (git_network.host_allowed); fetch only, since a push URL is refused everywhere. `submodule update`
+(the framework's clone calls it) is answered as done, with nothing run, where the index holds no gitlink and no
+.gitmodules and the worktree has no .gitmodules; anywhere else it is refused. The composed operations (slice b) are
+bin/git_compose.py's; the network reads (slice d: fetch, pull, clone <URL>, ls-remote) are bin/git_network.py's, run through the same path.
 Every other forwarded subcommand answers "not built yet".
 B2's check here (r1 S8): no tracked path whose last component folds to HEAD, in the index a commit is written from
 (read through the git dir's descriptor before git commits) and in the index apply --cached would leave (P1 applies to
@@ -62,7 +67,8 @@ project whose recorded repo another sandboxed project's folders hold, or whose w
 macOS only: on an adapter without git-dirs-fenced (Linux's Landlock) it refuses to start, and answers nothing.
 
   Broker(state, shared, projects, policy_for, tmp)   .start() binds; .serve(stop) accepts until stop is set
-  make_repo(project, path) → Path                     (Broker method) a repo made for the project, recorded
+  make_repo(project, path) → Path                     (Broker method) a repo made for the project, recorded (and the
+                                                      records of scratch repos gone since dropped)
   rebuilt(project, state) → str | None                when the project's workspace repo was recorded (doctor)
 """
 from __future__ import annotations
@@ -114,7 +120,8 @@ DIRF = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEX
 PRESETS = (("branch.autoSetupMerge", "false"),)   # what git would otherwise write itself on a checkout (the design)
 IGNORABLE = {0x200C, 0x200D, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF}
 BUILT = {"add", "rm-cached", "commit", "hash-object", "apply-cached", "notes-add", "gc", "config-set", "config-unset",
-         "remote-add", "remote-set-url", "remote-remove"}
+         "remote-add", "remote-set-url", "remote-remove", "submodule-update"}
+REMOVE_DEPTH = 256         # scratch-remove: how deep a removed repo's folders may go (a hook's installed environment)
 
 
 class Answer(Exception):
@@ -456,6 +463,8 @@ class Broker:
         self.windows: dict[str, dict] = {}                 # a commit's pre-commit window, per worktree git dir
         self.exclude_locks: dict[str, threading.Lock] = {}   # exclude-add, one at a time per repo
         self.land_locks: dict[str, threading.Lock] = {}      # land's move, one at a time per repo
+        self.removing: set[str] = set()                    # worktree git dirs scratch-remove is removing
+        self.running: dict[str, int] = {}                  # every call running, per worktree git dir (commits too)
         self.window_done = threading.Condition(self.lock)
 
     # ---------- start ----------
@@ -780,6 +789,8 @@ class Broker:
                 return self.finish(conn, git_compose.run(self, conn, ctx, call, stdin)), "composed", call.sub
             if call.kind == git_allow.CONFIG:
                 return self.config_op(conn, ctx, call), "config", call.sub
+            if call.kind == git_allow.SUBMODULE:
+                return self.submodule_update(conn, ctx), "submodule", call.sub
             return self.p1_op(conn, ctx, call, stdin), "p1", call.sub
 
     def platform_op(self, conn, project: str, doc: dict, projects: dict, req: dict) -> int:
@@ -789,14 +800,21 @@ class Broker:
                        isn't there; one line, no control characters, at most 1024 bytes. Written through the common
                        dir's descriptor (as recorded): info/ walked without following a link, read only as a regular
                        file, the new content (the old bytes as they were, and the line) renamed over it from a lock
-                       made exclusively under a lock of the broker's per repo"""
+                       made exclusively under a lock of the broker's per repo
+          scratch-remove {path}: a hook repo of the pre-commit framework's (a recorded scratch repo directly in the
+                       project's PRE_COMMIT_HOME, no linked worktree, no call running in it) removed whole, its record
+                       dropped: what the pre-commit framework's own removal (a failed clone,
+                       gc, clean) can't do under the fence (git-broker.md, "Step 3, the pre-commit framework's own
+                       repos")"""
         op, cwd = req.get("op"), req.get("cwd")
-        if op not in ("exclude-add", "memory-fetch", "land") or not isinstance(cwd, str):
+        if op not in ("exclude-add", "memory-fetch", "land", "scratch-remove") or not isinstance(cwd, str):
             raise Answer(_("the platform's git broker has no operation {op}; nothing was run", op=op))
         if op == "memory-fetch":
             return self.memory_fetch(conn, project, doc, projects, cwd, req.get("track"))
         if op == "land":
             return self.land(conn, project, doc, projects, cwd, req.get("commit"))
+        if op == "scratch-remove":
+            return self.scratch_remove(conn, project, projects, cwd, req.get("path"))
         pattern = req.get("pattern")
         raw = pattern.encode("utf-8", errors="strict") if isinstance(pattern, str) else b""
         if not raw or len(raw) > 1024 or any(ch < 32 or ch == 0x7f for ch in raw) \
@@ -1071,6 +1089,28 @@ class Broker:
 
     @contextlib.contextmanager
     def writing(self, ctx: dict, call):
+        """Every call with a git dir counted in running while it runs (commits included), and refused while
+        scratch-remove removes its repo; then _writing."""
+        key = os.path.realpath(ctx["git_dir"]) if ctx.get("git_dir") is not None else None
+        if key is None:
+            with self._writing(ctx, call):
+                yield
+            return
+        with self.lock:
+            if key in self.removing:
+                raise _sub(Answer(_("this repo is being removed; nothing was run")), call.sub)
+            self.running[key] = self.running.get(key, 0) + 1
+        try:
+            with self._writing(ctx, call):
+                yield
+        finally:
+            with self.lock:
+                self.running[key] -= 1
+                if not self.running[key]:
+                    del self.running[key]
+
+    @contextlib.contextmanager
+    def _writing(self, ctx: dict, call):
         """Every call but a commit, as it starts running (after its stdin and its slot, which can both be long): refused
         if a commit with hooks now holds its worktree, else counted, so a commit doesn't start while it runs. The
         check and the count are one step under the lock, as holding's are (slice 2's code review, 1: a call accepted
@@ -1761,7 +1801,7 @@ class Broker:
                 if args[0].startswith("--"):   # --unset, --remove-section: they add nothing
                     continue
                 key, value = args
-                if (why := self.config_value_ok(ctx, key, value, remotes | ({remote_of(key)} - {None}))):
+                if (why := self.config_value_ok(ctx, key, value, remotes | ({remote_of(key)} - {None}), call.op)):
                     raise Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=why)))
             held, lock = lock, None   # edit_config closes it, and removes it unless it became the config
             code, err = self.edit_config(fd, edits, held)
@@ -1820,7 +1860,7 @@ class Broker:
             return [[f"remote.{name}.url", pos[2]]], None
         return [["--remove-section", f"remote.{name}"]], name
 
-    def config_value_ok(self, ctx: dict, key: str, value: str, remotes: set[str]) -> str | None:
+    def config_value_ok(self, ctx: dict, key: str, value: str, remotes: set[str], op: str | None = None) -> str | None:
         import git_fence
         low = key.lower()
         section, _s, rest = low.partition(".")
@@ -1832,9 +1872,13 @@ class Broker:
         own = ()
         if section == "remote" and name == "url":
             origin = ((ctx["doc"].get("paths") or {}).get("origin") or "").strip()
-            if not origin or value.strip() != origin:
+            if origin and value.strip() == origin:
+                own = (origin,)   # a local registry remote (a platform-owned path, as url_ok allows the memory repos)
+            elif op == "remote-add" and (ctx.get("record") or {}).get("workspace") is False:
+                if (why := self.scratch_url(ctx, value)):
+                    return why
+            else:
                 return _("{key}: only the URL the registry declares for {project}", key=key, project=ctx["project"])
-            own = (origin,)   # a local registry remote (a platform-owned path, as url_ok allows the memory repos)
         if section == "branch" and name == "merge" and value.lower() in {r.lower() for r in self.protected(ctx)}:
             return _("{key}: {ref} is the default branch's", key=key, ref=value)
         why = git_fence.check_key(key, value, remotes, own)
@@ -1842,6 +1886,20 @@ class Broker:
             return _("{key} isn't one of the settings a project changes", key=key)
         if why == "value":
             return _("{key}: that value isn't allowed", key=key)
+        return None
+
+    def scratch_url(self, ctx: dict, value: str) -> str | None:
+        """Why a scratch repo's `remote add` URL isn't taken (None: it is): https only, no credentials or spaces, and a
+        host in the project's network list, as a fetch from that URL is checked (git_network.route)."""
+        import git_network
+        m = git_network.HTTPS.fullmatch(value)
+        if not m:
+            return _("{url}: a scratch repo's remote is an https URL without credentials (the registry's own URL is "
+                     "the only other)", url=value)
+        host = m.group(1).lower().rstrip(".")
+        if not git_network.host_allowed(host, ctx["pol"].get("network") or []):
+            return _("{host} isn't in {project}'s network list (the registry's network, which the owner sets)",
+                     host=host, project=ctx["project"])
         return None
 
     def protected(self, ctx: dict) -> set[str]:
@@ -1906,6 +1964,129 @@ class Broker:
         if proc.stderr:
             send(conn, b"E", proc.stderr)
         return proc.returncode
+
+    def submodule_update(self, conn, ctx: dict) -> int:
+        """`submodule update` answered as done with nothing run, where there is no submodule: no gitlink and no
+        .gitmodules in the worktree's index (read through the git dir's descriptor), and no .gitmodules entry of any
+        kind in the worktree (read without following a link). Otherwise refused: submodules aren't served."""
+        fd = self.git_dir_fd(ctx)
+        try:
+            data = read_at(fd, "index", INDEX_CAP)
+        finally:
+            os.close(fd)
+        _heads, links = self.bad_entries(data, ctx)
+        import git_fence
+        entries = git_fence.read_index(data, self.hash_len(ctx))[0] if data else []
+        found = links[0] if links else next((p.decode("utf-8", errors="replace") for p, _m in entries
+                                             if p.lower() == b".gitmodules"), None)
+        if found is None and ctx.get("top") is not None:
+            tfd = self.top_fd(ctx)
+            try:
+                os.stat(".gitmodules", dir_fd=tfd, follow_symlinks=False)
+                found = ".gitmodules"
+            except FileNotFoundError:
+                pass
+            finally:
+                os.close(tfd)
+        if found is not None:
+            raise Answer(git_allow.message(git_allow.Call(git_allow.REFUSED, reason=_(
+                "submodules aren't served (the owner's decision): this repo has one ({path})", path=found))))
+        return self.finish(conn, 0)
+
+    def top_fd(self, ctx: dict) -> int:
+        """The worktree's top folder, walked from the deepest of the project's roots without following a link."""
+        top = pathlib.Path(os.path.realpath(ctx["top"]))
+        root = max((r for r in project_roots(ctx["doc"]) if within(top, r)), key=lambda r: len(r.parts), default=None)
+        if root is None:
+            raise Answer(_("{path} isn't inside {project}'s own folders; nothing was run", path=top,
+                           project=ctx["project"]))
+        return open_below(root, top.relative_to(root).parts)
+
+    def scratch_remove(self, conn, project: str, projects: dict, cwd: str, path) -> int:
+        """scratch-remove {path}: a hook repo of the pre-commit framework's (a recorded scratch repo directly in the
+        project's PRE_COMMIT_HOME, policy.pre_commit_env) removed whole (see platform_op). Any other repo is refused: a
+        session's own clone keeps history only it has."""
+        if not isinstance(path, str) or not path or "\0" in path:
+            raise Answer(_("scratch-remove takes the repo's folder; nothing was removed"))
+        here = pathlib.Path(cwd)
+        if not here.is_absolute():
+            raise Answer(_("the working folder isn't an absolute path; nothing was run"))
+        import policy
+        doc = {**projects[project], "name": project}
+        home = policy.pre_commit_env(registry_ws(doc), doc).get("PRE_COMMIT_HOME")
+        want = pathlib.Path(os.path.abspath(here / path))
+        real = pathlib.Path(os.path.realpath(want.parent)) / want.name
+        if not home or real.parent != pathlib.Path(os.path.realpath(home)):
+            raise Answer(_("only a hook repo of the pre-commit framework's ({home}/<repo>) is removed this way; "
+                           "nothing was removed", home=home or "PRE_COMMIT_HOME"))
+        if self.claimant(real, projects) != project:
+            raise Answer(_("{path} isn't inside {project}'s own folders; nothing was run", path=real, project=project))
+        git = real / ".git"
+        rec = next((r for r in self.records(project) if r.get("git") == str(git)), None)
+        if rec is None or rec.get("workspace") is not False:
+            raise Answer(_("{path} isn't a scratch repo the platform made for {project} (its workspace's repo is never "
+                           "removed); nothing was removed", path=real, project=project))
+        root = max((r for r in project_roots(doc) if within(real, r)), key=lambda r: len(r.parts))
+        key = os.path.realpath(git)
+        with self.queued(project):
+            with self.lock:
+                if self.running.get(key) or key in self.removing:
+                    raise Answer(_("a git call is running in {path}; nothing was removed", path=real))
+                self.removing.add(key)
+            try:
+                self._remove(real, root, rec)
+                self.drop_record(project, git)
+            except OSError as e:
+                raise Answer(_("{path} couldn't be removed whole ({why}); its record was kept", path=real,
+                               why=e.strerror or e)) from None
+            finally:
+                with self.lock:
+                    self.removing.discard(key)
+        return self.finish(conn, 0)
+
+    def _remove(self, real: pathlib.Path, root: pathlib.Path, rec: dict) -> None:
+        """The repo's folder, walked from root without following a link, its .git checked against the record and for
+        linked worktrees, then everything in it removed (remove_below) and the folder itself."""
+        parent = open_below(root, real.relative_to(root).parts[:-1])
+        try:
+            wfd = os.open(real.name, DIRF, dir_fd=parent)
+            try:
+                gfd = os.open(".git", DIRF, dir_fd=wfd)
+                try:
+                    st = os.fstat(gfd)
+                    if (st.st_dev, st.st_ino) != (rec.get("dev"), rec.get("ino")):
+                        raise Answer(_("{path}'s git dir was replaced since the platform recorded it; nothing was "
+                                       "removed", path=real))
+                    try:
+                        lfd = os.open("worktrees", DIRF, dir_fd=gfd)
+                    except FileNotFoundError:
+                        linked = []
+                    else:
+                        try:
+                            linked = os.listdir(lfd)
+                        finally:
+                            os.close(lfd)
+                    if linked:
+                        raise Answer(_("{path} has linked worktrees: remove them first (git worktree remove); nothing "
+                                       "was removed", path=real))
+                finally:
+                    os.close(gfd)
+                remove_below(wfd)
+            finally:
+                os.close(wfd)
+            os.rmdir(real.name, dir_fd=parent)
+        finally:
+            os.close(parent)
+
+    def drop_record(self, project: str, git: pathlib.Path) -> None:
+        f = repos_file(self.state, project)
+        with self.lock:
+            try:
+                recs = json.loads(f.read_text()).get("repos") or []
+            except (OSError, ValueError):
+                return
+            hubconf.write_atomic(f, json.dumps({"repos": [r for r in recs if r.get("git") != str(git)]}, indent=1)
+                                 + "\n")
 
     # ---------- making a repo ----------
 
@@ -2015,9 +2196,39 @@ class Broker:
                 recs = json.loads(f.read_text()).get("repos") or []
             except (OSError, ValueError):
                 recs = []
-            recs = [r for r in recs if r.get("git") != str(git)]
+            recs = [r for r in recs if r.get("git") != str(git) and (r.get("workspace") is not False or present(r))]
             recs.append({"git": str(git), "dev": st.st_dev, "ino": st.st_ino, "workspace": workspace, "at": now()})
             hubconf.write_atomic(f, json.dumps({"repos": recs}, indent=1) + "\n")
+
+
+def present(rec: dict) -> bool:
+    """A recorded repo's .git is still the one recorded (its device and inode); a scratch repo's record that isn't is
+    dropped when the next repo is recorded (the repos file doesn't grow by one record per hook repo cloned)."""
+    try:
+        st = os.lstat(rec.get("git") or "")
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (rec.get("dev"), rec.get("ino"))
+
+
+def remove_below(dfd: int, depth: int = 0) -> None:
+    """Everything in an open folder removed, without following a link; a folder git or a tool made read-only made
+    writable first. Raises OSError for what can't be removed (never silent)."""
+    if depth > REMOVE_DEPTH:
+        raise OSError(errno.ELOOP, "too deep")
+    for name in os.listdir(dfd):
+        st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = os.open(name, DIRF, dir_fd=dfd)
+            try:
+                if not st.st_mode & stat.S_IWUSR or not st.st_mode & stat.S_IXUSR:
+                    os.fchmod(sub, 0o700)
+                remove_below(sub, depth + 1)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=dfd)
+        else:
+            os.unlink(name, dir_fd=dfd)
 
 
 WINDOW_OPS = {"add", "rm-cached", "write-tree", "stash create", "stash store", "stash drop", "stash apply",

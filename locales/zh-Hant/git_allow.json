@@ -85,5 +85,7 @@
  "clone needs a URL": "clone 需要一個 URL",
  "clone takes a source and a folder": "clone 只接受一個來源和一個資料夾",
  "pull takes a remote and one branch": "pull 只接受一個 remote 和一個分支",
- "remote show asks the remote: use git ls-remote <remote>, or git remote show -n": "remote show 會去問遠端:改用 git ls-remote <remote>,或 git remote show -n"
+ "remote show asks the remote: use git ls-remote <remote>, or git remote show -n": "remote show 會去問遠端:改用 git ls-remote <remote>,或 git remote show -n",
+ "--depth takes a number": "--depth 後面要接一個數字",
+ "--template is served only empty (--template=): the platform makes the repo without a template": "--template 只能是空的(--template=):平台建 repo 時不用範本"
 }

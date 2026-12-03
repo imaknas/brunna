@@ -158,7 +158,7 @@ class Refusals(unittest.TestCase):
             self.refused(*argv, says="signing")
         self.refused("push", "--signed", says="brunna push")   # every push is the platform's (brunna push)
         for argv in (("clone", "--recurse-submodules", "u"), ("pull", "--recurse-submodules=yes"),
-                     ("checkout", "--recurse-submodules", "x"), ("submodule", "update")):
+                     ("checkout", "--recurse-submodules", "x"), ("submodule", "add", "u")):
             self.refused(*argv, says="submodules")
         for argv in (("init", "--bare", "x"), ("clone", "--bare", "u"), ("clone", "--mirror", "u"),
                      ("init", "--separate-git-dir", "d", "x")):
@@ -208,6 +208,48 @@ class Refusals(unittest.TestCase):
         env = {"PATH": "/x", "HOME": "/h", "GIT_DIR": "d", "LANG": "C", "EDITOR": "vim", "SSH_AUTH_SOCK": "/s",
                "LC_CTYPE": "UTF-8", "AWS_SECRET": "k"}
         self.assertEqual(g.relevant_env(env), {"GIT_DIR": "d", "LANG": "C", "EDITOR": "vim", "LC_CTYPE": "UTF-8"})
+
+
+class PreCommitClone(unittest.TestCase):
+    """The pre-commit framework's clone of a hook repo (docs/design/git-broker.md, "Step 3, the pre-commit framework's
+    own repos", M8): each of its calls classified as the broker serves it (`submodule update` is the broker's to answer:
+    done where there is no submodule, tests/test_git_hooks.py PreCommitRepos)."""
+    refused = Refusals.refused
+
+    def test_its_calls(self):
+        c = kind("-c", "core.useBuiltinFSMonitor=false", "init", "--template=", "/h/repo1")
+        self.assertEqual((c.kind, c.op, c.pos, c.gopts), (g.COMPOSED, "init", ["/h/repo1"],
+                                                          ["-c", "core.useBuiltinFSMonitor=false"]))
+        c = kind("-c", "core.useBuiltinFSMonitor=false", "remote", "add", "origin", "https://e.invalid/h.git")
+        self.assertEqual((c.kind, c.op), (g.CONFIG, "remote-add"))
+        self.refused("-c", "protocol.version=2", "fetch", "origin", "v1", "--depth=1", says="shallow")
+        self.assertEqual(kind("-c", "protocol.version=2", "fetch", "origin", "--tags").op, "fetch-net")
+        self.assertEqual(kind("checkout", "v1").op, "checkout")
+        for argv in (("-c", "protocol.version=2", "submodule", "update", "--init", "--recursive", "--depth=1"),
+                     ("submodule", "update", "--init", "--recursive"), ("submodule", "update", "--depth", "3")):
+            c = kind(*argv)
+            self.assertEqual((c.kind, c.op), (g.SUBMODULE, "submodule-update"), argv)
+
+    def test_the_inert_keys_are_pinned(self):
+        self.refused("-c", "core.useBuiltinFSMonitor=true", "add", ".", says="core.useBuiltinFSMonitor=false")
+        self.refused("-c", "protocol.version=1", "add", ".", says="protocol.version=2")
+        self.assertEqual(kind("-c", "CORE.USEBUILTINFSMONITOR=FALSE", "add", ".").kind, g.P1)
+
+    def test_template_only_empty(self):
+        self.refused("init", "--template", "/h/r", says="only empty")
+        self.refused("init", "--template=/t", "/h/r", says="only empty")
+        self.refused("init", "--template=~", says="only empty")
+
+    def test_only_that_submodule_form(self):
+        self.refused("submodule", "update", "--init", "path", says="submodules aren't served")
+        self.refused("submodule", "update", "--", "path", says="submodules aren't served")
+        self.refused("submodule", "update", "--remote", says="unknown option --remote")
+        self.refused("submodule", "update", "--depth=x", says="--depth takes a number")
+        self.refused("submodule", "--quiet", "update", says="submodules aren't served")
+        for action in ("add", "init", "sync", "foreach", "status", "deinit", "absorbgitdirs", "set-url"):
+            self.refused("submodule", action, "x", says="submodules aren't served")
+        self.refused("submodule", says="submodules aren't served")
+        self.refused("submodule", "update", "--recurse-submodules", says="submodules aren't served")
 
 
 if __name__ == "__main__":

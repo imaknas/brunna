@@ -24,6 +24,7 @@ sys.path.insert(0, str(BIN))
 import git_allow  # noqa: E402
 import git_broker  # noqa: E402
 import git_hooks  # noqa: E402
+import policy  # noqa: E402
 
 REAL_SANDBOXED = git_hooks.Gate.sandboxed
 
@@ -1417,6 +1418,244 @@ class Land(RefGuardBase):
         r = self.land(bad)
         self.assertIn("not Conventional Commits", r.stderr.decode())
         self.assertEqual(self.main(), before)
+
+
+# the pre-commit framework's clone of a hook repo, as M8 measured it (pre-commit 4.7), with its GIT_* variables gone as
+# its no_git_env leaves them: init and remote add, the shallow fetch (refused), then its whole-clone fallback
+PRE_COMMIT_CLONE = r"""
+for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+d="$PRE_COMMIT_HOME/repoA1"
+mkdir -p "$d" || exit 39
+git -c core.useBuiltinFSMonitor=false init --template= "$d" > "$OUT/o.init" 2> "$OUT/e.init" || exit 40
+cd "$d" || exit 47
+git -c core.useBuiltinFSMonitor=false remote add origin "$HOOKS_URL" 2> "$OUT/e.remote" || exit 41
+git -c protocol.version=2 fetch origin v1 --depth=1 2> "$OUT/e.shallow" && exit 42
+git fetch origin --tags 2> "$OUT/e.fetch" || exit 43
+git checkout v1 2> "$OUT/e.checkout" || exit 44
+git -c protocol.version=2 submodule update --init --recursive --depth=1 2> "$OUT/e.sub1" || exit 45
+git submodule update --init --recursive 2> "$OUT/e.sub2" || exit 46
+"""
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class PreCommitRepos(ProjectHooksBase):
+    """Step 3, the pre-commit framework's own repos (docs/design/git-broker.md): PRE_COMMIT_HOME in the project's
+    platform folder, the framework's clone of a hook repo replayed by a pre-commit hook against an https server (the
+    network tests' Server) through the broker, the scratch repo's remote, submodule update as a no-op, and the removal
+    the framework can't do under the fence."""
+
+    def setUp(self):
+        super().setUp()
+        from test_git_network import Server, make_tls
+        seed = self.tmp / "hook-seed"
+        self.owner_git("init", "-q", "-b", "main", str(seed), cwd=self.tmp)
+        (seed / "r").write_text("remote\n")
+        self.owner_git("add", "r", cwd=seed)
+        self.owner_git("commit", "-q", "-m", "r1", cwd=seed)
+        self.owner_git("tag", "v1", cwd=seed)
+        self.r1 = self.owner_git("rev-parse", "HEAD", cwd=seed).stdout.strip()
+        web = self.tmp / "web"
+        web.mkdir()
+        self.owner_git("init", "-q", "--bare", "-b", "main", str(web / "hooks.git"), cwd=self.tmp)
+        self.owner_git("push", "-q", str(web / "hooks.git"), "main", "--tags", cwd=seed)
+        tls = make_tls(self.tmp / "tls")
+        self.server = Server(web, tls)
+        self.addCleanup(self.server.close)
+        self.broker.https_ca = str(tls / "ca.pem")
+        self.url = f"{self.server.base}/hooks.git"
+        self.home_ = pathlib.Path(policy.pre_commit_env(self.ws, {**self.docs["pa"], "name": "pa"})["PRE_COMMIT_HOME"])
+        p = mock.patch.object(git_hooks.Gate, "sandboxed", lambda g, argv: (
+            ["/usr/bin/sandbox-exec", "-p", self.service_profile("pa"), *argv],
+            self.project_env("pa", extra={"OUT": str(self.out), "PRE_COMMIT_HOME": str(self.home_),
+                                          "HOOKS_URL": self.url})))
+        p.start()
+        self.addCleanup(p.stop)
+        # what the rebuild writes at switch-on (git_rebuild_write.copy_files): the platform folder out of the status
+        (self.ws / ".git" / "info").mkdir(exist_ok=True)
+        (self.ws / ".git" / "info" / "exclude").write_text("/.brunna/\n/.agent-hub/\n")
+
+    def pol(self, name, doc, projects=None):
+        p = super().pol(name, doc, projects)
+        p["network"] = ["127.0.0.1"]   # the registry's network for pa: the test server
+        return p
+
+    def scratch(self, name: str) -> pathlib.Path:
+        d = self.home_ / name
+        d.mkdir(parents=True)
+        r = self.wrapped("init", "-q", "--template=", str(d))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return d
+
+    def records(self) -> list[dict]:
+        import json
+        return json.loads((self.state / "git-broker" / "pa" / "repos.json").read_text())["repos"]
+
+    def test_the_policy_names_it_only_for_a_switched_on_project(self):
+        on = {**self.docs["pa"], "name": "pa"}
+        self.assertEqual(self.home_, self.ws / ".brunna" / "pre-commit")
+        self.assertEqual(policy.pre_commit_env(self.ws, {**on, "enforce": {"sandbox": True}}), {})
+        self.assertNotIn("PRE_COMMIT_HOME", policy.cache_env(self.ws, on), "the runner's and services' caches")
+
+    def test_the_frameworks_clone_runs_through_the_broker(self):
+        self.hook("pre-commit", PRE_COMMIT_CLONE)
+        (self.ws / "a.txt").write_text("a\n")
+        self.owner_git("add", "a.txt")
+        before = self.owner_git("rev-parse", "HEAD^{tree}").stdout
+        r = self.wrapped("commit", "-q", "-m", "x")
+        self.assertEqual(r.returncode, 0, (r.stderr, {n: self.out_of(n) for n in sorted(os.listdir(self.out))}))
+        repo = self.home_ / "repoA1"
+        self.assertEqual((repo / "r").read_text(), "remote\n")
+        self.assertEqual(self.owner_git("rev-parse", "HEAD", cwd=repo).stdout.strip(), self.r1)
+        self.assertEqual(self.owner_git("rev-parse", "refs/remotes/origin/main", cwd=repo).stdout.strip(), self.r1)
+        self.assertEqual(self.owner_git("config", "remote.origin.url", cwd=repo).stdout.strip(), self.url)
+        self.assertEqual(self.owner_git("config", "--get-regexp", r"remote\..*\.push", cwd=repo, check=False).stdout,
+                         "", "fetch only")
+        self.assertIn("a shallow repo isn't served", self.out_of("e.shallow"))
+        self.assertEqual((self.out_of("e.sub1"), self.out_of("e.sub2")), ("", ""))
+        rec = [x for x in self.records() if x["git"] == str(repo.resolve() / ".git")]
+        self.assertEqual([x["workspace"] for x in rec], [False])
+        # nothing landed in the project's own repo: the commit has only what was staged, and the status is clean
+        self.assertEqual(self.owner_git("ls-tree", "-r", "--name-only", "HEAD").stdout.split(),
+                         [".gitignore", "a.txt", "f"])
+        self.assertNotEqual(self.owner_git("rev-parse", "HEAD^{tree}").stdout, before)
+        self.assertEqual(self.owner_git("status", "--porcelain", "--untracked-files=all").stdout,
+                         "?? hooks/pre-commit\n", "the test's own hooks folder only")
+        self.assertEqual(self.wrapped("add", "-A").returncode, 0)
+        self.assertEqual(self.owner_git("diff", "--cached", "--name-only").stdout, "hooks/pre-commit\n",
+                         "no gitlink staged")
+
+    def test_submodule_update_is_a_no_op_only_without_a_submodule(self):
+        clean = self.scratch("clean")
+        r = self.wrapped("submodule", "update", "--init", "--recursive", cwd=clean)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+        # a gitlink, written another way (a checkout of one is refused before): the owner's own git
+        linked = self.scratch("linked")
+        self.owner_git("update-index", "--add", "--cacheinfo", f"160000,{self.r1},sub", cwd=linked)
+        modules = self.scratch("modules")
+        (modules / ".gitmodules").write_text('[submodule "s"]\n\tpath = s\n\turl = https://127.0.0.1/x\n')
+        staged = self.scratch("staged")
+        (staged / ".gitmodules").write_text("")
+        self.owner_git("add", ".gitmodules", cwd=staged)
+        (staged / ".gitmodules").unlink()
+        link = self.scratch("link")
+        (link / ".gitmodules").symlink_to(self.tmp / "nowhere")
+        for d, path in ((linked, "sub"), (modules, ".gitmodules"), (staged, ".gitmodules"), (link, ".gitmodules")):
+            with self.subTest(d.name):
+                r = self.wrapped("submodule", "update", "--init", "--recursive", cwd=d)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"this repo has one ({path})", r.stderr.decode())
+        r = self.wrapped("submodule", "update", "--init", "sub", cwd=linked)
+        self.assertIn("submodules aren't served", r.stderr.decode())
+
+    def test_a_scratch_repos_remote_is_https_on_the_network_list_only(self):
+        d = self.scratch("r")
+        for url, why in ((f"http://127.0.0.1:{self.server.httpd.server_port}/hooks.git", "https URL without"),
+                         ("https://u:p@127.0.0.1/hooks.git", "https URL without"),
+                         ("https://example.org/hooks.git", "example.org isn't in pa's network list"),
+                         ("git@127.0.0.1:hooks.git", "https URL without"), (str(self.tmp / "web" / "hooks.git"),
+                                                                             "https URL without")):
+            with self.subTest(url):
+                r = self.wrapped("remote", "add", "origin", url, cwd=d)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(why, r.stderr.decode())
+        self.assertEqual(self.owner_git("config", "--get-regexp", "remote", cwd=d, check=False).stdout, "")
+        self.assertEqual(self.wrapped("remote", "add", "origin", self.url, cwd=d).returncode, 0)
+        # only remote add: set-url, a config set and a push URL stay the registry's
+        for args in (("remote", "set-url", "origin", self.url + "x"), ("config", "remote.up.url", self.url),
+                     ("config", "remote.origin.pushurl", self.url)):
+            with self.subTest(args):
+                self.assertEqual(self.wrapped(*args, cwd=d).returncode, 2)
+        # never in the workspace's repo (nor its linked worktrees)
+        r = self.wrapped("remote", "add", "up", self.url)
+        self.assertIn("only the URL the registry declares", r.stderr.decode())
+        self.assertEqual(self.wrapped("worktree", "add", "-q", "-b", "side", "wt").returncode, 0)
+        r = self.wrapped("remote", "add", "up", self.url, cwd=self.ws / "wt")
+        self.assertIn("only the URL the registry declares", r.stderr.decode())
+
+    def test_scratch_remove_takes_away_what_the_framework_cant(self):
+        d = self.scratch("repoX")
+        (d / "env" / "a" / "b" / "c" / "d" / "e" / "f" / "g" / "h" / "i").mkdir(parents=True)
+        (d / "env" / "a" / "b" / "c" / "d" / "e" / "f" / "g" / "h" / "i" / "x").write_text("x")
+        (d / "ro").mkdir()
+        (d / "ro" / "y").write_text("y")
+        (d / "ro").chmod(0o500)
+        (d / "lnk").symlink_to(self.tmp / "hook-seed")
+        # the framework's own rmtree (a failed clone, gc, clean): refused below the .git under the fence
+        r = self.as_project([PY, "-c", "import shutil, sys; shutil.rmtree(sys.argv[1])", str(d)])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue((d / ".git" / "HEAD").exists())
+        op = lambda *a, **kw: self.as_project([PY, str(BIN / "broker_op.py"), *a], **kw)  # noqa: E731
+        r = op("scratch-remove", "/.brunna/pre-commit/repoX".lstrip("/"))   # relative to the working folder
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.lexists(d))
+        self.assertTrue((self.tmp / "hook-seed" / "r").exists(), "a link is removed, never followed")
+        self.assertNotIn(str(d.resolve() / ".git"), [x["git"] for x in self.records()])
+        # refused: the workspace's repo, a folder the platform didn't make, one with a linked worktree
+        r = op("scratch-remove", ".")
+        self.assertIn("only a hook repo of the pre-commit framework's", r.stderr.decode())
+        self.assertTrue((self.ws / ".git").is_dir())
+        (self.home_ / "plain").mkdir()
+        self.assertIn("isn't a scratch repo", op("scratch-remove", str(self.home_ / "plain")).stderr.decode())
+        w = self.scratch("withwt")
+        (w / "f").write_text("f\n")
+        self.owner_git("add", "f", cwd=w)
+        self.owner_git("commit", "-q", "-m", "f", cwd=w)
+        self.assertEqual(self.wrapped("worktree", "add", "-q", "-b", "o", str(self.home_ / "wt"), cwd=w).returncode, 0)
+        r = op("scratch-remove", str(w))
+        self.assertIn("has linked worktrees", r.stderr.decode())
+        self.assertTrue((w / ".git" / "HEAD").exists())
+        # only the framework's hook repos: a scratch repo elsewhere (a session's own clone) keeps its history
+        other = self.ws / "mine"
+        other.mkdir()
+        self.assertEqual(self.wrapped("init", "-q", str(other)).returncode, 0)
+        r = op("scratch-remove", str(other))
+        self.assertIn("only a hook repo of the pre-commit framework's", r.stderr.decode())
+        self.assertTrue((other / ".git" / "HEAD").exists())
+        nested = self.scratch("outer") / "inner"
+        nested.mkdir()
+        self.assertEqual(self.wrapped("init", "-q", str(nested)).returncode, 0)
+        self.assertIn("only a hook repo", op("scratch-remove", str(nested)).stderr.decode())
+
+    def test_scratch_remove_answers_when_it_cant_and_holds_off_calls(self):
+        d = self.scratch("repoY")
+        key = os.path.realpath(d / ".git")
+        op = lambda *a: self.as_project([PY, str(BIN / "broker_op.py"), *a])  # noqa: E731
+        # a call running in it: nothing removed
+        with self.broker.lock:
+            self.broker.running[key] = 1
+        r = op("scratch-remove", str(d))
+        with self.broker.lock:
+            del self.broker.running[key]
+        self.assertIn("a git call is running", r.stderr.decode())
+        self.assertTrue((d / ".git" / "HEAD").exists())
+        # while it is removed, a call in it is refused
+        (d / "x").write_text("x\n")
+        with self.broker.lock:
+            self.broker.removing.add(key)
+        r = self.wrapped("add", "x", cwd=d)
+        with self.broker.lock:
+            self.broker.removing.discard(key)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("this repo is being removed", r.stderr.decode())
+        # what can't be removed is said (an answer, never a dropped connection), and the record kept
+        with mock.patch.object(git_broker, "remove_below", side_effect=PermissionError(1, "Operation not permitted")):
+            r = op("scratch-remove", str(d))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("couldn't be removed whole (Operation not permitted)", r.stderr.decode())
+        self.assertIn(str(d.resolve() / ".git"), [x["git"] for x in self.records()])
+        self.assertEqual(op("scratch-remove", str(d)).returncode, 0)
+        self.assertFalse(os.path.lexists(d))
+
+    def test_a_gone_scratch_repos_record_is_dropped_when_the_next_is_made(self):
+        import shutil
+        gone = self.scratch("gone")
+        self.assertIn(str(gone.resolve() / ".git"), [x["git"] for x in self.records()])
+        shutil.rmtree(gone)   # as the owner, or a removal the platform didn't see
+        self.scratch("next")
+        gits = [x["git"] for x in self.records()]
+        self.assertNotIn(str(gone.resolve() / ".git"), gits)
+        self.assertIn(str((self.home_ / "next").resolve() / ".git"), gits)
+        self.assertIn(str(self.ws.resolve() / ".git"), gits, "the workspace's record stays")
 
 
 if __name__ == "__main__":

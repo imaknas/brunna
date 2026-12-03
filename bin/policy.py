@@ -18,7 +18,9 @@ policy(name, doc, index) → {
                       its outbox (mail_outbox; docs/design/bus-sender.md): a sandboxed project's letters do, so the
                       bus is in no sandbox
   env:                environment for its sessions, services and jobs: the tool caches (uv, pip, npm, corepack) in its
-                      own repo's git dir (<workspace>/.git/brunna/cache/<tool>), which only it can write
+                      own repo's git dir (<workspace>/.git/brunna/cache/<tool>), which only it can write (cache_env;
+                      a switched-on project's in its platform folder), and for a switched-on project PRE_COMMIT_HOME
+                      (pre_commit_env)
   protect:            what its sessions load settings, hooks and tools from ([{name, tree}] matched at any depth under
                       the workspace; the runtime's control port): written by nothing of the project's, only by the
                       platform. Empty (and doctor says so) when the runtime can't name them
@@ -282,6 +284,17 @@ def cache_env(ws: pathlib.Path | None, doc: dict | None = None) -> dict[str, str
     if git_platform(doc) and (doc or {}).get("name"):
         env["UV_CACHE_DIR"] = str(hubconf.uv_cache_root(doc["name"]))
     return env
+
+
+def pre_commit_env(ws, doc: dict | None) -> dict[str, str]:
+    """PRE_COMMIT_HOME for a project whose git goes through the platform: <workspace>/.brunna/pre-commit/, outside every
+    .git, so the framework's hook repos are scratch repos the broker makes and serves (docs/design/git-broker.md, "Step
+    3, the pre-commit framework's own repos"). The platform folder's current spelling always, as platform_dir says
+    (never chosen by what exists, which the project could make first). Only in policy()'s env: cache_env, which the
+    test runner and the runner's capabilities read too, stays as it is."""
+    if not ws or not git_platform(doc):
+        return {}
+    return {"PRE_COMMIT_HOME": str(platform_dir(ws, doc) / "pre-commit")}
 
 
 def platform_dir(top, doc: dict | None, git_dir=None) -> pathlib.Path:
@@ -634,7 +647,7 @@ def policy(name: str, doc: dict, index: dict) -> dict:
         "workspace": d["workspace"],
         "write": ([tilde(d["runtime"])] if d["runtime"] else []) + ([] if outbox else [tilde(hubconf.BUS_DIR)])
                  + list(doc.get("allow_write") or []),
-        "env": cache_env(d["workspace"], {**doc, "name": name}),
+        "env": {**cache_env(d["workspace"], {**doc, "name": name}), **pre_commit_env(d["workspace"], doc)},
         "protect": protect(),
         "protect_roots": protect_roots(),
         "other_projects": others + others_memory(name, doc, index),

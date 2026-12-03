@@ -45,6 +45,8 @@ CALLS = [
     (["fetch", "--all"], {}), (["clone", "--filter=blob:none", "https://e.invalid/x"], {}),
     (["fetch", "--refmap=x", "o"], {}), (["fetch", "-o", "x", "o"], {}), (["clone", "--origin", "u", "https://e"], {}),
     (["fetch", "--force", "o"], {}), (["clone"], {}), (["pull", "o", "a", "b"], {}),
+    (["init", "--template=/t", "d"], {}), (["submodule", "update", "--depth=x"], {}),
+    (["-c", "protocol.version=1", "fetch", "o"], {}),
 ]
 
 

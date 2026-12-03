@@ -136,6 +136,12 @@ $ git clone
 git: can't be done here (clone needs a URL); nothing was run
 $ git pull o a b
 git: can't be done here (pull takes a remote and one branch); nothing was run
+$ git init --template=/t d
+git: can't be done here (--template is served only empty (--template=): the platform makes the repo without a template); nothing was run
+$ git submodule update --depth=x
+git: can't be done here (--depth takes a number); nothing was run
+$ git -c protocol.version=1 fetch o
+git: can't be done here (-c protocol.version only as protocol.version=2); nothing was run
 --- git_allow.py
 it serves the repo
 -c <key> isn't one of the settings passed on
@@ -215,11 +221,13 @@ git <sub> <option> is interactive: write the patch and use git apply --cached
 this commit has no message, and your editor can't be run through the platform's git yet: give it with -m or -F
 config --unset takes one key
 config takes one key and one value
+--depth takes a number
 git stash save is the old spelling: use git stash push -m
 git <sub> <action> isn't in the allowlist
 <option> needs a value
 --ref names only notes refs
 --fixup=<value> opens an editor, which the platform's git can't run yet
+--template is served only empty (--template=): the platform makes the repo without a template
 --cacheinfo takes <mode>,<object>,<path> as one argument
 <option> takes no value
 <var> isn't passed through the platform's git
@@ -238,6 +246,8 @@ submodules aren't served (the owner's decision)
 <key>: <ref> is the default branch's
 <key> isn't one of the settings a project changes
 <key>: that value isn't allowed
+<url>: a scratch repo's remote is an https URL without credentials (the registry's own URL is the only other)
+<host> isn't in <project>'s network list (the registry's network, which the owner sets)
 the platform's <runtime> <version> failed <checks>: its sessions in a project switched on wouldn't be fenced
 <project>'s git drivers couldn't be read to compare with what the platform's git runs (<why>)
 <project>'s attributes select the <kind> driver <name>, which your git defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
@@ -276,8 +286,10 @@ a split index can't be checked; nothing was run
 a tracked path named HEAD can't be committed through the platform (<path>): a file of that name is a git-dir shape; nothing was run
 a submodule entry can't be committed through the platform (<path>): submodules aren't served (the owner's decision); nothing was run
 error: No such remote: '<name>'
-<key>: only the URL the registry declares for <project>
 <path> isn't inside <project>'s own folders; nothing was run
+scratch-remove takes the repo's folder; nothing was removed
+only a hook repo of the pre-commit framework's (<home>/<repo>) is removed this way; nothing was removed
+<path> isn't a scratch repo the platform made for <project> (its workspace's repo is never removed); nothing was removed
 git init failed: <why>
 git through the platform can't start: its hooks don't run here (the check commit's hook and result: <seen>)
 git through the platform can't start: its ref guard doesn't hold here (refused <refused>, landed <landed>)
@@ -303,22 +315,29 @@ a tracked path named HEAD can't enter the index through the platform (<path>): a
 a submodule entry can't enter the index through the platform (<path>): submodules aren't served (the owner's decision); the index is unchanged
 the repo's config can't be read (<why>); nothing was run
 error: remote <name> already exists.
+<key>: only the URL the registry declares for <project>
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
 info/exclude couldn't be written (<why>); nothing was changed
 land's merge isn't served (<why>); nothing was landed
 the message on stdin is over <n> bytes; nothing was run
 the input on stdin is over <n> bytes; nothing was run
+this repo is being removed; nothing was run
 only a commit's own pre-commit hook writes its in-flight index, while that hook runs (<path>); nothing was run
 <n> calls of <project>'s already wait for their turn; nothing was run
 a submodule entry can't be committed through the platform (<path>)
 fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository)
+a git call is running in <path>; nothing was removed
+<path> couldn't be removed whole (<why>); its record was kept
 the config couldn't be written: <why>
  (named in enforce.git_drivers, but running a named driver isn't built yet)
 <ref> is already at <commit>
 <ref> landed at <commit>
 git: <why>; the commit <oid> was taken back, <ref> is where it was
 git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
+submodules aren't served (the owner's decision): this repo has one (<path>)
+<path>'s git dir was replaced since the platform recorded it; nothing was removed
+<path> has linked worktrees: remove them first (git worktree remove); nothing was removed
 <key> says how the repo is stored
 --- git_compose.py
 a sandbox here can't remove or rename a folder named HEAD (<path>); do this one outside the sandbox, with no process of the project running; nothing was run
