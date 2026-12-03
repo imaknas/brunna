@@ -268,7 +268,7 @@ up-to-date branches without a merge queue is flagged, because every PR then wait
    - Neither brunna nor any project registered here needs it today, and brunna's own sessions keep the direct path.
    - The recommendation is to build it when the first such owner, or a project of yours, asks.
 2. **Is `merge.via` owner-only?** The recommendation is yes (section 5).
-3. **The dry-run line for `merge.md`** (section 1). It costs nothing and can go in now, whatever 1 is.
+3. **The dry-run line for `merge.md`** (section 1). Decided 12-03: it is in `merge.md`.
 
 `merge_tests: touched` (merge running only the tiers a change touches) is a separate question that belongs to
 `merge-throughput.md`. It stays open there, and brunna stays `full`.

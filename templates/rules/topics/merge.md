@@ -20,6 +20,10 @@ session, never `git push`: the platform checks and pushes it, and tells you why 
 again. Worktrees that no session has open are cleaned up by the platform every night (their dependencies; after
 a while the whole worktree, the branch is kept), so you don't need to delete them yourself.
 
+When the work is done but you are about to wait on something else first (a review, writing notes), start
+`brunna merge-branch --dry-run` in the background: it runs the same tests on the rebased tree, and the merge after it
+finds that pass recorded and doesn't run them again, as long as neither main nor the branch moved in between.
+
 In a sandboxed project, commit with the name and email the repo's own git config has (`brunna push setup` sets them to
 the address the platform's pushes allow): don't set another `user.email` or pass `--author`, since a commit carrying
 another email is refused when the platform pushes it.
