@@ -4136,6 +4136,70 @@ git-lfs is the owner's). Until then the key is accepted and validated, and says 
 **The live check:** `enforce` gains a key and no project sets it; every project's rendering and policy are compared
 byte for byte.
 
+### Step 5 build list: brunna's own git flows onto the broker (12-04)
+
+**The inventory (12-04, read from the code, each argv put through `git_allow.classify`).**
+- **Nothing in these flows asks yet whether a project is switched on.**
+- **`project-git-job.py` runs the real git** (`GIT_BIN`), never the wrapper, so under the fence its writes fail with
+  EPERM.
+- **`sandboxed-run` puts the wrapper first on PATH for every run,** so the shell flows run as the project (memory-pull,
+  sync-local-setup) already reach the broker, and are refused there.
+- **`.agent-memory` is a linked worktree of the project's repo** (`worktree add --orphan -b agent-memory`), fenced like
+  the rest. The memory bare repo is the platform's own.
+
+What fails, and why:
+1. **The memory flows** (memory-sync, git-sync-memory, `git-safe-push --memory`, memory-pull, sync-local-setup's
+   `AGENT.md` commit). Their `-c core.hooksPath=/dev/null`, `-c merge.autoStash=false` and `-c rebase.autoStash=false`
+   aren't inert. memory-sync's `fetch <memory bare>` is a path outside the project's reach.
+   And the broker would gate a memory commit with the project's own hooks: it is a commit in its own repo.
+2. **worktree-remove:** `-c status.showUntrackedFiles=all` and `-c core.fsmonitor=false` aren't inert.
+   **session-worktree:** `checkout-index -a` isn't served.
+3. **Not git at all, but writes into the git dir** (fenced):
+   - hook-write and hook-remove (owner point C);
+   - the `info/exclude` writes (render-project-settings, cap-runner, skills_sync, lease-runner);
+   - remove-dep's marker;
+   - with-lock.sh's and `memory_paths`' lock folder;
+   - merge-branch's lock.
+4. **merge-branch:**
+   - `merge --ff-only --no-overwrite-ignore`: an unknown option;
+   - its dry-run worktree inside `<common>/brunna/`, whose `.git` gitfile the fence refuses;
+   - nothing yet keeps the default branch to merge-branch's own fast-forward (owner point D). `update-ref` or
+     `branch -f` of `main` are plain P1 calls today; `branch-delete` and session-worktree's undo take any name.
+5. **Bundles:** `bundle create` stays the platform's own. Those ops read, and stay jobs as the project, with their
+   reads in place.
+
+**Slices** (each merges on its own; `FINISHED` stays `False`):
+- **5a, the memory branch.**
+  - The broker knows a repo's memory worktree: the linked worktree on `agent-memory`, as the registry and
+    `memory_paths` name it. A commit there runs no platform hooks, and is limited to what a memory branch may hold
+    (`memory_paths`' rule, the same as `fetch_bundle`'s).
+  - The memory flows' three `-c` keys are accepted and dropped: the broker sets its own hooksPath, and no autostash.
+  - memory-sync's merge of the bare's branch becomes a broker op: the broker, as the owner, reads the platform's own
+    bare repo and fetches it into the project's repo under P1.
+  - project-git-job's `GIT` is the wrapper for a switched-on project.
+- **5b, the worktree ops.**
+  - worktree-remove's two `-c` keys are accepted and dropped.
+  - session-worktree uses the forms the broker serves: `checkout -- .` in place of `checkout-index -a`.
+  - branch-delete and the undo refuse the default branch.
+- **5c, the platform's own files in a git dir**, as broker ops (written through the git dir's descriptor, no link
+  followed):
+  - `exclude-add`;
+  - the lock folder, kept per worktree in the broker for a switched-on project (with-lock.sh and `memory_paths` take it
+    through the broker);
+  - hook-write stops for a switched-on project, its installer saying so, and its unchecked return code is checked;
+  - remove-dep's marker moves to `<workspace>/.brunna/`.
+- **5d, the default branch (point D).** In a switched-on project the broker refuses every ref write to the default
+  branch: `update-ref`, `branch -f`, a merge, a commit on it, a rebase that ends there, a reset.
+  - The one exception is a `land` op. It fast-forwards the default branch to a commit whose tree has a pass recorded
+    in the platform's own store (open point E, built) for the `merge` moment. merge-branch, in a session or the owner's
+    terminal, asks for it with the commit.
+  - merge-branch's dry run moves to a worktree under `<workspace>/.brunna/`.
+  - `--no-overwrite-ignore` is accepted.
+- **5e, the runtime folder's deploy.** A project's own `deploy.sh` runs `git pull` through the wrapper; it is served as
+  `pull-net` under the push policy's remote rules. To measure with a throwaway service project.
+
+**The live check, per slice:** no project's rendering changes; every new path is behind `git_platform`.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
