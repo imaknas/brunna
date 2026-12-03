@@ -270,7 +270,7 @@ def op_lock(folder, git_dir=None) -> pathlib.Path:
     at = project_at(folder)
     if at and policy.git_platform(at[1]):
         top = found.top if found is not None else (gitdirs.dirs(folder) or gitdirs.Dirs(pathlib.Path(folder), gd, gd)).top
-        return names.resolve(pathlib.Path(top), "product", ".{}") / names.REPO_LOCK
+        return policy.platform_dir(top, at[1]) / names.REPO_LOCK
     return gd / names.REPO_LOCK
 
 

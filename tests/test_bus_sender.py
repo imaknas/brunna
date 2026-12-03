@@ -288,6 +288,45 @@ class Attacks(Fixture):
         self.assertNotIn("secret plan", r.stdout)
         self.assertEqual(self.rows("id='forged'"), [], r.stdout + r.stderr)
 
+
+class SwitchedOn(Fixture):
+    """A project whose git goes through the platform (git-broker.md step 4): its outbox and view are in <ws>/.brunna/,
+    outside its git dir, and dispatch still takes what its sessions left in the old outbox in the git dir."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_box("gbox")
+        self.docs["gbox"]["enforce"]["git"] = "platform"
+        (self.tmp / "state" / "shared" / "registry" / "index.json").write_text(json.dumps({"projects": self.docs}))
+        self.top = self.ws["gbox"] / f".{names.current('product')}"
+
+    def test_its_outbox_and_view_are_outside_the_git_dir(self):
+        r = self.hubbus("send", "--to", "open", "--type", "request", "--text", "from gbox", cwd=self.ws["gbox"])
+        mid = self.letter_id(r.stdout)
+        self.assertEqual(len(list((self.top / "outbox").iterdir())), 1)
+        self.assertFalse(self.outbox("gbox").exists(), "nothing in the git dir")
+        self.hubbus("send", "--to", "gbox", "--type", "info", "--text", "for gbox", cwd=self.ws["open"])
+        self.dispatch()
+        self.assertEqual([(g["id"], g["source"]) for g in self.rows("type='message' AND to_project='open'")],
+                         [(mid, "gbox")])
+        self.assertEqual(list((self.top / "outbox").iterdir()), [])
+        view = json.loads((self.top / "inbox.json").read_text())
+        self.assertIn("gbox", {e["to_project"] for e in view["events"]})
+        self.assertFalse((names.repo_dir(self.ws["gbox"] / ".git") / "inbox.json").exists())
+        self.assertIn("for gbox", self.hubbus("inbox", cwd=self.ws["gbox"]).stdout)
+        # a project not switched on keeps both in its git dir
+        self.assertTrue((names.repo_dir(self.ws["box"] / ".git") / "inbox.json").exists())
+        self.assertFalse((self.ws["box"] / f".{names.current('product')}").exists())
+
+    def test_dispatch_reads_the_old_outbox_too(self):
+        old = self.drop({"v": 1, "op": "send", "id": "m11011200-000000000099", "to": "open", "type": "info",
+                         "text": "left before the switch"}, project="gbox")
+        self.assertEqual(old.parent, self.outbox("gbox"))
+        self.dispatch()
+        self.assertEqual([g["source"] for g in self.rows("id='m11011200-000000000099'")], ["gbox"])
+        self.assertEqual(list(self.outbox("gbox").iterdir()), [])
+
+
 class Outbox(Fixture):
     def test_a_sandboxed_send_waits_in_the_outbox_then_goes_out_as_the_project(self):
         r = self.hubbus("send", "--to", "open", "--type", "request", "--text", "please look", cwd=self.ws["box"])

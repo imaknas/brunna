@@ -252,67 +252,64 @@ def _glob_re(glob: str) -> str:
     return "[^/]+".join(re.escape(x) for x in glob.split("*"))
 
 
-def _fence_spellings(p) -> list[str]:
-    """A path of the fence: the folder above its .git resolved (both spellings, as spellings()), the rest kept as
-    written. Nothing at or below the .git is resolved: the project can make entries there (a link at the platform
-    folder's unused spelling, at cache/), and a profile computed from what it made would move the exception onto the
-    git dir itself on the next run."""
-    parts = pathlib.PurePosixPath(p).parts
-    i = parts.index(".git") if ".git" in parts else len(parts)
-    return [str(pathlib.PurePosixPath(h, *parts[i:])) for h in spellings(pathlib.PurePosixPath(*parts[:i]))]
+def _below(base, p) -> list[str]:
+    """A path of the fence: base resolved (both spellings, as spellings()), the part below it kept as written. The
+    project can make entries there (a link at its platform folder, at cache/), and a profile computed from what it made
+    would move the exception onto the link's target on the next run."""
+    rel = pathlib.PurePosixPath(p).relative_to(base)
+    return [str(pathlib.PurePosixPath(h, rel)) for h in spellings(pathlib.PurePosixPath(base))]
 
 
 def git_fence_rules(pol: dict) -> list[str]:
-    """The git fence (policy git_fence; docs/design/git-broker.md, "The fence", r2 B2), for a project whose git goes
-    through the platform; nothing at all for any other. Denies only, after the allows, so nothing written later opens
-    it again (the repo's platform folder is kept out of the deny, never allowed back: an allow there would reopen the
-    control-file denies under it too):
+    """The git fence (policy git_fence; docs/design/git-broker.md, "The fence", r2 B2, and step 4), for a project whose
+    git goes through the platform; nothing at all for any other. Denies only, after the allows, so nothing written later
+    opens it again (the marker is kept out of a deny, never allowed back: an allow there would reopen the control-file
+    denies under it too):
     - no entry named .git, nor anything below one, anywhere: not in its folders, not in the temp area (a tree built
-      there and moved in is checked only at the rename's two ends), with each repo's platform folder left out;
+      there and moved in is checked only at the rename's two ends), but each marker;
     - no entry named HEAD that isn't a folder, anywhere (no git-dir shape under another name; a folder HEAD/ is
       ordinary), and no folder HEAD/ removed or renamed: a swap (renamex_np RENAME_SWAP) is checked with each end's
       existing type, so a folder HEAD/ swapped with a file would land a HEAD file anywhere (step 1's second cold
       review; the cost: a fenced writer can't remove or rename a folder named HEAD);
-    - in each repo's platform folder: no .git below it but uv's marker, exactly, and only as a regular file (a folder
-      moved onto the marker's name would be a git dir); the folder itself is made by the platform, never from inside
-      (nor removed or renamed), and every folder on the way to the marker can't be removed or renamed (moving the
-      bucket out would carry the marker with it), nor made as a link.
-    Its paths are written as the policy names them below the folder that holds the .git (_fence_spellings): a link
-    the project made there leads a write elsewhere, where the deny matches it, and never moves the exception.
-    Seatbelt matches the path the volume resolves, so a folded spelling (.GIT, head) is the same entry (measured,
-    git-config-fence.md), and a write through a link is matched where it lands."""
+    - each marker (uv's, in its cache in the workspace's platform folder, <ws>/.brunna/cache/uv/sdists-v*/.git): that
+      name exactly, only as a regular file (a folder moved onto it would be a git dir), and every folder from the
+      marker's base (the workspace) down to the marker's own folder, the platform folder included, neither removed nor
+      renamed (moving one out would carry the marker with it), nor made as a link. Made as a folder it may be: the
+      project's own runs make its platform folder.
+    The marker's path is written as the policy names it below its base (_below): a link the project made there leads a
+    write elsewhere, where the deny matches it, and never moves the exception. Seatbelt matches the path the volume
+    resolves, so a folded spelling (.GIT, head) is the same entry (measured, git-config-fence.md), and a write through a
+    link is matched where it lands."""
     import re
     f = pol.get("git_fence")
     if not f:
         return []
     names = "|".join(re.escape(n) for n in f["names"])
     files = "|".join(re.escape(n) for n in f["files"])
-    dirs = [s for d in f["repo_dirs"] for s in _fence_spellings(d)]
-    keep = "".join(f" (require-not (subpath {q(d)}))" for d in dirs)
-    out = ["; git dirs (git through the platform): no .git anywhere, no HEAD that isn't a folder, each repo's platform "
-           "folder kept",
-           f'(deny file-write* (require-all (regex #"/({names})(/|$)"){keep}))',
-           f'(deny file-write* (require-all (regex #"/({files})$") (require-not (vnode-type DIRECTORY))))',
-           f'(deny file-write-unlink (require-all (regex #"/({files})$") (vnode-type DIRECTORY)))']
-    for d in dirs:
-        marks = []
-        for m in f.get("markers") or []:
-            for root in _fence_spellings(m["root"]):
-                if not (root == d or root.startswith(d + "/")):
-                    continue
-                marker = f'(regex #"^{re.escape(root)}/{_glob_re(m["glob"])}$")'
-                marks.append(f"(require-not {marker})")
-                out.append(f"(deny file-write* (require-all {marker} (require-not (vnode-type REGULAR-FILE))))")
-                # the folders from d down to the marker's own folder: pinned as entries
-                parts = pathlib.PurePosixPath(root).relative_to(d).parts + pathlib.PurePosixPath(m["glob"]).parts[:-1]
-                for i in range(1, len(parts) + 1):
-                    path = "/".join([re.escape(d), *(_glob_re(p) for p in parts[:i])])
-                    out += [f'(deny file-write-unlink (require-all (regex #"^{path}$") (vnode-type DIRECTORY)))',
-                            f'(deny file-write-create (require-all (regex #"^{path}$") (vnode-type SYMLINK)))']
-        out.append(f'(deny file-write* (require-all (regex #"^{re.escape(d)}/(.*/)?({names})(/|$)")'
-                   + "".join(" " + x for x in marks) + "))")
-        out += [f"(deny file-write-unlink (literal {q(d)}))", f"(deny file-write-create (literal {q(d)}))"]
-    return out
+    # P2's working folders (materialiser_profile only): kept out of the .git deny, no .git below them, the folder itself
+    # made and removed by the broker, never from inside
+    work = [s for d in f.get("work_dirs") or [] for s in _below(pathlib.PurePosixPath(d).parent.parent.parent, d)]
+    keep = [f"(require-not (subpath {q(d)}))" for d in work]
+    pins = []
+    for d in work:
+        pins += [f'(deny file-write* (regex #"^{re.escape(d)}/(.*/)?({names})(/|$)"))',
+                 f"(deny file-write-unlink (literal {q(d)}))", f"(deny file-write-create (literal {q(d)}))"]
+    for m in f.get("markers") or []:
+        for base in spellings(pathlib.PurePosixPath(m["base"])):
+            root = pathlib.PurePosixPath(base, pathlib.PurePosixPath(m["root"]).relative_to(m["base"]))
+            marker = f'(regex #"^{re.escape(str(root))}/{_glob_re(m["glob"])}$")'
+            keep.append(f"(require-not {marker})")
+            pins.append(f"(deny file-write* (require-all {marker} (require-not (vnode-type REGULAR-FILE))))")
+            # the folders from its base down to the marker's own folder: pinned as entries
+            parts = root.relative_to(base).parts + pathlib.PurePosixPath(m["glob"]).parts[:-1]
+            for i in range(1, len(parts) + 1):
+                path = "/".join([re.escape(str(base)), *(_glob_re(x) for x in parts[:i])])
+                pins += [f'(deny file-write-unlink (require-all (regex #"^{path}$") (vnode-type DIRECTORY)))',
+                         f'(deny file-write-create (require-all (regex #"^{path}$") (vnode-type SYMLINK)))']
+    return ["; git dirs (git through the platform): no .git anywhere but uv's marker, no HEAD that isn't a folder",
+            f'(deny file-write* (require-all (regex #"/({names})(/|$)"){"".join(" " + k for k in keep)}))',
+            f'(deny file-write* (require-all (regex #"/({files})$") (require-not (vnode-type DIRECTORY))))',
+            f'(deny file-write-unlink (require-all (regex #"/({files})$") (vnode-type DIRECTORY)))', *pins]
 
 
 def mount_denies() -> list[str]:
@@ -745,9 +742,14 @@ def git_fetch_profile(pol: dict, staging, readable, git_paths) -> str:
     ])
 
 
-def materialiser_profile(pol: dict, dirs, git_paths) -> str:
-    """P2 (r2 B1; open point 3): the project's own service profile unchanged, the fence with it, plus the exec guard, so
-    it runs only git and copies nothing itself."""
+def materialiser_profile(pol: dict, dirs, git_paths, work_dirs=()) -> str:
+    """P2 (r2 B1; open point 3): the project's own service profile, the fence with it, plus the exec guard, so it runs
+    only git and copies nothing itself. work_dirs: the broker's working folders below the repo's .git
+    (<ws>/.git/<platform>/git-broker/, made by the broker), the one place in a .git P2 writes (git-broker.md step 4: no
+    other sandbox of the project writes any)."""
+    f = pol.get("git_fence")
+    if f and work_dirs:
+        pol = {**pol, "git_fence": {**f, "work_dirs": [str(d) for d in work_dirs]}}
     return service_profile(pol, dirs) + "\n".join(exec_guard(git_paths)) + "\n"
 
 

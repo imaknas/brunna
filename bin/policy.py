@@ -55,7 +55,7 @@ policy(name, doc, index) → {
   capabilities:       the registry's enforce.capabilities
   git_fence:          None, or for a project whose git goes through the platform (enforce.git: platform, with
                       enforce.sandbox; docs/design/git-broker.md, "The fence") what every sandbox of it denies, wherever
-                      it may write (git_fence below): {names, files, repo_dirs, markers}
+                      it may write (git_fence below): {names, files, platform_dir, markers}
   git_broker:         None, or for the same projects where they reach the platform's git broker (git_broker below):
                       {root, dir, session, service, nonce_dir, wrapper_dir}
   session_write:      what only its sessions may write (Path; empty for an unsandboxed project): its push request folder
@@ -266,8 +266,35 @@ def protected_changes(paths) -> list[str]:
     return out
 
 
-def cache_env(ws: pathlib.Path | None) -> dict[str, str]:
-    return {k: str(names.repo_dir(ws / ".git") / "cache" / v) for k, v in CACHE_ENV.items()} if ws else {}
+def cache_env(ws: pathlib.Path | None, doc: dict | None = None) -> dict[str, str]:
+    """The tool caches of a project's sandboxes, in its platform folder (platform_dir: the workspace's; worktrees share
+    it). doc: the project's registry entry, which says where that folder is."""
+    return {k: str(platform_dir(ws, doc) / "cache" / v) for k, v in CACHE_ENV.items()} if ws else {}
+
+
+def platform_dir(top, doc: dict | None, git_dir=None) -> pathlib.Path:
+    """The platform's own folder for the repo or worktree checked out at top: a sandboxed project's outbox and mail view,
+    who's requests, its tool caches, the test runner's store, logs and output, merge-branch's dry run.
+    - For a project whose git goes through the platform (git_platform): <top>/.brunna/ (.agent-hub where that exists),
+      so none of its sandboxes writes a git dir (docs/design/git-broker.md, step 4; the place of step 5's op lock);
+    - for every other project, as before: <git_dir>/<platform>/ (.git/brunna/ or .git/agent-hub/), git_dir being
+      <top>/.git when not given.
+    doc: the project's registry entry (project_at finds it by a folder)."""
+    if git_platform(doc):
+        return names.resolve(pathlib.Path(top), "product", ".{}")
+    return names.repo_dir(pathlib.Path(git_dir) if git_dir is not None else pathlib.Path(top) / ".git")
+
+
+def project_at(folder) -> dict | None:
+    """The registry entry of the project whose workspace holds folder (the nearest; its worktrees under it included), by
+    path only, never git; None outside every project. Its name is in it."""
+    real = pathlib.Path(folder).resolve()
+    best = None
+    for name, doc in hubconf.projects().items():
+        ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
+        if ws and real.is_relative_to(ws.resolve()) and (best is None or len(ws.parts) > len(best[1].parts)):
+            best = ({**doc, "name": name}, ws)
+    return best[0] if best else None
 
 
 # ---------- the git fence (docs/design/git-broker.md, "The fence"; r2 B2) ----------
@@ -277,8 +304,8 @@ def cache_env(ws: pathlib.Path | None) -> dict[str, str]:
 # checked only at the rename's two ends, so it must be refused where it was built.
 GIT_FENCE_NAMES = (".git",)      # the entry and everything below it
 GIT_FENCE_FILES = ("HEAD",)      # any entry but a folder (r2 B2: a folder named HEAD is ordinary)
-# the one exception below a repo's platform folder: uv's marker in its cache (the fence doc measured it), where the
-# folders on the way stay pinned so the bucket holding it can't be moved out
+# the one exception, in the platform folder's uv cache, for services and jobs (the fence doc measured it): the folders on
+# the way stay pinned so the bucket holding it can't be moved out. Sessions get none (the owner's decision 12-04, (2))
 GIT_FENCE_MARKERS = (("UV_CACHE_DIR", "sdists-v*/.git"),)
 
 
@@ -293,18 +320,21 @@ def git_fence(doc: dict, roots) -> dict | None:
     """What every sandbox of a project whose git goes through the platform denies (None when it doesn't):
     names      every entry of these names, and everything below it, wherever it is
     files      every entry of these names that isn't a folder, wherever it is
-    repo_dirs  the platform's folder in each repo of the project (<root>/.git/<platform>/, both spellings, for its
-               workspace and its runtime folder): writable again, as today (its outbox, the test runner's own store and logs, its
-               tool caches), its own entry pinned (not made, removed, renamed or replaced from inside), and none of
-               the names above below it
-    markers    [{root, glob}]: the one exception below a repo_dir, each a single file (glob's * = one name's part);
-               every folder from the repo_dir down to the file's own folder pinned as an entry (not removed or renamed)
+    platform_dir  <workspace>/.brunna/ (platform_dir): its outbox, tool caches, the test runner's store; an ordinary
+               folder of the workspace. Nothing below a .git is writable (step 4 moved the platform's folder out of it:
+               no sandbox of the project writes a .git at all)
+    markers    [{base, root, glob}]: the one exception, for services and jobs only: uv's .git marker in its cache below
+               the platform folder (sessions run uv without a cache, runtime_claude.session_env). Each a single file
+               (glob's * = one name's part); base: the folder the renderer resolves (the workspace), every folder from
+               there down to the file's own folder pinned as an entry (not removed, renamed or made a link)
     The paths are as configured; a renderer resolves them as it matches them."""
     if not git_platform(doc):
         return None
-    dirs = [pathlib.Path(r) / ".git" / n for r in roots if r for n in names.all("repo_dir")]
-    markers = [{"root": str(d / "cache" / CACHE_ENV[var]), "glob": glob} for d in dirs for var, glob in GIT_FENCE_MARKERS]
-    return {"names": list(GIT_FENCE_NAMES), "files": list(GIT_FENCE_FILES), "repo_dirs": [str(d) for d in dirs],
+    ws = next((pathlib.Path(r) for r in roots if r), None)
+    own = platform_dir(ws, doc) if ws else None
+    markers = [{"base": str(ws), "root": str(own / "cache" / CACHE_ENV[var]), "glob": glob}
+               for var, glob in GIT_FENCE_MARKERS] if own else []
+    return {"names": list(GIT_FENCE_NAMES), "files": list(GIT_FENCE_FILES), "platform_dir": str(own) if own else None,
             "markers": markers}
 
 
@@ -527,7 +557,7 @@ def policy(name: str, doc: dict, index: dict) -> dict:
         "workspace": d["workspace"],
         "write": ([tilde(d["runtime"])] if d["runtime"] else []) + ([] if outbox else [tilde(hubconf.BUS_DIR)])
                  + list(doc.get("allow_write") or []),
-        "env": cache_env(d["workspace"]),
+        "env": cache_env(d["workspace"], doc),
         "protect": protect(),
         "protect_roots": protect_roots(),
         "other_projects": others + others_memory(name, doc, index),

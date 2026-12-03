@@ -17,13 +17,14 @@ tests are, which of them a change needs, and whether a run already happened. Sta
                                          depends_on extend it, projects-and-repos.md); base=None = every tier
   key(tree, tier, inputs, env) → str     what a result depends on: the tested tree, the declared run and jobs.max (not
                                          the worker count), the inputs' values, the tier environment, KEY_FORMAT
-  Store(common_dir)                      one store per repo, in its git common dir (brunna/test-results.jsonl):
+  Store(common_dir, at=…)                one store per repo, in its platform folder (place(): at, given by a caller
+                                         that knows the project, else brunna/ in the git common dir; test-results.jsonl):
   Store(path=…)                          or the platform's for a sandboxed project (hubconf.test_results, below)
     .record(key, project, tier, ok, moment, output)
     .passed(key) → bool                  a pass not older than MAX_AGE_DAYS, unless the latest nightly run of the key
                                          failed (a flaky pass does not stay green for merges and deploys)
     .passing() → {key}                   every key that passed() now
-  RunLog(common_dir)                     the waiting report's measurements (test-waiting.md B7), beside the store
+  RunLog(common_dir, at=…)               the waiting report's measurements (test-waiting.md B7), beside the store
                                          (brunna/test-runs.jsonl): one line per tier per invocation, hits included,
                                          with how long it took. Measurement only: what counts as a pass is the store's
                                          alone, so a hit written here never extends a recorded pass's life.
@@ -157,9 +158,16 @@ def now_iso() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def place(common_dir: pathlib.Path | None, at: pathlib.Path | None = None) -> pathlib.Path:
+    """The repo's platform folder the store, the run log and the tier caches live in: at, which a caller that knows the
+    project passes (policy.platform_dir: <main checkout>/.brunna/ for a project whose git goes through the platform), else
+    the one in the git common dir, as before."""
+    return pathlib.Path(at) if at is not None else names.repo_dir(common_dir)
+
+
 class RunLog:
-    def __init__(self, common_dir: pathlib.Path):
-        self.path = names.repo_dir(common_dir) / "test-runs.jsonl"
+    def __init__(self, common_dir: pathlib.Path | None, at: pathlib.Path | None = None):
+        self.path = place(common_dir, at) / "test-runs.jsonl"
 
     def record(self, **fields) -> None:
         append_jsonl(self.path, {"at": now_iso(), **fields})
@@ -168,10 +176,10 @@ class RunLog:
         return read_jsonl(self.path)
 
 
-def flaky_records(common_dir: pathlib.Path) -> list[dict]:
+def flaky_records(common_dir: pathlib.Path | None, at: pathlib.Path | None = None) -> list[dict]:
     """Every tier's flaky log (bin/run-tests, TEST_FLAKY in a tier's cache folder: a failed item that passed alone), each
     line with its tier's folder name as `tier`. Read as whoever reads the store: never followed through a link."""
-    cache = names.repo_dir(common_dir) / "tier-cache"
+    cache = place(common_dir, at) / "tier-cache"
     out = []
     try:
         folders = sorted(p for p in cache.iterdir() if p.is_dir() and not p.is_symlink())
@@ -183,8 +191,9 @@ def flaky_records(common_dir: pathlib.Path) -> list[dict]:
 
 
 class Store:
-    def __init__(self, common_dir: pathlib.Path | None = None, path: pathlib.Path | None = None):
-        self.path = path if path is not None else names.repo_dir(common_dir) / "test-results.jsonl"
+    def __init__(self, common_dir: pathlib.Path | None = None, path: pathlib.Path | None = None,
+                 at: pathlib.Path | None = None):
+        self.path = path if path is not None else place(common_dir, at) / "test-results.jsonl"
 
     def passing(self, now: datetime.datetime | None = None) -> set[str]:
         """Every key that passed() now (what a wrapped run is handed as its hits)."""

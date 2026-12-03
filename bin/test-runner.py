@@ -468,8 +468,12 @@ def base_env(main: pathlib.Path, run: pathlib.Path, hub: bool, doc: dict) -> tup
     # the system's admin tools too (lsof, which hubconf.cwd_users asks): without it a "who is in this folder" check
     # takes its fallback and answers differently (the step 2.3 rehearsal)
     path = ":".join([*([str(pathlib.Path(uv).parent)] if uv else []), hubconf.LAUNCHD_PATH, "/usr/sbin", "/sbin"])
-    caches = policy.cache_env(main)
-    caches["PLAYWRIGHT_BROWSERS_PATH"] = str(names.repo_dir(main / ".git") / "cache" / "playwright")
+    caches = policy.cache_env(main, doc)
+    caches["PLAYWRIGHT_BROWSERS_PATH"] = str(policy.platform_dir(main, doc) / "cache" / "playwright")
+    # a switched-on project's session runs uv with no cache (runtime_claude.session_env: its cache would write a .git
+    # marker, which the session's fence refuses); its tiers, run in that session's sandbox, keep the choice
+    if policy.git_platform(doc) and os.environ.get("UV_NO_CACHE"):
+        caches["UV_NO_CACHE"] = "1"
     (run / "home").mkdir()
     tmp = tier_tmp(run, doc)
     env = {"PATH": path, "LANG": os.environ.get("LANG") or "en_US.UTF-8", "HOME": str(run / "home"),
@@ -775,7 +779,10 @@ def main(argv: list[str]) -> int:
     except SetupError as e:
         print(f"{names.current('cli')} test: {e}", file=sys.stderr)
         return 2
-    outdir = names.repo_dir(git_dir) / "test-output"
+    # the platform's folders: the worktree's own for its output, the main checkout's for the repo's store, logs and tier
+    # caches (policy.platform_dir: outside the git dir for a project whose git goes through the platform)
+    outdir = policy.platform_dir(top, {**doc, "name": name}, git_dir) / "test-output"
+    shared = policy.platform_dir(main_dir, {**doc, "name": name}, common)
     outdir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     failed = False
@@ -809,10 +816,10 @@ def main(argv: list[str]) -> int:
         values, extra = inputs(decl, tree, env, isolation.sandboxed({**doc, "name": name}))
         # a sandboxed project's run inside its sandbox keeps the repo's store, the project's own claims; one a runner
         # outside it started takes hits only from that runner (relay) and leaves the repo's store to its runs inside
-        store = tiers.Store(common)
+        store = tiers.Store(common, at=shared)
         if relay is not None:
             relay.local, store = store, relay
-        runlog = tiers.RunLog(common)
+        runlog = tiers.RunLog(common, at=shared)
         measured = {"run": f"{stamp}-{os.getpid()}", "moment": a.when, "caller": caller(a),
                     "source": "rev" if a.rev else "index" if a.index else "worktree", "tree": tree_id[:12]}
         slots = Slots(hubconf.test_slots())
@@ -832,7 +839,7 @@ def main(argv: list[str]) -> int:
                     if built is None:
                         built = environment(tree, run, {**env, **extra}, log)
                     ok = run_tier(tier, tree, built, slots, log,
-                                  names.repo_dir(common) / "tier-cache" / f"{project}-{tier['tier']}",
+                                  shared / "tier-cache" / f"{project}-{tier['tier']}",
                                   {"TIER_TREE": tree_id, "TEST_CALLER": measured["caller"]})
                 except SetupError as e:
                     log.write(f"{e}\n".encode())

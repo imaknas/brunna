@@ -53,6 +53,7 @@ import alert  # noqa: E402  (the mailbox call as the platform: a letter about a 
 import hubconf  # noqa: E402
 import hublib  # noqa: E402
 import i18n  # noqa: E402
+import policy  # noqa: E402
 import project_git  # noqa: E402
 import sessions  # noqa: E402
 import tiers  # noqa: E402
@@ -322,8 +323,11 @@ def runner(start: datetime.datetime, end: datetime.datetime) -> dict[str, dict]:
             continue
         if not repo or not (repo / ".git").exists():
             continue
+        # the run log's folder, from the registry (policy.platform_dir): outside the git dir for a project whose git
+        # goes through the platform; for any other the job finds it in the repo's common dir, as before
+        at = [str(policy.platform_dir(repo, {**docs[name], "name": name}))] if policy.git_platform(docs[name]) else []
         try:
-            recs = project_git.data(as_project(name), repo, "test-runs", repo, start.isoformat())
+            recs = project_git.data(as_project(name), repo, "test-runs", repo, start.isoformat(), *at)
         except project_git.Unavailable as e:
             out[name] = {"unavailable": str(e)[:300]}
             continue
@@ -336,7 +340,7 @@ def runner(start: datetime.datetime, end: datetime.datetime) -> dict[str, dict]:
                 continue
         out[name] = runner_summary(keep)
         try:
-            flaky = project_git.data(as_project(name), repo, "flaky", repo, start.isoformat())
+            flaky = project_git.data(as_project(name), repo, "flaky", repo, start.isoformat(), *at)
             out[name]["flaky"] = flaky_summary([r for r in flaky if isinstance(r, dict) and in_window(r, end)]
                                                if isinstance(flaky, list) else [])
         except project_git.Unavailable as e:

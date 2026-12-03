@@ -270,13 +270,29 @@ PRUNE_DAYS = 60
 POISON_HOURS = 24
 HOOK_TIMEOUT_S = 2
 # a sandboxed project's outbox and mailbox view, relative to its workspace (docs/design/bus-sender.md)
-def outbox_rel(ws) -> str:
-    """A sandboxed project's outbox, relative to its workspace (.git/agent-hub/ or .git/brunna/, whichever exists)."""
-    return f".git/{names.repo_dir(pathlib.Path(ws) / '.git').name}/outbox"
+def platform_rel(ws, project: str | None) -> str:
+    """A sandboxed project's platform folder, relative to its workspace (policy.platform_dir): .brunna/ for a project
+    whose git goes through the platform (none of its sandboxes writes a git dir), else .git/brunna/ (or .git/agent-hub/,
+    whichever exists)."""
+    ws = pathlib.Path(ws)
+    return policy.platform_dir(ws, hubconf.projects().get(project) if project else None).relative_to(ws).as_posix()
 
 
-def view_rel(ws) -> str:
-    return f".git/{names.repo_dir(pathlib.Path(ws) / '.git').name}/inbox.json"
+def outbox_rel(ws, project: str | None) -> str:
+    """A sandboxed project's outbox, relative to its workspace."""
+    return f"{platform_rel(ws, project)}/outbox"
+
+
+def outbox_rels(ws, project: str | None) -> list[str]:
+    """Every outbox dispatch takes letters from: the project's, and for a project whose git goes through the platform
+    the one in its git dir too, which its sessions wrote before it was switched on (until the rebuild moves it)."""
+    now = outbox_rel(ws, project)
+    old = f"{policy.platform_dir(ws, None).relative_to(ws).as_posix()}/outbox"
+    return [now] if old == now else [now, old]
+
+
+def view_rel(ws, project: str | None) -> str:
+    return f"{platform_rel(ws, project)}/inbox.json"
 OUTBOX_CAP = 512 << 10    # one outbox file (a manifest.update may carry a whole registry entry)
 OUTBOX_RUN = 100          # files taken from one outbox per run; the rest wait for the next minute
 VIEW_CAP = 32 << 20
@@ -350,7 +366,7 @@ def view_db(project: str) -> sqlite3.Connection:
     c.executescript(SCHEMA)
     ws = hubconf.workspace(project)
     try:
-        data = json.loads(nofollow.read(ws, view_rel(ws), VIEW_CAP) or b"{}") if ws else {}
+        data = json.loads(nofollow.read(ws, view_rel(ws, project), VIEW_CAP) or b"{}") if ws else {}
     except (OSError, ValueError) as e:
         refuse(_("hubbus: cannot read {project}'s mailbox view ({e}); the platform writes it again within a minute",
                  project=project, e=e))
@@ -3417,34 +3433,39 @@ def take_outboxes(c) -> None:
     for proj, ws in projects().items():
         if not outboxed(proj) or not ws.is_dir():
             continue
+        for box in outbox_rels(ws, proj):
+            take_outbox(c, proj, ws, box, live)
+
+
+def take_outbox(c, proj: str, ws: pathlib.Path, box: str, live) -> None:
+    """One outbox of a project's (take_outboxes; a switched-on project has two while its old one may hold letters)."""
+    try:
+        files = nofollow.entries(ws, box) or []
+    except OSError as e:
+        log_once(f"outbox-{proj}", _("{project}: cannot read its outbox: {e}", project=proj, e=e))
+        return
+    left, folders = OUTBOX_RUN, []
+    for name in sorted(n for n in files if not n.startswith(".")):
+        if left <= 0:
+            break
+        rel = f"{box}/{name}"
         try:
-            box = outbox_rel(ws)
-            files = nofollow.entries(ws, box) or []
-        except OSError as e:
-            log_once(f"outbox-{proj}", _("{project}: cannot read its outbox: {e}", project=proj, e=e))
-            continue
-        left, folders = OUTBOX_RUN, []
-        for name in sorted(n for n in files if not n.startswith(".")):
-            if left <= 0:
-                break
-            rel = f"{box}/{name}"
-            try:
-                if nofollow.is_dir(ws, rel):
-                    try:
-                        nofollow.remove_dir(ws, rel)
-                    except OSError:
-                        folders.append(name)
-                    continue
-                left -= take_file(c, proj, ws, rel, name, live)
-            except sqlite3.OperationalError:   # the bus is busy: this file, and every other, waits for the next run
-                raise
-            except Exception as e:             # whatever one file does stops neither its outbox nor the next project
-                if c.in_transaction:
-                    c.execute("ROLLBACK")
-                log_safely(_("{project}: {name} in its outbox: {e!r}", project=proj, name=name, e=e))
-        if folders:
-            log_once(f"outbox-folders-{proj}", _("{project}: ignoring {n} {n:folder|folders} in its outbox: {names}", project=proj,
-                                                 n=len(folders), names=", ".join(folders[:5])))
+            if nofollow.is_dir(ws, rel):
+                try:
+                    nofollow.remove_dir(ws, rel)
+                except OSError:
+                    folders.append(name)
+                continue
+            left -= take_file(c, proj, ws, rel, name, live)
+        except sqlite3.OperationalError:   # the bus is busy: this file, and every other, waits for the next run
+            raise
+        except Exception as e:             # whatever one file does stops neither its outbox nor the next project
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            log_safely(_("{project}: {name} in its outbox: {e!r}", project=proj, name=name, e=e))
+    if folders:
+        log_once(f"outbox-folders-{proj}", _("{project}: ignoring {n} {n:folder|folders} in its outbox: {names}", project=proj,
+                                             n=len(folders), names=", ".join(folders[:5])))
 
 
 def take_push_requests(c) -> None:
@@ -3704,13 +3725,13 @@ def write_view(c, proj: str, ws: pathlib.Path, live=None) -> None:
     """A sandboxed project's view into its folder, only when it changed; replaced, never written through a link."""
     data = json.dumps(view(c, proj, live), ensure_ascii=False, sort_keys=True).encode()
     try:
-        cur = nofollow.read(ws, view_rel(ws), VIEW_CAP)
+        cur = nofollow.read(ws, view_rel(ws, proj), VIEW_CAP)
     except OSError:
         cur = None
     if cur == data:
         return
     try:
-        nofollow.replace(ws, view_rel(ws), data)
+        nofollow.replace(ws, view_rel(ws, proj), data)
         log_once(f"view-{proj}", "")
     except OSError as e:
         log_once(f"view-{proj}", _("{project}: cannot write its mailbox view: {e}", project=proj, e=e))
@@ -4207,7 +4228,7 @@ def outbox_put(project: str, entry: dict) -> None:
     """One file in the project's outbox, renamed into place whole (the platform skips the temporary name, which starts
     with a dot); no link in the project's folder followed, whoever runs this."""
     ws = hubconf.workspace(project)
-    nofollow.replace(ws, f"{outbox_rel(ws)}/{time.time_ns()}-{secrets.token_hex(4)}.json",
+    nofollow.replace(ws, f"{outbox_rel(ws, project)}/{time.time_ns()}-{secrets.token_hex(4)}.json",
                      json.dumps({"v": 1, **entry}, ensure_ascii=False).encode())
 
 

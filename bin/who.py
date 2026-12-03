@@ -42,7 +42,6 @@ import unicodedata
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
-import names  # noqa: E402
 
 _ = i18n.domain(__file__)
 
@@ -179,7 +178,11 @@ def asker_refusal(asker: str, tgt: dict) -> str | None:
 # ---------- the folder in a project ----------
 
 def folder_rel(ws) -> str:
-    return f".git/{names.repo_dir(pathlib.Path(ws) / '.git').name}/who"
+    """A project's who/ folder, relative to its workspace: in its platform folder (policy.platform_dir, by the registry
+    entry whose workspace this is: .brunna/ for a project whose git goes through the platform, else in its git dir)."""
+    import policy
+    ws = pathlib.Path(ws)
+    return f"{policy.platform_dir(ws, policy.project_at(ws)).relative_to(ws).as_posix()}/who"
 
 
 def new_id() -> str:

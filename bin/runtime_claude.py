@@ -493,8 +493,11 @@ def _other_controls(pol: dict) -> list[pathlib.Path]:
 
 def session_env(pol: dict) -> dict[str, str]:
     """The settings file's env for a sandboxed project's sessions: its own tool caches (policy.py env), and no git of the CLI's own
-    in the folder. A session a person opens has the tool's own protection; this is reinforcement."""
-    return {**(pol.get("env") or {}), **NO_FOLDER_GIT, **neutral_env()}
+    in the folder. A session a person opens has the tool's own protection; this is reinforcement. A project whose git goes
+    through the platform runs uv with no cache: uv's cache writes a .git marker, which its fence refuses everywhere (the
+    owner's decision 12-04, docs/design/git-broker.md step 4: no exception for it in sessions)."""
+    return {**(pol.get("env") or {}), **({"UV_NO_CACHE": "1"} if pol.get("git_fence") else {}), **NO_FOLDER_GIT,
+            **neutral_env()}
 
 
 # What a settings file's env could set that makes the shells of the session or of its hooks run something else, or tells

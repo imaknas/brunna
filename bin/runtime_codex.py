@@ -467,8 +467,13 @@ def session_env(pol: dict, folder) -> dict[str, str]:
 
 
 def session_tmp(pol: dict) -> pathlib.Path:
-    """Its sessions' TMPDIR: tmp/ in the platform's folder of the workspace's git dir (worktrees share the common dir)."""
+    """Its sessions' TMPDIR: tmp/ in the workspace's platform folder (worktrees share it): the policy's git fence names it
+    for a project whose git goes through the platform (<workspace>/.brunna/, outside every .git), else the one in the
+    workspace's git dir."""
     import names
+    own = (pol.get("git_fence") or {}).get("platform_dir")
+    if own:
+        return pathlib.Path(_abs(own)) / "tmp"
     return names.repo_dir(pathlib.Path(_abs(pol["workspace"])) / ".git") / "tmp"
 
 

@@ -92,9 +92,10 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           platform's push allows (brunna push setup, bin/git_push_grant.py)
   tracked <repo> <name>…                  JSON [the tracked paths at or under one of the names, at any depth] (at
                                           most 200): what a sandboxed project tracks among the control names
-  test-runs <repo> <since>                JSON [run log lines at or after <since> (ISO time)]: the test runner's
-                                          measurements in the repo's git common dir (tiers.RunLog), newest MAX_RUNS
-  flaky <repo> <since>                    JSON [{at, run, tier, module, caller, beside}]: the tiers' flaky logs (a test that
+  test-runs <repo> <since> [<at>]        JSON [run log lines at or after <since> (ISO time)]: the test runner's
+                                          measurements in the repo's platform folder (tiers.RunLog: <at>, which the
+                                          caller computes from the registry, else the git common dir's), newest MAX_RUNS
+  flaky <repo> <since> [<at>]             JSON [{at, run, tier, module, caller, beside}]: the tiers' flaky logs (a test that
                                           failed, then passed alone; tiers.flaky_records) at or after <since>, newest
                                           MAX_RUNS; counts and module names only, not the failure's output
   memory-remotes <ws> <branch>            JSON {remote: [urls]}: the remotes known here to have <branch>
@@ -983,7 +984,7 @@ def op_set_identity(ws: str, name: str, email: str) -> int:
 MAX_RUNS = 5000
 
 
-def op_test_runs(repo: str, since: str) -> int:
+def op_test_runs(repo: str, since: str, at: str = "") -> int:
     """Read here, as the project: the git dir is the project's to write (a link or a FIFO in the file's place is
     refused by the reader, never followed)."""
     common = out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
@@ -998,7 +999,7 @@ def op_test_runs(repo: str, since: str) -> int:
         sys.stderr.write(f"since: not an ISO time: {since}\n")
         return 2
     keep = []
-    for r in tiers.RunLog(pathlib.Path(common)).records():
+    for r in tiers.RunLog(pathlib.Path(common), pathlib.Path(at) if at else None).records():
         try:
             if datetime.datetime.fromisoformat(str(r.get("at"))) >= cut:
                 keep.append(r)
@@ -1007,7 +1008,7 @@ def op_test_runs(repo: str, since: str) -> int:
     return emit(keep[-MAX_RUNS:])
 
 
-def op_flaky(repo: str, since: str) -> int:
+def op_flaky(repo: str, since: str, at: str = "") -> int:
     """Read here, as the project, like test-runs: the tier cache is in the project's git dir."""
     common = out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     if not common:
@@ -1021,7 +1022,7 @@ def op_flaky(repo: str, since: str) -> int:
         sys.stderr.write(f"since: not an ISO time: {since}\n")
         return 2
     keep = []
-    for r in tiers.flaky_records(pathlib.Path(common)):
+    for r in tiers.flaky_records(pathlib.Path(common), pathlib.Path(at) if at else None):
         try:
             if datetime.datetime.fromisoformat(str(r.get("at"))) >= cut:
                 keep.append({k: r.get(k) for k in ("at", "run", "tier", "module", "caller", "beside")})

@@ -216,8 +216,8 @@ class Compose:
             else:
                 d = registry.dirs(self.ctx["doc"])
                 dirs = [pathlib.Path(p) for p in (d.get("workspace"), d.get("runtime")) if p]
-                self.profiles[key] = seatbelt.materialiser_profile(pol, dirs, self.b.git_paths) if kind == "p2" \
-                    else seatbelt.service_profile(pol, dirs)   # "own": the project's own profile, no exec guard
+                self.profiles[key] = seatbelt.materialiser_profile(pol, dirs, self.b.git_paths, [self.work_root()]) \
+                    if kind == "p2" else seatbelt.service_profile(pol, dirs)   # "own": the project's own profile, no exec guard
         return self.profiles[key]
 
     def timed_out(self) -> gb.Answer:
@@ -412,6 +412,10 @@ class Compose:
                          path=(heads or links)[0]), gb.NOT_RUN)
         os.replace(self.lock_name, self.idx, src_dir_fd=lk.fd, dst_dir_fd=lk.fd)
         lk.installed = True
+
+    def work_root(self) -> pathlib.Path:
+        """Where P2's working folders are made (workdir): the one place below a .git its profile writes."""
+        return self.ws / ".git" / names.current("repo_dir") / "git-broker"
 
     @contextlib.contextmanager
     def workdir(self):

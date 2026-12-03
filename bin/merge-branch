@@ -268,9 +268,10 @@ def main() -> int:
                                              "from the branch", files=", ".join(sorted({f for fs in held.values()
                                                                                         for f in fs}))))
         if a.dry_run:
-            # a dry run rebases a detached copy of the branch's commit in a temporary worktree in the repo's git dir (a
-            # sandboxed session can write there), removed whatever happens: no ref moves, no worktree changes
-            work = names.repo_dir(common) / f"merge-dry-run-{os.getpid()}"
+            # a dry run rebases a detached copy of the branch's commit in a temporary worktree in the repo's platform
+            # folder (a sandboxed session can write there; outside the git dir for a project whose git goes through the
+            # platform, policy.platform_dir), removed whatever happens: no ref moves, no worktree changes
+            work = policy.platform_dir(main_dir, {**(info or {}), "name": proj}, common) / f"merge-dry-run-{os.getpid()}"
             # only this one's entry: `worktree prune` drops those of every worktree whose folder isn't there right now
             cleanup.callback(lambda: git(wt, "worktree", "remove", "--force", str(work)))
             r = git(wt, "worktree", "add", "-q", "--detach", str(work), head0)
