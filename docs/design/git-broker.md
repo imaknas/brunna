@@ -3377,6 +3377,103 @@ project has `enforce.git: platform`.
 After that, the owner's decision of 12-01 lets the project's Codex sessions count as confined (`runtime-codex.md`;
 the order's step 7).
 
+### Step 3 build list: the hook forwarder and the commit gate (12-03)
+
+**Measured first** (12-03, real Seatbelt, Apple git, a throwaway repo; the profile was `(allow default)` plus
+`seatbelt.exec_guard` with git's own programs and the hook named):
+- **M1, the exec guard checks a script's interpreter too.** A hook script on the guard's list with `#!/bin/sh` fails
+  with "cannot exec"; with `/bin/sh` also listed, `sh` re-execs `/bin/bash`, which is refused in turn. So a script
+  forwarder means allowing a general interpreter (`sh` and `bash`, or Python) for every process under P1, which the
+  nit after r3 ruled out. **A compiled helper on the list runs** (built with `xcrun cc`, 33 KB).
+- **M2, a hook that the guard refuses is skipped silently.** Git takes it as not executable, makes the commit, exits 0
+  and prints nothing. A forwarder that can't run would look exactly like a gate that passed.
+- **M3, descriptors reach the hook.** Two pipe ends that the broker hands git on 3 and 4 reach the hook unchanged
+  through git under the profile. The helper wrote its request on 3 and read its verdict on 4, and the verdict decided
+  the commit (0 made it, 1 refused it). No socket is needed, so P1 keeps its no-network rules.
+- **M4, what git hands a hook.** `pre-commit` gets no argument. `prepare-commit-msg` and `commit-msg` get the message
+  file, `COMMIT_EDITMSG` in the request's git dir. `GIT_INDEX_FILE` is `index` for a plain commit, `index.lock` for
+  `-a` and `next-index-<pid>.lock` for a pathspec commit, always in the request's git dir. In a main checkout the path
+  is relative (`.git/…`); in a linked worktree it's absolute. The working folder is the worktree's top.
+
+**Slices.** Each merges on its own, and `FINISHED` stays `False` through all of them.
+1. The forwarder, the platform's three checks on it (gate, commit gate, commit title), and the test runner's export
+   into its own object folder.
+2. The project's own hooks folder (open point A).
+3. The token for hook tools inside a commit (lint-staged, the pre-commit framework), and `PRE_COMMIT_HOME` as a
+   recorded scratch root (S7 above).
+4. Named drivers (open point B, the old question 10).
+
+**Slice 1, built:**
+- **The forwarder.** `bin/git-hook-forwarder.c`, about 60 lines, would be the repo's first C (the nit after r3 named
+  it: "or a compiled helper").
+  - The broker builds it when it starts: `xcrun cc` with fixed flags and a fixed environment, into
+    `<state>/git-broker/etc/bin/forwarder`. It is rebuilt when the source's hash changes.
+  - The broker refuses to start without a compiler. Doctor says why. On macOS, git itself comes with the Command Line
+    Tools, which hold `cc`.
+  - `<state>/git-broker/etc/hooks/` holds one hard link of the forwarder per served hook name: `pre-commit`,
+    `pre-merge-commit`, `prepare-commit-msg` and `commit-msg`. Every other name is absent, and git skips it.
+  - The exec guard gains one literal: the forwarder's real path.
+  - It writes one request on descriptor 3: its own name, its arguments, and `GIT_INDEX_FILE`, separated by NUL and
+    capped. Then it reads one verdict byte on descriptor 4 and exits with it.
+  - Anything else exits 125, which refuses the commit: a descriptor missing, a short write, end of file before the
+    verdict. It never reads its stdin, since `pre-push` isn't served (pushes are `brunna push`'s).
+- **The self-check (M2).** The broker refuses to start until it has measured that its hooks actually run: one commit
+  in a scratch repo under P1 must reach it through the forwarder. Without that, the first silent skip would be a gate
+  that passed.
+- **The broker's side.** A call whose git may run hooks gets the two pipes on 3 and 4. For now that is `commit`. The
+  composed operations make their commits with `commit-tree` and run no hooks; they call the same checks in process,
+  for the hooks git would run there: `pre-merge-commit` and `commit-msg` for a merge that makes a commit, and none
+  for `cherry-pick`, `revert` or `rebase`, as in git.
+  - The pump loop reads requests beside stdout and stderr.
+  - A request's index is accepted only by its name and folder:
+    - the name is `index`, `index.lock` or `next-index-<digits>.lock`;
+    - the folder is the request's git dir, as the broker set `GIT_DIR`, or `.git` relative to the worktree's top
+      for a main checkout.
+  - The index and the message file are read through the git dir's descriptor without following links, capped
+    (`INDEX_CAP`, `MESSAGE_CAP`). Their bytes are copied into the broker's private temp folder (S-a: contents, never
+    paths).
+  - The call's timeout pauses while a hook runs. The hook has its own limit, the runner's.
+  - The hook's output goes to the caller's stderr, as a local hook's does today.
+- **The checks** are exactly `render-project-settings.wanted_hooks`' text, run by the broker instead of from
+  `.git/hooks`:
+  - **gate strict:** no commit on `main` or `master`. `MERGE_GATE` from a request is not honoured: any session could
+    set it, and merge-branch moves onto the broker in step 5.
+  - **commit_gate:** the main checkout's `test-runner.py --index-file <copy> --when commit|merge`, the moment taken
+    from the branch HEAD names, as the hook does. It runs from the worktree's top with a fixed environment and real
+    git first on PATH, never the wrapper (the runner wraps itself into the project's sandbox, `run_as_project`, as
+    for the owner's commit). The verdict is its exit code: 0 passes, anything else refuses.
+  - **commits: conventional:** `commit_title.py --file <copy>`, the hook's own text, so the title rule and, for
+    brunna's own repo, the private-names check stay one program. `pre-push` stays the owner's, since the broker pushes
+    nothing.
+- **The test runner's export**, in its own commit first because it changes every project's gate today, brunna's
+  included:
+  - every git it runs gets `GIT_OBJECT_DIRECTORY=<run>/objects`, with the repo's objects as an alternate. So its
+    `write-tree` and `add -A` write nothing into the repo;
+  - `--index-file F` exports F's staged content instead of the repo's index;
+  - a characterization test pins it, before and after: the tree id for `--index`, the worktree and `--rev` is
+    unchanged, a recorded pass still hits, and the repo's object count doesn't move.
+- **`hook-write` in a switched-on project** (open point C): the broker's `core.hooksPath` already makes git ignore
+  `.git/hooks`. The installer's writes there move with step 5's `project_git` write ops.
+
+**Tests** (each refusal with its positive control; real Seatbelt, skipped on Linux):
+- a commit with a failing tier is refused, and a passing one is made, for plain, `-a`, pathspec and linked-worktree
+  commits; for each, the test runner saw exactly the in-flight index's tree;
+- a bad title is refused under `commits: conventional`;
+- the strict gate refuses a commit on `main` even with `MERGE_GATE` in the request;
+- the forwarder fed garbage, a closed descriptor, or a verdict pipe closed early refuses the commit;
+- the forwarder left off the guard makes the self-check fail and the broker refuse to start (the control: git
+  skips the hook and commits, M2);
+- an index name outside the accepted forms, or a link in its place, is refused, and nothing is read through it;
+- the export's characterization test, and the live check (no project's rendering changes).
+
+**Open points for the owner** (asked together; slice 1 needs none of them):
+- **A. The project's own hooks folder.** The registry key would be `git_hooks: <tracked folder>`. Those hooks run as
+  the project in its plain sandbox, with the in-flight index's copy. **Recommended:** a project field that
+  `manifest.update` may set, since it runs only what the project can already run.
+- **B. Named drivers** (git-lfs and the like). A driver runs under P1, so it widens the exec guard by one program.
+  **Recommended:** an owner-only key, `enforce.git_drivers: [<name>]`.
+- **C. `hook-write`.** **Recommended:** it stops with step 5. Until then nothing is switched on, so nothing changes.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
