@@ -4033,8 +4033,10 @@ from the list above:
 
   With `--force` refused, its run fails with nothing changed (measured: the index and the worktree as before). Only
   lint-staged's hiding uses that form; pre-commit's `checkout -- .` has none. The owner's question was corrected to
-  these facts (m12032307-108b, replacing m12032257-b881). If the owner allows the named patch, `--force` comes back
-  with it.
+  these facts (m12032307-108b, replacing m12032257-b881). **The owner decided 12-03: refuse.** A partially staged file
+  fails lint-staged's run with nothing changed, and the project rules for switched-on projects say so (stage the whole
+  file, or none of it). The platform writes nothing into `.git` for lint-staged, and `--force` stays out of the
+  window.
 - **Tests:** `HookTools.test_lint_staged_revert_puts_index_and_worktree_back` (plain and `-a`), and the refusal list
   with `reset --hard HEAD~1`, `reset --soft HEAD` and `checkout --force --`.
 
