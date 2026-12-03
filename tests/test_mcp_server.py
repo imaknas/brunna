@@ -379,6 +379,49 @@ class Server(unittest.TestCase):
         # a client probing the protocol's era with server/discover must read "not a modern server", never an empty result
         self.assertEqual([(m["id"], m["error"]["code"]) for m in out[1:]], [(6, -32601), (7, -32601)])
 
+    # ---- the legacy era, byte for byte (docs/design/service-ecosystem.md step 13a): taken before 13a was built ----
+    GOLDEN = ROOT / "tests" / "fixtures" / "mcp-legacy-golden.json"
+    HIDDEN_OFF = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); import connect; connect.hidden = lambda p: False; "
+                  "sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')")
+
+    def legacy_stream(self, msgs, cwd):
+        r = subprocess.run([sys.executable, "-c", self.HIDDEN_OFF, str(BIN), str(BIN / "mcp_server.py")],
+                           input="".join(json.dumps(m) + "\n" for m in msgs), env=self.env, cwd=cwd,
+                           capture_output=True, text=True, timeout=120)
+        return r.stdout.replace(str(self.tmp), "<TMP>")
+
+    def test_a_legacy_session_is_answered_byte_for_byte_as_before(self):
+        code = self.tmp / "code"
+        (code / "notes").mkdir(parents=True)
+        cfg = json.loads((self.tmp / "config" / "hub.json").read_text())
+        cfg["connect"] = {"roots": [str(code)]}
+        (self.tmp / "config" / "hub.json").write_text(json.dumps(cfg))
+
+        def init(i, version, caps=None):
+            params = {"capabilities": caps or {}, "clientInfo": {"name": "t", "version": "0"}}
+            if version is not None:
+                params["protocolVersion"] = version
+            return {"jsonrpc": "2.0", "id": i, "method": "initialize", "params": params}
+
+        def tool(i, name, args):
+            return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        project = [init(0, "2025-06-18"), {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                   {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, tool(2, "rules", {}), tool(3, "inbox", {}),
+                   tool(4, "show", {"id": "not-an-id"}), tool(5, "nope", {}), {"jsonrpc": "2.0", "id": 6, "method": "ping"},
+                   {"jsonrpc": "2.0", "id": 7, "method": "resources/list"}, {"jsonrpc": "2.0", "method": "notifications/x"},
+                   {"jsonrpc": "2.0", "id": 8, "result": {}}, init(9, "2025-11-25", {"elicitation": {}}),
+                   init(10, "1999-01-01"), init(11, None)]
+        outside = [init(0, "2025-11-25", {"elicitation": {}}), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                   tool(2, "status", {}), tool(3, "connect_project", {"path": str(code / "notes")}),
+                   {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+                   {"jsonrpc": "2.0", "id": "agenthub-elicit-1", "result": {"action": "decline"}},
+                   tool(5, "connect_project", {"path": "relative/dir"})]
+        got = {"project": self.legacy_stream(project, self.ws), "outside": self.legacy_stream(outside, self.tmp)}
+        if os.environ.get("UPDATE_MCP_GOLDEN"):
+            self.GOLDEN.write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n")
+        self.assertEqual(got, json.loads(self.GOLDEN.read_text()))
+        self.assertFalse((code / "notes" / ".git").exists(), "declined: nothing was done")
+
 
 if __name__ == "__main__":
     unittest.main()
