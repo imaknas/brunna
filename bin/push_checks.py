@@ -322,14 +322,24 @@ def size_check(objs: Objects, limits: dict) -> list[Finding]:
     return out
 
 
+def ci_entries(git, rev: str) -> dict[str, str]:
+    """{name: `<mode> <type> <oid>`} of CI_ENTRIES at the top of rev's tree, in one ls-tree (all top-level names; -z: a
+    name as it is, never quoted)."""
+    out = {}
+    for rec in git("ls-tree", "-z", rev, "--", *CI_ENTRIES).split(b"\0"):
+        meta, tab, name = rec.partition(b"\t")
+        if tab and name.decode(errors="replace") in CI_ENTRIES:
+            out[name.decode(errors="replace")] = meta.decode(errors="replace").strip()
+    return out
+
+
 def ci_check(git, new: str, default_tip: str | None, allowed: bool) -> list[Finding]:
     if allowed:
         return []
     out = []
+    mine_all, theirs_all = ci_entries(git, new), ci_entries(git, default_tip) if default_tip else {}
     for name in CI_ENTRIES:
-        mine = git("ls-tree", new, "--", name).decode(errors="replace").split("\t")[0].strip()
-        theirs = git("ls-tree", default_tip, "--", name).decode(errors="replace").split("\t")[0].strip() \
-            if default_tip else ""
+        mine, theirs = mine_all.get(name, ""), theirs_all.get(name, "")
         if mine != theirs:
             folder = " tree " in f" {mine} {theirs} "
             out.append(Finding("ci", _("{sha} changes {entry} against the remote's default branch: CI would run it with "
@@ -643,7 +653,23 @@ def gitleaks() -> str | None:
     return shutil.which("gitleaks")
 
 
+_VERSIONS: dict[tuple, tuple[int, ...]] = {}
+
+
 def gitleaks_version(exe: str) -> tuple[int, ...] | None:
+    """The scanner's version, asked once per binary file (its path and identity: a binary replaced or upgraded is a
+    new one); a failure is never kept."""
+    try:
+        st = os.stat(exe)
+    except OSError:
+        return None
+    key = (os.path.realpath(exe), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    if key not in _VERSIONS and (v := _gitleaks_version(exe)) is not None:
+        _VERSIONS[key] = v
+    return _VERSIONS.get(key)
+
+
+def _gitleaks_version(exe: str) -> tuple[int, ...] | None:
     try:
         r = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=30, env=scan_env(None),
                            stdin=subprocess.DEVNULL)

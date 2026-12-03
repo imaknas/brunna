@@ -407,6 +407,76 @@ class Refusals(Base):
         self.assertEqual(self.wrapped, [])
 
 
+class OwnedConfig(unittest.TestCase):
+    """The owned repos' config: read with one git, written in one go (12-03), each key once with its value, git's own
+    reading the judge."""
+
+    def setUp(self):
+        self.d = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.d), "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": "/dev/null"}
+        self.owned = git_remote.Owned(self.d / "r" / "owned.git", self.env)
+
+    def get_all(self, key):
+        r = subprocess.run(["git", "--git-dir", str(self.owned.repo), "config", "--get-all", key], env=self.env,
+                           capture_output=True, text=True)
+        return r.stdout.splitlines()
+
+    def assert_owned(self):
+        for k, v in git_remote.OWNED_CONFIG:
+            self.assertEqual(self.get_all(k), [v], k)
+
+    def test_a_new_repo_gets_every_key_once(self):
+        self.owned.init()
+        self.assert_owned()
+        before = (self.owned.repo / "config").read_bytes()
+        calls = []
+        with mock.patch.object(git_remote, "run_git", lambda argv, cwd, env, **kw: (
+                calls.append(argv), subprocess.run(argv, cwd=cwd, env=env, capture_output=True, **kw))[1]):
+            self.owned.init()
+        self.assertEqual((self.owned.repo / "config").read_bytes(), before, "a second init writes nothing")
+        self.assertEqual(len(calls), 1, calls)
+
+    def test_another_value_or_several_are_replaced_and_a_missing_line_end_is_kept_apart(self):
+        self.owned.init()
+        cfg = self.owned.repo / "config"
+        cfg.write_text(cfg.read_text().replace("hooksPath = /dev/null", "hooksPath = hooks")
+                       + "[transfer]\n\tfsckObjects = false\n[gc]\n\tauto = 0")   # no line end after the last
+        self.assertEqual(self.get_all("transfer.fsckObjects"), ["true", "false"])
+        text = cfg.read_text()
+        cfg.write_text("\n".join(l for l in text.splitlines() if "receive" not in l and "recurseSubmodules" not in l)
+                       .rstrip("\n"))
+        self.owned.ensure_config()
+        self.assert_owned()
+        self.assertEqual(self.get_all("gc.auto"), ["0"], "the user's other lines are left")
+
+    def test_a_write_that_does_not_take_fails(self):
+        self.owned.init()
+        with mock.patch.object(git_remote, "config_text", lambda pairs: ""), self.assertRaises(git_remote.Failed):
+            cfg = self.owned.repo / "config"
+            cfg.write_text(cfg.read_text().replace("protocol", "protocolx"))
+            self.owned.ensure_config()
+
+    def test_ci_entries_in_one_read_match_one_read_each(self):
+        import push_checks
+        w = self.d / "w"
+        subprocess.run(["git", "init", "-q", str(w)], env=self.env, check=True)
+        for f in (".github/workflows/a.yml", "Jenkinsfile", ".githubx", "src/.travis.yml", ".woodpecker.yml"):
+            (w / f).parent.mkdir(parents=True, exist_ok=True)
+            (w / f).write_text("x\n")
+        subprocess.run(["git", "-C", str(w), "add", "-A"], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(w), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+                       env=self.env, check=True)
+
+        def git(*a):
+            return subprocess.run(["git", "-C", str(w), *a], env=self.env, capture_output=True, check=True).stdout
+        each = {n: e for n in push_checks.CI_ENTRIES
+                if (e := git("ls-tree", "HEAD", "--", n).decode().split("\t")[0].strip())}
+        self.assertEqual(set(each), {".github", "Jenkinsfile", ".woodpecker.yml"})
+        self.assertEqual(push_checks.ci_entries(git, "HEAD"), each)
+
+
 class OriginSpellings(unittest.TestCase):
     """S3: a local origin is an absolute path outside every temp area (each one is writable by every sandboxed project's
     processes) and outside the sandboxed projects' folders."""

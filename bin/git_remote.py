@@ -177,6 +177,23 @@ def scratch_env(project: str) -> dict[str, str]:
     return env
 
 
+def config_key(key: str) -> str:
+    """A config key as `git config --list` prints it: section and name lowercased, a subsection as written."""
+    section, _sep, rest = key.partition(".")
+    sub, _sep, name = rest.rpartition(".")
+    return ".".join(filter(None, (section.lower(), sub, name.lower())))
+
+
+def config_text(pairs: list[tuple[str, str]]) -> str:
+    """The pairs as config file lines (OWNED_CONFIG's own constants: plain names and values, nothing to quote)."""
+    out = []
+    for k, v in pairs:
+        section, _sep, rest = k.partition(".")
+        sub, _sep, name = rest.rpartition(".")
+        out.append(f'[{section}{f" \"{sub}\"" if sub else ""}]\n\t{name} = {v}\n')
+    return "".join(out)
+
+
 def run_git(argv: list[str], cwd: pathlib.Path, env: dict[str, str], input: bytes | None = None,
             capture: bool = True) -> subprocess.CompletedProcess:
     """The one place the platform's git starts (tests record it). argv starts with git --git-dir <owned repo>."""
@@ -211,8 +228,39 @@ class Owned:
         if not (self.repo / "HEAD").is_file():
             self.repo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             self.git("init", "-q", "--bare", "--template=", check=True)
-        for k, v in OWNED_CONFIG:
-            self.git("config", k, v, check=True)
+        self.ensure_config()
+
+    def config_list(self) -> dict[str, list[str]]:
+        """This repo's own config file, {key: [values]} (keys as git prints them: section and name lowercased)."""
+        r = self.git("config", "--local", "--list", "-z")
+        out: dict[str, list[str]] = {}
+        for rec in r.stdout.decode(errors="replace").split("\0") if r.returncode == 0 else ():
+            if rec:
+                k, _sep, v = rec.partition("\n")
+                out.setdefault(k, []).append(v)
+        return out
+
+    def ensure_config(self) -> None:
+        """OWNED_CONFIG in this repo's own config, each key once with its value. Read with one git: a key missing is
+        appended to the file in one write, one with another value (or several) replaced by git; then read again, and
+        anything still not as wanted fails (12-03: eight `git config` per repo per push were most of a push's time)."""
+        want = {config_key(k): (k, v) for k, v in OWNED_CONFIG}
+        have = self.config_list()
+        missing = [kv for key, kv in want.items() if key not in have]
+        for key, (k, v) in want.items():
+            if key in have and have[key] != [v]:
+                self.git("config", "--replace-all", k, v, check=True)
+        if missing:
+            cfg = self.repo / "config"
+            ends = cfg.read_bytes()[-1:] if cfg.is_file() else b""
+            with open(cfg, "a", encoding="utf-8") as f:
+                f.write(("\n" if ends not in (b"", b"\n") else "") + config_text(missing))
+        if missing or any(have.get(key, [v]) != [v] for key, (_k, v) in want.items()):
+            have = self.config_list()
+            if wrong := [k for key, (k, v) in want.items() if have.get(key) != [v]]:
+                raise Failed(_("git {op} failed: {why}", op="config", why=", ".join(wrong)), check="objects",
+                             raw=", ".join(wrong),
+                             public=_("the platform's own git failed; the owner has the details"))
 
     def borrow(self, other: "Owned") -> None:
         """A staging repo: init, its objects borrowed from the owned repo (the bundle's prerequisites, the remote's tips)."""
@@ -405,8 +453,7 @@ def bundle_in(owned: Owned, project: str, ws: pathlib.Path, branch: str, have: l
                       public=_("the project's bundle was not a valid bundle of the branch"), raw=raw)
     checked = Owned(tmp / "checked.git", staged.env)
     checked.borrow(owned)
-    for k, v in OWNED_CONFIG:
-        checked.git("config", k, v, check=True)
+    checked.ensure_config()
     r = checked.git(*SAFE, "-c", "protocol.file.allow=always", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
                     "--", f"file://{staged.repo.resolve()}", "+refs/heads/incoming:refs/heads/incoming")
     if r.returncode != 0:
