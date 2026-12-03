@@ -265,6 +265,7 @@ git through the platform can't start: its hooks couldn't be checked (<why>)
 git through the platform can't start: <why>
 git <sub> runs in place, inside your own sandbox, not through the platform; nothing was run
 git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
+a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run
 git: stopped after <s> seconds (the platform's limit for one call)
 the working folder can't be resolved; nothing was run
 <project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
@@ -480,9 +481,14 @@ a tracked path named HEAD can't be committed through the platform (<path>): a fi
 a submodule entry can't be committed through the platform (<path>): submodules aren't served (the owner's decision); the commit is refused
 This project has the merge gate on (gate: strict): no direct commits to <branch>. Work in your own worktree/branch and finish with <cli> merge-branch.
 git: the commit message isn't in this repo's git dir; the commit is refused
+git: the project's <hook> hook couldn't be run in its sandbox; the commit is refused
 the hook forwarder didn't build: <why>
 git: a hook's request couldn't be read; the commit is refused
 git: the index the commit is written from can't be checked; the commit is refused
+git: the project's post-commit hook couldn't be run in its sandbox (the commit is made)
+git: the project's <hook> hook refused the commit (exit <code>)
+git: the message the project's <hook> hook left is over <n> bytes; the commit is refused
+git: the message the project's <hook> hook left couldn't be written back (<why>); the commit is refused
 git: the commit's check was stopped after <s> seconds
 --- git_wrapper.py
 git: the platform's git broker can't be reached (<why>): git <sub> writes through it, so it can't be done now; nothing was run

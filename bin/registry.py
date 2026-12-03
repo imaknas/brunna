@@ -110,6 +110,11 @@ schema v1 (contracts/project.v1.md has the full description):
                                   docs/design/project-data.md). Not a security field
   gate: strict                    the merge gate enforced: main in the main checkout can't be committed to directly
                                   (only via merge-branch); by default it only detects
+  git_hooks: <folder>             the project's own git hooks: a tracked folder, relative to a worktree's top (no ..,
+                                  nothing in .git). Used only where its git goes through the platform (enforce.git:
+                                  platform): the broker runs its pre-commit, prepare-commit-msg, commit-msg and
+                                  post-commit inside the project's sandbox, after the platform's checks (git-broker.md,
+                                  "Step 3 slice 2"). Not a security field
   jobs:      [{name, at | every | trigger, run | (kind: agent + prompt), cwd?, days?, days_of_month?, months?,
                until?, between?, background?, after?, max_attempts_per_day?, timeout?, legacy_name?, catch_up?,
                found_exit?}]
@@ -225,7 +230,7 @@ _ = i18n.domain(__file__)
 CACHE = hubconf.REGISTRY_INDEX.parent   # hubconf.SHARED: readable inside every sandbox, written only here
 TOP = {"v", "name", "type", "purpose", "paths", "memory", "privacy", "runtime", "push_on_merge", "commits", "mailbox",
        "publishes", "provides", "consumes", "services", "jobs", "enforce", "network", "allow_write", "gate", "secrets",
-       "models", "metered_models", "layout_intent", "agents", "agents_per_day", "data", "callers"}
+       "models", "metered_models", "layout_intent", "agents", "agents_per_day", "data", "callers", "git_hooks"}
 TOP_V2 = TOP | {"tests", "code", "inputs", "commit_gate"}
 # what the index's documents are: 2 = project v2 (v1 files upgraded as they are read). Readers that need v2 fields
 # (merge-branch) refuse an index of an older format; registry.refresh never overwrites a newer one
@@ -1015,6 +1020,14 @@ def validate_tests(doc: dict, d: dict) -> list[str]:
     return errs
 
 
+def git_hooks_problem(v) -> str | None:
+    """git_hooks: a folder relative to a worktree's top, inside it and outside .git (git-broker.md, step 3 slice 2)."""
+    parts = v.split("/") if isinstance(v, str) else []
+    if not parts or "\\" in v or "\0" in v or any(p in ("", ".", "..") or p.lower() == ".git" for p in parts):
+        return _("git_hooks must be a folder inside the repo, relative to its top (no .., nothing in .git)")
+    return None
+
+
 def _validate_body(doc: dict, stem: str, top: set[str], runtime_keys: tuple[str, ...]) -> list[str]:
     """What v1 and v2 share: everything but v and what tests are."""
     errs: list[str] = []
@@ -1054,6 +1067,8 @@ def _validate_body(doc: dict, stem: str, top: set[str], runtime_keys: tuple[str,
         errs.append(_("commits can only be conventional (absent = commit titles are not checked)"))
     if doc.get("gate") not in (None, "strict", "detect"):
         errs.append(_("gate can only be strict or detect (the default)"))
+    if "git_hooks" in doc and (why := git_hooks_problem(doc["git_hooks"])):
+        errs.append(why)
     errs += validate_secrets(doc.get("secrets"))
     errs += project_data.text_problems(stem, doc)
     for key in ("network", "allow_write"):

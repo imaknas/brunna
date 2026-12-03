@@ -19,7 +19,14 @@ set, its value, the hook's arguments) and reads one verdict byte. Gate answers i
                the verdict; stopped with its process group when the caller goes away)
   commit-msg   `<GIT_DIR>/COMMIT_EDITMSG`, read the same way; commits: conventional runs commit_title.py --file on a
                copy in the private temp folder
-Every other request is refused. What the checks are for: the same as today's hooks, advisory against the project's own
+  prepare-commit-msg, post-commit   nothing of the platform's
+Every other request is refused. Where the registry entry names `git_hooks` (step 3 slice 2), the project's own hook of
+that name runs too, inside the project's sandbox (bin/project-hook.py through isolation.wrap: the in-flight index and
+the message as copies in the project's own folder, never a path of the broker's), before the platform's checks for
+the same name: pre-commit's are read after it, commit-msg's title check reads the message as the project's hook left
+it. A message the project's hook changed is written back into COMMIT_EDITMSG through the git dir's descriptor (a
+regular file with one link, ours, opened without following a link or blocking). post-commit's verdict is ignored, as
+git ignores it. What the checks are for: the same as today's hooks, advisory against the project's own
 processes (commit --no-verify skips them, here as outside); the broker adds that none of the project's code runs with
 git-dir write and that the hooks that run are the platform's.
 
@@ -36,6 +43,7 @@ import pathlib
 import re
 import selectors
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -51,7 +59,8 @@ import names  # noqa: E402
 _ = i18n.domain(__file__)
 
 SOURCE = BIN / "git-hook-forwarder.c"
-SERVED = ("pre-commit", "commit-msg")
+SERVED = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit")   # in the order git runs them
+ARITY = {"pre-commit": (0, 0), "prepare-commit-msg": (1, 3), "commit-msg": (1, 1), "post-commit": (0, 0)}
 FDS_VAR = "HOOK_FORWARDER_FDS"   # fixed: the C program reads it (no brand in it: the platform's name may change)
 REQUEST_MAX = 4096 * 11 + 16      # the forwarder's own cap (MAX_REQUEST)
 PASS, FAIL = 0, 1
@@ -59,6 +68,7 @@ INDEX_NAME = re.compile(r"index|index\.lock|next-index-[0-9]{1,10}\.lock")
 MESSAGE_NAME = "COMMIT_EDITMSG"
 GATE_TIMEOUT = 60 + 1800 + 10 + 300   # the runner's worst case: its slot wait, its limit, its grace, the export
 GATE_GRACE = 10 + 5               # the runner's own stop (test-runner.GRACE) before the group is killed
+STATUS_MAX = (1 << 20) + 64        # project-hook.py's status frame: the message's cap and its framing
 KEEPALIVE_S = 5                   # how often a silent check tells whether the caller is still there
 _BUILT: dict[str, bytes] = {}     # this process's builds, by key (a test suite starts many brokers)
 
@@ -142,6 +152,23 @@ def build(etc: pathlib.Path, private_tmp) -> list[str]:
     return [os.path.realpath(p) for p in paths]
 
 
+def frame(data: bytes | None) -> bytes:
+    """One of project-hook.py's input frames: 1 or 0 (present), a 4-byte big-endian length, the bytes."""
+    return b"\0\0\0\0\0" if data is None else b"\1" + struct.pack(">I", len(data)) + data
+
+
+def parse_status(data: bytes) -> tuple[int, bytes | None] | None:
+    """project-hook.py's status frame: (the hook's exit code, the message as it left it); None when there is none whole
+    (the hook couldn't be run)."""
+    if len(data) < 10 or data[:1] != b"S" or data[5] not in (0, 1):
+        return None
+    code = struct.unpack(">i", data[1:5])[0]
+    n = struct.unpack(">I", data[6:10])[0]
+    if len(data) != 10 + n or (data[5] == 0 and n):
+        return None
+    return code, (data[10:] if data[5] == 1 else None)
+
+
 def parse(payload: bytes) -> tuple[str, str | None, list[str]]:
     fields = payload.split(b"\0")
     if len(fields) < 4 or fields[-1] != b"" or fields[1] not in (b"0", b"1"):
@@ -180,7 +207,7 @@ class Gate:
         except ValueError:
             return self.refuse(_("git: a hook's request couldn't be read; the commit is refused"))
         self.seen.append(name)
-        if name not in SERVED or len(args) != (0 if name == "pre-commit" else 1):
+        if name not in SERVED or not ARITY[name][0] <= len(args) <= ARITY[name][1]:
             return self.refuse(_("git: the hook {hook} isn't one the platform serves; the commit is refused",
                                  hook=name))
         # the call's slot is given back while the check runs: the gate's tests may call the broker themselves
@@ -188,7 +215,13 @@ class Gate:
         sem = self.b.slot(self.ctx["project"])
         sem.release()
         try:
-            return self.pre_commit(index) if name == "pre-commit" else self.commit_msg(args[0])
+            if name == "pre-commit":
+                return self.pre_commit(index)
+            if name == "commit-msg":
+                return self.commit_msg(index, args)
+            if name == "prepare-commit-msg":
+                return self.prepare_commit_msg(index, args)
+            return self.post_commit(index)
         except git_broker.Answer as e:   # the git dir replaced meanwhile, say: refused, and git stopped by its hook
             return self.refuse(str(e))
         finally:
@@ -221,6 +254,8 @@ class Gate:
 
     def pre_commit(self, index: str | None) -> int:
         import git_broker
+        if self.project_hook("pre-commit", index, []) != PASS:
+            return FAIL
         data = self.read(index, lambda n: INDEX_NAME.fullmatch(n) is not None, git_broker.INDEX_CAP)
         if data is None:
             return self.refuse(_("git: the index the commit is written from isn't in this repo's git dir; the commit "
@@ -244,8 +279,18 @@ class Gate:
             return self.tests(data, "merge" if branch in ("main", "master") else "commit")
         return PASS
 
-    def commit_msg(self, path: str) -> int:
+    def prepare_commit_msg(self, index: str | None, args: list[str]) -> int:
+        return self.project_hook("prepare-commit-msg", index, args)
+
+    def post_commit(self, index: str | None) -> int:
+        self.project_hook("post-commit", index, [])   # the commit is made: git ignores the verdict, and so do we
+        return PASS
+
+    def commit_msg(self, index: str | None, args: list[str]) -> int:
         import git_broker
+        if self.project_hook("commit-msg", index, args) != PASS:
+            return FAIL
+        path = args[0]
         data = self.read(path, lambda n: n == MESSAGE_NAME, git_broker.MESSAGE_CAP)
         if data is None:
             return self.refuse(_("git: the commit message isn't in this repo's git dir; the commit is refused"))
@@ -262,6 +307,62 @@ class Gate:
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
+    def project_hook(self, name: str, index: str | None, args: list[str]) -> int:
+        """The project's own hook of this name (registry git_hooks), inside its sandbox: PASS when there is none. The
+        message hooks' first argument is the message, sent as a copy and written back when the hook changed it."""
+        import git_broker
+        folder = self.doc.get("git_hooks")
+        if not folder:
+            return PASS
+        after_commit = name == "post-commit"
+        idx = self.read(index, lambda n: INDEX_NAME.fullmatch(n) is not None, git_broker.INDEX_CAP) if index else None
+        message = None
+        if name in ("prepare-commit-msg", "commit-msg"):
+            message = self.read(args[0], lambda n: n == MESSAGE_NAME, git_broker.MESSAGE_CAP)
+            if message is None:
+                return self.refuse(_("git: the commit message isn't in this repo's git dir; the commit is refused"))
+        import registry
+        ws = str(registry.dirs(self.doc).get("workspace") or "")
+        argv = [*hubconf.launch(BIN / "project-hook.py"), "--hook", name, "--folder", folder, "--workspace", ws,
+                "--top", str(self.ctx["top"]), "--message-at", "0" if message is not None else "-1", "--", *args]
+        status = bytearray()
+        try:
+            wrapped, env = self.sandboxed(argv)
+            self.child(wrapped, self.ctx["top"], frame(idx) + frame(message), GATE_TIMEOUT, env=env, status=status)
+        except OSError as e:
+            status = bytearray()
+            self.say(str(e))
+        got = parse_status(bytes(status))
+        if got is None:
+            if after_commit:
+                self.say(_("git: the project's post-commit hook couldn't be run in its sandbox (the commit is made)"))
+                return PASS
+            return self.refuse(_("git: the project's {hook} hook couldn't be run in its sandbox; the commit is refused",
+                                 hook=name))
+        hook_code, after = got
+        if hook_code != 0:
+            if not after_commit:
+                self.say(_("git: the project's {hook} hook refused the commit (exit {code})", hook=name,
+                           code=hook_code))
+            return FAIL
+        if message is not None and after is not None and after != message:
+            if len(after) > git_broker.MESSAGE_CAP:
+                return self.refuse(_("git: the message the project's {hook} hook left is over {n} bytes; the commit is "
+                                     "refused", hook=name, n=git_broker.MESSAGE_CAP))
+            try:
+                self.b.write_message(self.ctx, after)
+            except OSError as e:
+                return self.refuse(_("git: the message the project's {hook} hook left couldn't be written back ({why}); "
+                                     "the commit is refused", hook=name, why=e.strerror or e))
+        return PASS
+
+    def sandboxed(self, argv: list[str]) -> tuple[list[str], dict]:
+        """argv inside the project's sandbox (sandboxed-run), in an environment built from nothing: none of the
+        broker's own, and no descriptor of its (child closes them)."""
+        import isolation
+        env = isolation.kept_env({k: os.environ[k] for k in ("PATH", "LANG", "HOME") if k in os.environ})
+        return isolation.wrap(self.ctx["project"], self.ctx["top"], argv), env
+
     def runner_argv(self, moment: str) -> list[str]:
         """The main checkout's test runner, as the commit gate's hook runs it (render-project-settings), the index's
         bytes on its stdin instead of a path, and the project named."""
@@ -271,18 +372,24 @@ class Gate:
     def tests(self, index: bytes, moment: str) -> int:
         return self.child(self.runner_argv(moment), self.ctx["top"], index, GATE_TIMEOUT)
 
-    def child(self, argv: list[str], cwd, stdin: bytes | None, timeout: float) -> int:
+    def child(self, argv: list[str], cwd, stdin: bytes | None, timeout: float, env: dict | None = None,
+              status: bytearray | None = None) -> int:
         """A check's program: its output to the caller's stderr; its exit code the verdict (0 passes); stopped with its
-        process group at its limit or when the caller goes away."""
+        process group at its limit or when the caller goes away. env: the whole environment (default: the broker's
+        without git's); status: its stdout is collected there instead, and only its stderr goes to the caller."""
         import git_broker
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != FDS_VAR}
+        if env is None:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != FDS_VAR}
         proc = subprocess.Popen(argv, cwd=str(cwd), env=env, start_new_session=True,
                                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE if status is not None else subprocess.STDOUT)
         if stdin is not None:
             threading.Thread(target=git_broker._feed, args=(proc, stdin), daemon=True).start()
         sel = selectors.DefaultSelector()
         sel.register(proc.stdout, selectors.EVENT_READ)
+        if status is not None:
+            sel.register(proc.stderr, selectors.EVENT_READ)
         deadline = time.monotonic() + timeout
         alive = time.monotonic() + KEEPALIVE_S
         try:
@@ -301,6 +408,10 @@ class Gate:
                     if not chunk:
                         sel.unregister(key.fileobj)
                         continue
+                    if status is not None and key.fileobj is proc.stdout:
+                        if len(status) <= STATUS_MAX:
+                            status += chunk
+                        continue
                     git_broker.send(self.conn, b"E", chunk)
         except BaseException:
             git_broker._stop(proc, GATE_GRACE)   # the caller went away: the runner stops its tiers itself first
@@ -309,5 +420,7 @@ class Gate:
         finally:
             sel.close()
             proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
         code = proc.wait()
         return PASS if code == 0 else FAIL

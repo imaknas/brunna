@@ -43,7 +43,10 @@ class SystemTempIsNoPlaceForIt(unittest.TestCase):
             # the git broker's hook forwarder is compiled with clang's TMPDIR in its own build folder, made in
             # private_tmp (git-broker.md, step 3: xcrun's cache and clang's objects in the user's temp folder are a
             # project's to write)
-            "bin/git_hooks.py"}
+            "bin/git_hooks.py",
+            # a project's own git hook runs with its TMPDIR in the project's own <workspace>/.brunna/hook/, never a temp
+            # area every sandboxed project writes (git-broker.md, step 3 slice 2's review)
+            "bin/project-hook.py"}
     USE = __import__("re").compile(r"tempfile[.](?:mkdtemp|TemporaryDirectory|NamedTemporaryFile|mkstemp|gettempdir|TemporaryFile)[(]"
                                    r"|[$][(]mktemp|[\"' ]/tmp[/\"' ]|/private/tmp|/var/folders|TMPDIR")
     MOVED = __import__("re").compile(r"dir=(?:hubconf[.])?(?:private_tmp[(][)]|STATE\b)")   # both denied to every sandbox

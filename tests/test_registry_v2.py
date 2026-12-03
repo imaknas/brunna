@@ -72,6 +72,15 @@ class V2(unittest.TestCase):
         self.assertTrue(any("commit_gate" in e for e in self.errs(tests=[lint])))
         self.assertEqual(self.errs(tests=[lint], commit_gate=True), [])
 
+    def test_git_hooks_is_a_folder_inside_the_repo(self):
+        """git-broker.md step 3 slice 2: the project's own hooks folder, relative to a worktree's top, outside .git"""
+        for good in (".husky/_", "githooks", "tools/hooks"):
+            self.assertEqual(self.errs(git_hooks=good), [], good)
+            self.assertEqual(minischema.errors(SCHEMA, self.doc(git_hooks=good)), [])
+        for bad in ("/abs/hooks", "../other", "a/../b", ".git/hooks", "sub/.GIT", "", ".", "a//b", "a/", "a\\b", 3):
+            self.assertTrue(any("git_hooks" in e for e in self.errs(git_hooks=bad)), bad)
+        self.assertNotIn("git_hooks", registry.PLATFORM_OWNED)   # manifest.update may set it
+
     def test_runtime_keeps_only_deploy(self):
         errs = self.errs(runtime={"test": "sh -c true"})
         self.assertTrue(any("deploy" in e and "test" in e for e in errs), errs)

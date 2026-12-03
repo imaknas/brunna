@@ -51,8 +51,9 @@ FAKE_RUNNER = textwrap.dedent("""\
 """)
 
 
-@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
-class Hooks(Fixture):
+class HooksBase(Fixture):
+    """The fake runner in place of the test runner (its verdict from a file); no tests of its own."""
+
     def setUp(self):
         super().setUp()
         self.made()
@@ -76,6 +77,9 @@ class Hooks(Fixture):
     def staged_tree(self) -> str:
         return self.owner_git("write-tree").stdout.strip()
 
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class Hooks(HooksBase):
     def test_commit_gate_runs_on_the_in_flight_index_and_its_verdict_decides(self):
         self.docs["pa"]["commit_gate"] = True
         self.owner_git("checkout", "-q", "-b", "work")
@@ -270,13 +274,226 @@ def git_broker_socket() -> str:
 
 
 @unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class ProjectHooks(HooksBase):
+    """Step 3 slice 2: the project's own hooks folder (registry git_hooks), each hook run by bin/project-hook.py inside
+    the project's own service profile (the real Seatbelt; sandboxed-run's wrapping is what Gate.sandboxed does live,
+    tested apart below)."""
+
+    def setUp(self):
+        super().setUp()
+        self.docs["pa"]["git_hooks"] = "hooks"
+        (self.ws / "hooks").mkdir()
+        self.out = self.t / "out"
+        self.out.mkdir()
+        p = mock.patch.object(git_hooks.Gate, "sandboxed", lambda g, argv: (
+            ["/usr/bin/sandbox-exec", "-p", self.service_profile("pa"), *argv],
+            self.project_env("pa", extra={"OUT": str(self.out)})))
+        p.start()
+        self.addCleanup(p.stop)
+        self.owner_git("checkout", "-q", "-b", "work")
+
+    def hook(self, name: str, body: str, mode: int = 0o755) -> None:
+        f = self.ws / "hooks" / name
+        f.write_text("#!/bin/sh\n" + textwrap.dedent(body))
+        f.chmod(mode)
+
+    def out_of(self, name: str) -> str:
+        f = self.out / name
+        return f.read_text() if f.exists() else ""
+
+    def test_pre_commit_decides_and_sees_the_in_flight_index(self):
+        self.hook("pre-commit", """\
+            git diff --cached --name-only > "$OUT/staged.$$"
+            cat "$OUT/staged.$$" >> "$OUT/staged"; echo -- >> "$OUT/staged"
+            echo "$TMPDIR $GIT_INDEX_FILE" > "$OUT/where"
+            exit "$(cat "$OUT/verdict")"
+            """)
+        (self.out / "verdict").write_text("1")
+        (self.ws / "g").write_text("1\n")
+        self.owner_git("add", "g")
+        before = self.head()
+        r = self.wrapped("commit", "-q", "-m", "plain")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pre-commit hook refused the commit", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        (self.out / "verdict").write_text("0")
+        r = self.wrapped("commit", "-q", "-m", "plain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # -a and a pathspec commit: the hook's index is the one git writes the commit from
+        (self.ws / "f").write_text("changed\n")
+        r = self.wrapped("commit", "-q", "-a", "-m", "all")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.ws / "g").write_text("2\n")
+        (self.ws / "f").write_text("again\n")
+        r = self.wrapped("commit", "-q", "-m", "only g", "--", "g")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.out_of("staged").split("--\n"), ["g\n", "g\n", "f\n", "g\n", ""])
+        # the copies are in the project's own folder, never the temp area every sandboxed project shares
+        tmpdir, index = self.out_of("where").split()
+        hooks_dir = str(self.ws / ".brunna" / "hook")
+        self.assertTrue(tmpdir.startswith(hooks_dir + "/") and index.startswith(tmpdir + "/"), (tmpdir, index))
+        self.assertEqual(list((self.ws / ".brunna" / "hook").iterdir()), [], "each run's folder is removed")
+
+    def test_message_hooks_edit_the_message_and_the_title_is_checked_after(self):
+        self.hook("prepare-commit-msg", """\
+            echo "$# $2 $3" >> "$OUT/prepare"
+            printf 'prepared: ' | cat - "$1" > "$TMPDIR/m" && cat "$TMPDIR/m" > "$1"
+            git diff --cached --name-only >> "$OUT/prepare-index"
+            """)
+        self.hook("commit-msg", """\
+            printf '\\nTrailer: yes\\n' >> "$1"
+            """)
+        (self.ws / "f").write_text("y\n")
+        r = self.wrapped("commit", "-q", "-a", "-m", "msg")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        body = self.owner_git("log", "-1", "--format=%B").stdout
+        self.assertTrue(body.startswith("prepared: msg"), body)
+        self.assertIn("Trailer: yes", body)
+        self.assertEqual(self.out_of("prepare-index"), "f\n", "the message hooks get the in-flight index too")
+        r = self.wrapped("commit", "-q", "--amend", "-C", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.out_of("prepare").splitlines(), ["2 message ", "3 commit HEAD"])
+        # under commits: conventional the title is checked as the project's hook left it
+        self.docs["pa"]["commits"] = "conventional"
+        self.hook("prepare-commit-msg", "")
+        self.hook("commit-msg", """\
+            printf 'not conventional\\n' > "$1"
+            """)
+        before = self.head()
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "feat: fine")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.head(), before)
+        self.hook("commit-msg", "true\n")
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "feat: fine")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_no_verify_runs_prepare_and_post_but_not_pre_commit(self):
+        for name in ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"):
+            self.hook(name, f'echo {name} >> "$OUT/ran"\n')
+        r = self.wrapped("commit", "-q", "--no-verify", "--allow-empty", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.out_of("ran").split(), ["prepare-commit-msg", "post-commit"])
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "y")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.out_of("ran").split()[2:], ["pre-commit", "prepare-commit-msg", "commit-msg",
+                                                          "post-commit"])
+
+    def test_post_commit_can_fail_and_leave_a_child_without_holding_the_commit(self):
+        self.hook("post-commit", """\
+            echo "post said this" >&2
+            sleep 120 &
+            exit 3
+            """)
+        import time
+        t = time.monotonic()
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertLess(time.monotonic() - t, 30, "a child the hook left running doesn't hold the commit")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("post said this", r.stderr.decode())
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s").stdout.strip(), "x")
+
+    def test_missing_or_not_executable_hooks_pass_as_in_git(self):
+        self.hook("pre-commit", "exit 1\n", mode=0o644)
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.ws / "hooks" / "pre-commit").unlink()
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "y")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.docs["pa"].pop("git_hooks")
+        self.hook("pre-commit", "exit 1\n")
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "z")
+        self.assertEqual(r.returncode, 0, "without git_hooks the folder isn't run")
+
+    def test_the_hook_writes_no_git_dir_and_changes_nothing_while_the_commit_runs(self):
+        self.hook("pre-commit", """\
+            ( echo x > .git/evil ) 2>/dev/null; echo "gitdir $?" >> "$OUT/r"
+            echo x > "$TMPDIR/ok"; echo "tmp $?" >> "$OUT/r"
+            env -u GIT_INDEX_FILE git add g 2>>"$OUT/err"; echo "add $?" >> "$OUT/r"
+            git symbolic-ref HEAD refs/heads/main 2>>"$OUT/err"; echo "symref $?" >> "$OUT/r"
+            git commit -q --allow-empty -m nested 2>>"$OUT/err"; echo "commit $?" >> "$OUT/r"
+            """)
+        self.hook("post-commit", """\
+            git switch -q main 2>>"$OUT/err"; echo "switch $?" >> "$OUT/r"
+            """)
+        (self.ws / "g").write_text("g\n")
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = dict(line.split() for line in self.out_of("r").splitlines())
+        self.assertEqual(got["tmp"], "0")
+        for k in ("gitdir", "add", "symref", "commit", "switch"):
+            self.assertNotEqual(got[k], "0", k)
+        self.assertIn("a commit is under way in this worktree", self.out_of("err"))
+        self.assertFalse((self.ws / ".git" / "evil").exists())
+        self.assertEqual(self.owner_git("ls-tree", "--name-only", "HEAD").stdout.split(), [".gitignore", "f"])
+        self.assertEqual(self.owner_git("symbolic-ref", "HEAD").stdout.strip(), "refs/heads/work")
+        # the control: the same calls once the commit has ended go through
+        for name in ("pre-commit", "post-commit"):
+            (self.ws / "hooks" / name).unlink()
+        self.assertEqual(self.wrapped("add", "g").returncode, 0)
+        self.assertEqual(self.wrapped("switch", "-q", "main").returncode, 0)
+
+    def test_a_sandbox_that_doesnt_start_refuses_the_commit(self):
+        self.hook("pre-commit", "exit 0\n")
+        with mock.patch.object(git_hooks.Gate, "sandboxed", lambda g, argv: (["/usr/bin/false"], {})):
+            before = self.head()
+            r = self.wrapped("commit", "-q", "--allow-empty", "-m", "x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("couldn't be run in its sandbox", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+
+
+class Sandboxed(unittest.TestCase):
+    def test_the_hook_runs_through_sandboxed_run_with_nothing_of_the_brokers_environment(self):
+        gate = git_hooks.Gate(mock.Mock(), None, {"project": "pa", "top": pathlib.Path("/w/top"), "git_dir": "/w/.git",
+                                                  "doc": {}}, None)
+        with mock.patch.dict(os.environ, {"BROKER_MARKER": "1", "GIT_DIR": "/x", "HOOK_FORWARDER_FDS": "3,4"}), \
+                mock.patch("isolation.wrap", lambda project, cwd, argv: ["sandboxed-run", project, str(cwd), *argv]):
+            argv, env = gate.sandboxed(["hook"])
+        self.assertEqual(argv, ["sandboxed-run", "pa", "/w/top", "hook"])
+        self.assertNotIn("BROKER_MARKER", env)
+        self.assertFalse([k for k in env if k.startswith("GIT_") or k == "HOOK_FORWARDER_FDS"], env)
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class WriteBack(Fixture):
+    def test_the_message_is_written_only_into_a_plain_file_of_the_git_dirs(self):
+        self.made()
+        gd = self.ws / ".git"
+        st = os.stat(gd)
+        ctx = {"project": "pa", "git_dir": gd, "common": gd, "top": self.ws, "doc": self.docs["pa"],
+               "record": {"dev": st.st_dev, "ino": st.st_ino}}
+        msg = gd / "COMMIT_EDITMSG"
+        msg.write_text("old\n")
+        self.broker.write_message(ctx, b"new\n")
+        self.assertEqual(msg.read_text(), "new\n")
+        victim = self.tmp / "victim"
+        for kind in ("symlink", "hardlink", "fifo"):
+            with self.subTest(kind):
+                victim.write_text("owner's\n")
+                msg.unlink()
+                if kind == "symlink":
+                    msg.symlink_to(victim)
+                elif kind == "hardlink":
+                    os.link(victim, msg)
+                else:
+                    os.mkfifo(msg)
+                with self.assertRaises(OSError):
+                    self.broker.write_message(ctx, b"evil\n")
+                self.assertEqual(victim.read_text(), "owner's\n")
+        msg.unlink()
+        with self.assertRaises(FileNotFoundError):   # never created
+            self.broker.write_message(ctx, b"x\n")
+        self.assertFalse(msg.exists())
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
 class SelfCheck(Fixture):
     def test_a_forwarder_off_the_guard_stops_the_broker(self):
         self.broker.git_paths = [p for p in self.broker.git_paths if p not in self.broker.hook_paths]
         with self.assertRaises(git_broker.Answer) as cm:
             self.broker.self_check()
         # the control is in the message: git skipped the hook and committed (M2)
-        self.assertIn("(None, 0)", str(cm.exception))
+        self.assertIn("([], 0)", str(cm.exception))
 
 
 class Forwarder(unittest.TestCase):
@@ -356,8 +573,9 @@ class Requests(unittest.TestCase):
         self.assertIsNone(self.gate.read(f"{self.gd}/index.lock", ok, 100), "a link is never followed")
 
     def test_unserved_hooks_and_malformed_requests_refuse(self):
-        for payload in (b"pre-push\x000\x00\x00origin\x00", b"post-commit\x000\x00\x00", b"pre-commit\x002\x00\x00",
-                        b"garbage", b"pre-commit\x000\x00\x00extra\x00"):
+        for payload in (b"pre-push\x000\x00\x00origin\x00", b"post-merge\x000\x00\x00", b"pre-commit\x002\x00\x00",
+                        b"garbage", b"pre-commit\x000\x00\x00extra\x00", b"commit-msg\x000\x00\x00",
+                        b"prepare-commit-msg\x000\x00\x00a\x00b\x00c\x00d\x00", b"post-commit\x000\x00\x00x\x00"):
             with self.subTest(payload):
                 self.assertEqual(self.gate.answer(payload), git_hooks.FAIL)
 

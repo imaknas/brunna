@@ -265,6 +265,7 @@ git init 失敗:<why>
 經由平台的 git 無法啟動:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
+這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 git:<s> 秒後停止(平台對單次呼叫的上限)
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
@@ -480,9 +481,14 @@ git:這次 commit 依據的 index 不在這個 repo 的 git dir 裡;這次 commi
 submodule 項目不能透過平台 commit(<path>):平台不處理 submodule(擁有者的決定);這次 commit 被拒絕
 這個專案開了 merge gate(gate: strict):不能直接 commit 到 <branch>。請在自己的 worktree/branch 工作，最後用 <cli> merge-branch 收尾。
 git:commit 訊息不在這個 repo 的 git dir 裡;這次 commit 被拒絕
+git:專案的 <hook> hook 沒辦法在它的沙箱裡執行;這個 commit 被拒絕
 hook 轉送器建不起來:<why>
 git:讀不懂 hook 送來的請求;這次 commit 被拒絕
 git:這次 commit 依據的 index 無法檢查;這次 commit 被拒絕
+git:專案的 post-commit hook 沒辦法在它的沙箱裡執行(commit 已經做好了)
+git:專案的 <hook> hook 拒絕了這個 commit(結束碼 <code>)
+git:專案的 <hook> hook 留下的訊息超過 <n> 位元組;這個 commit 被拒絕
+git:專案的 <hook> hook 留下的訊息沒辦法寫回去(<why>);這個 commit 被拒絕
 git:這次 commit 的檢查跑了 <s> 秒後被停掉
 --- git_wrapper.py
 git:連不上平台的 git broker(<why>):git <sub> 要經由它寫入,所以現在做不了;什麼都沒執行

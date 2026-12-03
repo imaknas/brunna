@@ -103,6 +103,7 @@ TIMED_OUT = 124
 CONFIG_CAP = 1 << 20
 INDEX_CAP = 256 << 20
 MESSAGE_CAP = 1 << 20      # a message given on stdin (-F -), read whole before git starts
+MESSAGE_FILE = "COMMIT_EDITMSG"
 STDIN_CAP = 64 << 20       # what a composed call reads from stdin (a patch, update-index lines), read whole first
 LOG_MAX = 4 << 20          # log.jsonl beyond this moves to log.jsonl.1 (one kept)
 STOP_GRACE_S = 2           # at a timeout: SIGTERM to the group, then this long before SIGKILL
@@ -391,6 +392,7 @@ class Broker:
         self.wt_locks: dict[str, threading.Lock] = {}      # one worktree-writing operation at a time per worktree
         self.https_ca = None                               # a CA file the fetch profile's git trusts (tests only)
         self.hook_paths: list[str] = []                    # the served hooks (git_hooks.build), on the exec guard
+        self.committing: set[str] = set()                  # worktree git dirs a commit with hooks runs in
 
     # ---------- start ----------
 
@@ -445,12 +447,16 @@ class Broker:
                     for fd in (req_r, req_w, ver_r, ver_w):
                         if fd >= 0:
                             os.close(fd)
-                try:
-                    name = git_hooks.parse(data[4:4 + int.from_bytes(data[:4], "big")])[0] if len(data) >= 4 else None
-                except ValueError:
-                    name = None
-                asked.append((name, code))
-            if asked != [("pre-commit", 1), ("pre-commit", 0)]:
+                names_ = []
+                while len(data) >= 4:
+                    n = int.from_bytes(data[:4], "big")
+                    try:
+                        names_.append(git_hooks.parse(data[4:4 + n])[0])
+                    except ValueError:
+                        names_.append(None)
+                    data = data[4 + n:]
+                asked.append((names_, code))
+            if asked != [(["pre-commit"], 1), (list(git_hooks.SERVED), 0)]:
                 raise Answer(_("git through the platform can't start: its hooks don't run here (the check commit's "
                                "hook and result: {seen})", seen=asked))
         except (OSError, subprocess.SubprocessError) as e:
@@ -675,6 +681,9 @@ class Broker:
             ctx = self.place(project, doc, projects, cwd, call)
         else:
             ctx = self.context(project, doc, projects, cwd, call)
+        if ctx.get("git_dir") is not None and self.in_commit(ctx["git_dir"]):
+            raise _sub(Answer(_("a commit is under way in this worktree (its hooks are running): nothing else changes "
+                                "its index or HEAD until it ends; nothing was run")), call.sub)
         conn.settimeout(None)
         stdin = self.composed_stdin(conn, call) if composed else self.message_stdin(conn, call)
         with self.queued(project):
@@ -731,6 +740,45 @@ class Broker:
         finally:
             conn.settimeout(None)
         return bytes(data)
+
+    def in_commit(self, git_dir) -> bool:
+        with self.lock:
+            return os.path.realpath(git_dir) in self.committing
+
+    @contextlib.contextmanager
+    def holding(self, git_dir):
+        """While a commit with hooks runs, no other request writes its worktree's git dir (git-broker.md step 3 slice 2:
+        a hook's forwarded add reached a plain commit's index, its symbolic-ref sent the commit past the strict gate,
+        a post-commit switch moved HEAD before the put-back); another worktree's isn't held."""
+        key = os.path.realpath(git_dir)
+        with self.lock:
+            if key in self.committing:
+                raise Answer(_("a commit is under way in this worktree (its hooks are running): nothing else changes "
+                               "its index or HEAD until it ends; nothing was run"))
+            self.committing.add(key)
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.committing.discard(key)
+
+    def write_message(self, ctx: dict, data: bytes) -> None:
+        """A message a project's hook changed, written into COMMIT_EDITMSG: never created, no link followed, not
+        blocking (a FIFO), and only a regular file with one link that is ours (a hard link would carry the write to
+        another file); truncated only once that is known."""
+        fd = self.git_dir_fd(ctx)
+        try:
+            f = os.open(MESSAGE_FILE, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+            try:
+                st = os.fstat(f)
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid():
+                    raise OSError(errno.EPERM, f"{MESSAGE_FILE} is not a plain file of the git dir's")
+                os.ftruncate(f, 0)
+                write_fd(f, data)
+            finally:
+                os.close(f)
+        finally:
+            os.close(fd)
 
     @contextlib.contextmanager
     def worktree_lock(self, git_dir):
@@ -1076,10 +1124,11 @@ class Broker:
                 verify = True
         hooks = self.own_repo(ctx)
         gate = git_hooks.Gate(self, conn, ctx, call) if hooks else None
-        ref, before = self.head_of(ctx)
-        code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts, hooks=hooks), ctx["cwd"], env,
-                            timeout, stdin_data=stdin, gate=gate)
-        ref_after, after = self.head_of(ctx)
+        with self.holding(ctx["git_dir"]) if hooks else contextlib.nullcontext():
+            ref, before = self.head_of(ctx)
+            code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts, hooks=hooks), ctx["cwd"],
+                                env, timeout, stdin_data=stdin, gate=gate)
+            ref_after, after = self.head_of(ctx)
         if code != 0 or after is None or after == before or ref_after != ref or self.parent(ctx, after) != before:
             return code   # nothing new, or not this call's commit (another call moved the branch meanwhile)
         why = None

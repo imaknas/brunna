@@ -59,5 +59,6 @@
  "a submodule entry can't be committed through the platform ({path})": "submodule 項目不能透過平台 commit({path})",
  "git: {why}; the commit {oid} was taken back, {ref} is where it was": "git:{why};commit {oid} 已撤回,{ref} 回到原來的位置",
  "git: {why}; the commit {oid} couldn't be taken back ({ref} moved meanwhile)": "git:{why};commit {oid} 撤不回來({ref} 在這段時間又動了)",
- "git: a hook's request is over its limit; the commit is refused": "git:hook 送來的請求超過上限;這次 commit 被拒絕"
+ "git: a hook's request is over its limit; the commit is refused": "git:hook 送來的請求超過上限;這次 commit 被拒絕",
+ "a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run": "這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行"
 }

@@ -34,6 +34,7 @@
  "paths.workspace is required": "paths.workspace 必填",
  "commits can only be conventional (absent = commit titles are not checked)": "commits 只能是 conventional(沒寫 = 不檢查 commit 標題)",
  "gate can only be strict or detect (the default)": "gate 只能是 strict 或 detect(預設)",
+ "git_hooks must be a folder inside the repo, relative to its top (no .., nothing in .git)": "git_hooks 必須是 repo 裡的資料夾，相對於它的頂層(不能有 ..,也不能在 .git 裡)",
  "{key} must be a list of strings": "{key} 要是字串的 list",
  "privacy.reflection can only be include / stats_only / exclude": "privacy.reflection 只能是 include / stats_only / exclude",
  "runtime must be a mapping": "runtime 要是 mapping",
