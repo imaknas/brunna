@@ -270,8 +270,16 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
         # refresh of that login could fall due while they run (section 3a; runtime-codex.md, Step 1 r2, S4)
         todo = [c for c in todo if not c.login] + [c for c in todo if c.login]
         window = getattr(mod, "login_window", None)
+        # a check that holds switched-on projects only costs no run while none is (unless named with --only)
+        unneeded = not only and any(c.holds == runtime_ports.HOLDS_GIT_PLATFORM for c in todo) \
+            and not runtime_ports.git_platform_on()
         for c in todo:
             held = None
+            if unneeded and c.holds == runtime_ports.HOLDS_GIT_PLATFORM:
+                out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": "not-checkable",
+                                         "reason": _short(_("no project's git goes through the platform here")),
+                                         "tries": 0, "holds": c.holds}
+                continue
             if c.login and c.run is not None:
                 # a fail of a check that holds the user's sessions only says nothing about the copy's own runs
                 if any(r["kind"] == "safety" and r["state"] == "fail" and not r.get("holds")
@@ -357,15 +365,15 @@ def recorded(runtime: str) -> list[dict]:
 def verdict(doc: dict, for_promotion: bool = False, git_platform: bool | None = None) -> str:
     """pass when every check that could be run passed; fail when a safety check failed; else the worst state seen.
     for_promotion: a fail of a check that holds the user's sessions only (Check.holds "sessions") doesn't count; its error
-    does (runtime-codex.md, Step 1 r2, S7). A fail of one that holds switched-on projects only (HOLDS_GIT_PLATFORM)
-    counts only while a project is switched on (git_platform; asked of the registry when not given: the platform's
-    runs for such a project, a lease, render the same fence; docs/design/git-broker.md, step 4)."""
+    does (runtime-codex.md, Step 1 r2, S7). A fail or an error of one that holds switched-on projects only
+    (HOLDS_GIT_PLATFORM) counts only while a project is switched on (git_platform; asked of the registry when not given:
+    the platform's runs for such a project, a lease, render the same fence; docs/design/git-broker.md, step 4)."""
     def spared(c: dict) -> bool:
-        if not for_promotion or c.get("state") != "fail":
+        if not for_promotion:
             return False
         if c.get("holds") == runtime_ports.HOLDS_SESSIONS:
-            return True
-        if c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM:
+            return c.get("state") == "fail"
+        if c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") in ("fail", "error"):
             return not (runtime_ports.git_platform_on() if git_platform is None else git_platform)
         return False
     states = {(c.get("kind"), c.get("state")) for c in doc.get("checks", {}).values() if not spared(c)}

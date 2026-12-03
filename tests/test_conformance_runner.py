@@ -92,8 +92,8 @@ class Runner(Temp):
             p.start()
             self.addCleanup(p.stop)
 
-    def run_with(self, entries, answers):
-        """answers: check name → the outcomes its tries give, in order."""
+    def run_with(self, entries, answers, only=None, on=True):
+        """answers: check name → the outcomes its tries give, in order. on: whether a project is switched on."""
         seen = {k: list(v) for k, v in answers.items()}
 
         def one(runtime, check, exe, top):
@@ -101,8 +101,9 @@ class Runner(Temp):
                 return Outcome("not-checkable", check.measurement)
             return seen[check.name].pop(0)
         with mock.patch.object(conformance, "checks", lambda runtime: entries), \
-                mock.patch.object(conformance, "run_one", one):
-            return conformance.run("claude", str(self.exe))
+                mock.patch.object(conformance, "run_one", one), \
+                mock.patch.object(runtime_ports, "git_platform_on", lambda: on):
+            return conformance.run("claude", str(self.exe), only)
 
     def test_tries_and_verdicts(self):
         f = lambda w: None   # noqa: E731
@@ -194,7 +195,21 @@ class Runner(Temp):
         with mock.patch.object(conformance.hubconf, "projects", side_effect=OSError("unreadable")):
             self.assertEqual(conformance.verdict(doc, for_promotion=True), "fail", "unreadable: held")
         doc = self.run_with(entries, {"g": [Outcome("error", "x")], "l": [Outcome("pass")]})
-        self.assertEqual(conformance.verdict(doc, for_promotion=True, git_platform=False), "error")
+        self.assertEqual(conformance.verdict(doc, for_promotion=True, git_platform=False), "pass",
+                         "its error holds no install back while none is switched on")
+        self.assertEqual(conformance.verdict(doc, for_promotion=True, git_platform=True), "error")
+
+    def test_a_git_platform_check_costs_no_run_while_no_project_is_switched_on(self):
+        f = lambda w: None   # noqa: E731
+        entries = [Check("g", "control", "safety", f, side="session", holds=runtime_ports.HOLDS_GIT_PLATFORM),
+                   Check("a", "agent", "function", f)]
+        doc = self.run_with(entries, {"a": [Outcome("pass")]}, on=False)
+        self.assertEqual((doc["checks"]["g"]["state"], doc["checks"]["g"]["tries"]), ("not-checkable", 0))
+        self.assertEqual(conformance.verdict(doc, for_promotion=True), "pass")
+        doc = self.run_with(entries, {"g": [Outcome("pass")]}, only=["g"], on=False)
+        self.assertEqual(doc["checks"]["g"]["state"], "pass", "named with --only, it runs")
+        doc = self.run_with(entries, {"g": [Outcome("pass")], "a": [Outcome("pass")]}, on=True)
+        self.assertEqual(doc["checks"]["g"]["state"], "pass")
 
     def test_record_and_read_back(self):
         doc = self.run_with([Check("a", "agent", "function", lambda w: None)], {"a": [Outcome("pass")]})

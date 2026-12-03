@@ -21,5 +21,6 @@
  "the session host {name} has no checks": "session host {name} 沒有檢查項目",
  "{name} does not say its version": "{name} 說不出自己的版本",
  "the check didn't finish in {s} s": "檢查沒有在 {s} 秒內跑完",
- "usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n       conformance.py host <name> [--report]\n       conformance.py hosts": "用法:conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n      conformance.py host <name> [--report]\n      conformance.py hosts"
+ "usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n       conformance.py host <name> [--report]\n       conformance.py hosts": "用法:conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n      conformance.py host <name> [--report]\n      conformance.py hosts",
+ "no project's git goes through the platform here": "這裡沒有專案的 git 經過平台"
 }
