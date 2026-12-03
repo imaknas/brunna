@@ -1216,5 +1216,30 @@ class MemoryBranch(HooksBase):
                          "refused")
 
 
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class SessionWorktree(HooksBase):
+    """Step 5 slice 5b: project-git-job's session-worktree (the WorktreeCreate flow) as a switched-on project, through the
+    broker: the worktree made, its files written but a control file the sandbox may not write, which stays skipped."""
+
+    def test_a_session_worktree_is_made_through_the_broker(self):
+        (self.ws / "ctl").mkdir()
+        (self.ws / "ctl" / "settings.json").write_text("{}\n")
+        (self.ws / "code.py").write_text("x\n")
+        self.owner_git("add", "ctl/settings.json", "code.py")
+        self.owner_git("commit", "-q", "-m", "files")
+        git = os.path.realpath(subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip())
+        wt = self.ws / "wts" / "one"
+        r = self.as_project([PY, str(BIN / "project-git-job.py"), "session-worktree", str(self.ws), str(wt), "one",
+                             '{"names": ["ctl"]}'],
+                            env=self.project_env(extra={"BRUNNA_GIT_BIN": git, "AGENT_HUB_GIT_BIN": git}), timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode()[-600:])
+        got = __import__("json").loads(r.stdout)
+        self.assertEqual(got["skipped"], ["ctl/settings.json"])
+        self.assertEqual((wt / "code.py").read_text(), "x\n")
+        self.assertFalse((wt / "ctl" / "settings.json").exists(), "skip-worktree: never written")
+        self.assertEqual(self.owner_git("status", "--porcelain", cwd=wt).stdout, "", "clean")
+        self.assertEqual(self.owner_git("rev-parse", "--abbrev-ref", "HEAD", cwd=wt).stdout.strip(), "one")
+
+
 if __name__ == "__main__":
     unittest.main()

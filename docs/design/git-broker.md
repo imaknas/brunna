@@ -4335,6 +4335,14 @@ compared byte for byte.
     - the memory checkout is told by its path and branch, not by a recorded admin dir. A worktree the project made there
       on that branch is the same thing in effect.
 
+**Slice 5b as built (12-04).** For a switched-on project only.
+- **worktree-remove's two `-c` keys** are dropped (built with 5a's review).
+- **session-worktree** runs `checkout -- .` at the new worktree's top in place of `checkout-index -a`. The broker serves
+  the former; both leave skip-worktree entries (the control files the sandbox may not write) unwritten.
+- **The default-branch refusals** for branch-delete and the undo are 5d's one guard.
+- **Test:** `SessionWorktree`. project-git-job's session-worktree runs as the project through the broker: the worktree
+  is made, its files written, a tracked control file stays skipped and unwritten, and the worktree is clean.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

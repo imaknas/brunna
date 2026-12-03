@@ -457,7 +457,10 @@ def op_session_worktree(repo: str, path: str, branch: str, rules: str) -> int:
     if skipped:
         step("update-index", "--skip-worktree", "-z", "--stdin", input=b"".join(os.fsencode(p) + b"\0" for p in skipped),
              text=False)
-    step("checkout-index", "-a")
+    if BROKER:   # the broker serves checkout from the index, which leaves skip-worktree entries alone as checkout-index
+        step("checkout", "--", ".")   # -a does (git-broker.md step 5, slice 5b); at the worktree's top
+    else:
+        step("checkout-index", "-a")
     return emit({"path": path, "branch": branch, "skipped": skipped[:50], "n_skipped": len(skipped)})
 
 
