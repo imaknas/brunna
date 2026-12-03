@@ -82,12 +82,14 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import gitdirs  # noqa: E402
 import git_allow  # noqa: E402
+import git_hooks  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import names  # noqa: E402
@@ -388,6 +390,7 @@ class Broker:
         self.backoffs = 0                                  # accepts that ran out of descriptors
         self.wt_locks: dict[str, threading.Lock] = {}      # one worktree-writing operation at a time per worktree
         self.https_ca = None                               # a CA file the fetch profile's git trusts (tests only)
+        self.hook_paths: list[str] = []                    # the served hooks (git_hooks.build), on the exec guard
 
     # ---------- start ----------
 
@@ -396,9 +399,59 @@ class Broker:
             raise Answer(_("git through the platform isn't supported on this system ({why}); nothing was run", why=why))
         self.git, self.git_paths = git_programs()
         self.prepare()
+        self.self_check()
         for name, doc in sorted(self.projects().items()):
             if self._switched_on(name, doc):
                 self.bind(name)
+
+    def self_check(self) -> None:
+        """The platform's hooks must be seen to run (M2: a hook the exec guard refuses is skipped silently, which would
+        look like a gate that passed): one commit in a scratch repo in the private temp folder, under the exec guard as
+        P1 has it, must reach the broker through the forwarder, and its verdict must decide the commit."""
+        import seatbelt
+        import shutil
+        private_tmp = self.tmp
+        work = pathlib.Path(tempfile.mkdtemp(prefix="hooks-check-", dir=private_tmp()))
+        try:
+            env = self.env({}, {"GIT_AUTHOR_NAME": "brunna", "GIT_AUTHOR_EMAIL": "brunna@localhost",
+                                "GIT_COMMITTER_NAME": "brunna", "GIT_COMMITTER_EMAIL": "brunna@localhost"})
+            subprocess.run([self.git, "init", "-q", "--template=", str(work / "r")], env=env, check=True,
+                           capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            prof = "\n".join(["(version 1)", "(allow default)", *seatbelt.exec_guard(self.git_paths)])
+            argv = [SANDBOX_EXEC, "-p", prof, self.git, *self.hardened(hooks=True), "commit", "-q", "--allow-empty",
+                    "-m", "check"]
+            asked = []
+            for verdict in (1, 0):
+                req_r, req_w = os.pipe()
+                ver_r, ver_w = os.pipe()
+                try:
+                    os.write(ver_w, bytes([verdict] * len(git_hooks.SERVED)))   # one per hook it runs
+                    proc = subprocess.Popen(argv, cwd=str(work / "r"), env={**env, git_hooks.FDS_VAR: f"{req_w},{ver_r}"},
+                                            pass_fds=(req_w, ver_r), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL)
+                    os.close(req_w)
+                    os.close(ver_r)
+                    req_w = ver_r = -1
+                    code = proc.wait(timeout=60)
+                    data = b""
+                    while (chunk := os.read(req_r, 1 << 16)):
+                        data += chunk
+                finally:
+                    for fd in (req_r, req_w, ver_r, ver_w):
+                        if fd >= 0:
+                            os.close(fd)
+                try:
+                    name = git_hooks.parse(data[4:4 + int.from_bytes(data[:4], "big")])[0] if len(data) >= 4 else None
+                except ValueError:
+                    name = None
+                asked.append((name, code))
+            if asked != [("pre-commit", 1), ("pre-commit", 0)]:
+                raise Answer(_("git through the platform can't start: its hooks don't run here (the check commit's "
+                               "hook and result: {seen})", seen=asked))
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Answer(_("git through the platform can't start: its hooks couldn't be checked ({why})", why=e)) from None
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def ready(self) -> None:
         """The git programs and the broker's own config, for work done outside serve (make_repo, the rebuild)."""
@@ -416,6 +469,12 @@ class Broker:
         for d in (self.etc, self.etc / "hooks", self.etc / "home"):
             d.mkdir(parents=True, exist_ok=True)
         self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            self.hook_paths = git_hooks.build(self.etc, self.tmp)
+        except git_hooks.Unavailable as e:
+            raise Answer(_("git through the platform can't start: {why}", why=e)) from None
+        git_hooks.no_hooks(self.etc)
+        self.git_paths = list(dict.fromkeys([*self.git_paths, *self.hook_paths]))
         owner = {}
         for key in ("user.name", "user.email", "init.defaultBranch"):
             r = subprocess.run([self.git, "config", "--global", "--get", key], capture_output=True, text=True,
@@ -836,22 +895,41 @@ class Broker:
                 "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": ":",
                 "GIT_SEQUENCE_EDITOR": ":", **git_allow.ENV_FORCED, **(extra or {})}
 
-    def hardened(self) -> list[str]:
-        return ["-c", f"core.hooksPath={self.etc / 'hooks'}", "-c", "core.fsmonitor=false",
-                "-c", "transfer.fsckObjects=true"]
+    def hardened(self, hooks: bool = False) -> list[str]:
+        """hooks: the platform's (git_hooks), only for a commit in the project's own repo; every other git gets an
+        empty hooks folder."""
+        return ["-c", f"core.hooksPath={self.etc / ('hooks' if hooks else 'no-hooks')}", "-c", "core.fsmonitor=false",
+                "-c", "maintenance.auto=false", "-c", "transfer.fsckObjects=true"]
 
-    def p1_argv(self, ctx: dict, args: list[str], gopts=()) -> list[str]:
+    def p1_argv(self, ctx: dict, args: list[str], gopts=(), hooks: bool = False) -> list[str]:
         import seatbelt
         prof = seatbelt.git_writer_profile(ctx["pol"], [ctx["common"]], ctx["readable"], self.git_paths)
-        return [SANDBOX_EXEC, "-p", prof, self.git, *gopts, *self.hardened(), *args]
+        return [SANDBOX_EXEC, "-p", prof, self.git, *gopts, *self.hardened(hooks), *args]
 
     def run(self, conn, argv: list[str], cwd, env: dict, timeout: float, stdin_from_conn: bool = True,
-            capture: bool = False, stdin_data: bytes | None = None) -> tuple[int, bytes]:
+            capture: bool = False, stdin_data: bytes | None = None, gate=None) -> tuple[int, bytes]:
         """Run argv, stdin from the caller's I frames, from stdin_data, or nothing; stdout and stderr streamed back (or
-        stdout captured). At the timeout the process group is stopped (_stop: git removes its lock files) (exit 124)."""
+        stdout captured). At the timeout the process group is stopped (_stop: git removes its lock files) (exit 124).
+        gate (git_hooks.Gate): git gets the hook pipes (git_hooks.FDS_VAR); each request is answered by the gate, the
+        timeout paused meanwhile. The loop ends with git's own output, never at the request pipe's end: a detached
+        child of git's could hold that open."""
         piped = stdin_from_conn or stdin_data is not None
-        proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        fds = ()
+        if gate is not None:
+            req_r, req_w = os.pipe()
+            ver_r, ver_w = os.pipe()
+            env = {**env, git_hooks.FDS_VAR: f"{req_w},{ver_r}"}
+            fds = (req_w, ver_r)
+        try:
+            proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE if piped else subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=fds)
+        except BaseException:
+            if gate is not None:
+                for fd in (req_r, req_w, ver_r, ver_w):
+                    os.close(fd)
+            raise
+        for fd in fds:
+            os.close(fd)
         if stdin_data is not None:
             threading.Thread(target=_feed, args=(proc, stdin_data), daemon=True).start()
         elif stdin_from_conn:
@@ -859,22 +937,31 @@ class Broker:
         sel = selectors.DefaultSelector()
         sel.register(proc.stdout, selectors.EVENT_READ, b"O")
         sel.register(proc.stderr, selectors.EVENT_READ, b"E")
+        if gate is not None:
+            sel.register(req_r, selectors.EVENT_READ, b"H")
+        streams = 2
+        pending = bytearray()
         out = bytearray()
         deadline = time.monotonic() + timeout
         killed = False
         try:
-            while sel.get_map():
+            while streams:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     killed = True
                     _stop(proc)
                     break
                 for key, _ev in sel.select(timeout=min(left, 0.5)):
-                    chunk = os.read(key.fileobj.fileno(), 1 << 16)
+                    fd = key.fileobj if isinstance(key.fileobj, int) else key.fileobj.fileno()
+                    chunk = os.read(fd, 1 << 16)
                     if not chunk:
                         sel.unregister(key.fileobj)
+                        streams -= key.data != b"H"
                         continue
-                    if capture and key.data == b"O":
+                    if key.data == b"H":
+                        pending += chunk
+                        deadline += self._answer_hooks(gate, pending, ver_w)
+                    elif capture and key.data == b"O":
                         out += chunk
                     else:
                         send(conn, key.data, chunk)
@@ -886,12 +973,40 @@ class Broker:
             sel.close()
             for f in (proc.stdout, proc.stderr):
                 f.close()
+            if gate is not None:
+                os.close(req_r)
+                os.close(ver_w)
         code = proc.wait()
         if killed:
             send(conn, b"E", (_("git: stopped after {s} seconds (the platform's limit for one call)", s=int(timeout))
                               + "\n").encode())
             return TIMED_OUT, bytes(out)
         return (128 - code if code < 0 else code), bytes(out)
+
+    def _answer_hooks(self, gate, pending: bytearray, ver_w: int) -> float:
+        """Every whole request in pending answered with its verdict byte; returns the seconds spent (the call's
+        timeout doesn't count them). A request over the forwarder's cap is refused and the pipe left unread."""
+        spent = 0.0
+        while len(pending) >= 4:
+            n = int.from_bytes(pending[:4], "big")
+            if n > git_hooks.REQUEST_MAX:
+                verdict = gate.refuse(_("git: a hook's request is over its limit; the commit is refused"))
+                del pending[:]
+            elif len(pending) < 4 + n:
+                break
+            else:
+                payload = bytes(pending[4:4 + n])
+                del pending[:4 + n]
+                t = time.monotonic()
+                try:
+                    verdict = gate.answer(payload)
+                finally:
+                    spent += time.monotonic() - t
+            try:
+                os.write(ver_w, bytes([verdict & 0xFF]))
+            except OSError:
+                pass
+        return spent
 
     def _pump_stdin(self, conn, proc) -> None:
         try:
@@ -920,11 +1035,87 @@ class Broker:
         env = self.env(call.env, {"GIT_DIR": str(ctx["git_dir"]), "GIT_WORK_TREE": str(ctx["top"])})
         if call.op == "commit":
             self.check_index(ctx)
+            return self.finish(conn, self.commit(conn, ctx, call, env, timeout, stdin))
         if call.op == "apply-cached":
             return self.finish(conn, self.apply_cached(conn, ctx, call, env, timeout))
         code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts), ctx["cwd"], env, timeout,
                             stdin_data=stdin)
         return self.finish(conn, code)
+
+    def own_repo(self, ctx: dict) -> bool:
+        """The project's own repo (its workspace's, as recorded) or a linked worktree of it: the repos the platform's
+        hooks serve. Scratch repos get none (a test's commit in a temp repo is never gated)."""
+        ws = registry_ws(ctx["doc"])
+        return bool(ws) and os.path.realpath(ctx["common"]) == os.path.realpath(pathlib.Path(ws) / ".git")
+
+    def commit(self, conn, ctx: dict, call, env: dict, timeout: float, stdin: bytes | None) -> int:
+        """git commit under P1, with the platform's hooks answered (git_hooks.Gate) in the project's own repo. After
+        it, whatever made the commit: a new commit whose tree holds a path that folds to HEAD or a gitlink (B2, for the
+        forms whose index isn't the one checked before, commit -a or a pathspec, with --no-verify), or one made in the
+        project's own repo without its pre-commit asked (a forwarder that didn't run, M2), has its branch put back."""
+        verify = True
+        for o, _v in call.opts:
+            if o in ("-n", "--no-verify"):
+                verify = False
+            elif o == "--verify":
+                verify = True
+        hooks = self.own_repo(ctx)
+        gate = git_hooks.Gate(self, conn, ctx, call) if hooks else None
+        ref, before = self.head_of(ctx)
+        code, _o = self.run(conn, self.p1_argv(ctx, [call.sub, *call.args], call.gopts, hooks=hooks), ctx["cwd"], env,
+                            timeout, stdin_data=stdin, gate=gate)
+        ref_after, after = self.head_of(ctx)
+        if code != 0 or after is None or after == before or ref_after != ref or ref is None:
+            return code
+        why = None
+        if hooks and verify and "pre-commit" not in gate.seen:
+            why = _("the platform's hooks didn't run for this commit")
+        else:
+            heads, links = self.tree_entries(ctx, after)
+            if heads:
+                why = _("a tracked path named HEAD can't be committed through the platform ({path})", path=heads[0])
+            elif links:
+                why = _("a submodule entry can't be committed through the platform ({path})", path=links[0])
+        if why is None:
+            return code
+        args = ["update-ref", "-m", "commit refused by the platform", ref, before, after] if before else \
+            ["update-ref", "-d", ref, after]   # a first commit: its branch goes, as before it
+        r = subprocess.run(self.p1_argv(ctx, args), cwd=str(ctx["cwd"]), env=env, capture_output=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        put = r.returncode == 0
+        send(conn, b"E", ((_("git: {why}; the commit {oid} was taken back, {ref} is where it was", why=why,
+                              oid=after[:12], ref=ref) if put else
+                           _("git: {why}; the commit {oid} couldn't be taken back ({ref} moved meanwhile)", why=why,
+                             oid=after[:12], ref=ref)) + "\n").encode())
+        return 1
+
+    def head_of(self, ctx: dict) -> tuple[str | None, str | None]:
+        """(the branch HEAD names, its commit), read under P1 (None, None) when HEAD is detached or unborn."""
+        env = self.env({}, {"GIT_DIR": str(ctx["git_dir"])})
+        r = subprocess.run(self.p1_argv(ctx, ["symbolic-ref", "-q", "HEAD"]), cwd=str(ctx["cwd"]), env=env,
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        ref = r.stdout.strip() if r.returncode == 0 else None
+        r = subprocess.run(self.p1_argv(ctx, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]), cwd=str(ctx["cwd"]),
+                           env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        return ref, (r.stdout.strip() if r.returncode == 0 else None)
+
+    def tree_entries(self, ctx: dict, commit: str) -> tuple[list[str], list[str]]:
+        """(paths that fold to HEAD, gitlinks) in a commit's whole tree."""
+        env = self.env({}, {"GIT_DIR": str(ctx["git_dir"])})
+        r = subprocess.run(self.p1_argv(ctx, ["ls-tree", "-r", "-t", "-z", "--full-tree", commit]), cwd=str(ctx["cwd"]),
+                           env=env, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+        heads, links = [], []
+        for rec in r.stdout.split(b"\0"):
+            if b"\t" not in rec:
+                continue
+            meta, path = rec.split(b"\t", 1)
+            if folds_to_head(path.rsplit(b"/", 1)[-1]):
+                heads.append(path.decode("utf-8", errors="replace"))
+            if meta.startswith(b"160000"):
+                links.append(path.decode("utf-8", errors="replace"))
+        if r.returncode != 0:
+            heads.append("?")   # an unreadable tree isn't passed
+        return heads, links
 
     def common_fd(self, ctx: dict) -> int:
         """The repo's common dir, its device and inode as recorded: a folder above it swapped for a link (a scratch

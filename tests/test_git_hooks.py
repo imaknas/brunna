@@ -1,0 +1,337 @@
+"""The git broker's hooks, step 3 slice 1 (docs/design/git-broker.md, "Step 3 build list"): the forwarder built and
+run under the exec guard, the platform's checks answered by the broker for a commit through the wrapper (gate strict,
+commit_gate with the in-flight index's bytes, commits: conventional), B2 on the in-flight index, the commit put back
+when its hook didn't run, scratch repos ungated, the slot given back while a check runs, the build reading nothing of
+xcrun's. Throwaway projects only (the Fixture of tests/test_git_broker.py), under the real Seatbelt; skipped where the
+sandbox doesn't fence git dirs.
+
+    bin/run-tests   (or brunna test)
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_git_broker import FENCED, PY, WRAPPER, Fixture, plain_env  # noqa: E402
+
+BIN = pathlib.Path(__file__).resolve().parents[1] / "bin"
+sys.path.insert(0, str(BIN))
+import git_broker  # noqa: E402
+import git_hooks  # noqa: E402
+
+# stands in for the test runner: the tree of the index bytes on its stdin (written into a throwaway object folder, as
+# the runner's export does), recorded; its verdict from a file
+FAKE_RUNNER = textwrap.dedent("""\
+    import os, subprocess, sys, tempfile
+    d = tempfile.mkdtemp(dir=os.environ["FAKE_TMP"])
+    open(os.path.join(d, "index"), "wb").write(sys.stdin.buffer.read())
+    os.mkdir(os.path.join(d, "objects"))
+    alt = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "objects"], capture_output=True,
+                         text=True, check=True).stdout.strip()
+    tree = subprocess.run(["git", "write-tree"], capture_output=True, text=True, check=True,
+                          env={**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index"),
+                               "GIT_OBJECT_DIRECTORY": os.path.join(d, "objects"),
+                               "GIT_ALTERNATE_OBJECT_DIRECTORIES": alt}).stdout.strip()
+    open(os.environ["FAKE_SEEN"], "a").write(" ".join(sys.argv[1:]) + " " + tree + "\\n")
+    if os.environ.get("FAKE_CALL"):
+        r = subprocess.run(os.environ["FAKE_CALL"].split("|"), capture_output=True, text=True)
+        open(os.environ["FAKE_SEEN"], "a").write("call " + str(r.returncode) + " " + r.stderr.strip() + "\\n")
+    print("the fake tiers ran")
+    sys.exit(int(open(os.environ["FAKE_VERDICT"]).read()))
+""")
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class Hooks(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.made()
+        self.fake = self.tmp / "fake-runner.py"
+        self.fake.write_text(FAKE_RUNNER)
+        self.seen, self.verdict = self.tmp / "seen", self.tmp / "verdict"
+        self.verdict.write_text("0")
+        (self.tmp / "fake-tmp").mkdir()
+        p = mock.patch.object(git_hooks.Gate, "runner_argv", lambda g, moment: [PY, str(self.fake), "--project",
+                                                                                g.ctx["project"], "--when", moment])
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"FAKE_SEEN": str(self.seen), "FAKE_VERDICT": str(self.verdict),
+                                         "FAKE_TMP": str(self.tmp / "fake-tmp")})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ran(self) -> list[str]:
+        return self.seen.read_text().splitlines() if self.seen.exists() else []
+
+    def staged_tree(self) -> str:
+        return self.owner_git("write-tree").stdout.strip()
+
+    def test_commit_gate_runs_on_the_in_flight_index_and_its_verdict_decides(self):
+        self.docs["pa"]["commit_gate"] = True
+        self.owner_git("checkout", "-q", "-b", "work")
+        (self.ws / "g").write_text("1\n")
+        (self.ws / "h").write_text("1\n")
+        self.owner_git("add", "g", "h")
+        before = self.head()
+        # plain: what is staged
+        want = self.staged_tree()
+        self.verdict.write_text("1")
+        r = self.wrapped("commit", "-q", "-m", "plain")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the fake tiers ran", r.stderr.decode())
+        self.assertEqual(self.head(), before, "refused: nothing committed")
+        self.assertEqual(self.ran()[-1], f"--project pa --when commit {want}")
+        self.verdict.write_text("0")
+        r = self.wrapped("commit", "-q", "-m", "plain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("rev-parse", "HEAD^{tree}").stdout.strip(), want)
+        # -a: the index git writes for it (index.lock), not the repo's index
+        (self.ws / "g").write_text("2\n")
+        r = self.wrapped("commit", "-q", "-a", "-m", "all")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran()[-1].split()[-1], self.owner_git("rev-parse", "HEAD^{tree}").stdout.strip())
+        # a pathspec commit: next-index-<pid>.lock
+        (self.ws / "g").write_text("3\n")
+        (self.ws / "h").write_text("3\n")
+        r = self.wrapped("commit", "-q", "-m", "only g", "--", "g")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran()[-1].split()[-1], self.owner_git("rev-parse", "HEAD^{tree}").stdout.strip())
+        self.assertEqual(self.owner_git("show", "HEAD:h").stdout, "1\n")
+        # on main, the merge tiers
+        self.owner_git("checkout", "-q", "--", "h")
+        self.owner_git("checkout", "-q", "main")
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "on main")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--when merge", self.ran()[-1])
+
+    def test_a_linked_worktree_is_gated_too(self):
+        self.docs["pa"]["commit_gate"] = True
+        r = self.wrapped("worktree", "add", "-q", "-b", "side", "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (self.ws / "wt" / "k").write_text("k\n")
+        r = self.wrapped("add", "k", cwd=self.ws / "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.verdict.write_text("1")
+        r = self.wrapped("commit", "-q", "-m", "k", cwd=self.ws / "wt")
+        self.assertNotEqual(r.returncode, 0)
+        self.verdict.write_text("0")
+        r = self.wrapped("commit", "-q", "-m", "k", cwd=self.ws / "wt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.ran()), 2)
+
+    def test_gate_strict_refuses_main_whatever_the_request_says(self):
+        self.docs["pa"]["gate"] = "strict"
+        before = self.head()
+        code, _out, err = self.client(["commit", "--allow-empty", "-q", "-m", "x"], env={"MERGE_GATE": "1"})
+        self.assertEqual(code, 1, err)
+        self.assertIn("no direct commits to main", err)
+        self.assertEqual(self.head(), before)
+        self.owner_git("checkout", "-q", "-b", "work")
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)   # control: another branch commits
+
+    def test_commit_titles_under_conventional(self):
+        self.docs["pa"]["commits"] = "conventional"
+        before = self.head()
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "no type here")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("commit title", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "feat: a title")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        del self.docs["pa"]["commits"]
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "no type here")
+        self.assertEqual(r.returncode, 0, r.stderr)   # control: without the field, any title
+
+    def test_b2_and_gitlinks_on_the_index_commit_a_writes(self):
+        (self.ws / "sub").write_text("a file\n")
+        self.owner_git("add", "sub")
+        self.owner_git("commit", "-q", "-m", "sub")
+        before = self.head()
+        # the tracked file becomes a nested repo: commit -a records it as a gitlink (the review measured it)
+        (self.ws / "sub").unlink()
+        self.owner_git("init", "-q", str(self.ws / "sub"))
+        self.owner_git("commit", "-q", "--allow-empty", "-m", "inner", cwd=self.ws / "sub")
+        r = self.wrapped("commit", "-q", "-a", "-m", "all")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("submodule", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        # --no-verify skips the hooks (as today), and the commit is put back after it
+        r = self.wrapped("commit", "-q", "-a", "--no-verify", "-m", "all")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("taken back", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        # control: the owner's own git commits the gitlink
+        self.assertEqual(self.owner_git("commit", "-q", "-a", "-m", "all", check=False).returncode, 0)
+        self.assertIn("160000", self.owner_git("ls-tree", "HEAD", "sub").stdout)
+
+    def test_a_commit_whose_hook_didnt_run_is_put_back(self):
+        before = self.head()
+        real = git_broker.Broker.hardened
+        with mock.patch.object(git_broker.Broker, "hardened", lambda b, hooks=False: real(b, False)):
+            r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("hooks didn't run", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)   # control: with them, it is made
+        self.assertNotEqual(self.head(), before)
+
+    def test_a_scratch_repo_runs_no_hook(self):
+        self.docs["pa"]["gate"] = "strict"
+        self.docs["pa"]["commit_gate"] = True
+        scratch = self.broker.make_repo("pa", self.ws / "scratch")
+        r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x", cwd=scratch)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran(), [])
+
+    def test_the_slot_is_given_back_while_the_gate_runs(self):
+        """concurrency 1: the gate's tests call the broker themselves (hash-object -w, a P1 call) and get through."""
+        self.settings["concurrency"] = 1
+        self.settings["queue"] = 1
+        self.docs["pa"]["commit_gate"] = True
+        self.owner_git("checkout", "-q", "-b", "work")
+        call = "|".join([str(WRAPPER), "hash-object", "-w", str(self.ws / "f")])
+        env = {"FAKE_CALL": call, git_broker_socket(): self.sock("pa"), "PATH": "/usr/bin:/bin"}
+        with mock.patch.dict(os.environ, env):
+            r = self.wrapped("commit", "--allow-empty", "-q", "-m", "x", timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("call 0", self.ran()[-1])
+
+
+def git_broker_socket() -> str:
+    import names
+    return names.env_names("GIT_SOCKET")[1]
+
+
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")
+class SelfCheck(Fixture):
+    def test_a_forwarder_off_the_guard_stops_the_broker(self):
+        self.broker.git_paths = [p for p in self.broker.git_paths if p not in self.broker.hook_paths]
+        with self.assertRaises(git_broker.Answer) as cm:
+            self.broker.self_check()
+        # the control is in the message: git skipped the hook and committed (M2)
+        self.assertIn("(None, 0)", str(cm.exception))
+
+
+class Forwarder(unittest.TestCase):
+    """The forwarder alone: anything but a whole exchange refuses (125)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not FENCED:
+            raise unittest.SkipTest("macOS only (the broker's platform)")
+        cls.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        (cls.tmp / "etc").mkdir()
+        (cls.tmp / "priv").mkdir()
+        cls.hooks = git_hooks.build(cls.tmp / "etc", lambda: cls.tmp / "priv")
+
+    @classmethod
+    def tearDownClass(cls):
+        import shutil
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_hook(self, fds_value=None, verdict: bytes | None = b"\x07", close_req=False):
+        req_r, req_w = os.pipe()
+        ver_r, ver_w = os.pipe()
+        if verdict is not None:
+            os.write(ver_w, verdict)
+        os.close(ver_w)
+        if close_req:
+            os.close(req_r)
+        env = {"PATH": "/usr/bin:/bin", "GIT_INDEX_FILE": "/x/index",
+               git_hooks.FDS_VAR: fds_value if fds_value is not None else f"{req_w},{ver_r}"}
+        p = subprocess.run([self.hooks[0]], env=env, pass_fds=(req_w, ver_r), capture_output=True, timeout=20)
+        os.close(req_w)
+        os.close(ver_r)
+        data = b"" if close_req else os.read(req_r, 1 << 16)
+        if not close_req:
+            os.close(req_r)
+        return p, data
+
+    def test_a_whole_exchange_passes_the_verdict(self):
+        p, data = self.run_hook()
+        self.assertEqual(p.returncode, 7)
+        self.assertEqual(git_hooks.parse(data[4:]), ("pre-commit", "/x/index", []))
+        self.assertEqual(p.stdout + p.stderr, b"")
+
+    def test_everything_else_refuses(self):
+        for label, kw in (("no variable", {"fds_value": ""}), ("garbage", {"fds_value": "3;4"}),
+                          ("stdio", {"fds_value": "1,0"}), ("closed descriptors", {"fds_value": "900,901"}),
+                          ("no verdict", {"verdict": None}), ("nobody reading", {"close_req": True})):
+            with self.subTest(label):
+                p, _data = self.run_hook(**kw)
+                self.assertEqual(p.returncode, 125)
+
+
+class Requests(unittest.TestCase):
+    """What the broker reads for a request: only <GIT_DIR>/<an accepted name>, never through a link."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+        self.gd = self.tmp / "repo" / ".git"
+        subprocess.run(["git", "init", "-q", str(self.tmp / "repo")], check=True, env=plain_env(self.tmp))
+        (self.gd / "index").write_bytes(b"DIRC")
+        (self.tmp / "elsewhere").write_bytes(b"DIRC")
+        broker = mock.Mock()
+        broker.git_dir_fd = lambda ctx: os.open(self.gd, os.O_RDONLY | os.O_DIRECTORY)
+        broker.slot.return_value = mock.Mock()
+        self.gate = git_hooks.Gate(broker, None, {"git_dir": self.gd, "doc": {}, "project": "pa"}, None)
+        self.gate.say = lambda text: None
+
+    def test_only_accepted_names_in_the_git_dir_are_read(self):
+        ok = lambda n: git_hooks.INDEX_NAME.fullmatch(n) is not None   # noqa: E731
+        self.assertEqual(self.gate.read(f"{self.gd}/index", ok, 100), b"DIRC")
+        for path in (f"{self.tmp}/elsewhere", f"{self.gd}/../.git/index", ".git/index", f"{self.gd}/config",
+                     f"{self.gd}/index.lock.x", f"{self.gd}/next-index-x.lock", None):
+            with self.subTest(path):
+                self.assertIsNone(self.gate.read(path, ok, 100))
+        os.symlink(self.tmp / "elsewhere", self.gd / "index.lock")
+        self.assertIsNone(self.gate.read(f"{self.gd}/index.lock", ok, 100), "a link is never followed")
+
+    def test_unserved_hooks_and_malformed_requests_refuse(self):
+        for payload in (b"pre-push\x000\x00\x00origin\x00", b"post-commit\x000\x00\x00", b"pre-commit\x002\x00\x00",
+                        b"garbage", b"pre-commit\x000\x00\x00extra\x00"):
+            with self.subTest(payload):
+                self.assertEqual(self.gate.answer(payload), git_hooks.FAIL)
+
+
+class Build(unittest.TestCase):
+    def test_the_build_never_goes_through_xcrun_or_the_users_temp(self):
+        if not FENCED:
+            self.skipTest("macOS only")
+        tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        (tmp / "priv").mkdir()
+        calls = []
+        real = subprocess.run
+
+        def spy(argv, **kw):
+            calls.append((argv, kw.get("env")))
+            return real(argv, **kw)
+        with mock.patch.dict(git_hooks._BUILT, clear=True), mock.patch.object(git_hooks.subprocess, "run", spy):
+            paths = git_hooks.build(tmp / "etc", lambda: tmp / "priv")
+        self.assertEqual([pathlib.Path(p).name for p in paths], list(git_hooks.SERVED))
+        self.assertTrue(calls)
+        for argv, env in calls:
+            self.assertNotIn("xcrun", " ".join(map(str, argv)))
+            self.assertTrue(os.path.isabs(argv[0]))
+            for k in ("TMPDIR", "HOME"):
+                if env and k in env:
+                    self.assertTrue(env[k].startswith(str(tmp / "priv")), (k, env[k]))
+        self.assertEqual(list((tmp / "priv").iterdir()), [], "the build folder is removed")
+        # reused, not rebuilt
+        calls.clear()
+        with mock.patch.object(git_hooks.subprocess, "run", spy):
+            git_hooks.build(tmp / "etc", lambda: tmp / "priv")
+        self.assertFalse([a for a, _e in calls if "clang" in str(a[0])])
+
+
+if __name__ == "__main__":
+    unittest.main()

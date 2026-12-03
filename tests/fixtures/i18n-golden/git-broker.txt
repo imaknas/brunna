@@ -230,6 +230,7 @@ git <sub> <action> 不在允許清單裡
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
 平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
 不服務 <project>:它的工作區在每個沙盒專案都能寫的暫存區;什麼都沒執行
+這次 commit 沒有跑平台的 hook
 不支援 submodule(擁有者的決定)
 <key>:push 只會送到平台算出的目的地
 <key>:<ref> 屬於預設分支
@@ -250,6 +251,7 @@ git <sub> <action> 不在允許清單裡
 fatal:不是 git repository:<path>
 這個 worktree 的指標和它的 repo 對不上;什麼都沒執行
 這個 repo(<path>)不是平台替 <project> 建的;什麼都沒執行
+名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>)
 平台記錄之後,這個 repo 的 git dir 被換掉了;什麼都沒執行
 分割的 index 沒辦法檢查;什麼都沒執行
 名為 HEAD 的追蹤路徑不能經由平台 commit(<path>):這個名字的檔案是 git dir 的形狀;什麼都沒執行
@@ -258,11 +260,16 @@ error:沒有這個 remote:'<name>'
 <key>:只能是登錄替 <project> 宣告的 URL
 <path> 不在 <project> 自己的資料夾裡;什麼都沒執行
 git init 失敗:<why>
+經由平台的 git 無法啟動:它的 hook 在這裡跑不起來(檢查用 commit 的 hook 與結果:<seen>)
+經由平台的 git 無法啟動:無法檢查它的 hook(<why>)
+經由平台的 git 無法啟動:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
 git:<s> 秒後停止(平台對單次呼叫的上限)
 工作資料夾解析不出來;什麼都沒執行
 <project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
+git:hook 送來的請求超過上限;這次 commit 被拒絕
+submodule 項目不能透過平台 commit(<path>)
 這個 worktree 的 git 目錄不在它的 repo 裡;什麼都沒執行
 讀不了 index,沒辦法檢查;什麼都沒執行
 名為 HEAD 的追蹤路徑不能經由平台進入 index(<path>):這個名字的檔案是 git dir 的形狀;index 沒有改變
@@ -276,6 +283,8 @@ stdin 的輸入超過 <n> bytes;什麼都沒執行
 <project> 已經有 <n> 個呼叫在排隊;什麼都沒執行
 fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一個 git 正在執行)
 設定寫不進去:<why>
+git:<why>;commit <oid> 已撤回,<ref> 回到原來的位置
+git:<why>;commit <oid> 撤不回來(<ref> 在這段時間又動了)
 <key> 決定 repo 的儲存方式
 --- git_compose.py
 這裡的沙盒不能刪除或改名叫 HEAD 的資料夾(<path>);這一步請在沙盒外、專案沒有任何行程在跑的時候做;什麼都沒執行
@@ -461,6 +470,20 @@ ssh 只服務登記的 remote(<origin>)
 <url> 不是平台的 git 會去 fetch 的 remote
 登記的 remote 不是平台的 git 會去連的地方(<why>)
 沒有登記
+--- git_hooks.py
+沒有安裝 Command Line Tools(xcode-select -p 沒有指出任何資料夾)
+<dev> 底下沒有 C 編譯器或 macOS SDK
+找不到 Command Line Tools(<why>)
+git:平台不處理 <hook> 這個 hook;這次 commit 被拒絕
+git:這次 commit 依據的 index 不在這個 repo 的 git dir 裡;這次 commit 被拒絕
+名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>):這個名字的檔案長得像 git dir;這次 commit 被拒絕
+submodule 項目不能透過平台 commit(<path>):平台不處理 submodule(擁有者的決定);這次 commit 被拒絕
+這個專案開了 merge gate(gate: strict):不能直接 commit 到 <branch>。請在自己的 worktree/branch 工作，最後用 <cli> merge-branch 收尾。
+git:commit 訊息不在這個 repo 的 git dir 裡;這次 commit 被拒絕
+hook 轉送器建不起來:<why>
+git:讀不懂 hook 送來的請求;這次 commit 被拒絕
+git:這次 commit 依據的 index 無法檢查;這次 commit 被拒絕
+git:這次 commit 的檢查跑了 <s> 秒後被停掉
 --- git_wrapper.py
 git:連不上平台的 git broker(<why>):git <sub> 要經由它寫入,所以現在做不了;什麼都沒執行
 git:平台的 git broker 關掉了連線;這次呼叫的結果不明

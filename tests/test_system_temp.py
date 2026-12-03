@@ -39,7 +39,11 @@ class SystemTempIsNoPlaceForIt(unittest.TestCase):
             "bin/policy.py", "bin/sandboxed-run",
             # service check's import try (service-ecosystem.md, step 10): two folders that hold nothing (empty, or one
             # fixed sentence), removed at once, and outside every instance folder, which an import refuses by design
-            "bin/service-cmd.py"}
+            "bin/service-cmd.py",
+            # the git broker's hook forwarder is compiled with clang's TMPDIR in its own build folder, made in
+            # private_tmp (git-broker.md, step 3: xcrun's cache and clang's objects in the user's temp folder are a
+            # project's to write)
+            "bin/git_hooks.py"}
     USE = __import__("re").compile(r"tempfile[.](?:mkdtemp|TemporaryDirectory|NamedTemporaryFile|mkstemp|gettempdir|TemporaryFile)[(]"
                                    r"|[$][(]mktemp|[\"' ]/tmp[/\"' ]|/private/tmp|/var/folders|TMPDIR")
     MOVED = __import__("re").compile(r"dir=(?:hubconf[.])?(?:private_tmp[(][)]|STATE\b)")   # both denied to every sandbox

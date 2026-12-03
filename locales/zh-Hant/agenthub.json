@@ -416,5 +416,6 @@
  "{project}: {runtime} sessions confined": "{project}:{runtime} session 受限",
  "{project}: {runtime} sessions not confined, so the platform's hooks give them nothing: {why}": "{project}:{runtime} session 不受限,所以平台的 hook 什麼都不給它們:{why}",
  "untrust that folder in {runtime}, or remove what isn't the platform's": "在 {runtime} 取消信任那個資料夾,或移除不是平台寫的東西",
- "brunna user-settings --trust {project} --runtime {runtime} once its profile is rendered": "profile 渲染好之後跑 brunna user-settings --trust {project} --runtime {runtime}"
+ "brunna user-settings --trust {project} --runtime {runtime} once its profile is rendered": "profile 渲染好之後跑 brunna user-settings --trust {project} --runtime {runtime}",
+ "the platform's git broker can't build its hook forwarder, so it won't start: {why}": "平台的 git broker 建不起 hook 轉送器，所以不會啟動:{why}"
 }

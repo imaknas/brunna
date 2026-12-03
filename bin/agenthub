@@ -1947,6 +1947,13 @@ def doctor_git_platform(add) -> None:
               "sandboxed project is entered by your git, and no project's git fence holds without it"), fix)
     fenced = "git-dirs-fenced" in isolation.guarantees()
     exempt = hubconf.get("service_sandbox_exempt", []) or []
+    if on and fenced:   # the broker builds its hook forwarder when it starts (git_hooks), and won't start without
+        import git_hooks
+        try:
+            git_hooks.toolchain()
+        except git_hooks.Unavailable as e:
+            add("bad", _("the platform's git broker can't build its hook forwarder, so it won't start: {why}", why=e),
+                "xcode-select --install")
     for project in on:
         if project in exempt:   # no sandbox at all for its services and jobs (registry refuses the pair too)
             add("bad", _("{project}: enforce.git is on, but it is in service_sandbox_exempt: its services and jobs run "

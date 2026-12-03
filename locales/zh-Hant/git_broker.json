@@ -50,5 +50,14 @@
  "{project} is in service_sandbox_exempt: its services and jobs run with no sandbox": "{project} 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒",
  "{project}'s services and jobs aren't fenced here ({why})": "{project} 的服務和 job 在這台沒有圍起來({why})",
  "safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it": "你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立",
- "the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)": "平台的 git broker 還沒做完:{project} 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)"
+ "the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)": "平台的 git broker 還沒做完:{project} 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)",
+ "git through the platform can't start: {why}": "經由平台的 git 無法啟動:{why}",
+ "git through the platform can't start: its hooks don't run here (the check commit's hook and result: {seen})": "經由平台的 git 無法啟動:它的 hook 在這裡跑不起來(檢查用 commit 的 hook 與結果:{seen})",
+ "git through the platform can't start: its hooks couldn't be checked ({why})": "經由平台的 git 無法啟動:無法檢查它的 hook({why})",
+ "the platform's hooks didn't run for this commit": "這次 commit 沒有跑平台的 hook",
+ "a tracked path named HEAD can't be committed through the platform ({path})": "名叫 HEAD 的追蹤路徑不能透過平台 commit({path})",
+ "a submodule entry can't be committed through the platform ({path})": "submodule 項目不能透過平台 commit({path})",
+ "git: {why}; the commit {oid} was taken back, {ref} is where it was": "git:{why};commit {oid} 已撤回,{ref} 回到原來的位置",
+ "git: {why}; the commit {oid} couldn't be taken back ({ref} moved meanwhile)": "git:{why};commit {oid} 撤不回來({ref} 在這段時間又動了)",
+ "git: a hook's request is over its limit; the commit is refused": "git:hook 送來的請求超過上限;這次 commit 被拒絕"
 }

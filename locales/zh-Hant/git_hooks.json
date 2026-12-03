@@ -1,0 +1,15 @@
+{
+ "the Command Line Tools aren't found ({why})": "找不到 Command Line Tools({why})",
+ "the Command Line Tools aren't installed (xcode-select -p names none)": "沒有安裝 Command Line Tools(xcode-select -p 沒有指出任何資料夾)",
+ "no C compiler or macOS SDK under {dev}": "{dev} 底下沒有 C 編譯器或 macOS SDK",
+ "the hook forwarder didn't build: {why}": "hook 轉送器建不起來:{why}",
+ "git: a hook's request couldn't be read; the commit is refused": "git:讀不懂 hook 送來的請求;這次 commit 被拒絕",
+ "git: the hook {hook} isn't one the platform serves; the commit is refused": "git:平台不處理 {hook} 這個 hook;這次 commit 被拒絕",
+ "git: the index the commit is written from isn't in this repo's git dir; the commit is refused": "git:這次 commit 依據的 index 不在這個 repo 的 git dir 裡;這次 commit 被拒絕",
+ "git: the index the commit is written from can't be checked; the commit is refused": "git:這次 commit 依據的 index 無法檢查;這次 commit 被拒絕",
+ "a tracked path named HEAD can't be committed through the platform ({path}): a file of that name is a git-dir shape; the commit is refused": "名叫 HEAD 的追蹤路徑不能透過平台 commit({path}):這個名字的檔案長得像 git dir;這次 commit 被拒絕",
+ "a submodule entry can't be committed through the platform ({path}): submodules aren't served (the owner's decision); the commit is refused": "submodule 項目不能透過平台 commit({path}):平台不處理 submodule(擁有者的決定);這次 commit 被拒絕",
+ "This project has the merge gate on (gate: strict): no direct commits to {branch}. Work in your own worktree/branch and finish with {cli} merge-branch.": "這個專案開了 merge gate(gate: strict):不能直接 commit 到 {branch}。請在自己的 worktree/branch 工作，最後用 {cli} merge-branch 收尾。",
+ "git: the commit message isn't in this repo's git dir; the commit is refused": "git:commit 訊息不在這個 repo 的 git dir 裡;這次 commit 被拒絕",
+ "git: the commit's check was stopped after {s} seconds": "git:這次 commit 的檢查跑了 {s} 秒後被停掉"
+}

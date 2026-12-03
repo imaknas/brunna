@@ -230,6 +230,7 @@ git <sub> <action> isn't in the allowlist
 safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
 the platform's git broker isn't finished: <project>'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)
 <project> isn't served: its workspace is in the temp area every sandboxed project writes; nothing was run
+the platform's hooks didn't run for this commit
 submodules aren't served (the owner's decision)
 <key>: pushes go only where the platform computes it
 <key>: <ref> is the default branch's
@@ -250,6 +251,7 @@ the working folder isn't an absolute path; nothing was run
 fatal: not a git repository: <path>
 this worktree's pointers don't agree with its repo; nothing was run
 this repo (<path>) isn't one the platform made for <project>; nothing was run
+a tracked path named HEAD can't be committed through the platform (<path>)
 this repo's git dir was replaced since the platform recorded it; nothing was run
 a split index can't be checked; nothing was run
 a tracked path named HEAD can't be committed through the platform (<path>): a file of that name is a git-dir shape; nothing was run
@@ -258,11 +260,16 @@ error: No such remote: '<name>'
 <key>: only the URL the registry declares for <project>
 <path> isn't inside <project>'s own folders; nothing was run
 git init failed: <why>
+git through the platform can't start: its hooks don't run here (the check commit's hook and result: <seen>)
+git through the platform can't start: its hooks couldn't be checked (<why>)
+git through the platform can't start: <why>
 git <sub> runs in place, inside your own sandbox, not through the platform; nothing was run
 git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
 git: stopped after <s> seconds (the platform's limit for one call)
 the working folder can't be resolved; nothing was run
 <project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
+git: a hook's request is over its limit; the commit is refused
+a submodule entry can't be committed through the platform (<path>)
 this worktree's git dir isn't inside its repo's; nothing was run
 the index can't be read to check it; nothing was run
 a tracked path named HEAD can't enter the index through the platform (<path>): a file of that name is a git-dir shape; the index is unchanged
@@ -276,6 +283,8 @@ the input on stdin is over <n> bytes; nothing was run
 <n> calls of <project>'s already wait for their turn; nothing was run
 fatal: Unable to create '<path>': File exists (another git process seems to be running in this repository)
 the config couldn't be written: <why>
+git: <why>; the commit <oid> was taken back, <ref> is where it was
+git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
 <key> says how the repo is stored
 --- git_compose.py
 a sandbox here can't remove or rename a folder named HEAD (<path>); do this one outside the sandbox, with no process of the project running; nothing was run
@@ -461,6 +470,20 @@ ssh is served only to the registry's remote (<origin>)
 <url> isn't a remote the platform's git fetches from
 the registry's remote isn't one the platform's git reaches (<why>)
 none declared
+--- git_hooks.py
+the Command Line Tools aren't installed (xcode-select -p names none)
+no C compiler or macOS SDK under <dev>
+the Command Line Tools aren't found (<why>)
+git: the hook <hook> isn't one the platform serves; the commit is refused
+git: the index the commit is written from isn't in this repo's git dir; the commit is refused
+a tracked path named HEAD can't be committed through the platform (<path>): a file of that name is a git-dir shape; the commit is refused
+a submodule entry can't be committed through the platform (<path>): submodules aren't served (the owner's decision); the commit is refused
+This project has the merge gate on (gate: strict): no direct commits to <branch>. Work in your own worktree/branch and finish with <cli> merge-branch.
+git: the commit message isn't in this repo's git dir; the commit is refused
+the hook forwarder didn't build: <why>
+git: a hook's request couldn't be read; the commit is refused
+git: the index the commit is written from can't be checked; the commit is refused
+git: the commit's check was stopped after <s> seconds
 --- git_wrapper.py
 git: the platform's git broker can't be reached (<why>): git <sub> writes through it, so it can't be done now; nothing was run
 git: the platform's git broker closed the connection; the call's outcome is unknown
