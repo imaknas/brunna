@@ -1,0 +1,8 @@
+# Capability gpu, neutral (isolation.capability; docs/design/capabilities.md, "12-04: the runner on Linux"): what every
+# adapter reads. Seatbelt's own rules are in gpu.sb.
+# The GPU it lends is Metal's: only macOS has it, and Landlock gives a job no GPU device, so Linux refuses it.
+adapters: [seatbelt]
+why_not: "the GPU it lends is Metal's, which only macOS has (Landlock gives a job no GPU device)"
+network: false
+write: []
+read: []

@@ -44,6 +44,9 @@ refused here (isolation.unmet), never run unfenced (docs/design/git-broker.md, "
 
   can_sandbox() → None | why not       guarantees() → set[str]       plan(pol, dirs, port) → {read, write, bind}
   exec_service(pol, dirs, port, argv, entry)
+  cap_plan(pol, spec), cap_render, cap_argv, load_plan, job_tmpdir
+                                       the capability runner's jobs: written by cap-runner, applied by bin/landlock-exec
+                                       (docs/design/capabilities.md, "12-04: the runner on Linux")
 """
 from __future__ import annotations
 
@@ -240,6 +243,57 @@ def plan(pol: dict, dirs: list, port: int | None = None) -> dict:
     readable = [pathlib.Path(os.path.realpath(r)) for r in pol.get("read") or []]   # the registry index (policy.read)
     return {"read": [*read_roots(denied(pol)), *readable], "write": write, "devices": [pathlib.Path(d) for d in DEVICES],
             "bind": [int(port)] if port else []}
+
+
+# ---------- the capability runner's jobs (docs/design/capabilities.md, "12-04: the runner on Linux") ----------
+
+def cap_plan(pol: dict, spec: dict) -> dict:
+    """One cap-runner job's plan: writes only to the project folder, the temp area and the capability's writable
+    folders (not policy.write: like Seatbelt's, a job writes neither the bus nor the shared caches); reads what a
+    sandboxed project's service reads, plus the capability's readable folders; binds nothing. network: whether it may
+    connect out (bin/landlock-exec: otherwise no network at all, landlock_egress.exec_no_network)."""
+    ws = pathlib.Path(os.path.realpath(pol["workspace"]))
+    write = [ws, *[pathlib.Path(os.path.realpath(w)) for w in spec.get("write") or []], *[pathlib.Path(t) for t in TMP]]
+    readable = [pathlib.Path(os.path.realpath(r)) for r in [*(pol.get("read") or []), *(spec.get("read") or [])]]
+    return {"read": [*read_roots(denied(pol)), *readable], "write": write, "devices": [pathlib.Path(d) for d in DEVICES],
+            "bind": [], "network": bool(spec.get("network"))}
+
+
+def cap_render(pol: dict, cap: str, spec: dict) -> tuple[str, str]:
+    """isolation.py's capability-job interface: the plan cap-runner writes and bin/landlock-exec applies."""
+    import json
+    p = cap_plan(pol, spec)
+    return ".plan.json", json.dumps({"v": 1, "cap": cap, **{k: [str(x) for x in v] if isinstance(v, list) and k != "bind"
+                                                             else v for k, v in p.items()}}, indent=1) + "\n"
+
+
+def cap_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
+    """The platform's Python, isolated (-I -B: only the platform's code runs before the rules are in force)."""
+    py, script = hubconf.launch(hubconf.ROOT / "bin" / "landlock-exec")
+    return [py, "-I", "-B", script, str(rendered), "--", *argv]
+
+
+def load_plan(path) -> dict:
+    """A plan cap_render wrote, back as restrict() takes it. Raises ValueError when it isn't one."""
+    import json
+    d = json.loads(pathlib.Path(path).read_text())
+    if not isinstance(d, dict) or d.get("v") != 1 or not isinstance(d.get("network"), bool):
+        raise ValueError("not a capability plan")
+    out = {"network": d["network"], "bind": []}
+    for k in ("read", "write", "devices"):
+        if not (isinstance(d.get(k), list) and all(isinstance(x, str) and x.startswith("/") for x in d[k])):
+            raise ValueError(f"the plan's {k} is not a list of absolute paths")
+        out[k] = [pathlib.Path(x) for x in d[k]]
+    return out
+
+
+def job_tmpdir() -> str:
+    """The runner's TMPDIR when it is in the temp area a job may write, else /tmp."""
+    t = os.environ.get("TMPDIR")
+    if t and any(os.path.realpath(t) == os.path.realpath(x) or os.path.realpath(t).startswith(os.path.realpath(x) + "/")
+                 for x in TMP):
+        return t
+    return "/tmp"
 
 
 # ---------- installed services (docs/design/service-ecosystem.md, step 2a) ----------

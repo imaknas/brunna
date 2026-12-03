@@ -18,6 +18,8 @@ cwd f.txt is not a folder
 timeout_s must be an integer from 1 to 1800
 === check: ok
 (passes)
+=== check: refused on this machine
+The capability gpu can't run on this machine: the adapter can't give it
 === take: broken
 Cannot read the request: Expecting value: line 1 column 1 (char 0)
 === take: stale

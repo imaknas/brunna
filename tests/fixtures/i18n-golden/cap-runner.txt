@@ -18,6 +18,8 @@ cwd f.txt 不是資料夾
 timeout_s 要是 1–1800 的整數
 === check: ok
 (passes)
+=== check: refused on this machine
+能力 gpu 無法在這台機器上執行:the adapter can't give it
 === take: broken
 請求讀不了:Expecting value: line 1 column 1 (char 0)
 === take: stale

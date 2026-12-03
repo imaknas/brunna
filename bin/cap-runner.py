@@ -1,6 +1,7 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """Platform-run commands: a project puts a request in its own folder; this service (not inside any sandbox) checks it
-and only then runs it under the platform's Seatbelt profile.
+and only then runs it under the platform's own rules, through this machine's adapter (isolation.py: a Seatbelt profile
+on macOS, a Landlock plan on Linux; docs/design/capabilities.md, "12-04: the runner on Linux").
 
 Design: docs/design/capabilities.md. Service `local.brunna.cap-runner` (in brunna's registry services,
 KeepAlive; render-services alerts when it isn't running). The client is bin/hub-run.
@@ -43,10 +44,13 @@ replaces}, "session"?}, from a sandboxed project's `brunna send`; docs/design/ow
 sandboxed project, whatever it declares. Answered here on a thread of its own, one at a time per project, taking no job
 slot: the prompt is built here from the fields and the project's open questions on the bus (bin/question_check.py),
 never from the project's folder, and stdout is the platform's verdict as JSON. The day's checks are counted here.
-The profile is computed fresh every time (seatbelt.py) and put in .state/cap-runner/<project>/<id>.sb: a place the
-session can't write.
-argv is exec'd directly (`sandbox-exec -f <profile> <argv>`), no shell string in between; the environment gets only
-PATH, HOME, TMPDIR, LANG.
+The rules are computed fresh every time (isolation.cap_render: seatbelt.profile, landlock.cap_plan, from the
+capability's neutral definition capabilities/<name>.yaml) and put in .state/cap-runner/<project>/<id>.sb or
+<id>.plan.json: a place the session can't write. A capability the adapter can't give (gpu, pdf on Linux), a policy
+needing a guarantee it lacks (the git fence on Linux), or a machine that can't sandbox: rejected with the reason when
+asked for, never run unsandboxed.
+argv is exec'd directly (`sandbox-exec -f <profile> <argv>`, `bin/landlock-exec <plan> -- <argv>`), no shell string in
+between; the environment gets only PATH, HOME, TMPDIR (one the adapter lets a job write), LANG.
 On a timeout the whole process group is killed; at most cap_runner.concurrency at a time, 1 per project (the rest
 queue).
 Each job logs one line in .state/cap-runner/log.jsonl; jobs/ and profiles finished more than 7 days ago are cleaned up.
@@ -93,7 +97,7 @@ STALE_S = 600
 # platform modules this file imports inside functions: imported at start (code_watch.preload; docs/design/service-code.md
 # D4)
 PRELOAD = ("pdf_renderer", "policy", "project_git", "question_check", "registry", "seatbelt", "service_index",
-           "installed_services", "service_manifest")
+           "installed_services", "service_manifest", "isolation", "landlock")
 KEEP_S = 7 * 86400
 DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 TERMINAL = ("done", "rejected", "lost")
@@ -282,6 +286,8 @@ def check(req, stem: str, ws: pathlib.Path, caps: list[str], models: dict | None
         return _("This project has not declared the capability {cap!r} (its registry entry's enforce.capabilities: "
                  "{caps})", cap=cap,
                  caps=", ".join(caps)), {}
+    if (why := cap_refusal(cap, project)):
+        return _("The capability {cap} can't run on this machine: {why}", cap=cap, why=why), {}
     argv = req.get("argv")
     if not (isinstance(argv, list) and argv and all(isinstance(a, str) and "\0" not in a and len(a) <= 4096 for a in argv)):
         return _("argv must be a non-empty list of strings"), {}
@@ -476,12 +482,27 @@ def process_started(pid: int) -> float | None:
 
 
 def make_profile(project: str, cap: str, job_id: str) -> pathlib.Path:
+    """What this machine's adapter applies to the job (isolation.cap_render: a Seatbelt profile <id>.sb, a Landlock plan
+    <id>.plan.json), written in platform state, which no project writes."""
+    import isolation
     import policy
-    import seatbelt
-    p = DIR / project / f"{job_id}.sb"
+    suffix, text = isolation.cap_render(policy.for_project(project), cap, project)
+    p = DIR / project / f"{job_id}{suffix}"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(seatbelt.profile(policy.for_project(project), cap))
+    p.write_text(text)
     return p
+
+
+def cap_refusal(cap: str, project: str | None) -> str | None:
+    """Why a job of this capability can't run here (isolation.cap_refusal): refused when it is asked for, never run
+    unsandboxed. The project's policy is read only where the adapter lacks a guarantee a policy may need (Linux: the
+    git fence)."""
+    import isolation
+    pol = None
+    if project and not set(isolation.NEEDS.values()) <= set(isolation.guarantees()):
+        import policy
+        pol = policy.for_project(project)
+    return isolation.cap_refusal(cap, pol)
 
 
 def exclude_hub_run(project: str, ws: pathlib.Path) -> None:
@@ -712,8 +733,9 @@ class Runner:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
             out = os.open("stdout", flags, 0o644, dir_fd=job.fd)
             err = os.open("stderr", flags, 0o644, dir_fd=job.fd)
+            import isolation
             env = {"PATH": hubconf.LAUNCHD_PATH, "HOME": str(pathlib.Path.home()),
-                   "TMPDIR": os.environ.get("TMPDIR", "/private/tmp"), "LANG": os.environ.get("LANG", "en_US.UTF-8")}
+                   "TMPDIR": isolation.job_tmpdir(), "LANG": os.environ.get("LANG", "en_US.UTF-8")}
             if r.get("kind") == "complete":
                 # the platform's own model call, outside any sandbox (it needs the credentials): the prompt goes
                 # through a file in platform state, never read back from the project's folder
@@ -766,7 +788,7 @@ class Runner:
                 env, cwd = pdf_renderer.env(job.scratch), job.scratch
             else:
                 profile = make_profile(job.project, r["cap"], job.id)
-                argv, cwd = ["/usr/bin/sandbox-exec", "-f", str(profile), *r["argv"]], r["cwd"]
+                argv, cwd = isolation.cap_argv(profile, r["argv"]), r["cwd"]
             try:
                 job.proc = subprocess.Popen(argv, cwd=cwd,
                                             env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
@@ -926,7 +948,7 @@ class Runner:
                 # by name under the jobs folder's fd, which shutil walks with fds and O_NOFOLLOW (a job folder swapped
                 # for a link is removed as the link, its target left alone)
                 shutil.rmtree(job_id, dir_fd=jobs_fd, ignore_errors=True)
-        for p in [*DIR.glob("*/*.sb"), *DIR.glob("*/*.in.json")]:
+        for p in [*DIR.glob("*/*.sb"), *DIR.glob("*/*.plan.json"), *DIR.glob("*/*.in.json")]:
             if p.stat().st_mtime < cutoff:
                 p.unlink(missing_ok=True)
 

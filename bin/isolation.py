@@ -41,6 +41,16 @@ checks each guarantee it declares (Conformance): a new backend is added by passi
   guarantees() → list[str]                    what this machine's adapter guarantees (empty when it can't sandbox)
   exec_service(pol, dirs, port, argv, entry)  through the adapter, after can_sandbox() and unmet(pol) (a policy asking
                                               for a guarantee the adapter lacks, NEEDS: refused, never run without it)
+
+The capability runner's jobs (bin/cap-runner.py; docs/design/capabilities.md, "12-04: the runner on Linux"):
+  capability(cap, project) → definition       capabilities/<name>.yaml, the neutral one (fields below CAP_FIELDS)
+  cap_refusal(cap, pol) → None | why          can't sandbox here, the adapter can't give it, or unmet(pol)
+  cap_render(pol, cap, project) → (suffix, text)
+                                              what the adapter applies to one job; the runner writes it in its state.
+                                              An adapter that runs jobs has cap_render(pol, cap, spec), cap_argv(path,
+                                              argv) and job_tmpdir()
+  cap_argv(path, argv) → argv                 sandbox-exec -f <profile> …, bin/landlock-exec <plan> -- …
+  job_tmpdir() → str                          the temp folder a job is given: one its adapter lets it write
 """
 from __future__ import annotations
 
@@ -379,6 +389,101 @@ def exec_service(pol: dict, dirs: list, port: int | None, argv: list[str], entry
     if (why := can_sandbox() or unmet(pol)):
         raise OSError(0, why)
     adapter()[1].exec_service(pol, dirs, port, argv, entry)
+
+
+# ---------- the capability runner's jobs (bin/cap-runner.py; docs/design/capabilities.md, "12-04") ----------
+# A capability's neutral definition is capabilities/<name>.yaml, beside the Seatbelt fragment capabilities/<name>.sb
+# (which keeps only what is Seatbelt's own). Its fields, all optional:
+#   adapters: [seatbelt, landlock]   the adapters that can give it; on any other it is refused (default: [seatbelt]
+#                                    when only the .sb is there, none otherwise: fail closed)
+#   why_not: <text>                  said when it is refused for the adapter
+#   network: false                   true: the job may connect out (default: no network at all)
+#   write: [<path>]                  folders the job may write besides the project folder and the temp area
+#   read: [<path>]                   folders the job may read besides what a sandboxed project's service reads
+# A path is absolute or starts with ~; {project} stands for the project's name (a per-project folder). It is never
+# taken from the request, never inside the platform's state, secrets or bus, or the workspace or services root.
+CAP_FIELDS = {"adapters", "why_not", "network", "write", "read"}
+
+
+def capability(cap: str, project: str | None = None) -> dict:
+    """The capability's neutral definition, resolved for project: {adapters, why_not, network, write: [Path],
+    read: [Path]} (write and read only with a project). Raises ValueError for a malformed one."""
+    folder = hubconf.ROOT / "capabilities"
+    neutral = folder / f"{cap}.yaml"
+    spec = {}
+    if neutral.is_file():
+        import yaml
+        spec = yaml.safe_load(neutral.read_text()) or {}
+        if not isinstance(spec, dict) or (odd := set(spec) - CAP_FIELDS):
+            raise ValueError(f"capabilities/{cap}.yaml: unknown fields {sorted(odd) if isinstance(spec, dict) else spec}")
+    adapters = spec.get("adapters", ["seatbelt"] if (folder / f"{cap}.sb").is_file() else [])
+    if not (isinstance(adapters, list) and all(isinstance(a, str) for a in adapters)):
+        raise ValueError(f"capabilities/{cap}.yaml: adapters is not a list of names")
+    if not isinstance(spec.get("network", False), bool):
+        raise ValueError(f"capabilities/{cap}.yaml: network is not true or false")
+    out = {"adapters": adapters, "why_not": str(spec.get("why_not") or ""), "network": spec.get("network", False),
+           "write": [], "read": []}
+    if project is None:
+        return out
+    off_limits = [pathlib.Path(os.path.realpath(x)) for x in (hubconf.STATE, hubconf.secrets_dir(), hubconf.BUS_DIR,
+                                                              hubconf.p("workspace_root"), hubconf.p("services_root"))
+                  if x]
+    for key in ("write", "read"):
+        items = spec.get(key) or []
+        if not (isinstance(items, list) and all(isinstance(x, str) for x in items)):
+            raise ValueError(f"capabilities/{cap}.yaml: {key} is not a list of paths")
+        for raw in items:
+            p = pathlib.Path(os.path.expanduser(raw.replace("{project}", project)))
+            if not p.is_absolute() or ".." in p.parts:
+                raise ValueError(f"capabilities/{cap}.yaml: {raw} is not an absolute path")
+            real = pathlib.Path(os.path.realpath(p))
+            if any(real == x or x in real.parents or real in x.parents for x in off_limits):
+                raise ValueError(f"capabilities/{cap}.yaml: {raw} is in or above a folder no capability may reach")
+            out[key].append(p)
+    return out
+
+
+def cap_refusal(cap: str, pol: dict | None = None) -> str | None:
+    """Why this machine can't run a job of this capability (no sandbox here, the adapter can't give the capability, or
+    the project's policy needs a guarantee the adapter lacks), else None. Never run unsandboxed instead."""
+    if (why := can_sandbox()):
+        return why
+    name = adapter()[0]
+    try:
+        spec = capability(cap)
+    except ValueError as e:
+        return str(e)
+    if name not in spec["adapters"]:
+        return spec["why_not"] or f"the capability has no definition for the {name} adapter"
+    return unmet(pol) if pol is not None else None
+
+
+def cap_render(pol: dict, cap: str, project: str) -> tuple[str, str]:
+    """(file suffix, text) of what the adapter applies to one job of the capability: a Seatbelt profile, a Landlock
+    plan. The capability's writable folders are made first (a Landlock rule needs the folder to exist). Raises OSError
+    when it can't be run here."""
+    if (why := cap_refusal(cap, pol)):
+        raise OSError(0, why)
+    try:
+        spec = capability(cap, project)
+    except ValueError as e:
+        raise OSError(0, str(e))
+    for w in spec["write"]:
+        w.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return adapter()[1].cap_render(pol, cap, spec)
+
+
+def cap_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
+    """argv under what cap_render wrote (sandbox-exec -f, bin/landlock-exec)."""
+    return adapter()[1].cap_argv(rendered, argv)
+
+
+def job_tmpdir() -> str:
+    """The temp folder for a job the runner starts: one inside the temp area this machine's adapter lets a job write
+    (with no adapter no capability job runs; the platform's own calls get its private one)."""
+    a = adapter()
+    fn = getattr(a[1], "job_tmpdir", None) if a else None
+    return fn() if fn else str(hubconf.private_tmp())
 
 
 def exec_installed(pol: dict, argv: list[str]):

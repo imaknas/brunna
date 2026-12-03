@@ -1094,12 +1094,14 @@ KIND_CAPABILITIES = ("pdf",)
 
 
 def capabilities() -> dict[str, dict]:
-    """The capabilities the platform has (docs/design/capabilities.md): hub.json's capabilities whose
-    capabilities/<name>.sb exists, and those whose `kind` is one of KIND_CAPABILITIES (named as the entry: a request
-    kind, with no fragment)."""
+    """The capabilities the platform has (docs/design/capabilities.md): hub.json's capabilities with a definition in
+    capabilities/ (<name>.yaml, the neutral one, or <name>.sb, Seatbelt's), and those whose `kind` is one of
+    KIND_CAPABILITIES (named as the entry: a request kind, with no fragment). Whether this machine's sandbox can give
+    one is isolation.cap_refusal's to say."""
     cat = {k: v for k, v in (get("capabilities") or {}).items() if not k.startswith("_") and isinstance(v, dict)}
     return {k: v for k, v in cat.items()
-            if kind_only(k, v) or (not v.get("kind") and (ROOT / "capabilities" / f"{k}.sb").is_file())}
+            if kind_only(k, v) or (not v.get("kind") and any((ROOT / "capabilities" / f"{k}{x}").is_file()
+                                                              for x in (".yaml", ".sb")))}
 
 
 def kind_only(name: str, entry: dict | None = None) -> bool:

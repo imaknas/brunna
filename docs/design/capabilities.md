@@ -956,3 +956,95 @@ has. Only for the local file: it is no gate on what a project commits.
 
 Linux with the real tool; interactive prompts; plugins; a real subscription login beside the empty key helper (with a made-up
 token the same is sent as without it); whether the tool's own "always allow" write fires `ConfigChange` (allowed either way).
+
+## 12-04: the runner on Linux
+
+The owner decided (12-04) that the capability runner (`bin/cap-runner.py`, service `local.brunna.cap-runner`) runs on
+Linux too; the first capability that needs it is `uv` (a session's `uv` through the runner, writing a per-project uv
+cache), built on its own branch.
+
+### How
+
+The runner no longer names Seatbelt. Each job's rules go through `bin/isolation.py`, like a sandboxed project's own
+services:
+
+- `isolation.cap_refusal(cap, pol)`, asked when the request is checked: the machine can't sandbox, the adapter can't give
+  the capability, or the project's policy needs a guarantee the adapter lacks (`unmet`: the git fence on Linux). The
+  request is rejected with the reason ("The capability {cap} can't run on this machine: {why}"), never run unsandboxed.
+- `isolation.cap_render(pol, cap, project)` → the adapter's `cap_render(pol, cap, spec)`: on macOS `seatbelt.profile`
+  written as `.state/cap-runner/<project>/<id>.sb`, as before; on Linux `landlock.cap_plan` written as `<id>.plan.json`.
+  Both in platform state, which no project writes; pruned after 7 days as before.
+- `isolation.cap_argv(path, argv)`: `sandbox-exec -f <profile> <argv>`, or `bin/py -I -B bin/landlock-exec <plan> --
+  <argv>`. `landlock-exec` is Linux's `sandbox-exec -f`: the runner has threads, so it can't restrict a forked child
+  before exec (`preexec_fn`); the launcher, the platform's Python isolated, reads the plan, restricts itself, closes every
+  descriptor above 2 and execs. A plan it can't read or rules it can't apply: exit 78 / 71, nothing run.
+- The job's `TMPDIR` is one the adapter lets it write (`isolation.job_tmpdir`): unchanged on macOS; on Linux the runner's
+  own when it is in `/tmp`, `/var/tmp` or `/dev/shm`, else `/tmp`.
+
+### A capability's neutral definition: `capabilities/<name>.yaml`
+
+Beside the Seatbelt fragment `capabilities/<name>.sb`, which keeps only what is Seatbelt's own. Fields, all optional
+(`isolation.CAP_FIELDS`; an unknown one makes the capability refused):
+
+| field | meaning | default |
+|---|---|---|
+| `adapters` | the adapters that can give it (`seatbelt`, `landlock`); any other refuses it | `[seatbelt]` when only the `.sb` is there, `[]` otherwise |
+| `why_not` | said when it is refused for the adapter | "the capability has no definition for the … adapter" |
+| `network` | `true`: the job may connect out | `false`: no network at all |
+| `write` | folders the job may write besides the project folder and the temp area | none |
+| `read` | folders the job may read besides what a sandboxed project's service reads | none |
+
+A path is absolute or starts with `~`; `{project}` stands for the project's name, so one line declares a per-project
+folder (the uv cache) for both adapters. The project comes from the folder the request was found in, never from the
+request. A path inside or above the platform's state, secrets or bus, the workspace root or the services root is refused
+(the definition is then malformed and the capability refused). The runner makes the writable folders before the job
+(`mkdir -p`, mode 700): a Landlock rule needs the folder to exist.
+
+Seatbelt renders `write` and `read` through `_isolation`'s `writable_extra` and `readable`, and `network: true` by leaving
+out the four network denies. With none of them the profile is byte for byte what it was (`tests/test_cap_adapters.py`
+pins the `gpu` profile of a fixed policy, taken before the change). `capabilities/gpu.yaml` says `adapters: [seatbelt]`.
+`hubconf.capabilities()` (what a registry's `enforce.capabilities` may name) takes a capability with either file.
+
+### What a job gets on Linux (`landlock.cap_plan`)
+
+| | |
+|---|---|
+| write | the project folder, the capability's `write` folders, `/tmp`, `/var/tmp`, `/dev/shm`, a few devices. Not `policy.write` (as on macOS: a job writes neither the bus nor the shared caches) |
+| read | what a sandboxed project's service reads (the complement walk of `landlock.denied`: no other project, platform state, bus, credentials), `policy.read`, the capability's `read` folders |
+| network, `network: false` | none: `landlock_egress.exec_no_network` (seccomp: only TCP sockets, every `connect` refused, no `listen`; Landlock handles TCP connect and bind with no port allowed). UDP and DNS refused too |
+| network, `network: true` | TCP out open, to any address (no domain filtering, as on macOS); no bind; no unix-domain sockets (seccomp) |
+| other | no mounts, no `io_uring`, `no_new_privs`; signals to the owner's other processes refused only with Landlock ABI ≥ 6 |
+
+### What is refused on Linux
+
+- `gpu`: the GPU it lends is Metal's; Landlock gives a job no GPU device (`capabilities/gpu.yaml` `why_not`).
+- `pdf`: already refused off macOS by `pdf_renderer.refusal()` (Chrome for Testing's headless shell under
+  `seatbelt.pdf_profile`; there is no Linux renderer).
+- A capability with no neutral definition naming `landlock`.
+- Any job of a project whose git goes through the platform (`git_fence`): Landlock can't deny a name inside a writable
+  tree, as for its services (`isolation.unmet`).
+- Any job where `landlock.can_sandbox()` fails (no Landlock ABI 4, an architecture the seccomp filter doesn't know).
+
+### What Linux doesn't hold that macOS does (the adapter's limits, as for services)
+
+- `policy.protect`: a job can write the files the project's sessions load settings and hooks from, inside its own
+  folder. As for services, the renderer removes hooks the platform didn't write (every 15 minutes); a session could use a
+  job to write one in between. Refusing every job for it would refuse every sandboxed project, so the runner takes the
+  same line as services; the owner may decide otherwise.
+- Signals: below ABI 6 (the 6.8 kernel measured) a job can signal the owner's other processes.
+- With `network: true`, outbound is to any address.
+
+### Measured (12-04)
+
+- macOS, this machine: every sandboxed project's profile for each declared capability (5 profiles), rendered by
+  `seatbelt.profile` and by the runner's own path (`isolation.cap_render`), byte-identical to the ones taken before the
+  change; `bin/render-project-settings.py --report` byte-identical too.
+- Linux (`bin/linux-test`: Debian 13 container, colima's Ubuntu kernel 6.8.0, Landlock ABI 4, Docker's default seccomp
+  profile): `tests/test_cap_adapters.py` `LinuxJob` drives `Runner.tick()` end to end with a real job: it writes the
+  project folder and the capability's folder; writing a folder outside, reading another project and a TCP connect to a
+  listener on 127.0.0.1 are refused; with `network: true` the connect goes through and the rest stays refused. The same
+  probe run outside the sandbox does all five.
+- The runner's systemd unit, rendered from `modules/sandbox.yaml` as it is: the runner plainly (it is the platform's,
+  outside every sandbox), `Restart=always`. Nothing in the declaration needed to change.
+
+Not verified: a Linux host outside a container (systemd user manager, the runner as a real service); Landlock ABI ≥ 6.

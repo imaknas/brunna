@@ -1,0 +1,56 @@
+#!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
+"""Linux's counterpart of `sandbox-exec -f`, for the capability runner's jobs (bin/cap-runner.py; docs/design/
+capabilities.md, "12-04: the runner on Linux"): applies the Landlock plan the runner wrote for one job (landlock.py
+cap_render, in platform state no project writes) to this process, then execs the job's argv.
+
+  landlock-exec <plan.json> -- <argv…>
+
+No network unless the plan says so: landlock_egress.exec_no_network (seccomp refuses every connect, every socket but
+TCP's and AF_UNIX's, Landlock handles TCP connect and bind with no port allowed). With network: landlock.restrict (TCP
+out open, binding refused, no unix-domain sockets). Every descriptor above 2 is closed before the exec. Fails closed:
+a plan it can't read, or rules it can't apply, exit 78 / 71 without running anything; a command that can't start 127.
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+
+def refuse(why: str, code: int = 78) -> int:
+    print(f"landlock-exec: {why}; not run (a capability job never runs unsandboxed)", file=sys.stderr, flush=True)
+    return code
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3 or argv[1] != "--":
+        return refuse("usage: landlock-exec <plan.json> -- <argv…>")
+    import landlock
+    import landlock_egress
+    if (why := landlock.can_sandbox()):
+        return refuse(why)
+    try:
+        plan = landlock.load_plan(argv[0])
+    except (OSError, ValueError) as e:
+        return refuse(f"the plan can't be read ({e})")
+    cmd, env = argv[2:], dict(os.environ)
+    try:
+        if not plan.pop("network"):
+            landlock_egress.exec_no_network(plan, cmd, env)   # execs, or raises before anything ran
+            return refuse("the adapter returned without running the command", 71)
+        landlock.restrict(plan)
+    except OSError as e:
+        return refuse(f"the sandbox could not be applied ({e.strerror or e})", 71)
+    os.closerange(3, landlock_egress._maxfd())
+    try:
+        os.execvpe(cmd[0], cmd, env)
+    except OSError as e:
+        print(f"landlock-exec: {cmd[0]}: {e.strerror}", file=sys.stderr, flush=True)
+        os._exit(127)
+    return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

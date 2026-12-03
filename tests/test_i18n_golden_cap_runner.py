@@ -52,10 +52,14 @@ class Golden(unittest.TestCase):
         ]
         with mock.patch.dict(os.environ, ZH), mock.patch.object(m, "DIR", tmp / "state"), \
                 mock.patch.object(m, "LOG", tmp / "state" / "log.jsonl"), \
-                mock.patch.object(m, "conf", lambda key, default: default):
+                mock.patch.object(m, "conf", lambda key, default: default), \
+                mock.patch.object(m, "cap_refusal", lambda cap, project: None):   # every OS alike
             for name, req in checks:
                 reason, clean = m.check(req, "j", ws, caps)
                 out.append((f"check: {name}", reason or "(passes)"))
+            with mock.patch.object(m, "cap_refusal", lambda cap, project: "the adapter can't give it"):
+                reason, clean = m.check(good, "j", ws, caps)
+            out.append(("check: refused on this machine", reason))
             reqs = ws / ".hub-run" / "requests"
             reqs.mkdir(parents=True)
             (ws / ".hub-run" / "jobs" / "dup").mkdir(parents=True)

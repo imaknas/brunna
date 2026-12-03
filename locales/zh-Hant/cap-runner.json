@@ -38,5 +38,6 @@
  "This project has had its checks for today": "這個專案今天的檢查次數已經用完",
  "service must be a service's name": "service 要是服務的名稱",
  "args must be at most 64 strings, 64 KB in all": "args 最多 64 個字串，總共 64 KB",
- "{project} isn't served the service {name}": "{project} 沒有被提供服務 {name}"
+ "{project} isn't served the service {name}": "{project} 沒有被提供服務 {name}",
+ "The capability {cap} can't run on this machine: {why}": "能力 {cap} 無法在這台機器上執行:{why}"
 }
