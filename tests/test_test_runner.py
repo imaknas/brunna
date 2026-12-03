@@ -517,3 +517,74 @@ class SandboxedExport(unittest.TestCase):
         import policy
         with unittest.mock.patch.object(policy, "protect", lambda: [{"name": ".claude", "tree": False}]):
             self.assertEqual(self.mod.sandbox_controls({"enforce": {"sandbox": True}}), [".claude"])
+
+
+class ExportCharacterized(unittest.TestCase):
+    """What export writes and which tree it names, pinned for the commit gate's move onto the git broker (git-broker.md,
+    step 3): the tree id and the files of each source, computed by plain git in a copy of the repo."""
+
+    ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("test_runner_export_c", str(RUNNER))
+        self.mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(self.mod)
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        patcher = unittest.mock.patch.dict(os.environ, self.ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git(self.repo, "init", "-q", "-b", "main")
+        for rel in ("a.txt", "dir/b.txt", "c.txt"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text(rel)
+        self.git(self.repo, "add", "-A")
+        self.git(self.repo, "commit", "-q", "-m", "x")
+        # staged: a changed, d new; unstaged: c changed, e untracked
+        (self.repo / "a.txt").write_text("staged change")
+        (self.repo / "d.txt").write_text("staged new")
+        self.git(self.repo, "add", "a.txt", "d.txt")
+        (self.repo / "c.txt").write_text("unstaged change")
+        (self.repo / "e.txt").write_text("untracked")
+
+    def git(self, cwd, *args, env=None):
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True,
+                              env={**os.environ, **(env or {})}).stdout.strip()
+
+    def expected(self, source):
+        """(tree id, {path: content}) by plain git in a copy, which may write what it likes."""
+        copy = self.tmp / f"copy-{source}"
+        shutil.copytree(self.repo, copy, symlinks=True)
+        idx = {"GIT_INDEX_FILE": str(self.tmp / f"idx-{source}")}
+        if source == "rev":
+            tree = self.git(copy, "rev-parse", "HEAD^{tree}")
+        elif source == "index":
+            tree = self.git(copy, "write-tree")
+        else:
+            self.git(copy, "read-tree", "HEAD", env=idx)
+            self.git(copy, "add", "-A", env=idx)
+            tree = self.git(copy, "write-tree", env=idx)
+        files = {}
+        for line in self.git(copy, "ls-tree", "-r", "-z", tree).split("\0"):
+            if line:
+                meta, path = line.split("\t", 1)
+                files[path] = self.git(copy, "cat-file", "blob", meta.split()[2])
+        return tree, files
+
+    def exported(self, run):
+        return {str(p.relative_to(run / "tree")): p.read_text() for p in sorted((run / "tree").rglob("*")) if p.is_file()}
+
+    def test_each_source_names_and_writes_the_tree_plain_git_does(self):
+        for source in ("worktree", "index", "rev"):
+            with self.subTest(source=source):
+                tree, files = self.expected(source)
+                run = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+                self.assertEqual(self.mod.export(self.repo, source, "HEAD" if source == "rev" else None, run), tree)
+                self.assertEqual(self.exported(run), files)
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "M  a.txt\n M c.txt\nA  d.txt\n?? e.txt",
+                         "the repo's index and worktree are as they were")
