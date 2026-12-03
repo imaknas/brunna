@@ -529,9 +529,7 @@ class Sessions(unittest.TestCase):
         self.p.send_signal(signal.SIGTERM)
         self.p.wait(5)
         self.assertLess(time.monotonic() - start, 0.5)
-        self.assertFalse(any(m.get("id") == 2 for m in self.got) or any(
-            m and m.get("id") == 2 for m in iter(lambda: self.q.get(timeout=1), None)),
-            "it was still in hubbus's subprocess when the signal came")
+
 
     def test_a_signal_during_the_services_start(self):
         (self.tmp / "svc" / "slow").write_text("")
@@ -571,6 +569,19 @@ class Sessions(unittest.TestCase):
         self.assertTrue(until(lambda: [c.get("ended") for c in self.calls()] == ["cancelled"], 5))
         self.assertEqual(self.ask(3, "ping")["result"], {})
         self.assertFalse(any(x.get("id") == 2 for x in self.got), "the cancelled request isn't answered")
+
+
+class Sliced(unittest.TestCase):
+    def test_a_signal_during_a_subprocess_ends_the_wait_and_the_subprocess(self):
+        """hubbus's and connect's subprocesses are waited for in slices (run_sliced): deterministic, unlike a race
+        with a mail tool's real time."""
+        import mcp_server
+        self.addCleanup(mcp_server.SIGNALLED.clear)
+        threading.Timer(0.3, mcp_server.SIGNALLED.set).start()
+        start = time.monotonic()
+        with self.assertRaises(SystemExit):
+            mcp_server.run_sliced(["sleep", "30"], 60)
+        self.assertLess(time.monotonic() - start, 0.6)
 
 
 if __name__ == "__main__":
