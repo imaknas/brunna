@@ -42,7 +42,8 @@ class Base(unittest.TestCase):
         self.addCleanup(shp.forget)
         self.state = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.state, ignore_errors=True)
-        for p in (mock.patch.object(hubconf, "STATE", self.state), mock.patch.object(shp, "ALLOW_TEST_ONLY", True)):
+        for p in (mock.patch.object(hubconf, "STATE", self.state), mock.patch.object(shp, "ALLOW_TEST_ONLY", True),
+                  mock.patch.object(hubconf, "lang_ui", lambda: "en")):   # the reasons are matched in English
             p.start()
             self.addCleanup(p.stop)
 
