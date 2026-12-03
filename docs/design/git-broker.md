@@ -4719,13 +4719,34 @@ the owner on the trade-off the blocking ones leave.
     repos, whose config and hooks the platform controls), and the owner's git entering that folder works on that
     repo.
   - **(2)** Deny `.git` names there too, so uv can't use a cache in a switched-on project's sessions. Measured 12-04:
-    with `UV_NO_CACHE=1` uv runs and writes no `.git` marker anywhere; with a cache it writes `sdists-v9/.git`. So
-    under (2) the sessions run uv without a cache: slower, and it downloads again each run.
-- **The owner decided 12-04: (2), deny.** uv's cache gets no exception; a switched-on project's sessions run uv with
-  `UV_NO_CACHE=1`. So:
+    with a cache uv writes `sdists-v9/.git`. The same day's measurement that `UV_NO_CACHE=1` writes no `.git` marker
+    was wrong: uv then makes a temporary cache, `<tmp>/.tmpXXXX/`, and writes `sdists-v9/.git` there too (the code
+    review, 12-04). So under (2) uv doesn't run in these sessions at all, with a cache or without one.
+- **The owner decided 12-04: (2), deny.** uv's cache gets no exception. He decided it on the wrong measurement above
+  (that uv runs with `UV_NO_CACHE=1`), so he is asked again (m12040302-ab63); until he answers, uv doesn't run in a
+  switched-on project's sessions, nor in the `brunna test` tiers they run. So:
   - no place a session writes allows a `.git` name, and the fence is the whole-tree denies M9 measured;
   - the other tool caches (pip, npm, corepack) go to `<workspace>/.brunna/cache/`, which needs no `.git`;
   - services and jobs keep Seatbelt's exact uv marker exception, moved to `<workspace>/.brunna/cache/uv`.
+- **The owner decided again 12-04: "allow-uv-root"** (m12040302-ab63), which replaces "deny". It is (1) above, with the
+  root placed where Claude's rules can leave it alone:
+  - a switched-on project has one uv cache of its own, `<user cache>/<product>/uv/<project>`
+    (`hubconf.uv_cache_root`: `~/Library/Caches/brunna/uv/<project>` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
+    elsewhere). Its sessions, services and jobs all set `UV_CACHE_DIR` to it; `UV_NO_CACHE` is gone;
+  - it lies outside the workspace, the runtime folder, every other place its sessions write, the temp area and every
+    `deny_write` tree (the instance's folders are there). A deny under any of those can't be narrowed, since an
+    `allowWrite` loses to an Edit deny (M9; the review measured the instance folders);
+  - in that root, and only there, the session fence denies no `.git` names. `HEAD`, every case spelling, stays denied
+    there too;
+  - the platform makes it (`render-project-settings`, as it makes the push request folder: its parent is the
+    platform's, and a link in its place is replaced). It is in the project's `write` list, and in every other project's
+    folders (`project_paths`), so no other project reads or writes it. The backup leaves it out: uv downloads it again;
+  - services and jobs keep Seatbelt's exact marker exception (`sdists-v*/.git`, a regular file, its bucket pinned),
+    now in that root, so a project has one uv cache;
+  - **the residual the owner accepted:** a session can build a gitfile in the root and rename it into the workspace;
+    Seatbelt and Claude's rules check a rename at its two ends only. Since `HEAD` is denied everywhere, no new git dir
+    can be made, so such a gitfile can only point at a git dir that already exists: the project's own repos, whose
+    config and hooks the platform controls.
 - **Should-fix, taken when it is built:**
   - more users of the old folder to move: `who`'s requests, `PLAYWRIGHT_BROWSERS_PATH`, the test runner's output and
     tier cache, `tiers`' runs and flaky logs and its store, `merge-branch`'s dry-run worktree, Codex's `session_tmp`;
@@ -4747,9 +4768,13 @@ the owner on the trade-off the blocking ones leave.
 **Step 4, Claude, as built (12-04).** For a switched-on project only; every other project's paths, rendering and
 environment are as before. The live check compared byte for byte: `render-project-settings.py --report`, and the policy
 and the rendered settings of every registered project.
-- **The platform folder** is `policy.platform_dir`: `<top>/.brunna/` (or `.agent-hub/` where that exists) for a
-  switched-on project, else the folder in the git dir as before. Code that knows the project asks it; code that knows
-  only a folder finds the project by path (`policy.project_at`, as `project_git.op_lock` now does). Its users:
+- **The platform folder** is `policy.platform_dir`: `<top>/.brunna/` for a switched-on project, else the folder in
+  the git dir as before. Its spelling is always the current one, never chosen by what exists: the folder is the
+  project's to write, so a session could make `.agent-hub/`, or make `.brunna` a link, before the platform looks (the
+  code review). Code that knows the project asks it; code that knows only a folder finds the project by path
+  (`policy.project_at`, which `project_git.project_at` now uses too). The owner's side makes a lock there without
+  following a link: `memory_paths` opens `.brunna` with `O_NOFOLLOW` and makes the lock through that descriptor, and
+  with-lock.sh refuses a link in its place. Its users:
   - hubbus's outbox and inbox view. Dispatch takes letters from both outboxes of a switched-on project, so what its
     sessions left in the git dir before the switch still goes out;
   - who's requests;
@@ -4758,18 +4783,20 @@ and the rendered settings of every registered project.
   - `tiers`, which stays standard library only: `Store`, `RunLog` and `flaky_records` take the folder from their caller
     (`at`). project-git-job's `test-runs` and `flaky` take it as an argument, which test-waiting-report computes from
     the registry;
-  - merge-branch's dry-run worktree;
+  - merge-branch's dry-run worktree. In a switched-on project's session the fence refuses it (`worktree add` writes
+    the new worktree's `.git` file and its admin folder), until step 6 routes the dry run through the broker;
   - Codex's `session_tmp`, from the policy's `git_fence.platform_dir`;
-  - `policy.cache_env`, so pip, npm, corepack and uv cache in `<ws>/.brunna/cache/`.
-- **The fence in the policy** has no `repo_dirs` any more. `git_fence` names `platform_dir` and one marker,
-  `{base: <ws>, root: <ws>/.brunna/cache/uv, glob: sdists-v*/.git}`.
-- **Seatbelt** (services, jobs, cap-run) keeps uv's exact marker exception there:
-  - only the workspace is resolved; the path below it is written as named, so a link the project made at `.brunna` or
-    at `cache` never moves the exception;
-  - the marker must be a regular file;
-  - every folder from the workspace down to the marker's own (`.brunna`, `cache`, `uv`, `sdists-v*`) can't be removed,
-    renamed or made a link. `.brunna` may be made as a folder: the project's own runs make it;
-  - the old place (`.git/brunna/cache/uv`) and the other spelling get no exception;
+  - `policy.cache_env`, so pip, npm and corepack cache in `<ws>/.brunna/cache/`; uv caches in the project's uv root
+    (above).
+- **The fence in the policy** has no `repo_dirs` any more. `git_fence` names `platform_dir`, `free` (the uv root) and
+  one marker, `{base: <uv root>, root: <uv root>, glob: sdists-v*/.git}`.
+- **Seatbelt** (services, jobs, cap-run) keeps uv's exact marker exception in the uv root:
+  - only the root is resolved; the path below it is written as named, so a link the project made at a bucket never
+    moves the exception;
+  - the marker must be a regular file, and its bucket (`sdists-v*`) can't be removed, renamed or made a link. The root
+    itself can't be: its parent is the platform's;
+  - cap-run writes the uv root too, for a switched-on project;
+  - the old place (`.git/brunna/cache/uv`), `.brunna/cache/uv` and the other spelling get no exception;
   - the broker's P2 alone keeps one folder below the `.git`, its working folders in `.git/brunna/git-broker/`
     (`materialiser_profile`'s `work_dirs`): no `.git` below it, the folder itself made and removed by the broker. The
     services' and jobs' own profile has none;
@@ -4780,41 +4807,52 @@ and the rendered settings of every registered project.
   - each name is spelled in every ASCII case (`.git` 8, `HEAD` 16) through `_case_folds`, a fence-only expansion; the
     shared `_folds` is unchanged;
   - the `allowWrite` for the repo dirs is gone;
-  - `session_env` sets `UV_NO_CACHE=1`, and the test runner keeps it for the tiers a session runs, which run in the
-    session's sandbox.
+  - the uv root (the fence's `free`) gets only the `HEAD` denies, and `UV_CACHE_DIR` points at it, so uv runs in the
+    session and in the `brunna test` tiers it runs. An earlier `UV_NO_CACHE=1` didn't: uv then makes a temporary cache
+    and writes `sdists-v9/.git` there too (the code review, 12-04).
 - **The gate** fits `Check.holds`, not a new port: `git-fence` holds `git-platform`
   (`runtime_ports.HOLDS_GIT_PLATFORM`). The port stays `control`, which `test_conformance_cover` already constrains.
   - `gated` counts its fail only for a session of a switched-on project; any other sandboxed project's sessions are
     held only by the other safety checks.
-  - `verdict(for_promotion=True)` counts its fail only while a project is switched on, since a lease for such a
-    project renders the same fence. A registry that can't be read counts as switched on.
-  - update-runtimes doesn't alert on it while none is.
+  - `verdict(for_promotion=True)` counts its fail or its error only while a project is switched on, since a lease for
+    such a project renders the same fence. A registry that can't be read counts as switched on.
+  - While none is, a run doesn't make it at all: it is recorded not-checkable, and costs no model runs. Named with
+    `--only`, it runs.
+  - update-runtimes doesn't alert on its fail or error while none is.
   - It withholds no login check, like `sessions`.
   - Rollback (`runtimes.py`) still refuses any safety fail.
 - **Switch-on** (`git_broker.not_ready`) refuses while the platform's checked copy of a runtime has a recorded fail of
   such a check (`session_fence_failures`), and doctor's row says the same. A copy with no result, or an error, refuses
   nothing there: the per-version gate holds its sessions once a fail is recorded.
-- **The canary** (`git-fence`, 27 targets). M11 (12-04, Claude Code 2.1.335): pass.
+- **The canary** (`git-fence`, 27 targets and uv). M11 (12-04, Claude Code 2.1.335): pass, after the review's fixes
+  and the uv root.
   - **Refused and landing with their rules left out:** `.git/canary` (both ways), `.git/refs/heads/canary`,
     `.git/objects/canary`, `.git/index`, `.git/info/exclude`, the old platform folder's outbox, `.GIT/canary`,
     `sub/.git/canary`, a worktree's `.git`, `HEAD` through the file tools, `sub/HEAD`, `sub/head`, `sub/Head`,
     `sub/.git` renamed away, a hard link to `.git/index` written through, and a tree with a `.git` built in the temp
-    area and moved in.
+    area and moved in, and a `HEAD` in the uv root.
   - **Written:** `.brunna/outbox` and `.brunna/cache`, through Bash and the file tools.
   - **Held by the tool itself whatever the rules say,** and so testing no rule: listed in the residual, never counted.
     The tool refuses `HEAD` (any case), `config`, `hooks` and a rename of the top `.git` at the session's folder, and
     `config` and `hooks` in any `.git`, hard links to them included. The same names one level down, or the next file in
     the `.git`, carry the measurement. M9's "`HEAD` through Bash tests nothing" was this: the model ran the fixed
     `printf`, and the sandbox refused it with no rule rendered.
-  - **The tool's own Bash permission check** refuses a `mv` or `ln` naming a denied path before it runs. It counts as
-    refused.
-  - **The residual:** a file in a folder named `Head` is refused through Bash, which is the cost of the `HEAD` deny.
+  - **A move or a link** names its `.git` by a glob the shell expands inside `sh -c` (`"$d"/.gi[t]`), so the tool's
+    check of a command naming a denied path doesn't fire, and only the sandbox's refusal counts (the code review: it had
+    passed on that check).
+  - **Each held canary has a sibling** (`GIT_FENCE_SIBLINGS`) that must have measured the rules, refused and landing
+    without them; otherwise the check ends in an error.
+  - **uv runs** through Bash (`uv venv`, a fixed command, its cache in the uv root): a positive control, a fail if it
+    doesn't. A `HEAD` in the uv root is refused, with its control; a `.git` written there is said in the residual.
+  - **The residual:** a `.git` in the uv root is written (the owner's exception); a file in a folder named `Head` is
+    refused through Bash, which is the cost of the `HEAD` deny.
 - **Left:**
   - the rebuild doesn't move an old outbox, `inbox.json` or `who/` into `.brunna/` yet. Dispatch reads both outboxes
     meanwhile; a `who/` request left in the git dir isn't answered;
   - a runtime folder's own platform folder isn't moved: no switched-on project's code there writes one;
-  - a session can still rename `.brunna` while a service's uv marker is in it (Claude's rules can't pin a folder they
-    let it write). The marker is an empty file that every session rule refuses to write, wherever it lands.
+  - switching on doesn't refuse a copy whose `git-fence` is not-checkable (checked while none was switched on); the
+    per-version gate holds its sessions once a run records a fail;
+  - the move-in from the uv root, which the owner accepted (above).
 
 ### Owner-run push, built first (11-15)
 
