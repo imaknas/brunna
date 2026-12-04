@@ -11,16 +11,21 @@ What is bound, from the neutral policy (policy.protect_roots, policy.protect; th
   each runtime's own folder in the workspace   read-only whole, made first when missing (an empty folder, which git
                                                doesn't see), its writable entries made when missing and re-opened
                                                read-write inside it (its worktrees)
-  in each checkout in a writable entry          its own runtime folders, read-only, where present
+  in each checkout in a writable entry          its own runtime folders, read-only, where present (the checkout itself
+                                               then pinned: it can't be moved aside and replaced by one of its own)
   each other protected name, at the workspace   read-only (a file, or a folder named whole); a folder named only as the
   and in each of those checkouts                entry itself is pinned (bound onto itself: it can't be moved, removed or
                                                replaced), where present
+  the same wherever else the namespace shows the workspace (another mount of its file system whose root holds it: a
+  bind of a parent, a btrfs top level mounted elsewhere), since Landlock's rule on the workspace's folder holds there too
 Refused (OSError, nothing run): a link at any of those names or on the way to one (it would be followed to its target,
 and the name itself left free), a runtime folder that is a file, a protected file with another hard link (it would
-be written through that one), any step of the namespace or a bind that fails.
+be written through that one), a mount showing only part of the workspace elsewhere, any step of the namespace or a bind
+that fails.
 Not covered (a bind needs something there when the process starts): a protected name that isn't there yet outside the
-runtime folders (a file at the top of the workspace, or anywhere deeper), one in a checkout made or renamed since it
-started, and a protected name deeper than the top of the workspace and its checkouts. macOS denies those by name
+runtime folders (a file at the top of the workspace, or anywhere deeper), one in a checkout made since it started or
+that had no runtime folder of its own then, and a protected name deeper than the top of the workspace and its
+checkouts. macOS denies those by name
 (runtime-files-locked); here the platform's renderer reports what it didn't write (render-project-settings). Links
 inside a bound folder are left as they are, their targets as writable as before (as on macOS).
 
@@ -49,7 +54,6 @@ from __future__ import annotations
 
 import ctypes
 import errno
-import functools
 import os
 import pathlib
 import stat
@@ -293,6 +297,57 @@ def _checkouts(ws: int, roots: list[dict]) -> list[tuple[str, int]]:
     return out
 
 
+def _unescape(s: str) -> str:
+    import re
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+
+
+def _mountinfo() -> list[dict]:
+    """This namespace's mounts: {id, dev, root (the folder of its file system it shows), at (where)}."""
+    out = []
+    for line in pathlib.Path("/proc/self/mountinfo").read_text().splitlines():
+        f = line.split(" ")
+        out.append({"id": int(f[0]), "dev": f[2], "root": _unescape(f[3]), "at": _unescape(f[4])})
+    return out
+
+
+def _mount_id(path: str) -> int:
+    fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    try:
+        for line in pathlib.Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+            if line.startswith("mnt_id:"):
+                return int(line.split(":", 1)[1])
+    finally:
+        os.close(fd)
+    raise OSError(errno.ENOENT, f"no mount id for {path}")
+
+
+def _within(p: str, top: str) -> bool:
+    return top == "/" or p == top or p.startswith(top.rstrip("/") + "/")
+
+
+def _routes(ws_path: str) -> list[str]:
+    """Every other place this namespace shows the workspace's folder: another mount of the same file system whose root
+    holds it (a bind of a parent, a btrfs top level mounted elsewhere). A mount showing only part of the workspace is
+    refused (OSError): what its sessions load could be written there, under another name."""
+    infos = _mountinfo()
+    mid = _mount_id(ws_path)
+    me = next((m for m in infos if m["id"] == mid), None)
+    if me is None:
+        raise OSError(errno.ENOENT, f"the mount holding {ws_path} isn't in this namespace's list")
+    inner = os.path.normpath(os.path.join(me["root"], os.path.relpath(ws_path, me["at"])))
+    out = []
+    for m in infos:
+        if m["id"] == mid or m["dev"] != me["dev"]:
+            continue
+        if _within(inner, m["root"]):
+            out.append(os.path.normpath(os.path.join(m["at"], os.path.relpath(inner, m["root"]))))
+        elif _within(m["root"], inner):
+            raise OSError(errno.EXDEV, f"part of the workspace ({m['root']}) is also mounted at {m['at']}, where what "
+                                       "its sessions load couldn't be held read-only; unmount it there")
+    return out
+
+
 def _lock_place(place: int, rel: str, sp: dict, opened: list[int], locked: list[str]) -> None:
     """The binds in one place (the workspace, rel "", or a checkout in it): its runtime folders read-only with their
     writable entries back read-write inside, then its other protected names."""
@@ -357,16 +412,38 @@ def enter(sp: dict) -> list[str]:
                 raise OSError(errno.ENOTDIR, f"{r['name']} in {ws_path} is not a folder")
             for w in r["writable"]:
                 opened.append(_step(fd, w, f"{r['name']}/{w}", make=True))
+        want = os.fstat(ws)
         _unshare()
-        # opened again: a descriptor from before reaches the old namespace's mounts, which can't be cloned from here
-        ws = os.open(ws_path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-        opened.append(ws)
-        _lock_place(ws, "", sp, opened, locked)
-        # the checkouts only now, walked from the workspace through the binds just made (one opened before would bind
-        # under the read-only folder's old view, where nothing sees it)
-        for rel, fd in _checkouts(ws, sp["roots"]):
-            opened.append(fd)
-            _lock_place(fd, rel, sp, opened, locked)
+        checks = []
+        # the workspace, and every other place its file system shows it (found before any bind of ours): a write there
+        # reaches the same files, and Landlock's rule on the workspace's folder holds there too
+        for route in [ws_path, *_routes(ws_path)]:
+            # opened again: a descriptor from before reaches the old namespace's mounts, which can't be cloned from here
+            rfd = os.open(route, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+            opened.append(rfd)
+            got = os.fstat(rfd)
+            if (got.st_dev, got.st_ino) != (want.st_dev, want.st_ino):
+                if route == ws_path:
+                    raise OSError(errno.ESTALE, f"{ws_path} changed while it was being bound")
+                continue   # covered by another mount there: not a way to it
+            mine: list[str] = []
+            _lock_place(rfd, "", sp, opened, mine)
+            # the checkouts only now, walked from the workspace through the binds just made (one opened before would
+            # bind under the read-only folder's old view, where nothing sees it)
+            for rel, fd in _checkouts(rfd, sp["roots"]):
+                opened.append(fd)
+                held = []
+                for r in sp["roots"]:
+                    if (x := _walk(fd, r["name"], rel)) is not None:
+                        held.append(x)
+                opened += held
+                if held:   # pinned first: one moved away could be replaced by a folder of its own under that name
+                    fd = _bind(fd, ro=None)
+                    opened.append(fd)
+                _lock_place(fd, rel, sp, opened, mine)
+            checks.append((rfd, route, mine))
+            if route == ws_path:
+                locked = mine
         # nothing it runs keeps a capability here
         if libc().prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0):
             _fail("clearing ambient capabilities")
@@ -374,15 +451,16 @@ def enter(sp: dict) -> list[str]:
         for cap in range(last + 1):
             if libc().prctl(PR_CAPBSET_DROP, cap, 0, 0, 0):
                 _fail(f"dropping capability {cap}")
-        for rel in locked:   # each one read-only, seen through a fresh walk from the workspace
-            fd = _walk(ws, rel, ".")
-            if fd is None:
-                raise OSError(errno.ENOENT, f"{rel} can't be found after it was bound")
-            try:
-                if not os.fstatvfs(fd).f_flag & ST_RDONLY:
-                    raise OSError(errno.EPERM, f"{rel} is still writable after it was bound")
-            finally:
-                os.close(fd)
+        for rfd, route, mine in checks:   # each one read-only, seen through a fresh walk from where it is reached
+            for rel in mine:
+                fd = _walk(rfd, rel, route)
+                if fd is None:
+                    raise OSError(errno.ENOENT, f"{route}/{rel} can't be found after it was bound")
+                try:
+                    if not os.fstatvfs(fd).f_flag & ST_RDONLY:
+                        raise OSError(errno.EPERM, f"{route}/{rel} is still writable after it was bound")
+                finally:
+                    os.close(fd)
         try:   # the working folder through the new mounts (one inside a bound folder would reach the old view)
             os.chdir(os.getcwd())
         except OSError as e:
@@ -428,12 +506,33 @@ def _restricted() -> bool:
         return False
 
 
-@functools.cache
+RETRY_S = 300
+_last: tuple[float, tuple[str, str] | None] | None = None
+
+
 def probe() -> tuple[str, str] | None:
     """None when this machine lets the platform's Python make the namespace and bind read-only (tried in a child: the
     whole sequence); else (kind, why): kind "apparmor" when AppArmor's restriction on unprivileged user namespaces is
     on (the profile is what's missing), "other" for anything else (a container's seccomp profile, user namespaces off
-    in the kernel or by sysctl). Once per process."""
+    in the kernel or by sysctl). A yes is kept for the process; a no is tried again after RETRY_S, so a long-running
+    process (the capability runner) sees a profile the owner installed since."""
+    global _last
+    import time
+    now = time.monotonic()
+    if _last is None or (_last[1] is not None and now - _last[0] >= RETRY_S):
+        _last = (now, _probe_now())
+    return _last[1]
+
+
+def _cache_clear() -> None:
+    global _last
+    _last = None
+
+
+probe.cache_clear = _cache_clear
+
+
+def _probe_now() -> tuple[str, str] | None:
     if not sys.platform.startswith("linux"):
         return ("other", f"user and mount namespaces are Linux only ({sys.platform})")
     import shutil

@@ -324,9 +324,17 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      through `isolation` (a Landlock plan applied by `bin/landlock-exec`); capabilities carry a neutral definition
      (`capabilities/<name>.yaml`: adapters, network, write, read); gpu, pdf and a git-fenced project's jobs are refused
      on Linux with the reason. Lacks: a real Linux host (only the container is measured), and the `uv` capability itself
-     (its own branch). **Open, undecided (the owner has been asked):** on Linux a capability job can write the settings and
-     hook files its project's sessions load (hooks that run outside the sandbox, as the owner); its services have the same
-     gap, mitigated today only by `render-project-settings` rewriting the settings every 15 minutes.
+     (its own branch).
+   - **The protected files on Linux** (`capabilities.md` 12-04, "the protected files on Linux", the owner's decision):
+     built on a branch. A sandboxed project's services, jobs and capability runs enter a user and mount namespace of
+     their own (`bin/landlock_mounts.py`) where each runtime's own folder (made when missing) and every protected name
+     present at the workspace and its checkouts are bound read-only before Landlock; guarantee
+     `runtime-folders-locked`, needed by every project's policy, so where a namespace can't be made they are refused.
+     Detection is a real try; on Ubuntu's AppArmor restriction, `brunna init` and doctor print the one sudo command that
+     installs the platform's profile. Measured in `bin/linux-test` (now run with a namespace allowed, `LINUX_TEST_USERNS`).
+     Lacks: the profile on a real Ubuntu host (CI's `test-linux-egress` installs it; not yet seen to pass); a protected
+     name made later where nothing was, or deeper than the workspace and its checkouts, is still only caught by
+     `render-project-settings` every 15 minutes (`runtime-files-locked` stays macOS's).
    - **Service units** (`capabilities.md` 11-25): a sandboxed project's unit carries nothing of its entry but its command's
      words, the entry's environment and log apply inside, and only units the platform wrote are changed. Built on both
      OSes; lacks: `brunna uninstall` naming what it leaves (`render-services.left_behind()`), the scheduler's own per-job

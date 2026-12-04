@@ -400,6 +400,10 @@ Standard library only (ctypes), unprivileged; the same for services and command 
   not permitted") and `~/.ssh` is unreadable. Landlock itself refuses ptrace and `/proc/<pid>/environ` of processes
   outside the sandbox (measured: a child started before restricting, `cat /proc/<pid>/environ` → Permission denied;
   `/proc/self/environ` readable). With ABI ≥ 6 (kernel 6.12) signals and abstract unix sockets are scoped as well.
+- **Locked** (since 12-04): before all of the above, the process enters a user and mount namespace of its own where
+  what its project's sessions load settings and hooks from is bound read-only (`bin/landlock_mounts.py`; "12-04: the
+  protected files on Linux"). Where one can't be made (Ubuntu's AppArmor restriction without the platform's profile,
+  measured above), a sandboxed project's services and jobs are refused (`isolation.unmet`), not run without it.
 - **Refuses** (`can_sandbox()`): not Linux, an architecture without a seccomp entry (only x86_64 and aarch64), Landlock
   ABI < 4 (kernel < 6.7, or `landlock` not in the `lsm=` list).
 
@@ -420,7 +424,8 @@ passing the same run, not by reading its docs. The table below is the prose form
 | inbound only through localhost | yes | **no**: a service can bind `0.0.0.0:<its port>`; Landlock can't see the address and the unit's `IPAddressDeny` is dropped in a user unit. A host firewall is the place for this |
 | outbound domain allowlist (`policy.network`) | no (Seatbelt can't filter by domain) | **no**: needs a network namespace + proxy, i.e. user namespaces, refused above; not cheap, not implemented |
 | signals to the owner's other processes | blocked | only with ABI ≥ 6 (kernel 6.12); on 6.8 a service can signal the owner's processes |
-| what its sessions load settings, hooks and tools from (`policy.protect`, any depth, worktrees included) can't be written | yes (11-01) | **no**: Landlock only allows, and a write right on a folder covers everything under it; the renderer removes hooks the platform didn't write every 15 minutes. An open gap, not accepted; capability jobs have it too ("12-04: the runner on Linux") |
+| what its sessions load settings, hooks and tools from (`policy.protect`, any depth, worktrees included) can't be written (`runtime-files-locked`) | yes (11-01) | **no**, not whole: a name made later where nothing was, or deeper than the workspace and its checkouts, stays writable; the renderer removes hooks the platform didn't write every 15 minutes |
+| each runtime's own folder in the project and in its checkouts, and every protected name there when it starts, can't be written (`runtime-folders-locked`) | yes | yes, read-only binds in a user and mount namespace of its own (12-04, "the protected files on Linux"); where one can't be made, a sandboxed project's services, jobs and capability runs are refused |
 | programs that need unix sockets of their own (a local database socket, syslog) | allowed | refused (`EACCES`) |
 | nothing mounted, attached as a disk or unmounted (`no-mounts`, required; "11-15: no mounts") | yes (11-15) | yes (Landlock refuses every topology change) |
 
@@ -1057,11 +1062,10 @@ pins the `gpu` profile of a fixed policy, taken before the change). `capabilitie
 
 ### What Linux doesn't hold that macOS does (the adapter's limits, as for services)
 
-- **Open, undecided (the owner has been asked):** `policy.protect` isn't held. A job can write the settings and hook
-  files the project's sessions load, inside its own folder, and those hooks run outside the sandbox, as the owner. A
-  project's services on Linux have the same gap. Today it is mitigated only by `render-project-settings` rewriting the
-  settings every 15 minutes (removing hooks the platform didn't write); in between, a session could use a job to plant
-  one. This is not an accepted limit: refusing every job would refuse every sandboxed project, and the owner decides.
+- `policy.protect` is held by read-only binds since 12-04 ("12-04: the protected files on Linux" below), for jobs and
+  services alike, but only for what is there when the job starts: a protected name made later where nothing was
+  (outside the runtime's own folders) or deeper than the workspace and its checkouts stays writable, and is left to
+  `render-project-settings` (every 15 minutes) as before.
 - Signals: below ABI 6 (the 6.8 kernel measured) a job can signal the owner's other processes.
 - With `network: true`, outbound is to any address.
 
@@ -1086,3 +1090,106 @@ machine can't give it" (so a client can tell the two apart without reading the t
 The platform's own runs (model calls, agent calls, a service's CLI) get `TMPDIR` in a folder of their own in platform
 state (`.state/cap-runner/<project>/<id>.tmp`, beside their `.in.json`), which no sandbox reaches, removed when they end;
 only a capability job gets the adapter's temp area.
+
+## 12-04: the protected files on Linux
+
+The gap left open by "12-04: the runner on Linux": on Linux a sandboxed project's service, job or capability run could
+write the settings and hook files its project's sessions load (`policy.protect`, `policy.protect_roots`), and those hooks
+run outside the sandbox, as the owner. Landlock only grants whole trees, so it can't carve a file out of the writable
+workspace.
+
+### The owner's decision (12-04)
+
+- On Linux such processes run in a user and mount namespace of their own, where the protected files and folders are
+  re-bound read-only before Landlock and seccomp are applied. Only those paths: the rest of the workspace stays writable.
+- Whether that works is tried, never decided by distribution name. Where AppArmor blocks it
+  (`kernel.apparmor_restrict_unprivileged_userns=1`, Ubuntu 23.10 and later), the platform ships an AppArmor profile for
+  its Python and `brunna init` prints the one command the owner runs with sudo. The platform never runs sudo and never
+  changes the machine's settings. Blocked for any other reason, or the profile missing: the project's services, jobs and
+  capability runs are refused, never run with those paths writable; `brunna doctor` says why and what to do.
+- macOS is unchanged.
+
+### As built: `bin/landlock_mounts.py`
+
+`landlock.restrict` enters the namespace first when the plan carries `locks` (`landlock_mounts.spec(pol)`: the
+workspace and the same neutral names Seatbelt denies; a service's plan and a capability job's plan alike, the job's plan
+file now `"v": 2`, and one without `locks` is refused). Then, in order:
+
+1. As the user, before anything else: each runtime's own folder at the top of the workspace (`protect_roots`) and its
+   writable entries (the worktrees folder) are made when missing (empty folders, which git doesn't see), never through a
+   link.
+2. `unshare(CLONE_NEWUSER | CLONE_NEWNS)`, `setgroups` denied, only its own uid and gid mapped, mounts made private.
+3. Each runtime folder at the workspace: its writable entries cloned as they are (`open_tree`), the folder cloned and set
+   read-only (`mount_setattr`, recursive) and attached over itself (`move_mount`), the writable entries attached back
+   read-write inside it. Then the same, where present, in each checkout in a writable entry (walked from the workspace
+   after those binds, so the binds land in the view everything sees); a checkout holding a runtime folder is pinned
+   first (bound onto itself), so it can't be moved aside and replaced by a folder of its own under its name. Then each other protected name present at the
+   workspace and in those checkouts: a file, or a folder named whole, read-only; a folder named only as the entry itself,
+   pinned (bound onto itself as it is).
+4. Every path is opened one component at a time with `O_PATH | O_NOFOLLOW`, and the mount calls take those descriptors,
+   so nothing is followed. Refused (nothing run): a link at a protected name or on the way to one; a runtime folder that
+   is a file; a protected file with another hard link (it would be written through that one).
+   The same binds are made wherever else the namespace shows the workspace (`/proc/self/mountinfo`: another mount of
+   its file system whose root holds it, such as a bind of a parent or a btrfs top level mounted elsewhere), since
+   Landlock's rule on the workspace's folder follows its inode there; a mount showing only part of the workspace
+   elsewhere is refused.
+5. The ambient capabilities cleared and the bounding set dropped, so nothing it runs holds a capability in the
+   namespace (with only its own uid mapped they drop at exec anyway). Each read-only bind checked `ST_RDONLY` through a
+   fresh walk. The working folder entered again (one inside a bound folder would still reach the old, writable view).
+6. Landlock and seccomp as before. Landlock refuses every mount, unmount and remount from inside, a nested user
+   namespace's included.
+
+Inside, a protected file gives `EROFS`; renaming or removing a bound folder or file gives `EBUSY`; moving something
+across a bind gives `EXDEV`, so no hard link to a bound file can be made from inside.
+
+The guarantee is `runtime-folders-locked` (`isolation.GUARANTEES`). Landlock declares it only where
+`landlock_mounts.probe()` made a namespace (the whole sequence on a throwaway folder in the platform's private temp
+area, in a child; a yes kept for the process, a no tried again after 5 minutes, so the long-running capability runner
+sees a profile installed since); Seatbelt declares it outright (its denies cover more). A policy with `protect` or
+`protect_roots`, which every project has, needs it (`isolation.NEEDS`), so where it is missing `unmet` refuses the
+project's services and jobs (sandboxed-run, exit 78), its capability runs (`cap_refusal`), and the platform's own runs
+as the project (`as_project`, `brunna test`) with the reason and the fix. Installed services don't need it: they
+write no project's folder.
+
+Not covered, and said so (Seatbelt denies these by name; `runtime-files-locked` stays undeclared on Linux): a
+protected name that isn't there when the process starts, outside the runtime folders (a file such as the MCP list at
+the top of the workspace, a skills folder); one in a checkout made after it started, or one that had no runtime folder
+of its own then (that checkout isn't pinned, so it can be moved aside and a folder of the process's own put there);
+anything
+deeper than the workspace and its checkouts. `render-project-settings` still reports and removes what the platform
+didn't write there. Links inside a bound folder are kept as they are, their targets as writable as before (as on
+macOS). A process started before this change keeps its old view until it restarts.
+
+### Detection and what the owner is told
+
+`landlock_mounts.probe()` → None, or `(kind, why)`: `apparmor` when the sysctl is on and `unshare` itself succeeded
+(AppArmor's restriction lets it, then refuses the maps or the mounts), with whether `/etc/apparmor.d/brunna-userns` is
+missing or doesn't cover this interpreter; `other` for everything else (a container's seccomp profile refusing
+`unshare`, user namespaces off). `brunna init` prints, on Linux only:
+
+    <hub>/bin/py <hub>/bin/landlock_mounts.py --apparmor-profile | sudo tee /etc/apparmor.d/brunna-userns >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/brunna-userns
+
+`brunna doctor` has a row (red when a project is sandboxed) with the reason and that command, or what to allow.
+
+The profile attaches to the platform's Python as AppArmor sees it exec'd (links resolved) and grants only `userns`,
+`flags=(unconfined)`, as Ubuntu's own profiles do for browsers and container tools. Everything that interpreter runs
+gains it, the sandboxed processes too, which Landlock keeps from mounting anything in one. A new Python (uv moves to
+another patch release) needs the profile installed again; doctor says so.
+
+### Measured (12-04)
+
+- `bin/linux-test` (Debian 13 container, colima's Ubuntu kernel 6.8.0 with the AppArmor restriction on): as an ordinary
+  user under Docker's defaults, `unshare(CLONE_NEWUSER)` is refused by Docker's seccomp profile; with seccomp
+  unconfined, `unshare` succeeds and the uid map (AppArmor unconfined) or the first mount (Docker's AppArmor profile)
+  is refused, which is the AppArmor case. The VM's sysctl was not changed. `bin/linux-test` now starts the container as
+  root with `CAP_SYS_ADMIN` and no AppArmor profile, and runs the tests as the ordinary user with that one capability
+  ambient (`LINUX_TEST_USERNS=0`: the defaults). There the real probe passes: `tests.test_sandboxed_services.Conformance`
+  checks `runtime-folders-locked` through `sandboxed-run` (a file in the runtime folder and a protected file not
+  written, moved, removed, unmounted or remounted, from inside or from a user namespace made inside; its writable entry
+  and the rest of the workspace written), `tests.test_landlock_mounts.Real` the binds one by one, and
+  `tests.test_cap_adapters.LinuxJob` a capability job through the runner.
+- macOS: the Seatbelt profiles are unchanged (`seatbelt.py` only declares the new guarantee); `Conformance` passes with
+  the new probe lines.
+
+Not verified: the AppArmor profile on a real Ubuntu host (CI's `test-linux-egress` job installs it on GitHub's
+ubuntu-24.04 runner and runs the probe; not run from here), a Linux host outside a container.

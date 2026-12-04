@@ -489,9 +489,15 @@ memory tracking and runs nothing long-lived (most projects) needs nothing under 
   owner's `brunna push <project> [<branch>]` (`bin/git_remote.py`): bundled as the project, pushed by the owner's git
   from a platform-owned bare repo, fast-forward only (git-broker.md, "Owner-run push, built first").
   Such a project's own services and command jobs run sandboxed as well (`bin/sandboxed-run` → `bin/isolation.py`, one
-  adapter per OS: `seatbelt.service_profile` on macOS, `bin/landlock.py` (Landlock + seccomp) on Linux; never
-  unsandboxed: no working adapter means not run; each adapter declares its guarantees, `isolation.REQUIRED` must be
-  among them, and the `Conformance` tests run one probe through whichever adapter the machine has; `brunna.json` `service_sandbox_exempt` holds a project back temporarily).
+  adapter per OS: `seatbelt.service_profile` on macOS, `bin/landlock.py` (Landlock + seccomp) on Linux, entered after
+  a user and mount namespace of its own where what its sessions load settings and hooks from is bound read-only
+  (`bin/landlock_mounts.py`, tried, never guessed; on Ubuntu's AppArmor restriction the owner installs the platform's
+  profile once, the sudo command init and doctor print; where it can't be made the project's services, jobs and
+  capability runs are refused, `isolation.NEEDS`; docs/design/capabilities.md, "12-04: the protected files on Linux");
+  never unsandboxed: no working adapter means not run; each adapter declares its guarantees, `isolation.REQUIRED` must
+  be among them, and the `Conformance` tests run one probe through whichever adapter the machine has (`bin/linux-test`
+  allows the namespace, `LINUX_TEST_USERNS=0` doesn't); `brunna.json` `service_sandbox_exempt` holds a project back
+  temporarily).
   `brunna test` runs such a project's tiers the same way whoever starts it, the owner's commit through the commit gate
   included (`isolation.run_as_project`: by folder, in a fixed environment; refused where it can't sandbox), so
   `service_sandbox_exempt` also means its tiers run as whoever commits.

@@ -38,10 +38,17 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: bin/setup-python
       - run: bin/py bin/landlock_egress.py --check
+      # the platform's AppArmor profile, installed as an owner would (the command init prints; Ubuntu 24.04 restricts
+      # unprivileged user namespaces), so a sandboxed project's protected files are bound read-only here
+      # (docs/design/capabilities.md, "12-04: the protected files on Linux")
+      - run: |
+          bin/py bin/landlock_mounts.py --apparmor-profile | sudo tee /etc/apparmor.d/brunna-userns >/dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/brunna-userns
       # the tests' temp folder outside the system's, as bin/linux-test makes it (every sandbox may read /tmp)
       - run: |
           mkdir -m 700 -p "$HOME/tmp"
-          TMPDIR="$HOME/tmp" bin/py -m unittest tests.test_installed_services tests.test_sandboxed_services
+          TMPDIR="$HOME/tmp" bin/py -c 'import sys; sys.path.insert(0, "bin"); import landlock_mounts as m; p = m.problem(); print(p or "user namespace: ok"); sys.exit(1 if p else 0)'
+          TMPDIR="$HOME/tmp" bin/py -m unittest tests.test_installed_services tests.test_sandboxed_services tests.test_landlock_mounts
         env:
           AGENT_HUB_LANG_UI: en
           AGENT_HUB_LANG_CONTENT: en

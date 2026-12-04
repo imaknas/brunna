@@ -344,7 +344,9 @@ marker's bucket name matches the installed uv's).
 ## Linux
 
 Landlock only allows: a write right on a folder covers everything below it, and it can't deny a name inside a writable
-tree (`landlock.py`'s header, and why it doesn't declare `runtime-files-locked`). So on Linux nothing stops a sandboxed
+tree (`landlock.py`'s header, and why it doesn't declare `runtime-files-locked`; the read-only binds of 12-04,
+`capabilities.md` "the protected files on Linux", hold only what is there when a process starts, and `.git` isn't among
+them: a nested repo is a new name). So on Linux nothing stops a sandboxed
 service or job from writing `.git/config` or making a nested repo. The fence isn't offered there: the scan still runs
 and neutralises on its schedule (detection with a window, not prevention), the status row says "not supported on this
 OS", and a sandboxed project's sessions of any runtime whose git runs as the user count as **not confined** on Linux

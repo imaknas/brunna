@@ -93,11 +93,22 @@ class Probe(unittest.TestCase):
                 mock.patch.object(lm, "_restricted", lambda: False):
             self.assertEqual(lm.probe()[0], "other")
 
-    def test_tried_once_per_process(self):
-        with self.child(0, "ok\n") as run:
+    def test_a_yes_is_tried_once_per_process(self):
+        with self.child(0, "ok\n") as run, mock.patch.object(lm, "RETRY_S", 0):
             lm.probe()
             lm.probe()
         self.assertEqual(run.call_count, 1)
+
+    def test_a_no_is_tried_again_later(self):
+        """A long-running runner sees the profile the owner installed since."""
+        with self.child(1, "fail: uid_map: Operation not permitted\n") as run, \
+                mock.patch.object(lm, "_restricted", lambda: False):
+            lm.probe()
+            lm.probe()
+            self.assertEqual(run.call_count, 1, "not before RETRY_S")
+            with mock.patch.object(lm, "RETRY_S", 0):
+                lm.probe()
+            self.assertEqual(run.call_count, 2)
 
 
 class Refusal(unittest.TestCase):
@@ -213,6 +224,7 @@ out["mv-root"] = tried(lambda: os.rename(os.path.join(ws, ".rt"), os.path.join(w
 out["mv-pin"] = tried(lambda: os.rename(os.path.join(ws, ".pin"), os.path.join(ws, "moved")))
 out["rm-ctlf"] = tried(lambda: os.unlink(os.path.join(ws, ".ctlf")))
 out["mkdir-wt"] = tried(lambda: os.mkdir(os.path.join(ws, ".rt", "wt", "other")))
+out["mv-co"] = tried(lambda: os.rename(os.path.join(ws, ".rt", "wt", "co"), os.path.join(ws, ".rt", "wt", "co2")))
 caps = dict(l.split(":", 1) for l in open("/proc/self/status").read().splitlines() if ":" in l)
 out["caps"] = [caps[k].strip() for k in ("CapAmb", "CapBnd")]
 print(json.dumps(out))
@@ -252,7 +264,7 @@ class Real(unittest.TestCase):
             self.assertEqual(got[rel], "ok", rel)
         # not there when it started: a bind can't hold it (the documented limit; macOS denies it by name)
         self.assertEqual(got["sub/deeper/.ctlf"], "ok")
-        for rel in ("mv-root", "mv-pin", "rm-ctlf"):
+        for rel in ("mv-root", "mv-pin", "rm-ctlf", "mv-co"):   # mv-co: a checkout with its own runtime folder
             self.assertEqual(got[rel], errno.EBUSY, rel)
         self.assertEqual(got["caps"], ["0000000000000000"] * 2, "no capability left to what it runs")
         self.assertEqual((self.ws / ".rt" / "kept").read_text(), "x")
@@ -286,6 +298,46 @@ class Real(unittest.TestCase):
         (self.ws / ".rt" / "wt" / "co").symlink_to(self.tmp / "elsewhere")
         got = self.run_child()
         self.assertEqual(got["locked"], [".rt"], "not followed: nothing bound at its target")
+
+    def other_route(self, src, dst):
+        """enter() in a namespace where src is also mounted at dst (a bind of a parent, a btrfs top level mounted
+        elsewhere); what it locked, and whether the protected file can be written through dst."""
+        dst.mkdir()
+        code = r"""
+import ctypes, json, os, sys
+sys.path.insert(0, sys.argv[1])
+import landlock_mounts as lm
+lm._unshare()
+if lm.libc().mount(sys.argv[2].encode(), sys.argv[3].encode(), None, 0x1000 | 0x4000, None):   # MS_BIND | MS_REC
+    print(json.dumps({"setup": ctypes.get_errno()})); sys.exit(0)
+try:
+    lm.enter(json.loads(sys.argv[5]))
+except OSError as e:
+    print(json.dumps({"refused": e.errno, "why": str(e)})); sys.exit(0)
+try:
+    open(sys.argv[4], "a").close(); print(json.dumps({"write": "ok"}))
+except OSError as e:
+    print(json.dumps({"write": e.errno}))
+"""
+        sp = lm.spec({"workspace": self.ws, "protect_roots": POL_ROOTS, "protect": POL_NAMES})
+        target = dst / os.path.relpath(self.ws / ".rt" / "kept", src)
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(BIN), str(src), str(dst), str(target),
+                            json.dumps(sp)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_the_workspace_shown_elsewhere_is_bound_there_too(self):
+        (self.ws / ".rt").mkdir()
+        (self.ws / ".rt" / "kept").write_text("x")
+        got = self.other_route(self.tmp, self.tmp.parent / (self.tmp.name + "-alt"))
+        self.addCleanup(shutil.rmtree, self.tmp.parent / (self.tmp.name + "-alt"), ignore_errors=True)
+        self.assertEqual(got, {"write": errno.EROFS})
+
+    def test_part_of_the_workspace_shown_elsewhere_is_refused(self):
+        (self.ws / ".rt").mkdir()
+        (self.ws / ".rt" / "kept").write_text("x")
+        got = self.other_route(self.ws / ".rt", self.tmp / "alt")
+        self.assertEqual(got.get("refused"), errno.EXDEV, got)
 
     def test_another_hard_link_is_refused(self):
         (self.ws / ".rt").mkdir()
