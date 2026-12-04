@@ -1027,16 +1027,21 @@ def push_folder(name: str) -> None:
 
 def uv_unsupported(name: str, doc: dict, index: dict) -> list[str]:
     """For a switched-on project whose sessions get no uv wrapper here (runtime_claude.uv_path's Unsupported: the runner
-    can't run the uv capability on this machine), why; nothing for any other project."""
+    can't run the uv capability on this machine), or no git wrapper and broker socket (policy.session_git: the
+    broker can't run on this machine), why; nothing for any other project."""
     import runtime_ports
     pol = policy.policy(name, doc, index)
     if not pol.get("git_fence"):
         return []
+    out = []
     try:
         runtime_claude.uv_path(pol)
     except runtime_ports.Unsupported as e:
-        return [_("its sessions have no uv: {why}", why=e)]
-    return []
+        out.append(_("its sessions have no uv: {why}", why=e))
+    if not policy.session_git(pol):   # the broker can't run here: its sessions' git is the real one, fenced
+        import git_broker
+        out.append(_("its sessions' git can't reach the platform's broker: {why}", why=git_broker.unsupported() or "-"))
+    return out
 
 
 def uv_renamed(old: str, new: str) -> None:

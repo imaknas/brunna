@@ -369,7 +369,9 @@ def session_settings(pol: dict) -> tuple[dict, list[str], list[str]]:
     where no control tree may be built (_protect_rules). Never in settings() itself: platform_settings, leases and the
     services' profiles are made from the same policy and must not carry it (r2 S-h, S-i). And, its sessions' only too:
     the switches a settings file the project commits could turn on next to these (the local file's value wins:
-    docs/design/capabilities.md, "A project's own settings files")."""
+    docs/design/capabilities.md, "A project's own settings files"). A switched-on project's sessions reach the git
+    broker's session socket (allowUnixSockets), as only they get the wrapper that uses it (session_env)."""
+    import policy
     extra = [_tilde(p) for p in pol.get("session_write") or []]
     sandbox, deny, allow = settings({**pol, "write": [*pol["write"], *[w for w in extra if w not in pol["write"]]]})
     mine = user_settings()
@@ -377,6 +379,11 @@ def session_settings(pol: dict) -> tuple[dict, list[str], list[str]]:
     net = theirs.get("network") if isinstance(theirs.get("network"), dict) else {}
     sandbox["autoAllowBashIfSandboxed"] = theirs.get("autoAllowBashIfSandboxed") is True   # the owner's own, else off, as by default
     sandbox["network"]["allowAllUnixSockets"] = net.get("allowAllUnixSockets") is True
+    # a project whose git goes through the platform: its git wrapper reaches the broker's session socket, and only that
+    # one of the broker's (the sandbox refuses every Unix socket it doesn't list), as named and as it resolves: the
+    # sandbox matches the path it connects to (policy.session_git; docs/design/git-broker.md step 4)
+    if (git := policy.session_git(pol)):
+        sandbox["network"]["allowUnixSockets"] = list(git["spellings"])
     # a deny here holds whatever any file allows reading (a denyRead entry doesn't: an allowRead inside it wins). Linux
     # gets what exists: what a mount is made of, and what the tool does with one that isn't there isn't measured
     sandbox["credentials"] = {"files": [{"path": p, "mode": "deny"} for p in _unread(pol)
@@ -499,38 +506,34 @@ def _other_controls(pol: dict) -> list[pathlib.Path]:
 def session_env(pol: dict) -> dict[str, str]:
     """The settings file's env for a sandboxed project's sessions: its own tool caches (policy.py env), and no git of the CLI's own
     in the folder. A session a person opens has the tool's own protection; this is reinforcement. A project whose git goes
-    through the platform finds the platform's uv first on PATH (uv_path): it runs uv through the runner (the uv
-    capability), since uv's cache holds a .git marker and the session writes no .git anywhere (the owner's
-    "uv-via-runner", docs/design/git-broker.md step 4)."""
-    return {**(pol.get("env") or {}), **_uv_env(pol), **NO_FOLDER_GIT, **neutral_env()}
+    through the platform finds the platform's git and uv first on PATH (_platform_env): its git writes go to the broker
+    on its session socket, and its uv runs through the runner (the uv capability), since uv's cache holds a .git marker
+    and the session writes no .git anywhere (the owner's "uv-via-runner", docs/design/git-broker.md step 4)."""
+    return {**(pol.get("env") or {}), **_platform_env(pol), **NO_FOLDER_GIT, **neutral_env()}
 
 
-def _uv_env(pol: dict) -> dict[str, str]:
-    """The uv wrapper's PATH for a switched-on project's sessions, where the runner can give the uv capability; none
-    where it can't (Linux: the runner refuses every job of such a project, isolation.cap_refusal), and its uv then
-    can't write the uv root either: said by uv_path's Unsupported, never run on."""
-    import runtime_ports
-    if not pol.get("git_fence"):
-        return {}
-    try:
-        return {"PATH": uv_path(pol)}
-    except runtime_ports.Unsupported:   # no wrapper: render-project-settings --report says why (uv_path)
-        return {}
+def _platform_env(pol: dict) -> dict[str, str]:
+    """A switched-on project's sessions' PATH (policy.session_path: the platform's git, then its uv, each where
+    this machine serves it), and the broker's session socket its git wrapper forwards writes to (GIT_SOCKET, as
+    sandboxed-run names it for services). The settings file's PATH replaces the session's whole: the tool doesn't expand
+    $PATH in it (measured 12-04 on 2.1.335: `env: command not found`). Nothing for any other project."""
+    import names
+    import policy
+    out = {}
+    if (path := policy.session_path(pol)):
+        out["PATH"] = path
+    if (git := policy.session_git(pol)):
+        names.env_set(out, "GIT_SOCKET", git["socket"])
+    return out
 
 
 def uv_path(pol: dict | None = None) -> str:
-    """A switched-on project's sessions' PATH: the folder holding only the platform's `uv` first, then the platform's
-    PATH. The settings file's value replaces the session's whole: the tool doesn't expand $PATH in it (measured 12-04
-    on 2.1.335: `env: command not found`), so the wrapper can't be put before the session's own PATH. A shell startup
-    file that puts a real uv first again fails closed: that uv can't write the uv root. Raises runtime_ports.Unsupported
-    when this machine's runner can't run the uv capability for the project (isolation.cap_refusal: on Linux, every job
-    of a project whose git goes through the platform)."""
-    import hubconf
-    import isolation
-    import runtime_ports
-    if pol is not None and (why := isolation.cap_refusal("uv", pol)):
-        raise runtime_ports.Unsupported(f"uv through the platform's runner isn't available here: {why}")
-    return f"{hubconf.ROOT / 'bin' / 'uv-wrapper'}:{hubconf.LAUNCHD_PATH}:/usr/sbin:/sbin"
+    """The folder holding only the platform's `uv` (policy.uv_wrapper), first on a switched-on project's
+    sessions' PATH after its git. Raises runtime_ports.Unsupported when this machine's runner can't run the uv
+    capability for the project (isolation.cap_refusal: on Linux, every job of a project whose git goes through the
+    platform): the settings report says so."""
+    import policy
+    return policy.uv_wrapper(pol)
 
 
 # What a settings file's env could set that makes the shells of the session or of its hooks run something else, or tells

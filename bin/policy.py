@@ -455,6 +455,55 @@ def git_broker(doc: dict | None, name: str, state: pathlib.Path | None = None) -
             "wrapper_dir": str(hubconf.ROOT / "bin" / "git-wrapper")}
 
 
+def session_git(pol: dict) -> dict | None:
+    """For a project whose git goes through the platform (policy git_fence), where its sessions reach the git broker
+    (docs/design/git-broker.md, step 4): {"wrapper_dir": the folder holding only the platform's `git`, "socket": the
+    broker's session socket, "spellings": that socket as named and as it resolves}. None for any other project, and
+    where the broker can't run on this machine (git_broker.unsupported: Linux's Landlock): those sessions keep the real
+    git, which the fence refuses at every write. Any runtime's sessions; each adapter renders it in its own syntax."""
+    gb = pol.get("git_broker")
+    if not pol.get("git_fence") or not gb:
+        return None
+    import git_broker
+    if git_broker.unsupported():
+        return None
+    sock = str(gb["session"])
+    return {"wrapper_dir": str(gb["wrapper_dir"]), "socket": sock,
+            "spellings": list(dict.fromkeys([sock, os.path.realpath(sock)]))}
+
+
+def uv_wrapper(pol: dict | None = None) -> str:
+    """The folder holding only the platform's `uv`, which runs uv through the capability runner (the owner's
+    "uv-via-runner", docs/design/git-broker.md step 4). Raises Unsupported when this machine's runner can't run the uv
+    capability for the project (isolation.cap_refusal: on Linux, every job of a project whose git goes through the
+    platform)."""
+    import isolation
+    import runtime_ports
+    if pol is not None and (why := isolation.cap_refusal("uv", pol)):
+        raise runtime_ports.Unsupported(f"uv through the platform's runner isn't available here: {why}")
+    return str(hubconf.ROOT / "bin" / "uv-wrapper")
+
+
+def session_path(pol: dict) -> str | None:
+    """A switched-on project's sessions' PATH, whole: the platform's `git` (session_git) first, then its `uv`
+    (uv_wrapper), then the platform's PATH. Each wrapper only where this machine serves it, whatever the other does.
+    Whole, never put before the session's own PATH: a tool may not expand $PATH in a value it sets (Claude Code doesn't,
+    measured 12-04 on 2.1.335), and a shell startup file that puts a real git or uv first again fails closed (the fence
+    refuses their writes). None for any other project, and where neither wrapper is served (its PATH is then the
+    tool's own, as before)."""
+    import runtime_ports
+    if not pol.get("git_fence"):
+        return None
+    parts = []
+    if (git := session_git(pol)):
+        parts.append(git["wrapper_dir"])
+    try:
+        parts.append(uv_wrapper(pol))
+    except runtime_ports.Unsupported:   # said by the settings report (render-project-settings.uv_unsupported)
+        pass
+    return ":".join([*parts, hubconf.LAUNCHD_PATH, "/usr/sbin", "/sbin"]) if parts else None
+
+
 def push_request_dir(name: str) -> pathlib.Path:
     """<push_dir>/<project>: the project's session request folder (docs/design/platform-push.md, "Who may request"), made
     by the platform (render-project-settings, take-in); only its sessions write it (session_write)."""

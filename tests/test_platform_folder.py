@@ -188,12 +188,14 @@ class Rendering(Workspaces):
         self.assertEqual(sandbox["filesystem"]["allowWrite"], list(pol["write"]))
 
     def test_uv_runs_through_the_runner_only_for_a_switched_on_project(self):
+        import git_broker
         import isolation
-        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):   # a machine whose runner can
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None), \
+                mock.patch.object(git_broker, "unsupported", lambda: None):   # a machine whose runner and broker can
             env = rc.session_env(self.pol("on"))
         self.assertEqual(env["UV_CACHE_DIR"], str(self.uv("on")))
         self.assertNotIn("UV_NO_CACHE", env)
-        self.assertEqual(env["PATH"].split(":")[0], str(BIN / "uv-wrapper"))
+        self.assertEqual(env["PATH"].split(":")[:2], [str(BIN / "git-wrapper"), str(BIN / "uv-wrapper")])
         self.assertEqual(sorted(p.name for p in (BIN / "uv-wrapper").iterdir()), ["uv"])
         self.assertIn("--cap uv -- uv", (BIN / "uv-wrapper" / "uv").read_text())
         self.assertNotIn("PATH", rc.session_env(self.pol("off")))
@@ -332,32 +334,117 @@ class UvNetwork(Workspaces):
 
 
 
+
+class SessionGit(Workspaces):
+    """A switched-on project's sessions write their git through the broker (docs/design/git-broker.md, step 4): the
+    platform's git first on their PATH, before its uv, GIT_SOCKET naming the broker's session socket, and that socket,
+    as named and as it resolves, the one Unix socket of the broker's the sandbox lets them reach. Only its sessions'
+    rendering: the shared settings (confined runs, services' policy) carry no socket, and no other project's changes."""
+
+    def setUp(self):
+        super().setUp()
+        import git_broker
+        import isolation
+        self.state = self.tmp / "state"
+        for name, obj, fn in (("cap_refusal", isolation, lambda cap, pol=None: None),
+                              ("unsupported", git_broker, lambda: None)):
+            p = mock.patch.object(obj, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(hubconf, "STATE", self.state)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def sock(self, name="on") -> str:
+        return str(self.state / "git-broker" / name / "session")
+
+    def test_the_session_env(self):
+        env = rc.session_env(self.pol("on"))
+        self.assertEqual(env["PATH"], ":".join([str(BIN / "git-wrapper"), str(BIN / "uv-wrapper"), hubconf.LAUNCHD_PATH,
+                                                "/usr/sbin", "/sbin"]))
+        self.assertEqual(names.env("GIT_SOCKET", environ=env), self.sock())
+        self.assertEqual(sorted(p.name for p in (BIN / "git-wrapper").iterdir()), ["git"])
+        off = rc.session_env(self.pol("off"))
+        self.assertNotIn("PATH", off)
+        self.assertIsNone(names.env("GIT_SOCKET", environ=off))
+
+    def test_the_socket_in_the_sandbox(self):
+        sandbox, _deny, _allow = rc.session_settings(self.pol("on"))
+        self.assertEqual(sandbox["network"]["allowUnixSockets"], [self.sock()])
+        self.assertNotIn("allowUnixSockets", rc.session_settings(self.pol("off"))[0]["network"])
+        # the shared rendering (a confined run's platform_settings, the services' policy) never carries it
+        self.assertNotIn("allowUnixSockets", rc.settings(self.pol("on"))[0]["network"])
+
+    def test_the_socket_as_it_resolves(self):
+        real = self.tmp / "real-state"
+        real.mkdir()
+        self.state.symlink_to(real)
+        got = rc.session_settings(self.pol("on"))[0]["network"]["allowUnixSockets"]
+        self.assertEqual(got, [self.sock(), str(real / "git-broker" / "on" / "session")])
+
+    def test_where_the_broker_cant_run(self):
+        import git_broker
+        with mock.patch.object(git_broker, "unsupported", lambda: "no broker here"):
+            env = rc.session_env(self.pol("on"))
+            self.assertEqual(env["PATH"].split(":")[0], str(BIN / "uv-wrapper"), "uv's wrapper all the same")
+            self.assertNotIn(str(BIN / "git-wrapper"), env["PATH"].split(":"))
+            self.assertIsNone(names.env("GIT_SOCKET", environ=env))
+            self.assertNotIn("allowUnixSockets", rc.session_settings(self.pol("on"))[0]["network"])
+
+    def test_where_the_runner_cant_run_uv(self):
+        import isolation
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "no runner here"):
+            env = rc.session_env(self.pol("on"))
+        self.assertEqual(env["PATH"].split(":")[0], str(BIN / "git-wrapper"), "git's wrapper all the same")
+        self.assertNotIn(str(BIN / "uv-wrapper"), env["PATH"].split(":"))
+        self.assertEqual(names.env("GIT_SOCKET", environ=env), self.sock())
+
+    def test_the_user_allowing_every_socket_keeps_the_list(self):
+        with mock.patch.object(rc, "user_settings", lambda: {"sandbox": {"network": {"allowAllUnixSockets": True}}}):
+            net = rc.session_settings(self.pol("on"))[0]["network"]
+        self.assertIs(net["allowAllUnixSockets"], True)
+        self.assertEqual(net["allowUnixSockets"], [self.sock()])
+
+
 class UvWhereTheRunnerCant(Workspaces):
     """Where the runner can't give the uv capability (Linux: every job of a switched-on project is refused), its
     sessions get no wrapper, and uv_path says why (runtime_ports.Unsupported); other projects are as before."""
 
     def test_no_wrapper_and_said(self):
+        import git_broker
         import isolation
-        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "the git fence needs git-dirs-fenced"):
+        why = "the git fence needs git-dirs-fenced"
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: why), \
+                mock.patch.object(git_broker, "unsupported", lambda: why):   # Linux: neither runs
             self.assertNotIn("PATH", rc.session_env(self.pol("on")))
             with self.assertRaises(runtime_ports.Unsupported) as got:
                 rc.uv_path(self.pol("on"))
             self.assertIn("git-dirs-fenced", str(got.exception))
             self.assertNotIn("PATH", rc.session_env(self.pol("off")))
-        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None), \
+                mock.patch.object(git_broker, "unsupported", lambda: why):
             self.assertEqual(rc.session_env(self.pol("on"))["PATH"].split(":")[0], str(BIN / "uv-wrapper"))
 
     def test_the_report_says_why(self):
         import isolation
         rps = load(BIN / "render-project-settings.py", "rps_uv_report")
+        import git_broker
         idx = {"projects": self.docs}
-        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "no runner here"):
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "no runner here"), \
+                mock.patch.object(git_broker, "unsupported", lambda: None):
             got = rps.uv_unsupported("on", self.docs["on"], idx)
             self.assertEqual(len(got), 1)
             self.assertIn("no runner here", got[0])
             self.assertEqual(rps.uv_unsupported("off", self.docs["off"], idx), [])
-        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None):
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None), \
+                mock.patch.object(git_broker, "unsupported", lambda: None):
             self.assertEqual(rps.uv_unsupported("on", self.docs["on"], idx), [])
+        with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None), \
+                mock.patch.object(git_broker, "unsupported", lambda: "no broker here"):
+            got = rps.uv_unsupported("on", self.docs["on"], idx)
+            self.assertEqual(len(got), 1)
+            self.assertIn("no broker here", got[0])
+            self.assertEqual(rps.uv_unsupported("off", self.docs["off"], idx), [])
 
     def test_a_bug_in_the_runners_check_is_not_hidden(self):
         import isolation
