@@ -244,10 +244,13 @@ def no_room(runtime: str, check: Check) -> str | None:
         return _("what today's runs cost can't be told: {e}", e=type(e).__name__)
 
 
-def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pair: str | None = None) -> dict:
+def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pair: str | None = None,
+        named: list[str] | None = None) -> dict:
     """Every check (or only these) of runtime against exe; the result document (not written). pair: the platform's
     current copy, which a check of a session's version pairs it with (sessions-fork); with none such a check pairs the
-    binary with itself."""
+    binary with itself. named: the checks a person named (the CLI's --only), which run even while nothing needs them;
+    a list given only as `only` (the nightly jobs') doesn't make a check that holds switched-on projects run while none
+    is."""
     mod = runtime_ports._module(runtime)
     if not versioned(runtime):
         raise RuntimeError(_("the runtime {runtime} has no distribution port: it is unversioned, nothing to check",
@@ -270,12 +273,12 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
         # refresh of that login could fall due while they run (section 3a; runtime-codex.md, Step 1 r2, S4)
         todo = [c for c in todo if not c.login] + [c for c in todo if c.login]
         window = getattr(mod, "login_window", None)
-        # a check that holds switched-on projects only costs no run while none is (unless named with --only)
-        unneeded = not only and any(c.holds == runtime_ports.HOLDS_GIT_PLATFORM for c in todo) \
+        # a check that holds switched-on projects only costs no run while none is (unless a person named it with --only)
+        unneeded = any(c.holds == runtime_ports.HOLDS_GIT_PLATFORM and c.name not in (named or ()) for c in todo) \
             and not runtime_ports.git_platform_on()
         for c in todo:
             held = None
-            if unneeded and c.holds == runtime_ports.HOLDS_GIT_PLATFORM:
+            if unneeded and c.holds == runtime_ports.HOLDS_GIT_PLATFORM and c.name not in (named or ()):
                 out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": "not-checkable",
                                          "reason": _short(_("no project's git goes through the platform here")),
                                          "tries": 0, "holds": c.holds}
@@ -603,7 +606,7 @@ def main(argv: list[str]) -> int:
     pair = rest[rest.index("--pair") + 1] if "--pair" in rest else None
     only = [rest[i + 1] for i, a in enumerate(rest) if a == "--only"]
     try:
-        doc = run(argv[1], exe, only or None, *([pair] if pair else []))
+        doc = run(argv[1], exe, only or None, pair or None, named=only)
     except (RuntimeError, KeyError, runtime_ports.Unsupported) as e:   # no checked copy to name: --binary names one
         print(f"conformance: {e}", file=sys.stderr)
         return 1

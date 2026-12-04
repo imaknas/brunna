@@ -92,7 +92,7 @@ class Runner(Temp):
             p.start()
             self.addCleanup(p.stop)
 
-    def run_with(self, entries, answers, only=None, on=True):
+    def run_with(self, entries, answers, only=None, on=True, named=None):
         """answers: check name → the outcomes its tries give, in order. on: whether a project is switched on."""
         seen = {k: list(v) for k, v in answers.items()}
 
@@ -103,7 +103,7 @@ class Runner(Temp):
         with mock.patch.object(conformance, "checks", lambda runtime: entries), \
                 mock.patch.object(conformance, "run_one", one), \
                 mock.patch.object(runtime_ports, "git_platform_on", lambda: on):
-            return conformance.run("claude", str(self.exe), only)
+            return conformance.run("claude", str(self.exe), only, named=named)
 
     def test_tries_and_verdicts(self):
         f = lambda w: None   # noqa: E731
@@ -206,7 +206,10 @@ class Runner(Temp):
         doc = self.run_with(entries, {"a": [Outcome("pass")]}, on=False)
         self.assertEqual((doc["checks"]["g"]["state"], doc["checks"]["g"]["tries"]), ("not-checkable", 0))
         self.assertEqual(conformance.verdict(doc, for_promotion=True), "pass")
-        doc = self.run_with(entries, {"g": [Outcome("pass")]}, only=["g"], on=False)
+        doc = self.run_with(entries, {"a": [Outcome("pass")]}, only=["g", "a"], on=False)
+        self.assertEqual(doc["checks"]["g"]["state"], "not-checkable",
+                         "a job's own list (session-versions passes every check it wants) doesn't run it")
+        doc = self.run_with(entries, {"g": [Outcome("pass")]}, only=["g"], named=["g"], on=False)
         self.assertEqual(doc["checks"]["g"]["state"], "pass", "named with --only, it runs")
         doc = self.run_with(entries, {"g": [Outcome("pass")], "a": [Outcome("pass")]}, on=True)
         self.assertEqual(doc["checks"]["g"]["state"], "pass")
@@ -235,7 +238,7 @@ class Arguments(Temp):
     def main(self, *argv, worktree=False):
         err, out = io.StringIO(), io.StringIO()
         with mock.patch.object(conformance.hubconf, "worktree_lookup", lambda: worktree), \
-                mock.patch.object(conformance, "run", lambda *a: {"runtime": "claude", "version": "1", "binary": "b",
+                mock.patch.object(conformance, "run", lambda *a, **k: {"runtime": "claude", "version": "1", "binary": "b",
                                                                   "at": "t", "checks": {}}), \
                 mock.patch.object(conformance, "record", lambda doc: self.tmp / "r.json"), \
                 redirect_stderr(err), redirect_stdout(out):

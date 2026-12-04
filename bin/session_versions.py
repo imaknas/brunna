@@ -329,10 +329,15 @@ def alert_failed(runtime: str, st: dict) -> None:
     per-version alerts of before are ended once (their recovery line)."""
     import alert
     by = {}
+    on = None
     for version in sorted(st.get("seen") or {}):
         doc = runtime_ports.session_result(runtime, version) if runtime_ports.checkable_version(version) else None
         checks = (doc or {}).get("checks") or {}
         for n in runtime_ports.failed_checks(doc, "safety"):
+            # a check that holds switched-on projects only holds nothing while none is: no alert for it then
+            if (checks[n].get("holds") == runtime_ports.HOLDS_GIT_PLATFORM
+                    and not (on := runtime_ports.git_platform_on() if on is None else on)):
+                continue
             by.setdefault((n, checks[n].get("reason") or "-"), []).append(version)
     if not st.get("rekeyed"):
         for version in st.get("alerted") or []:

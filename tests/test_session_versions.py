@@ -636,7 +636,7 @@ class Job(Instance):
         store_fixture.stand_in(self)   # current: NEW
         self.dist = Dist()
         self.live: dict = {}
-        self.runs, self.outcome = [], {}
+        self.runs, self.outcome, self.holds = [], {}, {}
         self.alerts = []
         for patch in (mock.patch.object(runtime_ports, "_module", lambda n: self.dist),
                       mock.patch.object(runtime_ports, "open_sessions", lambda: dict(self.live)),
@@ -650,7 +650,8 @@ class Job(Instance):
         version = pathlib.Path(exe).relative_to(runtime_store.root(runtime)).parts[0]
         self.runs.append((version, tuple(only or ()), pair))
         checks = {n: {"port": "p", "kind": "safety" if n in ("control", "confine-sandbox") else "function",
-                      "state": self.outcome.get(n, "pass"), "reason": "r", "tries": 1} for n in only}
+                      "state": self.outcome.get(n, "pass"), "reason": "r", "tries": 1,
+                      **({"holds": self.holds[n]} if n in self.holds else {})} for n in only}
         return {"runtime": runtime, "version": version, "binary": exe, "digest": "d", "at": "now", "checks": checks}
 
     def live_session(self, sid, version, build=None):
@@ -756,6 +757,19 @@ class Job(Instance):
                     mock.patch.object(runtime_ports, "unconfined_reason", lambda n: why.get(n)), \
                     mock.patch.object(runtime_ports, "platform_work", lambda: work):
                 self.assertEqual(session_versions.runtimes(), want)
+
+    def test_a_check_that_holds_switched_on_projects_alerts_only_while_one_is(self):
+        self.outcome["control"] = "fail"
+        self.holds["control"] = runtime_ports.HOLDS_GIT_PLATFORM
+        self.live_session("S1", OLD)
+        with mock.patch.object(runtime_ports, "git_platform_on", lambda: False):
+            self.run_job()
+        self.assertIn(("session-versions-claude", []), self.alerts, "it holds nothing while no project is switched on")
+        self.assertNotIn(("session-versions-claude", ["control:r"]), self.alerts)
+        self.alerts.clear()
+        with mock.patch.object(runtime_ports, "git_platform_on", lambda: True):
+            self.run_job()
+        self.assertIn(("session-versions-claude", ["control:r"]), self.alerts)
 
     def test_another_version_failing_the_same_way_is_the_same_alert(self):
         self.outcome["control"] = "fail"
