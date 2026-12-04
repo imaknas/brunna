@@ -5094,6 +5094,8 @@ live check compared every project's policy, session settings, environment and le
 
 ### Switch state: when a project counts as rebuilt (12-04, r4)
 
+**Not to be built as written.** After four designs refused by review, the owner is asked (12-04) whether the record becomes the authority (switching off by `brunna git-broker off`), is dropped for a check on use, or is kept in step with every edit as below; this section is the third option, kept for reference until the answer.
+
 Broker-wide: Claude's half (on main) and Codex's alike. It replaces every "is this project rebuilt?" in the step 4
 sections below. It lands before `git_broker.FINISHED` flips, and before any Codex item.
 
