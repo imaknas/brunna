@@ -269,6 +269,10 @@
  "the checkout moved on while this process validated": "這個 process 檢查的期間,checkout 已經往前走了",
  "enforce must be written in block format, one key per line, or as a flow mapping on its own line (`enforce: {{sandbox: true}}`): the reader that does not use YAML got {got}, YAML has {want}": "enforce 要用 block 格式一行一個 key 寫,或者寫成單獨一行的 flow mapping(`enforce: {{sandbox: true}}`):不用 YAML 的讀法讀到的是 {got},而 YAML 讀到的是 {want}",
  "this process doesn't publish it (a linked worktree, or code the checkout moved on from)": "這個 process 不發布 index(它是 linked worktree,或者跑的是 checkout 已經往前走了的舊程式)",
- "the registry's refresh lock wasn't free within {s} seconds ({path}); nothing published, the published index is used": "registry 的 refresh 鎖在 {s} 秒內都沒空出來({path}),所以這次什麼都沒發布,改用已發布的 index",
- "not an index": "不是 index"
+ "not an index": "不是 index",
+ "the published registry index was built by newer code (format {have}, this code reads {mine}); not used{why}": "已發布的 registry index 是較新的程式建的(格式 {have},這份程式讀的是 {mine}),所以不使用{why}",
+ "--rebuild: the index wasn't published (see above); nothing was rebuilt": "--rebuild:index 沒有發布出去(見上面),所以什麼都沒有重建",
+ "the registry's refresh lock {path} can't be opened ({error})": "registry 的 refresh 鎖 {path} 打不開({error})",
+ "{why}; nothing published, the published index is used": "{why};因此這次什麼都沒發布,改用已發布的 index",
+ "the registry's refresh lock {path} wasn't free within {s} seconds (held by pid {pid})": "registry 的 refresh 鎖 {path} 在 {s} 秒內都沒空出來(拿著它的是 pid {pid})"
 }

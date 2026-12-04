@@ -114,13 +114,57 @@ class Refresh(unittest.TestCase):
         self.assertEqual(holder.stdout.readline().strip(), "held")
         got, err = self.refresh(script=REFRESH.replace("import registry", "import registry; registry.LOCK_WAIT_S = 0.3"))
         self.assertEqual(got, ["brunna", "pa", "pb", "pc"], "the published index, not its own")
-        self.assertIn("refresh lock wasn't free", err)
+        self.assertIn("wasn't free within 0.3 seconds", err)
+        self.assertIn(f"held by pid {holder.pid}", err)
         self.assertEqual((self.cache / "index.json").read_text(), pub)
         self.assertFalse((self.cache / "pd.json").exists())
         holder.kill()
         holder.communicate()
         got, _err = self.refresh()
         self.assertIn("pd", got)
+
+    def test_rebuild_asked_and_nothing_published_is_a_failure(self):
+        self.refresh()
+        holder = self.start(HOLD, 30)
+        self.addCleanup(lambda: holder.poll() is None and holder.kill())
+        self.addCleanup(lambda: holder.poll() is not None or holder.communicate())
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        check = REFRESH.replace("for _ in range(n):\n    got = registry.refresh()\nprint(json.dumps(sorted(got[\"projects\"])))",
+                                "registry.LOCK_WAIT_S = 0.3\nsys.argv = ['registry.py', 'check', '--rebuild']\n"
+                                "sys.exit(registry.main())")
+        p = self.start(check, 1)
+        out, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 1, out + err)
+        self.assertIn("nothing was rebuilt", err)
+        holder.kill()
+        holder.communicate()
+        p = self.start(check, 1)
+        out, err = p.communicate(timeout=60)
+        self.assertNotIn("nothing was rebuilt", err)   # the control (its exit is the check's own)
+
+    def test_a_lock_file_that_cant_be_opened_is_said_as_such(self):
+        self.refresh()
+        (self.state / "registry-refresh.lock").unlink()
+        (self.state / "registry-refresh.lock").mkdir()   # open() fails: EISDIR
+        got, err = self.refresh()
+        self.assertEqual(got, ["brunna", "pa", "pb", "pc"])
+        self.assertIn("can't be opened", err)
+        self.assertNotIn("wasn't free", err)
+
+    def test_an_index_newer_code_published_is_not_used(self):
+        self.refresh()
+        index = json.loads((self.cache / "index.json").read_text())
+        (self.cache / "index.json").write_text(json.dumps({**index, "format": index["format"] + 1}))
+        p = self.start(REFRESH, 1)
+        out, err = p.communicate(timeout=60)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("NoIndex", err)
+        self.assertIn("built by newer code", err)
+        stale = REFRESH.replace("import registry", "import registry, hubconf; hubconf.worktree_lookup = lambda: True")
+        p = self.start(stale, 1)   # one that doesn't publish reads it: refused the same
+        out, err = p.communicate(timeout=60)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("built by newer code", err)
 
     def test_the_lock_is_in_state_not_beside_the_index(self):
         # the cache folder is readable in every sandbox; a reader there could hold every refresh back

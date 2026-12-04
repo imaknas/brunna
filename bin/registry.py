@@ -1715,40 +1715,62 @@ def lock_path() -> pathlib.Path:
     return hubconf.STATE / "registry-refresh.lock"
 
 
+class Held:
+    """What refresh_lock yields: true while the lock is held; else why not (said by the caller)."""
+
+    def __init__(self, ok: bool, why: str | None = None):
+        self.ok, self.why = ok, why
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+
 @contextlib.contextmanager
 def refresh_lock(exclusive: bool, wait_s: float | None = None):
-    """Yields whether the registry's one refresh lock is held: exclusive for a refresh that publishes (read the caches,
-    compute, write them and index.json: one at a time), shared for reading what was published. Held again in the same
-    thread (a refresh reached from within one), it is already held. False when it can't be opened or isn't free within
-    wait_s: the caller then publishes nothing."""
+    """Yields a Held: the registry's one refresh lock, exclusive for a refresh that publishes (read the caches, compute,
+    write them and index.json: one at a time), shared for reading what was published. Held again in the same thread (a
+    refresh reached from within one), it is already held. Not held when the lock file can't be opened, or the lock isn't
+    free within wait_s (why says which, with the pid an exclusive holder wrote into the file): the caller then publishes
+    nothing."""
     if getattr(_lock_depth, "n", 0):
         _lock_depth.n += 1
         try:
-            yield True
+            yield Held(True)
         finally:
             _lock_depth.n -= 1
         return
+    lp = lock_path()
     try:
-        lp = lock_path()
         lp.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(lp, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
-    except OSError:
-        yield False
+    except OSError as e:
+        yield Held(False, _("the registry's refresh lock {path} can't be opened ({error})", path=lp,
+                            error=e.strerror or e))
         return
     try:
-        deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
+        wait = LOCK_WAIT_S if wait_s is None else wait_s
+        deadline = time.monotonic() + wait
         while True:
             try:
                 fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    yield False
+                    try:
+                        holder = os.pread(fd, 32, 0).decode("ascii", "replace").strip() or "?"
+                    except OSError:
+                        holder = "?"
+                    yield Held(False, _("the registry's refresh lock {path} wasn't free within {s} seconds (held by "
+                                        "pid {pid})", path=lp, s=wait, pid=holder))
                     return
                 time.sleep(0.05)
+        if exclusive:   # who holds it, for one that waits in vain (the file is the platform's, in STATE)
+            with contextlib.suppress(OSError):
+                os.ftruncate(fd, 0)
+                os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
         _lock_depth.n = 1
         try:
-            yield True
+            yield Held(True)
         finally:
             _lock_depth.n = 0
     finally:
@@ -1767,6 +1789,11 @@ def published(why: str | None = None) -> dict:
     if not isinstance(index, dict) or not isinstance(index.get("projects"), dict):
         raise NoIndex(_("no registry index is published to read ({path}: {error}){why}", path=CACHE / "index.json",
                         error=err or _("not an index"), why=f"; {why}" if why else ""))
+    if (index.get("format") or 1) > INDEX_FORMAT:
+        # built by newer code: this code may misread it, so nothing is decided from it (a long-running process from
+        # before a merge is restarted with the new code; after a revert, `registry.py check --rebuild`)
+        raise NoIndex(_("the published registry index was built by newer code (format {have}, this code reads {mine}); "
+                        "not used{why}", have=index.get("format"), mine=INDEX_FORMAT, why=f"; {why}" if why else ""))
     index.setdefault("modules", {})
     index.setdefault("errors", {})
     index.setdefault("refused", {})
@@ -1801,8 +1828,7 @@ def refresh(only: list[str] | None = None, rebuild: bool = False, computed: bool
                                "from)"))
     with refresh_lock(exclusive=live) as held:
         if live and not held:
-            print("registry: " + _("the registry's refresh lock wasn't free within {s} seconds ({path}); nothing "
-                                   "published, the published index is used", s=LOCK_WAIT_S, path=lock_path()),
+            print("registry: " + _("{why}; nothing published, the published index is used", why=held.why),
                   file=sys.stderr)
             if not computed:
                 return published()
@@ -1828,6 +1854,8 @@ def _refresh(live: bool, rebuild: bool, computed: bool) -> dict:
         why = _("the index was built by newer code (format {have}, this code writes {mine}); not overwritten",
                 have=old.get("format"), mine=INDEX_FORMAT)
         print(f"registry: {why}", file=sys.stderr)
+        if not computed:   # nothing is decided from an index this code may misread
+            raise NoIndex(why)
         return {**old, "errors": {**(old.get("errors") or {}), "(registry)": [why]}}
     if not rebuild and (why := wrong_registry(old, reg, files)):
         who = record_refusal(why, reg) if live else ""
@@ -2468,6 +2496,14 @@ def main() -> int:
     rebuild = "--rebuild" in args
     args = [x for x in args if x != "--rebuild"]
     index = refresh(rebuild=rebuild, computed=True)   # what this code makes of the registry, shown only
+    if rebuild:   # asked to rebuild the live index: say (and exit non-zero) when it wasn't published
+        try:
+            done = published().get("generated") == index.get("generated")
+        except NoIndex:
+            done = False
+        if not done:
+            print(_("--rebuild: the index wasn't published (see above); nothing was rebuilt"), file=sys.stderr)
+            return 1
     names = args or sorted(set(index["projects"]) | set(index["errors"]))
     bad = 0
     for n in names:
