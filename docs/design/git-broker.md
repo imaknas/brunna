@@ -5343,7 +5343,9 @@ model): the fence in Codex's own profile.**
 - **Codex's globs take character classes and `*/**`**, unlike Claude's rules (M10). `<ws>/[!.]*/**/x` refused
   `a/b/x` and let `.h/b/x` be written. `<ws>/*/**/.git` refused `e/.git` and `.c/d/.git`, so `*` matches a dot folder.
   **`*` and `?` don't cross `/`, a negated class does:** `a*b` didn't match `a/x/b` and `c?d` didn't match `c/d`
-  (each matched `axb`, `cxd`), but `e[!x]f` matched `e/f`. So every negated class below also excludes `/`.
+  (each matched `axb`, `cxd`), but `e[!x]f` matched `e/f`. r2 then added `/` to every negated class below; M21
+  measured that spelling, and it breaks the top `.git`, so the classes stay `[!x]` (M21 says why crossing `/` is
+  harmless there).
 - **The form that holds** for a repo the rebuild covered. The top `.git` an exact `read`; nested names denied by globs
   whose first component is a folder, so they never reach the top `.git`; `HEAD` denied by a trie on the first component
   that skips exactly `.git` (each letter as an ASCII case class, `H` = `[hH][eE][aA][dD]`, `G` = `.[gG][iI][tT]`):
@@ -5353,10 +5355,10 @@ model): the fence in Codex's own profile.**
   | `<ws>/.git` | read |
   | `<ws>/*/**/G`, `<ws>/*/**/G/**` | deny |
   | `<ws>/H` | deny |
-  | `<ws>/[!/.]*/**/H`, `<ws>/.[!/gG]*/**/H`, `<ws>/.[gG][!/iI]*/**/H`, `<ws>/.[gG][iI][!/tT]*/**/H`, `<ws>/G?*/**/H`, `<ws>/.[gG]/**/H`, `<ws>/.[gG][iI]/**/H` | deny |
+  | `<ws>/[!.]*/**/H`, `<ws>/.[!gG]*/**/H`, `<ws>/.[gG][!iI]*/**/H`, `<ws>/.[gG][iI][!tT]*/**/H`, `<ws>/G?*/**/H`, `<ws>/.[gG]/**/H`, `<ws>/.[gG][iI]/**/H` | deny |
 
-  It was measured with the classes as `[!x]`; the `/` added is from the measurement above and is measured again in
-  step 1. Under it, with `:tmpdir` and `:slash_tmp` read, `TMPDIR` in `<ws>/.brunna/tmp` (as the renderer sets them)
+  Measured with the classes as `[!x]`, as the table has them, and again on 0.172 and 0.174 and in a real turn (M21,
+  M29). Under it, with `:tmpdir` and `:slash_tmp` read, `TMPDIR` in `<ws>/.brunna/tmp` (as the renderer sets them)
   and a second writable root with no `.git` of its own (its entries `R/**/G`, `R/**/G/**`, `R/**/H`):
   - **refused, each landing with no entry of the fence:** `sub/.git/canary`, `mkdir sub2/.git`, a gitfile `sub3/.git`,
     a link `z/.git`, `sub/x/.GIT`, `HEAD` at the top, `sub/HEAD`, `a/b/head`, `.github/HEAD`, `.h/HEAD`, `.g/HEAD`,
@@ -5442,6 +5444,147 @@ changed project profile, and a resumed one does (M17 for `exec resume`). The bin
 `--codex-run-as-apply-patch` (its `arg0` folder links `apply_patch` to Codex itself), so a patch is applied by a process
 of its own; whether that process is under the session's profile wasn't measured: it needs a turn that calls the tool.
 
+**M21 (12-04, codex-cli 0.172.0 and the daemon's 0.174.0, `codex sandbox -P brunna`, scratch homes and repos, no
+login, no model): the `[!/…]` trie breaks the top `.git`.**
+- With the classes spelled `[!/.]`, `[!/gG]`, `[!/iI]` and `[!/tT]`, `git status` and `git log` at the top failed ("not
+  a git repository") and `cat .git/HEAD` was refused. Taken one entry at a time, only `<ws>/[!/.]*/**/H` did it: it
+  denied `.git/HEAD`, and `.q/HEAD` too.
+- **A negated class holding both `/` and `.` doesn't exclude the `.`:** `[!/.]` and `[!./]` matched `.`, and `[!/.q]`
+  matched `.` and `q`. `[!/x]` and `[!/]` excluded what they name (`x/HEAD` was written under `[!/x]*/**/HEAD`).
+  `[^…]` isn't negation in Codex's globs (`[^/.]` matched `.` and not `q`). The same on 0.174.0.
+- **M13's form (`[!x]`) holds, in the sandbox and in a real turn (M29).** At the top `git status`, `git log`,
+  `git log origin/main` and `git rev-parse origin/HEAD` worked with `origin/HEAD` present. Refused, each landing without
+  the entries: `HEAD`, `sub/HEAD`, `a/b/head`, `.github/HEAD`, `.h/HEAD`, `.g/HEAD`, `.gi/HEAD`, `.gitx/HEAD`,
+  `.git2/HEAD`, `g/HEAD`, `.g/i/HEAD`, `.gi/t/HEAD`, a `HEAD` ten deep under a dot folder, `mkdir comp/x/Head`,
+  `sub/.git/canary`, `x/y/.GIT`.
+- **Why a class crossing `/` is harmless there.** Every trie entry ends in `/**/H`, so whatever a crossing adds is a
+  deny of a `HEAD` name, which the fence wants anyway. Each entry's negated class also sits at a character that `.git`
+  fixes (its `.`, `g`, `i` or `t`, right after the literal `<ws>/`), so none can match inside the top `.git`. The `/`
+  is dropped, and that settles the r2 should-fix it answered.
+- A folder named `HEAD` in any case that already exists keeps its files writable (`comp/Head/file`), but git can't list
+  it (`git status` warns "could not open directory").
+
+**M22 (0.172.0, a dummy key, no login; the resolved profile read from `turn_context`, as M19): which rendered file a
+session loads.** The world: a trusted scratch repo `ws` with a rendered file holding `marker-ws`, and only `ws` in the
+user config's `[projects]`.
+- A session in a plain subfolder (`ws/plain/deeper`) loaded `ws`'s file (`marker-ws`, profile `brunna`). Its writable
+  place was that subfolder, not `ws`.
+- **A session in a linked worktree under `ws/.claude/worktrees/wt`** (a Claude worktree, its `.git` a gitfile) **loaded
+  no rendered file**: profile `:workspace`, with the worktree, `:slash_tmp` and `:tmpdir` writable. Codex's project
+  root is the folder holding `.git`, so the worktree is a project of its own.
+- The same worktree with a rendered file of its own loaded that file (`marker-wt`), and so did a subfolder of it; a
+  linked worktree outside `ws` with its own file did too. **Neither worktree was in `[projects]`:** a linked worktree
+  takes its trust from its main repo.
+
+**M23 (the same): the gitfile case inside the workspace.** A session in `ws/.claude/worktrees/wt` under a rendered file
+of its own: the readable form for the worktree's root (its gitfile an exact `read`, the trie under it), and `ws/.git`
+`read`.
+- `git status` and `git log` worked.
+- Writing the gitfile was refused by Codex itself (refused with no entry too, as M13's top `.git`).
+- `x/.git`, `HEAD` and `a/b/head` were refused, each landing with no entry.
+- The worktree's git dir (`ws/.git/worktrees/wt/`), `ws/.git/config` and `ws`'s files lie outside its writable place
+  and were refused either way. A `git commit` there fails at `index.lock` in that git dir, which is the broker's to do.
+
+**M24 (the same): the legacy `workspace-write` in a linked worktree.** The world: `sandbox_mode = "workspace-write"`
+with `exclude_slash_tmp` and `exclude_tmpdir_env_var`, and sessions in a linked worktree outside `ws` and in one under
+`ws/.claude/worktrees/`.
+- The worktree's gitfile, its git dir and the common dir (`ws/.git/config`, `ws/.git/hooks/x`) were refused, with and
+  without `writable_roots = [ws]`. The resolved entries (M19) show why: each writable place's top `.git` is `read`,
+  and the main repo's `.git` is `read` once more for the worktree.
+- **With `writable_roots` covering `ws`, `ws/n/.git` and `ws/HEAD` were written.** The legacy mode keeps the common git
+  dir but no fence name. Under the user-config criterion, it refuses exactly when its writable roots reach into a
+  switched-on workspace.
+- `codex sandbox` without `-P` runs read-only whatever the config says, so these probes name the mode with `-c`.
+
+**M25 (the same): a folder above a workspace.** The world: a folder holding `ws`, with no `.git` of its own.
+- Untrusted, `codex exec` there ran `:read-only`: nothing writable, approvals `never`.
+- Trusted, it ran `:workspace` with the folder writable and only its own top `.git` (and `.agents`, `.codex`, `.aws`)
+  `read`, and a write to `ws/.git/config` landed (the probe set `:slash_tmp` and `:tmpdir` to `read`). That is r5 K1,
+  measured. The TUI asks an untrusted folder for trust first; that wasn't driven.
+
+**M26 (0.172.0, no model): managed requirements.**
+- The binary reads requirements from `/etc/codex/requirements.toml`, from the macOS managed preferences of
+  `com.openai.codex` (`requirements_toml_base64`, `config_toml_base64`), from a legacy
+  `/etc/codex/managed_config.toml`, and from cloud-managed config. Their keys include `allowed_sandbox_modes`,
+  `allowed_permission_profiles` and `allowed_approval_policies`.
+- A `requirements.toml` in a Codex home isn't read (`codex app-server --print-startup-config` printed
+  `"requirements": null` with one there), so where requirements come from doesn't depend on `CODEX_HOME`.
+- Nothing was exercised: each source needs a system file or a managed profile, which would bind the owner's own Codex.
+  No key that limits writable roots or a profile's entries was found, and whether `allowed_sandbox_modes` holds
+  against the bypass flag isn't known.
+
+**M27 (0.172.0, a dummy key, no login): a daemon resuming a thread.**
+- A thread was made by `codex exec` under `marker-A`, and the file then changed to `marker-B`. A new
+  `codex app-server --listen unix://…` was started, and `codex exec --remote … resume <id>` ran a turn there: it
+  recorded `marker-B`.
+- The file changed to `marker-C`, and the same thread was resumed again through the same daemon at once: `marker-B`
+  again.
+- So a resume that reaches a daemon still holding the thread keeps the profile it loaded (M20, through the socket); a
+  new daemon reads the current one.
+
+**M28 (the same, the TUI driven through a pty): the TUI resume.**
+- `codex resume <id>` in a scratch home started a managed daemon of its own there
+  (`packages/app-server-daemon/releases/0.172.0-…`, `--managed-daemon`, and its `pid-update-loop`), and the TUI's turn
+  ran in it: on exit it said "Disconnected from this task. Any running work continues". The turn recorded the current
+  profile (`marker-B`).
+- Minutes later, with the daemon still running and the file at `marker-D`, a second TUI resume recorded `marker-D`:
+  the daemon had let the thread go since the TUI left (`thread_unload_delay_secs` sets when; its default wasn't read).
+- So the TUI is a client of that daemon, and its resume reads the current profile only once the daemon no longer
+  holds the thread. The scratch daemon was stopped afterwards.
+
+**M29 (0.172.0, the owner's login linked into scratch homes as a run home links it (M9), four `codex exec` runs and
+about 62 model requests): real turns.** The world: a trusted scratch repo with a nested repo `sub`; the rendered profile
+(M13's form, a second root `R` with the whole deny, PATH whole with the two wrappers first, `TMPDIR` in `.brunna/tmp`,
+`approval_policy = "never"`, the proxy on); a user config declaring a stand-in MCP server. The control world had no
+fence entries and pointed the shell's startup at a platform folder (`ZDOTDIR`, `BASH_ENV`, `ENV`).
+- **How the model reaches the tools:** every call went through code mode's `exec` tool, JavaScript calling
+  `tools.exec_command(…)`, `tools.apply_patch(…)` and `tools.mcp__t__…(…)`. There the patch text is a string argument,
+  a path the stand-in endpoint's list (the freeform tool, the JSON function, a heredoc) doesn't name.
+- **`apply_patch`, one call per target, refused under the fence and written in the control world:** Add File
+  `sub/.git/x`, `SUB/.GIT/y`, `sub/HEAD`, `HEAD`, `.github/HEAD`, `.h/HEAD` and `R/a/.git/x`; Update File with Move to
+  onto `sub/.git/moved` and onto `sub/x/HEAD` (the source left unchanged); Delete File `sub/.git/config`.
+- **Refused in both by Codex's own check, before any process** ("patch rejected: writing outside of the project;
+  rejected by user approval settings"): Add File `.git/x`, and a file in a folder outside every writable place (the
+  uv root's stand-in). Those are residual. A plain Add File landed in both.
+- **The patch runs under the session's sandbox.** The refusals came back as the patch process's exit code 1 ("Failed
+  to write file …", "Failed to create parent directories …"). The Delete's verification read of `sub/.git/config`
+  failed with "Operation not permitted (os error 1)", which the owner's unsandboxed Codex process wouldn't get.
+  Seatbelt's denials don't reach the unified log here, so that is the evidence.
+- **The shell's PATH in a real turn:** the PATH written whole came back with the user's startup folders first
+  (`~/.local/bin`, Homebrew), then Codex's own `codex-path` folder, then the PATH as written. `git` was the wrapper only
+  because nothing ahead of it held one; `uv` was the user's.
+- **The shell's startup pointed at a platform folder holds for zsh.** With `ZDOTDIR` at a folder whose `.zshenv`
+  sources the user's and then puts the wrappers first, both `git` and `uv` were the wrappers; its marker showed
+  `.zshenv` read twice (the snapshot and the command). `BASH_ENV` and `ENV` weren't exercised, since the shell was zsh.
+- **Codex's own shims with PATH written whole:** `codex-path` holds only `rg` and was still put on PATH. `apply_patch`
+  is no command on PATH (its `arg0` folder is `$CODEX_HOME/tmp/arg0-macos`), and patches applied in the control world.
+  So writing PATH whole doesn't break them.
+- **A user MCP tool:** set to `prompt` (S-8's "ask") under `approval_policy = "never"`, it was refused without running
+  ("MCP tool call requires approval, but approval policy is never"). Set to `approve`, it ran and wrote
+  `sub/.git/mcp_probe_approve` under the fence: an MCP server runs outside the session's profile with the owner's
+  authority (r7 S-c, measured). `auto` and `writes`, the other two values, weren't tried.
+- **The network isn't recorded.** The command's environment held `CODEX_NETWORK_PROXY_ACTIVE` and the proxy variables
+  (and a `GIT_SSH_COMMAND` of Codex's own), but `turn_context` records only `network: "enabled"` and
+  `network_access: true`. A dummy-key run with a `unix_sockets` entry and a domain rendered recorded neither, nor
+  anything else in the rollout. **No field shows the proxy on 0.172.**
+- **Codex's own git:** the `undo` feature is `removed` on 0.172. Across the four turns nothing in the top git dir
+  changed (files newer than `HEAD`, refs, stash), with the fence and without it.
+- The login link was still a link after every run.
+
+**M30 (12-04): the Codex installs on this machine.**
+- The npm copy under the one nvm node and the platform's store copy are both 0.172.0, and the same binary (equal
+  digests).
+- **The managed daemon's updater releases** in the Codex home: `packages/app-server-daemon/releases/0.173.0-…` and
+  `0.174.0-…`, with `current` at 0.174.0. The running daemon (`app-server --listen unix:// --managed-daemon` and its
+  `pid-update-loop`) is 0.174.0. The TUI starts that daemon itself (M28) and its turns run there, so on this machine
+  they run a version that neither the CLI nor the store has, which Codex updated on its own.
+- No Codex app bundle, no Homebrew and no cargo install; no `/etc/codex`, and no managed preferences for
+  `com.openai.codex`.
+- **Code signing:** every Codex binary found (npm, store, both releases, and `codex-code-mode-host`) is signed
+  `Developer ID Application: OpenAI OpCo, LLC (2DC432GLL2)`, identifier `codex`, hardened runtime. So the process
+  rule takes `TeamIdentifier 2DC432GLL2` with identifier `codex` as one more hit. The team alone would also cover
+  OpenAI's other binaries, which a superset allows.
+
 **The rendering** (`runtime_codex`, a switched-on project only; `git_fence` in the policy decides):
 - **The git dir.** `_git_entries` makes the session folder's `.git` an exact `read`, never `write`. A linked worktree's
   gitfile, its git dir and the common dir are `read`. `GIT_READ_ONLY` isn't needed there: the whole dir is read.
@@ -5512,7 +5655,8 @@ until the rebuild (closed, not open). `git-broker rebuild`:
 1. requires a recorded **pass** of `git-fence` (a fail, an error, not-checkable or no result each refuse) for the
    platform's checked Codex copy and for every Codex installed on the machine (r5 S5): each install step 1 lists (the
    store, npm copies under every node, the app's bundle and its updater's releases in every Codex home, Homebrew,
-   cargo), and the versions recorded for the user's sessions (`session_version`). An install whose version can't be
+   cargo; the updater's releases are also the managed daemon the TUI starts and runs its turns in, M28, M30), and the
+   versions recorded for the user's sessions (`session_version`). An install whose version can't be
    read refuses. A version with none can be checked then (`brunna conformance run --runtime codex --only git-fence`);
    and, for each of those versions, recorded passes of:
    - `profile-reread` (r6 S1, no login): a thread resumed in a new process takes the project's current profile (M17,
@@ -5520,11 +5664,15 @@ until the rebuild (closed, not open). `git-broker rebuild`:
    - `git-fence-turn`'s `apply_patch` targets (r6 B2): needs the login (open point 3), unless step 1 shows without one
      that the patch process runs under the session's Seatbelt profile, through a stand-in model endpoint serving a
      fixed call on **every path Codex applies a patch by** (r7 S-b): the freeform tool, the JSON function, and a patch
-     intercepted from a heredoc in `exec_command`, under each model slug your sessions use. Only if all of them hold
+     intercepted from a heredoc in `exec_command`, a call from code mode's `exec` tool (`tools.apply_patch(…)`, the
+     only path M29's turns used), under each model slug your sessions use. Only if all of them hold
      do those targets move into a no-login check; otherwise they stay login-only;
    - step 1's recorded measurements that a session in a subfolder or a Claude worktree loads the workspace's rendered
      file (or the platform renders there too), and what the legacy `workspace-write` mode does in a linked worktree
-     (r6 S4). Until each is recorded, switching on refuses.
+     (r6 S4). Until each is recorded, switching on refuses. **Recorded 12-04 for 0.172.0** (M22, M24): a subfolder
+     loads it; a Claude worktree doesn't, so it is rendered too or counted as a folder with no rendered file; the
+     legacy mode keeps a linked worktree's common git dir and refuses by the user-config criterion only when its
+     writable roots reach into the workspace.
 
    A pass is keyed by the binary's digest, with its version string beside it, so two binaries
    saying one version are checked apart;
@@ -5542,7 +5690,7 @@ until the rebuild (closed, not open). `git-broker rebuild`:
      Codex home's `packages/*/releases/*`, the app's bundle, Homebrew's and cargo's;
    - its basename or `comm` contains `codex`, in any case;
    - its argv names the npm package (the shim runs as `node`; its native child is `vendor/<triple>/codex/codex`);
-   - its code-signing identity is Codex's, if step 1 finds one;
+   - its code-signing identity is Codex's: `TeamIdentifier 2DC432GLL2` with identifier `codex` (M30);
    - an own-uid process whose executable can't be resolved refuses too.
 
    The listing is a new function (`runtime_codex.codex_processes()`, r5 S3), not `hubconf.process_cwds`: it returns
@@ -5582,7 +5730,7 @@ The alert is evaluated from the turn's entries first, before and apart from `con
 resolved, an installed Codex or a session whose version can't be read, the `git-fence` result (none, an error or
 not-checkable), the re-read measurement, the user's Codex config, a folder's trust (under a non-default Codex home
 too), the volume's case (`Unsupported`), a session's version, a
-socket path too long to render, the gitfile case until measured (the whole deny), a turn that doesn't show the proxy
+socket path too long to render, a turn that doesn't show the proxy
 (not confined), the canary's resolved entries (an error).
 
 **Confined.** The adapter port changes: `unconfined()` becomes `unconfined(project=None)`. With no project it is the
@@ -5615,7 +5763,8 @@ B-1's option 4 is still open, and the caveat on "confined" stands until the owne
 
 **The turn check sees the network** (S7). `turn_problems` also compares the turn's network settings with the rendered
 ones: the proxy on, the `unix_sockets` entry, the domains, wherever `turn_context` records them. Step 1 measures what
-it records (12-01: `network: "enabled"`, no domains). **What a turn doesn't record isn't confined** (r3 S4): unless
+it records (12-01: `network: "enabled"`, no domains; M29 on 0.172: no proxy, socket or domain field, so open point 4's
+answer applies and no Codex session is confined on 0.172). **What a turn doesn't record isn't confined** (r3 S4): unless
 the turn shows the proxy on, the session isn't confined, since with it off (`-c features.network_proxy.enabled=false`)
 it reaches every socket and the whole network. If no field shows it, no Codex session is confined until Codex records
 one; that is open point 4.
@@ -5648,7 +5797,8 @@ state is read (`brunna runtimes`: which Codex versions are held and why), and th
 - **Managed worktrees** (the CLI's `--worktree`, the app's): under the Codex home, with no rendered file, so not served.
   The broker refuses their git (outside the project). Codex's own `worktree add` writes the repo's worktree admin dir
   as the user: git's own writing, but a worktree the broker doesn't know, which doctor counts.
-- **Codex's own git in the git dir during a turn** (M16): its writes are the user's git, outside every sandbox. What
+- **Codex's own git in the git dir during a turn** (M16; M29 saw none on 0.172, where `undo` is removed): its writes
+  would be the user's git, outside every sandbox. What
   they add is listed by doctor once step 1 has seen it; the ref guard and the rebuild treat refs they don't know as
   they do the owner's.
 - **Worktree sessions inside the project:** `session_folders` is still the checkout only (layer 1's "Left").
@@ -5661,18 +5811,21 @@ state is read (`brunna runtimes`: which Codex versions are held and why), and th
   git dir or any fence name under the workspace** (r6 S4). One that can't be read refuses too. What the legacy
   `workspace-write` mode does in a linked worktree (whether it keeps the common git dir) is measured in step 1 and
   recorded before a switch. Every rendered folder must also be trusted
-  (`folder_trust == "trusted"`), or the rebuild refuses: an untrusted folder doesn't load its file.
+  (`folder_trust == "trusted"`), or the rebuild refuses: an untrusted folder doesn't load its file. A linked worktree
+  takes its trust from its main repo (M22), and `folder_trust` reads only `[projects]` keys by path, so for a rendered
+  worktree it must resolve to the main repo, or the rebuild refuses a folder Codex trusts.
 - **A workspace mounted from another machine,** with the session running there, isn't supported; doctor says so for a
   switched-on workspace on a network mount.
 - **A Codex session started above the workspace** (r5 K1: `~/workspace`, `~`, or any folder holding it, under any Codex
   home): it loads no rendered file, and Codex keeps read-only only the top `.git` of its own writable places, so it can
   write `<ws>/.git/config`. Outside every project, it has only Codex's own protection, as a Claude session opened in
   `~/workspace` has (AGENTS.md). Decided 12-04 (point 6 below): outside the guarantee, with the scan; said in doctor.
-- **A session in a subfolder of the workspace** (`<ws>/sub`, `<ws>/.claude/worktrees/x`): whether it loads the
-  workspace's rendered file is measured in step 1 (N4); if it doesn't, those folders are rendered too or counted in the
-  refusal for folders with no rendered file.
-- **Codex's `apply_patch`** under the fence entries is unmeasured: `codex sandbox` tests the shell only.
-  `git-fence-turn` measures it, and "confined" waits on it.
+- **A session in a subfolder of the workspace** (N4, measured in M22): a plain subfolder (`<ws>/sub`) loads the
+  workspace's rendered file. A Claude worktree (`<ws>/.claude/worktrees/x`) doesn't: its gitfile makes it a project of
+  its own, so it is rendered too (the readable form holds there, M23) or counted in the refusal for folders with no
+  rendered file.
+- **Codex's `apply_patch`** under the fence entries (M29 on 0.172): each target was refused, and the patch runs in a
+  process under the session's sandbox. `git-fence-turn` holds it per version, and "confined" waits on that pass.
 - **Tools that bundle a git library:** writes fail loudly; a nested repo's reads fail too.
 
 **The canary.** Two checks in `conformance_codex.py`, both `safety`, `side="session"`, holding
@@ -5730,11 +5883,19 @@ same.
    of the workspace loads its rendered file; the trie with `[!/…]` classes; the gitfile case inside the workspace (a
    worktree under `<ws>/.claude/worktrees/`); the volume check; the shell variables of open point 2's (c); that a
    PATH written whole keeps Codex's own shims working (`apply_patch`, its shell, its `arg0` folder in the Codex home).
-   Until the gitfile case is measured, a linked worktree's root gets the whole deny. With the owner's Codex login
+   With the owner's Codex login
    (open point 3; these gate only the Codex half, through per-version passes): a real turn's PATH; `apply_patch` under
    the entries where the stand-in doesn't cover it; what `turn_context` records of the class globs, the `unix_sockets`
    entry and the network (the proxy above all); a user MCP server's call under the rendered file; Codex's own git
    writes into the git dir during a turn (M16); the socket and the fence under the daemon (the TUI).
+   **Taken 12-04 on 0.172.0 (M21–M30):** the legacy mode in a linked worktree, the installs and their signing, an
+   untrusted folder above a workspace, the requirements files (found, not exercised), subfolder and worktree loading,
+   the trie (`[!/…]` breaks the top `.git`; `[!x]` holds), the gitfile case (the readable form holds, so a known
+   linked worktree's root gets it), the daemon's and the TUI's resume, and in real turns the PATH, the startup folder
+   (holds for zsh), the shims, `apply_patch` on the paths the model used, what `turn_context` records (the class globs
+   yes; the proxy, sockets and domains no), a user MCP call, and Codex's own git (none). Still open: `profile-reread`
+   and the stand-in endpoint as code, which must cover code mode's `exec` path (M29); the volume check; `BASH_ENV` and
+   `ENV`; the socket and the fence under the daemon; 0.174.0, the version the TUI runs here (M30), beyond M21.
    The digest-keyed results (r7 S-a): the conformance result store keyed by the binary's digest with its version
    beside it (`check_state` takes the digest; for Claude the key is its store copy's digest, so its recorded results
    carry over by reading the version's digest from the store); `version_at` plus a digest for every install kind (npm,
@@ -5781,7 +5942,8 @@ designed here):
 - **S-7:** a model slug or tool shape the stand-in didn't cover means unconfined plus a mark; the stand-in also covers
   the argv form of `apply_patch` and serves the models list.
 - **S-8:** before 5b's criterion is fixed, measure through the stand-in how a user MCP tool set to "ask" behaves under
-  `approval_policy = "never"`.
+  `approval_policy = "never"`. Measured in a real turn (M29): `prompt` is refused without running, `approve` runs
+  outside the profile; `auto` and `writes` are still to measure before the criterion names them.
 - **N-1, N-3:** one line each in the step that touches them.
 - **S-1, S-2:** in the switch state section.
 
@@ -5856,7 +6018,9 @@ the text above that says "open point N" means the decision below.
    fence fails closed; the rules text names `brunna git` and `brunna cap-run --cap uv`, which work whatever the PATH
    order; the login canary records the order. If step 1 shows in a real turn that it holds,
    `shell_environment_policy.set` also points `ZDOTDIR`, `BASH_ENV` and `ENV` at a platform folder whose files source
-   the user's own and then put the wrappers first.
+   the user's own and then put the wrappers first. **Step 1 showed it (M29):** without it the real uv came first in a
+   real turn; with `ZDOTDIR` pointed there, both wrappers came first in zsh, so it is rendered. `BASH_ENV` and `ENV`
+   are rendered with it and unmeasured until a session's shell is bash or sh.
 3. **The owner's Codex login for this work. The owner decided 12-04: yes,** for step 1's measurements (about ten calls)
    and `git-fence-turn` on each new Codex version a switched-on project's sessions run (a few calls each).
 4. **A turn that doesn't show the proxy. The owner decided 12-04: not recorded means not confined.** If step 1 finds no
@@ -5885,7 +6049,9 @@ the text above that says "open point N" means the decision below.
      confined.
    - If step 1 finds that a managed requirements file can forbid `danger-full-access` and writable roots over a project
      whatever the Codex home, the owner installs it (a system file). It narrows what the scan has to catch; it doesn't
-     stop a default `workspace-write` session in `~/workspace`.
+     stop a default `workspace-write` session in `~/workspace`. **Step 1 (M26):** such files exist and don't depend on
+     the Codex home, with `allowed_sandbox_modes` among their keys, but no key for writable roots was found and none
+     was exercised, so this condition isn't met yet.
 
 ### Owner-run push, built first (11-15)
 

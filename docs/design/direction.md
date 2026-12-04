@@ -127,7 +127,12 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      nested `.git` and `HEAD` names denied by character-class globs (a Codex `deny` also refuses reads, so nested repos
      can't be read in place), the broker's session socket listed under the proxy, the wrappers on PATH, only texts
      rendered with the fence accepted for a turn, the switch rendering the fence first and refusing while any Codex
-     process runs, two canaries. Not built; waits on Claude's half (the session PATH). The owner decided its six points
+     process runs, two canaries. Not built; waits on Claude's half (the session PATH). Measured 12-04 on 0.172 (M21–M30,
+     four real turns with his login): the `[!/…]` class spelling broke the top `.git`, so the classes stay `[!x]`;
+     `apply_patch` is refused under the fence and runs in Codex's sandbox, reached through code mode's `exec` tool; a
+     Claude worktree loads no workspace file; a startup folder holds the wrappers first in zsh; no turn field shows the
+     proxy, so no Codex session is confined on 0.172; the TUI runs its turns in a daemon that updates itself (0.174
+     here). The owner decided its six points
      12-04, each as recommended (nested repos accepted, broker reads later; fail closed on PATH, startup folder if it
      holds; his Codex login used; a turn not showing the proxy not confined; every Codex closed for a rebuild; sessions
      above a project outside the guarantee, with the scan and a managed requirements file if one exists); none open.
