@@ -50,6 +50,12 @@ $ git add .  [GIT_SSH_COMMAND=x]
 git: can't be done here (GIT_SSH_COMMAND isn't passed through the platform's git); nothing was run
 $ git add .  [GIT_TRACE=/tmp/t]
 git: can't be done here (GIT_TRACE names a file git would write); nothing was run
+$ git add .  [GIT_CONFIG_PARAMETERS='http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:1.helper=']
+p1
+$ git add .  [GIT_CONFIG_PARAMETERS='credential.http://127.0.0.1:1.helper=x']
+git: can't be done here (GIT_CONFIG_PARAMETERS isn't passed through the platform's git); nothing was run
+$ git add .  [GIT_CONFIG_COUNT=1]  [GIT_CONFIG_KEY_0=core.fsmonitor]  [GIT_CONFIG_VALUE_0=x]
+git: can't be done here (GIT_CONFIG_COUNT isn't passed through the platform's git); nothing was run
 $ git config --global a.b c
 git: can't be done here (only the repo's own config is changed through the platform); nothing was run
 $ git config --add a.b c
@@ -165,6 +171,7 @@ replace refs change what the owner's git shows
 it writes the owner's global config and schedules jobs
 a bare or separate git dir is a shape your own git would enter
 -c <key> only as <key>=<value>
+<var> isn't passed through the platform's git
 it isn't run for a project
 the platform pushes for the project: run brunna push (the branch checked out, or name it)
 reflog <action> isn't in the allowlist
@@ -230,7 +237,6 @@ git <sub> <action> isn't in the allowlist
 --template is served only empty (--template=): the platform makes the repo without a template
 --cacheinfo takes <mode>,<object>,<path> as one argument
 <option> takes no value
-<var> isn't passed through the platform's git
 <var> names a file git would write
 --- git_broker.py
 git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store, drop and apply --index, checking paths out of the index, applying to the worktree, reset --hard HEAD); nothing was run

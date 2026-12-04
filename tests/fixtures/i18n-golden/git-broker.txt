@@ -50,6 +50,12 @@ $ git add .  [GIT_SSH_COMMAND=x]
 git:這裡做不了(GIT_SSH_COMMAND 不會傳進平台的 git);什麼都沒執行
 $ git add .  [GIT_TRACE=/tmp/t]
 git:這裡做不了(GIT_TRACE 指定了 git 會寫入的檔案);什麼都沒執行
+$ git add .  [GIT_CONFIG_PARAMETERS='http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:1.helper=']
+p1
+$ git add .  [GIT_CONFIG_PARAMETERS='credential.http://127.0.0.1:1.helper=x']
+git:這裡做不了(GIT_CONFIG_PARAMETERS 不會傳進平台的 git);什麼都沒執行
+$ git add .  [GIT_CONFIG_COUNT=1]  [GIT_CONFIG_KEY_0=core.fsmonitor]  [GIT_CONFIG_VALUE_0=x]
+git:這裡做不了(GIT_CONFIG_COUNT 不會傳進平台的 git);什麼都沒執行
 $ git config --global a.b c
 git:這裡做不了(透過平台只能改 repo 自己的設定);什麼都沒執行
 $ git config --add a.b c
@@ -165,6 +171,7 @@ replace ref 會改變擁有者的 git 看到的內容
 它會寫擁有者的全域設定並排程工作
 bare 或分開的 git dir 是你自己的 git 會走進去的形狀
 -c <key> 只能是 <key>=<value>
+<var> 不會傳進平台的 git
 不替專案執行它
 推送由平台替專案做:執行 brunna push(推目前 checkout 的分支,或指名一個)
 reflog <action> 不在允許清單裡
@@ -230,7 +237,6 @@ git <sub> <action> 不在允許清單裡
 --template 只能是空的(--template=):平台建 repo 時不用範本
 --cacheinfo 要以一個參數給 <mode>,<object>,<path>
 <option> 不接受值
-<var> 不會傳進平台的 git
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
 git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store、drop 和 apply --index、從 index checkout 路徑、apply 到 worktree、reset --hard HEAD);什麼都沒執行

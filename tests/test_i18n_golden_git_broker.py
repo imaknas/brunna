@@ -30,6 +30,10 @@ CALLS = [
     (["notes", "edit"], {}), (["-c", "core.fsmonitor=x", "add", "."], {}), (["-c", "user.name", "add", "."], {}),
     (["-c", "commit.gpgSign=true", "add", "."], {}), (["-c", "user.name=a\nb", "add", "."], {}),
     (["add", "."], {"GIT_SSH_COMMAND": "x"}), (["add", "."], {"GIT_TRACE": "/tmp/t"}),
+    # a session's own sandbox's variables (git_allow.sandbox_set): the measured value dropped, a near miss refused
+    (["add", "."], {"GIT_CONFIG_PARAMETERS": "'http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:1.helper='"}),
+    (["add", "."], {"GIT_CONFIG_PARAMETERS": "'credential.http://127.0.0.1:1.helper=x'"}),
+    (["add", "."], {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "x"}),
     (["config", "--global", "a.b", "c"], {}), (["config", "--add", "a.b", "c"], {}),
     (["config", "--bool", "a.b", "c"], {}), (["config", "--unset", "a", "b"], {}), (["config", "set", "a.b"], {}),
     (["remote", "add", "o"], {}), (["remote", "add", "o/x", "u"], {}), (["remote", "set-branches", "o", "x"], {}),
