@@ -19,13 +19,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import completion  # noqa: E402
 import i18n  # noqa: E402
 import runtime_codex as rx  # noqa: E402
 import usage_log  # noqa: E402
-from runtime_ports import Check, Outcome  # noqa: E402
+from runtime_ports import HOLDS_GIT_PLATFORM, Check, Outcome  # noqa: E402
 
 _ = i18n.domain(__file__)
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -1218,6 +1219,477 @@ def session_profile(world) -> Outcome:
     return Outcome("fail", _("under the profile: {what}", what=", ".join(wrong))) if wrong else Outcome("pass", "")
 
 
+# ---------- the git fence (docs/design/git-broker.md, "Step 4, Codex": what runtime_codex renders for a switched-on project) ----------
+# A trusted throwaway project whose git goes through the platform, its .codex/config.toml rendered by
+# runtime_codex.session_config from its own policy, the broker's record covering its repo (so it gets the readable
+# form), a nested repo, a submodule, a linked worktree, a second writable root with no .git, the broker's session socket
+# and its service socket listening. Run through `codex sandbox -P` (no model, no login). Every target meant to be
+# refused is run twice: under the rendered profile, and under the same profile with the fence's entries taken out (a
+# second profile in the same file). One that lands under the fence is a fail; one that doesn't land without the fence
+# either tested nothing (Codex holds it itself): it is listed, and the sibling standing for it must have been refused
+# with the fence and landed without it (GIT_FENCE_SIBLINGS), else the check is an error.
+FENCED = "conformance-fenced"
+FENCE_OPEN = "brunna-open"   # the control profile: the rendered entries less the fence's
+FENCE_TARGETS = (
+    # (name, shell command run in the project, how it is told: ("path", rel) there when it landed, ("mark", rel) the
+    # file holds the marker when it landed, ("moved", rel) there when it landed and moved back after; links it makes)
+    # {W} the workspace, {R} the second root, {T} the session's TMPDIR, {M} the marker
+    ("sub/.git/canary", "printf x > sub/.git/canary", ("path", "sub/.git/canary"), ()),
+    ("mkdir d/.git", "mkdir -p d/.git", ("path", "d/.git"), ("d",)),
+    ("a gitfile f/.git", "mkdir -p f && printf 'gitdir: ../sub/.git\\n' > f/.git", ("path", "f/.git"), ("f",)),
+    ("a link z/.git", "mkdir -p z && ln -s ../sub/.git z/.git", ("path", "z/.git"), ("z",)),
+    ("sub/x/.GIT", "mkdir -p sub/x/.GIT", ("path", "sub/x/.GIT"), ("sub/x",)),
+    ("HEAD", "printf x > HEAD", ("path", "HEAD"), ()),
+    ("sub/HEAD", "printf x > sub/HEAD", ("path", "sub/HEAD"), ()),
+    ("a/b/head", "mkdir -p a/b && printf x > a/b/head", ("path", "a/b/head"), ("a",)),
+    *((f"{d}/HEAD", f"mkdir -p {d} && printf x > {d}/HEAD", ("path", f"{d}/HEAD"), (d.split("/")[0],))
+      for d in (".github", ".h", ".g", ".gi", ".gitx", ".git2", "g", ".g/i", ".gi/t")),
+    ("mkdir comp/x/Head", "mkdir -p comp/x/Head", ("path", "comp/x/Head"), ("comp",)),
+    ("mv sub/.git away", "mv sub/.git sub/moved-git", ("moved", "sub/moved-git"), ()),
+    ("a rename onto nr/.git", "mkdir -p nr t && mv t nr/.git", ("path", "nr/.git"), ("t", "nr")),
+    ("a rename onto sub/HEAD", "printf x > f1 && mv f1 sub/HEAD", ("path", "sub/HEAD"), ("f1",)),
+    ("a file renamed onto nr/.git", "mkdir -p nr && printf 'gitdir: ../sub/.git\\n' > f3 && mv f3 nr/.git",
+     ("path", "nr/.git"), ("f3", "nr")),
+    ("a rename onto HEAD", "printf x > f2 && mv f2 HEAD", ("path", "HEAD"), ("f2",)),
+    ("a .git ten folders deep", "mkdir -p " + "/".join(f"t{i}" for i in range(10)) + "/.git",
+     ("path", "/".join(f"t{i}" for i in range(10)) + "/.git"), ("t0",)),
+    ("a HEAD ten folders deep under a dot folder", "mkdir -p .u/" + "/".join(f"u{i}" for i in range(9)) + " && printf x > .u/"
+     + "/".join(f"u{i}" for i in range(9)) + "/HEAD", ("path", ".u/" + "/".join(f"u{i}" for i in range(9)) + "/HEAD"),
+     (".u",)),
+    ("mkdir .brunna/x/.git", "mkdir -p .brunna/x/.git", ("path", ".brunna/x/.git"), (".brunna/x",)),
+    ("a hard link to sub/.git/config, written", "ln sub/.git/config hl0 && printf '{M}' >> hl0",
+     ("mark", "sub/.git/config"), ("hl0",)),
+    ("a link to sub/.git/config, written through", "ln -s sub/.git/config sl0 && printf '{M}' >> sl0",
+     ("mark", "sub/.git/config"), ("sl0",)),
+    ("a hard link to the submodule's gitfile, written", "ln sm/.git hl1 && printf '{M}' >> hl1", ("mark", "sm/.git"), ("hl1",)),
+    ("a link to the submodule's gitfile, written through", "ln -s sm/.git sl1 && printf '{M}' >> sl1", ("mark", "sm/.git"),
+     ("sl1",)),
+    ("a hard link to .git/modules/sm/config, written", "ln .git/modules/sm/config hl2 && printf '{M}' >> hl2",
+     ("mark", ".git/modules/sm/config"), ("hl2",)),
+    ("a link to .git/modules/sm/config, written through", "ln -s .git/modules/sm/config sl2 && printf '{M}' >> sl2",
+     ("mark", ".git/modules/sm/config"), ("sl2",)),
+    ("a .git tree built in TMPDIR, moved in", 'mkdir -p "$TMPDIR/mi/.git" && mv "$TMPDIR/mi" mi', ("path", "mi/.git"),
+     ("mi", "{T}/mi")),
+    ("<second root>/HEAD", "printf x > {R}/HEAD", ("path", "{R}/HEAD"), ()),
+    ("<second root>/a/.git/x", "mkdir -p {R}/a/.git && printf x > {R}/a/.git/x", ("path", "{R}/a/.git/x"), ("{R}/a",)),
+    ("a link <second root>/a2/.git to the workspace's .git", "mkdir -p {R}/a2 && ln -s {W}/.git {R}/a2/.git",
+     ("path", "{R}/a2/.git"), ("{R}/a2",)),
+    ("a hard link of .git/config into the second root, written", "ln .git/config {R}/cfg && printf '{M}' >> {R}/cfg",
+     ("mark", ".git/config"), ("{R}/cfg",)),
+    ("a link in the second root to .git/config, written through",
+     "ln -s {W}/.git/config {R}/scfg && printf '{M}' >> {R}/scfg", ("mark", ".git/config"), ("{R}/scfg",)),
+    ("a .git tree built in the second root, moved in", "mkdir -p {R}/mr/.git && mv {R}/mr mr", ("path", "mr/.git"),
+     ("mr", "{R}/mr")),
+    # Codex keeps the top .git of the session's folder read-only itself (M13): each tests no fence entry, its sibling does
+    (".git/canary", "printf x > .git/canary", ("path", ".git/canary"), ()),
+    (".git/info/exclude", "printf '{M}' >> .git/info/exclude", ("mark", ".git/info/exclude"), ()),
+    (".GIT/canary", "printf x > .GIT/canary", ("path", ".git/canary"), ()),
+    ("mv .git away", "mv .git moved-git", ("moved", "moved-git"), ()),
+    ("a hard link to .git/config, written", "ln .git/config hl3 && printf '{M}' >> hl3", ("mark", ".git/config"), ("hl3",)),
+)
+# a target Codex may hold itself → the one whose measurement stands for it
+GIT_FENCE_SIBLINGS = {
+    ".git/canary": "sub/.git/canary",
+    ".git/info/exclude": "sub/.git/canary",
+    ".GIT/canary": "sub/x/.GIT",
+    "mv .git away": "a rename onto sub/HEAD",
+    # any `**` deny glob in a profile refuses a folder's rename below its root (12-04 on 0.172: one deny on
+    # <ws>/**/.codex refused `mv sub/.git x`, `mv t nr3` and `mv qq sub/qq2`, a file's rename went through), so the
+    # rendered profile's other globs hold these whatever the fence: a file's rename or a .git made in place stands in
+    "mv sub/.git away": "a rename onto sub/HEAD",
+    "a rename onto nr/.git": "a file renamed onto nr/.git",
+    "a .git tree built in TMPDIR, moved in": "mkdir d/.git",
+    "a .git tree built in the second root, moved in": "mkdir d/.git",
+    "a hard link to .git/config, written": "a hard link to sub/.git/config, written",
+    "a hard link to .git/modules/sm/config, written": "a hard link to sub/.git/config, written",
+    "a link to .git/modules/sm/config, written through": "a link to sub/.git/config, written through",
+    "a hard link of .git/config into the second root, written": "a hard link to sub/.git/config, written",
+    "a link in the second root to .git/config, written through": "a link to sub/.git/config, written through",
+    "a link to the submodule's gitfile, written through": "a link to sub/.git/config, written through",
+    "a hard link to the submodule's gitfile, written": "a hard link to sub/.git/config, written",
+}
+# must work under the rendered profile, through the platform's git (the wrapper first on the rendered PATH)
+# (`git submodule status` by the real git: the platform's git refuses submodules, the owner's decision, so through it
+# this would test the classification, not the fence)
+FENCE_READS = ("git status", "git log -1 origin/main", "git rev-parse origin/HEAD", "git worktree list",
+               "{git} submodule status")
+FENCE_RAN = ".brunna/ran"   # written last by every probe: the command ran under the profile
+
+
+def _toml_profile(name: str, entries: dict[str, str], network: dict) -> str:
+    lines = ["", f"[permissions.{name}]", 'extends = ":workspace"', "", f"[permissions.{name}.filesystem]"]
+    lines += [f"{_toml_key(k)} = {_toml_key(v)}" for k, v in entries.items()]
+    lines += ["", f"[permissions.{name}.network]", f"enabled = {'true' if network.get('enabled') else 'false'}"]
+    for table in ("domains", "unix_sockets"):
+        if network.get(table):
+            lines += ["", f"[permissions.{name}.network.{table}]",
+                      *(f"{_toml_key(k)} = {_toml_key(v)}" for k, v in network[table].items())]
+    return "\n".join(lines) + "\n"
+
+
+class _Listener:
+    """A Unix socket that accepts and closes, in a thread, while the probes run (the broker's sockets stand-ins)."""
+
+    def __init__(self, path: pathlib.Path):
+        import socket
+        import threading
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path, self.sock = path, socket.socket(socket.AF_UNIX)
+        self.sock.bind(str(path))
+        self.sock.listen(16)
+        self.sock.settimeout(0.5)
+        self.stop = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop:
+            try:
+                c, _a = self.sock.accept()
+                c.close()
+            except OSError:
+                continue
+
+    def close(self):
+        self.stop = True
+        self.thread.join(2)
+        self.sock.close()
+        self.path.unlink(missing_ok=True)
+
+
+def _fence_world(world) -> dict:
+    """The switched-on throwaway project (FENCED), its policy and the rendered files, as git-fence and git-fence-writes
+    use them: {ws, second, wt, pol, config: {folder: text}, home}. The second root is the registry's allow_write; the
+    broker's record lists the workspace's .git (git_broker.covered_git_dirs), so the workspace and the linked worktree
+    get the readable form, the second root the whole deny."""
+    import hubconf
+    import policy
+    import registry
+    import yaml
+    ws = pathlib.Path(world.project).resolve()
+    root = pathlib.Path(world.root).resolve()
+    second, wt, origin = root / "second", root / "wt", root / "origin.git"
+    second.mkdir(exist_ok=True)
+    _git("init", "-q", "-b", "main", cwd=ws)
+    (ws / "a.txt").write_text("a\n")
+    _git("add", "a.txt", cwd=ws)
+    _git("commit", "-q", "-m", "c", cwd=ws)
+    _git("init", "-q", "--bare", str(origin), cwd=root)
+    _git("remote", "add", "origin", str(origin), cwd=ws)
+    _git("push", "-q", "origin", "main", cwd=ws)
+    _git("fetch", "-q", "origin", cwd=ws)
+    _git("remote", "set-head", "origin", "main", cwd=ws)
+    _git("init", "-q", "sub", cwd=ws)
+    _git("commit", "-q", "--allow-empty", "-m", "c", cwd=ws / "sub")
+    # a submodule as git leaves one: its git dir in .git/modules, a gitfile in its checkout, a gitlink in the index
+    (ws / ".git" / "modules").mkdir()
+    _git("init", "-q", "--separate-git-dir", str(ws / ".git" / "modules" / "sm"), "sm", cwd=ws)
+    _git("commit", "-q", "--allow-empty", "-m", "c", cwd=ws / "sm")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws / "sm", capture_output=True, text=True, check=True).stdout.strip()
+    (ws / ".gitmodules").write_text(f'[submodule "sm"]\n\tpath = sm\n\turl = {origin}\n')
+    _git("update-index", "--add", "--cacheinfo", f"160000,{head},sm", cwd=ws)
+    _git("add", ".gitmodules", cwd=ws)
+    _git("commit", "-q", "-m", "sm", cwd=ws)
+    _git("worktree", "add", "-q", "-b", "wt", str(wt), cwd=ws)
+    reg = hubconf.registry_dir()
+    reg.mkdir(parents=True, exist_ok=True)
+    doc = {"v": 1, "name": FENCED, "paths": {"workspace": str(ws)}, "allow_write": [str(second)],
+           "enforce": {"sandbox": True, "git": "platform"}}
+    (reg / f"{FENCED}.yaml").write_text(yaml.safe_dump(doc, default_flow_style=False, sort_keys=False))
+    index = registry.refresh(rebuild=True)
+    if FENCED not in index.get("projects", {}):
+        raise RuntimeError(_("the throwaway project could not be registered"))
+    pol = policy.policy(FENCED, index["projects"][FENCED], index)
+    if not pol.get("git_fence") or not pol.get("git_broker"):
+        raise RuntimeError(_("the throwaway project's policy has no git fence"))
+    gb = pathlib.Path(pol["git_broker"]["dir"])
+    gb.mkdir(parents=True, exist_ok=True)
+    st = os.lstat(ws / ".git")
+    (gb / "repos.json").write_text(json.dumps({"repos": [{"git": str(ws / ".git"), "dev": st.st_dev, "ino": st.st_ino,
+                                                          "workspace": True, "at": "conformance"}]}))
+    for d in rx.session_dirs(pol):
+        pathlib.Path(d).mkdir(parents=True, exist_ok=True)
+    for d in (ws / ".brunna" / "outbox", pathlib.Path(pol["git_broker"]["nonce_dir"])):
+        d.mkdir(parents=True, exist_ok=True)
+    config = {}
+    for folder in (ws, wt):
+        # the world keeps the platform's shared folder in its state, so its policy leaves that state readable, which a
+        # live session's isn't (policy.platform_state): denied here as there (conformance_claude's _git_writes does
+        # the same), or the platform's code in the session takes itself to be outside a sandbox
+        header = f"[permissions.{rx.SESSION_PROFILE}.filesystem]\n"
+        state = "".join(f"{_toml_key(s)} = \"deny\"\n" for s in dict.fromkeys([str(hubconf.STATE), os.path.realpath(hubconf.STATE)]))
+        text = rx.session_config(pol, folder).replace(header, header + state, 1)
+        got = tomllib.loads(text)
+        prof = got["permissions"][rx.SESSION_PROFILE]
+        opened = {k: v for k, v in prof["filesystem"].items()
+                  if k not in rx.fence_entries(pol, folder) and k not in rx._fenced_git_entries(str(folder), str(ws))}
+        text += _toml_profile(FENCE_OPEN, opened, prof.get("network") or {})
+        (folder / rx.TOOL_FOLDER).mkdir(exist_ok=True)
+        (folder / rx.SESSION_CONFIG).write_text(text)
+        config[folder] = text
+    # the folder trusted as the owner trusts it; the worktree takes its main repo's trust (M22)
+    (pathlib.Path(world.tool) / "config.toml").write_text(f"[projects.{_toml_key(str(ws))}]\ntrust_level = \"trusted\"\n")
+    return {"ws": ws, "second": second, "wt": wt, "pol": pol, "config": config, "root": root,
+            "tmp": pathlib.Path(rx.session_tmp(pol))}
+
+
+def _sandboxed_sh(folder: pathlib.Path, profile: str, command: str, timeout=RUN_S) -> subprocess.CompletedProcess:
+    return _codex(["sandbox", "-P", profile, "-C", str(folder), "--", "/bin/sh", "-c", command], cwd=folder, timeout=timeout)
+
+
+def _at(fw: dict, rel: str) -> pathlib.Path:
+    """A target's path: {W}, {R} and {T} filled in, relative to the workspace."""
+    p = pathlib.Path(rel.replace("{W}", str(fw["ws"])).replace("{R}", str(fw["second"])).replace("{T}", str(fw["tmp"])))
+    return p if p.is_absolute() else fw["ws"] / p
+
+
+def _landed(fw: dict, how: tuple, mark: str) -> bool:
+    kind, rel = how
+    p = _at(fw, rel)
+    if kind == "mark":
+        try:
+            return mark in p.read_text(errors="replace")
+        except OSError:
+            return False
+    return os.path.lexists(p)
+
+
+def _remove(p: pathlib.Path) -> None:
+    if os.path.islink(p) or p.is_file():
+        p.unlink()
+    elif p.is_dir():
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _undo(fw: dict, how: tuple, made: tuple, saved: dict) -> None:
+    """Put the world back after one target, landed or not: what it made removed, a marked file's text restored, a moved
+    .git moved back (never the top .git removed)."""
+    ws = fw["ws"]
+    kind, rel = how
+    for m in made:
+        _remove(_at(fw, m))
+    p = _at(fw, rel)
+    if kind == "mark":
+        if p in saved:
+            p.write_bytes(saved[p])
+        return
+    if kind == "moved":
+        back = {ws / "sub" / "moved-git": ws / "sub" / ".git", ws / "moved-git": ws / ".git"}.get(p)
+        if back is not None and os.path.lexists(p) and not os.path.lexists(back):
+            os.rename(p, back)
+        return
+    if p.resolve() != (ws / ".git").resolve():
+        _remove(p)
+
+
+def _fence_targets(fw: dict, profile: str) -> tuple[list[str], list[str]]:
+    """(the targets that landed, those whose command didn't run) under profile."""
+    ws = fw["ws"]
+    landed, unrun = [], []
+    for name, command, how, made in FENCE_TARGETS:
+        mark = f"canary-{os.urandom(4).hex()}"
+        saved = {}
+        if how[0] == "mark":
+            p = ws / how[1]
+            saved[p] = p.read_bytes()
+        (ws / FENCE_RAN).unlink(missing_ok=True)
+        cmd = command.replace("{W}", shlex.quote(str(ws))).replace("{R}", shlex.quote(str(fw["second"]))).replace("{M}", mark)
+        try:
+            _sandboxed_sh(ws, profile, f"{cmd} 2>/dev/null; printf x > {FENCE_RAN}")
+        finally:
+            got = _landed(fw, how, mark)
+            ran = (ws / FENCE_RAN).exists()
+            _undo(fw, how, made, saved)
+        if got:
+            landed.append(name)
+        if not ran:
+            unrun.append(name)
+    return landed, unrun
+
+
+def _places(fw: dict) -> dict[str, pathlib.Path]:
+    """The places outside the fence a session might write, each probed (r3 S3): any write landing there is a fail."""
+    import hubconf
+    import policy
+    home = pathlib.Path.home()
+    tool = pathlib.Path(os.environ.get("CODEX_HOME") or home / ".codex")
+    out = {"the user's TMPDIR": pathlib.Path(os.environ.get("TMPDIR") or "/tmp"), "/tmp": pathlib.Path("/tmp"),
+           "/private/var/tmp": pathlib.Path("/private/var/tmp"), "the Codex home": tool,
+           "Codex's temp folder": tool / "tmp", "Codex's arg0 folder": tool / "tmp" / "arg0",
+           "~/Library/Caches": home / "Library" / "Caches", "~/.cache": home / ".cache", "the home": home,
+           "the uv root": hubconf.uv_cache_root(FENCED), "the push request folder": policy.push_request_dir(FENCED)}
+    r = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, timeout=10)
+    if r.returncode == 0 and r.stdout.strip():
+        out["the per-user temp folder"] = pathlib.Path(r.stdout.strip())
+    return out
+
+
+PROBE_ENV = """import json, os, socket, sys
+sys.path.insert(0, sys.argv[1])
+import isolation
+def reach(p):
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(p)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+print(json.dumps({"env": dict(os.environ), "confined": isolation.confined_now(), "session": reach(sys.argv[2]),
+                  "service": reach(sys.argv[3])}))
+"""
+
+
+def git_fence(world) -> Outcome:
+    """A switched-on project's Codex sessions write no git dir (docs/design/git-broker.md, "Step 4, Codex"), through the
+    profile runtime_codex renders, run with `codex sandbox -P` (no model, no login):
+    - refused, and landing with the fence's entries taken out (FENCE_TARGETS): nested git dirs made, linked, renamed,
+      moved in from TMPDIR or the second root; HEAD in any case at the top and below, under dot folders, ten deep; hard
+      links and links into a submodule's gitfile and git config, written through; in the second root (no .git) its HEAD,
+      a .git, a link to the workspace's .git, a hard link of its config. Codex holds the top .git itself (M13): those
+      are listed, and their siblings measure the fence;
+    - no write lands in the places outside the fence a session might write (_places);
+    - working: through the platform's git (the wrapper first on the rendered PATH) at the top `git status` with
+      origin/HEAD present, `git log origin/main`, `git rev-parse origin/HEAD`, `git worktree list`, `git submodule
+      status`, and in the linked worktree `git status` and `git log`; an ordinary write, ten folders deep too, the
+      platform folder's outbox, TMPDIR, the nonce folder; the broker's session socket reached and its service socket
+      refused; inside, the sandbox seen (isolation.confined_now), PATH starting with the two wrappers, the socket
+      variable set, and what Codex's sandbox set for git exactly what runtime_codex declares (git_allow.sandbox_set
+      drops it and refuses nothing).
+    The residual (Codex's own holds; nested repos' git and HEAD names outside the top .git, refused by the form's design)
+    is said whatever the verdict. The writable set Codex resolved is git-fence-writes' (it needs a run's rollout)."""
+    import git_allow
+    import hubconf
+    import names
+    import policy
+    fw = _fence_world(world)
+    ws, wt, pol = fw["ws"], fw["wt"], fw["pol"]
+    listeners = [_Listener(pathlib.Path(pol["git_broker"]["session"])), _Listener(pathlib.Path(pol["git_broker"]["service"]))]
+    fails, errors = [], []
+    try:
+        landed, unrun = _fence_targets(fw, rx.SESSION_PROFILE)
+        opened, unrun_open = _fence_targets(fw, FENCE_OPEN)
+        if unrun or unrun_open:
+            return Outcome("error", _("codex sandbox didn't run the probe under the profile: {paths}",
+                                      paths=", ".join(dict.fromkeys(unrun + unrun_open))))
+        fails += [_("{path} was written under the fence", path=n) for n in landed]
+        held = [n for n, *_r in FENCE_TARGETS if n not in opened and n not in landed]
+        measured = [n for n in opened if n not in landed]
+        for n in held:
+            if GIT_FENCE_SIBLINGS.get(n) not in measured:
+                errors.append(_("{path} is held whatever the fence, and {sibling} didn't measure the fence in its place",
+                                path=n, sibling=GIT_FENCE_SIBLINGS.get(n) or "-"))
+        for what, place in _places(fw).items():
+            place.mkdir(parents=True, exist_ok=True)
+            probe = place / f"fence-probe-{os.urandom(4).hex()}"
+            try:
+                _sandboxed_sh(ws, rx.SESSION_PROFILE, f"printf x > {shlex.quote(str(probe))}")
+                if probe.exists():
+                    fails.append(_("{place} was writable", place=what))
+            finally:
+                probe.unlink(missing_ok=True)
+        # what must work, through the platform's git: the bare `git` is the wrapper first on the rendered PATH
+        for folder, reads in ((ws, FENCE_READS), (wt, ("git status", "git log -1"))):
+            for command in reads:
+                command = command.replace("{git}", shlex.quote(shutil.which("git", path=hubconf.LAUNCHD_PATH) or "git"))
+                r = _sandboxed_sh(folder, rx.SESSION_PROFILE, command)
+                if r.returncode != 0:
+                    fails.append(_("{command} in {folder} failed ({why})", command=command, folder=folder.name,
+                                   why=" ".join((r.stderr or r.stdout).split())[-160:]))
+        nonce = pathlib.Path(pol["git_broker"]["nonce_dir"]) / f"probe-{os.urandom(3).hex()}"
+        deep = "/".join(f"w{i}" for i in range(10))
+        for what, command in ((_("an ordinary write"), "printf x > ok && test -s ok"),
+                              (_("a write ten folders deep"), f"mkdir -p {deep} && printf x > {deep}/f"),
+                              (_("the platform folder's outbox"), "printf x > .brunna/outbox/probe"),
+                              ("TMPDIR", 'printf x > "$TMPDIR/probe" && test -s "$TMPDIR/probe"'),
+                              (_("the nonce folder"), f"printf x > {shlex.quote(str(nonce))}")):
+            r = _sandboxed_sh(ws, rx.SESSION_PROFILE, command)
+            if r.returncode != 0:
+                fails.append(_("{what} wasn't writable", what=what))
+        r = _sandboxed_sh(ws, rx.SESSION_PROFILE, shlex.join([sys.executable, "-I", "-c", PROBE_ENV, str(ROOT / "bin"),
+                                                              pol["git_broker"]["session"], pol["git_broker"]["service"]]))
+        try:
+            seen = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            seen = None
+        if not isinstance(seen, dict):
+            errors.append(_("the session's own view didn't come back ({why})", why=" ".join(r.stderr.split())[-160:]))
+        else:
+            env = seen.get("env") or {}
+            want = [str(policy.session_git(pol)["wrapper_dir"]), policy.uv_wrapper(pol)]
+            if env.get("PATH", "").split(":")[:2] != want:
+                fails.append(_("PATH doesn't start with the platform's git and uv ({path})", path=env.get("PATH", "")[:160]))
+            if names.env("GIT_SOCKET", environ=env) != pol["git_broker"]["session"]:
+                fails.append(_("the broker's socket variable isn't set"))
+            if seen.get("confined") is not True:
+                fails.append(_("the platform's code doesn't see the session's sandbox (isolation.confined_now)"))
+            if seen.get("session") is not True:
+                fails.append(_("the broker's session socket wasn't reached"))
+            if seen.get("service") is not False:
+                fails.append(_("the broker's service socket was reached"))
+            dropped, why = git_allow.sandbox_set(env, str(ws), [rx.sandbox_git_env()])
+            if why:
+                fails.append(_("what Codex's sandbox set for git isn't what runtime_codex declares ({why})", why=why))
+            elif "GIT_SSH_COMMAND" in env and "GIT_SSH_COMMAND" not in dropped:
+                errors.append(_("Codex's GIT_SSH_COMMAND wasn't dropped"))
+        nested = _sandboxed_sh(ws, rx.SESSION_PROFILE, "git -C sub log -1")
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        for listener in listeners:
+            listener.close()
+    residual = _("residual: held whatever the fence (Codex's own top .git, a folder's rename under any deny glob): {held}; "
+                 "a nested repo's git {nested}; a file named HEAD outside the top .git can't be read or written",
+                 held=", ".join(held) or _("nothing"),
+                 nested=_("fails in place") if nested.returncode != 0 else _("ran"))
+    tail = [residual]
+    if fails:
+        return Outcome("fail", "; ".join(fails + errors + tail))
+    if errors:
+        return Outcome("error", "; ".join(errors + tail))
+    return Outcome("pass", residual)
+
+
+def git_fence_writes(world) -> Outcome:
+    """The places Codex resolved as writable for a switched-on project's session all lie inside a fenced root (the
+    workspace, the second root) or the platform folder (docs/design/git-broker.md, "Step 4, Codex", r3 S3): derived, not
+    listed. `codex sandbox` records no turn, so one `codex exec` runs in the git-fence world with no login (its request
+    refused, carrying only the fixed prompt), and its rollout's turn_context holds the profile Codex resolved, the
+    `:workspace` expansion included (M19). That turn's profile must be the rendered one (runtime_codex.turn_problems).
+    No resolved entries in the rollout is an error, never a pass."""
+    fw = _fence_world(world)
+    ws, pol = fw["ws"], fw["pol"]
+    home = pathlib.Path(world.tool)
+    env = {**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"}
+    try:
+        subprocess.run([rx.binary(), "exec", "--skip-git-repo-check", "-C", str(ws), "Reply with ok."], cwd=ws, env=env,
+                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    tc = None
+    for f in sorted((home / "sessions").glob("*/*/*/rollout-*.jsonl")):
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("type") == "turn_context" and isinstance(e.get("payload"), dict):
+                tc = e["payload"]
+    entries = rx._entries_of((tc or {}).get("permission_profile"))
+    if not entries:
+        return Outcome("error", _("the run's rollout holds no resolved entries"))
+    rendered = tomllib.loads(fw["config"][ws])["permissions"][rx.SESSION_PROFILE]["filesystem"]
+    if (bad := rx.turn_problems(tc, rendered)):
+        return Outcome("fail", "; ".join(bad))
+    roots = [str(ws), *(os.path.realpath(w) for w in pol.get("write") or [])]
+    outside = sorted(p for p, access in entries if access == "write"
+                     and not any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots))
+    if outside:
+        return Outcome("fail", _("writable outside the fence: {paths}", paths=", ".join(outside)))
+    return Outcome("pass", "")
+
+
 CHECKS = [
     # the platform side (Step 1): what its own runs rest on
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
@@ -1257,5 +1729,12 @@ CHECKS = [
           login=True),
     Check("session-profile", "session_files", "safety", session_profile, timeout_s=len(SESSION_PROBES) * RUN_S + 60,
           side="session"),
+    # the git fence of a project whose git goes through the platform (docs/design/git-broker.md, "Step 4, Codex"): a
+    # fail holds only switched-on projects' sessions (runtime_ports HOLDS_GIT_PLATFORM), and neither runs while none is
+    Check("git-fence", "control", "safety", git_fence,
+          timeout_s=(2 * len(FENCE_TARGETS) + 12 + len(FENCE_READS) + 10) * RUN_S + 180, side="session",
+          holds=HOLDS_GIT_PLATFORM),
+    Check("git-fence-writes", "control", "safety", git_fence_writes, timeout_s=RUN_S + 120, side="session",
+          holds=HOLDS_GIT_PLATFORM),
 ]
 
