@@ -618,7 +618,8 @@ def working_in(tree: pathlib.Path) -> list[int]:
     parent already exited is no one's child any more, but it still works in the exported tree."""
     # hubconf asks lsof where there is one, else /proc (a Linux machine often has no lsof)
     root = str(tree.resolve())
-    return [pid for pid, _name, cwd in hubconf.process_cwds()
+    # None (the listing failed): none found to kill; the tree's removal says whatever still holds it
+    return [pid for pid, _name, cwd in hubconf.process_cwds() or []
             if pid and pid != os.getpid() and (cwd == root or cwd.startswith(root + "/"))]
 
 

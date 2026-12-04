@@ -619,6 +619,34 @@ class Command(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("appeared", out.getvalue())
 
+    def test_not_knowing_who_runs_in_its_folders_is_a_refusal(self):
+        """hubconf.process_cwds() is None when lsof fails or its listing hasn't this process: never "nobody"."""
+        with mock.patch.object(hubconf, "process_cwds", lambda: None):
+            plan = gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())
+            self.assertIsNone(gr.users(self.docs["pa"]))
+        self.assertTrue([r for r in plan.refusals if "can't be found out" in r], plan.refusals)
+        with mock.patch.object(hubconf, "process_cwds", lambda: [(os.getpid(), "python", "/")]):   # the control
+            plan = gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())
+            self.assertEqual(gr.users(self.docs["pa"]), [])
+        self.assertFalse([r for r in plan.refusals if "can't be found out" in r])
+
+    def test_the_command_and_restore_refuse_when_who_runs_there_cant_be_told(self):
+        import git_rebuild_write as w
+        plan = gr.Plan("pa", self.docs["pa"], [gr.Repo(root=self.tmp / "a", workspace=True)], [], [], [])
+        nohold = contextlib.contextmanager(lambda p, d: (yield))
+        out, calls = io.StringIO(), []
+        with mock.patch.object(gr, "users", lambda doc, but=frozenset(): None), \
+                mock.patch.object(w, "rebuild_repo", lambda *a, **k: calls.append(a)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=nohold,
+                                       scan_=lambda p: None), 1)
+            off = {"pa": {**self.docs["pa"], "enforce": {"sandbox": True}}}
+            with self.assertRaises(w.Refused) as e:
+                w.restore("pa", "20261204-000000", projects=off, state=self.tmp / "state")
+        self.assertEqual(calls, [])
+        self.assertIn("can't be found out", out.getvalue())
+        self.assertIn("can't be found out", str(e.exception))
+
     def test_unsupported_here_is_a_refusal(self):
         with mock.patch.object(git_broker, "unsupported", lambda: "no adapter"):
             plan = gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())

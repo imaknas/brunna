@@ -690,7 +690,10 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
     done, failed = [], None
     try:
         with (hold_ or hold)(project, doc):
-            if (who := gr.users(doc)):
+            if (who := gr.users(doc)) is None:
+                raise Refused(_("which programs run in {project}'s folders can't be found out (the process listing "
+                                "failed): nothing was changed", project=project))
+            if who:
                 raise Refused(_("programs still run in {project}'s folders ({who}): nothing was changed",
                                 project=project, who=", ".join(who)))
             heads, capped = gr.head_entries(gr.roots_of(doc))   # again, with nothing of the project's running
@@ -730,7 +733,10 @@ def restore(project: str, at: str, projects=None, state=None, scan_=None) -> lis
     if policy.git_platform(doc):
         raise Refused(_("{project}'s switch is on (enforce.git: platform): switch it off in its registry entry first "
                         "(the owner's own edit), then restore", project=project))
-    if (who := gr.users(doc)):
+    if (who := gr.users(doc)) is None:
+        raise Refused(_("which programs run in {project}'s folders can't be found out (the process listing failed): "
+                        "nothing was restored", project=project))
+    if who:
         raise Refused(_("programs run in {project}'s folders ({who}): close its sessions and stop what runs there "
                         "first", project=project, who=", ".join(who)))
     f = rebuilds_file(state, project)

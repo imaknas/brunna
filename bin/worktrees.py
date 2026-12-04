@@ -244,8 +244,9 @@ def _cwds_in_use() -> list[str] | None:
     """Every process's cwd (hubconf.process_cwds: lsof or /proc). An idle Desktop session also has a process sitting
     in its worktree. None: it can't be found out. There is always this process, so a listing without it failed (lsof not
     there, killed, stopped halfway), and nothing it doesn't list says nobody is there."""
-    procs = hubconf.process_cwds()
-    return [cwd for _pid, _name, cwd in procs] if any(pid == os.getpid() for pid, _name, _cwd in procs) else None
+    procs = hubconf.process_cwds()   # None when it can't; a listing handed in without this process failed too
+    return [cwd for _pid, _name, cwd in procs] if procs and any(pid == os.getpid() for pid, _name, _cwd in procs) \
+        else None
 
 
 def _in_use(p: pathlib.Path, cwds: list[str]) -> bool:

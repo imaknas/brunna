@@ -489,10 +489,25 @@ class InUse(RealFacts):
         lsof = self.tmp / "fakebin" / "lsof"
         lsof.parent.mkdir()
         lsof.write_text("#!/bin/sh\nprintf '%s\\n' 'p7' 'csh' 'fcwd' 'n/tmp/\\xe6\\x9c\\x83/w' "
-                        "'p8' 'csh' 'fcwd' 'n/tmp/q\\\\x41b'\n")
+                        "'p8' 'csh' 'fcwd' 'n/tmp/q\\\\x41b' \"p$PPID\" 'cpython' 'fcwd' 'n/'\n")
         lsof.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{lsof.parent}:/usr/bin:/bin"}):
-            self.assertEqual(PROCESS_CWDS(), [(7, "sh", "/tmp/\u6703/w"), (8, "sh", "/tmp/q\\x41b")])
+            self.assertEqual(PROCESS_CWDS(), [(7, "sh", "/tmp/\u6703/w"), (8, "sh", "/tmp/q\\x41b"),
+                                              (os.getpid(), "python", "/")])
+
+    def test_a_listing_without_this_process_or_one_that_fails_is_none(self):
+        """never an empty list: callers take that as "nobody works there" (the rebuild's check, a rename's)"""
+        lsof = self.tmp / "fakebin" / "lsof"
+        lsof.parent.mkdir()
+        for body in ("printf '%s\\n' 'p7' 'csh' 'fcwd' 'n/tmp/w'", "exit 1", "kill -9 $$"):
+            lsof.write_text(f"#!/bin/sh\n{body}\n")
+            lsof.chmod(0o755)
+            with self.subTest(body), mock.patch.dict(os.environ, {"PATH": f"{lsof.parent}:/usr/bin:/bin"}), \
+                    mock.patch.object(hubconf, "process_cwds", PROCESS_CWDS):
+                self.assertIsNone(PROCESS_CWDS())
+                who = hubconf.cwd_users(self.tmp)
+                self.assertEqual(len(who), 1)
+                self.assertTrue(who[0].startswith(hubconf.UNKNOWN_USERS), who)
 
 
 class Person(RealFacts):

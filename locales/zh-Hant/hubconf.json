@@ -13,5 +13,6 @@
  "{old} could not be moved to {new}: {why}": "{old} 搬不到 {new}:{why}",
  "{old} and {new} give {keys} differently: both are kept until one is put right by hand": "{old} 跟 {new} 對 {keys} 寫的不一樣:兩份都留著,等人手動改對",
  "{file} can't be read: {error}. Put that right in it; or go back to its last committed version, with what it says now kept beside it: cp -p {path} {copy} && git -C {folder} checkout -- {name}": "{file} 讀不出來:{error}。在檔案裡把那裡改對;或退回上次 commit 的版本,現在的內容先留一份在旁邊:cp -p {path} {copy} && git -C {folder} checkout -- {name}",
- "line {line}, column {column}: {why}": "第 {line} 行第 {column} 欄:{why}"
+ "line {line}, column {column}: {why}": "第 {line} 行第 {column} 欄:{why}",
+ "which processes work there can't be found out: the process listing failed": "查不出有哪些 process 在那裡工作:列出 process 失敗了"
 }

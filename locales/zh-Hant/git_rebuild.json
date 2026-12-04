@@ -39,5 +39,6 @@
  "{path}: {why}": "{path}:{why}",
  "{name} has more than one name (a hard link)": "{name} 有不只一個名字(hard link)",
  "{path} keeps its refs in a reftable: not rebuilt": "{path} 的 ref 存在 reftable 裡:不重建",
- "{path}: an admin dir's name holds a control character": "{path}:有個 admin dir 的名字含控制字元"
+ "{path}: an admin dir's name holds a control character": "{path}:有個 admin dir 的名字含控制字元",
+ "which programs run in {project}'s folders can't be found out (the process listing failed): try again": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了):請再試一次"
 }

@@ -515,9 +515,12 @@ def service_pids(project: str, doc: dict) -> set[int]:
     return out
 
 
-def users(doc: dict, but: set[int] = frozenset()) -> list[str]:
-    """Processes whose working folder is in the project's folders ("name(pid)"), but these pids."""
+def users(doc: dict, but: set[int] = frozenset()) -> list[str] | None:
+    """Processes whose working folder is in the project's folders ("name(pid)"), but these pids. None when that can't be
+    found out (hubconf.process_cwds): never taken as nobody."""
     procs = hubconf.process_cwds()
+    if procs is None:
+        return None
     found = set()
     for r in roots_of(doc):
         found |= {u for u in hubconf.cwd_users(r, procs) if int(u.rsplit("(", 1)[1].rstrip(")")) not in but}
@@ -547,7 +550,10 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
     for why in git_broker.not_ready(project, doc):
         say(why)
     but = service_pids(project, doc) if procs_but is None else procs_but
-    if (who := users(doc, but)):
+    if (who := users(doc, but)) is None:
+        say(_("which programs run in {project}'s folders can't be found out (the process listing failed): try again",
+              project=project))
+    elif who:
         say(_("programs run in {project}'s folders ({who}): close its sessions and stop what runs there first",
               project=project, who=", ".join(who)))
     roots = repo_roots(doc)

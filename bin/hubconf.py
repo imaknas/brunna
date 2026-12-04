@@ -320,7 +320,7 @@ def prune_private_tmp(dry_run: bool = False, now: float | None = None) -> dict:
             return True
         return all(os.access(root, os.R_OK | os.W_OK | os.X_OK) for root, _dirs, _files in os.walk(p))
 
-    procs = None
+    procs, unread = None, True
     for p in entries:
         try:
             if newest(p) >= limit:
@@ -328,8 +328,9 @@ def prune_private_tmp(dry_run: bool = False, now: float | None = None) -> dict:
             if not can_empty(p):
                 out["not_removable"].append(p.name)
                 continue
-            procs = process_cwds() if procs is None else procs
-            if not procs:   # there is always this process: empty means it can't be found out, not that nobody is there
+            if unread:   # once: a listing that failed isn't asked for again for every entry
+                procs, unread = process_cwds(), False
+            if not procs:   # None: it can't be found out, not that nobody is there
                 out["cant_tell"].append(p.name)
                 continue
             if cwd_users(p, procs):
@@ -1430,18 +1431,21 @@ def manual_scheduler() -> str:
              command=command)
 
 
-def process_cwds() -> list[tuple[int, str, str]]:
+def process_cwds() -> list[tuple[int, str, str]] | None:
     """(pid, program name, working directory): every process's working directory. lsof when there is one (macOS
-    always has it); otherwise read /proc (Linux often has no lsof); neither = empty (the caller says it could not
-    find out; a listing without this very process is one that failed halfway)."""
+    always has it); otherwise read /proc (Linux often has no lsof). None when it can't be found out: neither is there,
+    lsof failed or ran out of time, or the listing hasn't this very process in it (one that failed halfway, or a sandbox
+    that hides the others). Never an empty list for that: "nobody works there" is decided from it."""
     import shutil
     import subprocess
+    me = os.getpid()
     # a service's PATH may have no /usr/sbin, where macOS keeps it (LAUNCHD_PATH has none)
     if lsof := shutil.which("lsof") or shutil.which("lsof", path="/usr/sbin:/sbin"):
         try:
+            # not its exit status (lsof may say 1 for a folder of another user's it can't read): the listing decides, below
             r = subprocess.run([lsof, "-d", "cwd", "-Fpcn"], capture_output=True, timeout=120)
         except (OSError, subprocess.TimeoutExpired):
-            return []
+            return None
         out, pid, name = [], 0, ""
         # without a UTF-8 locale (a service's environment) it writes a name's other bytes as \xNN, and always a backslash as two
         text = re.sub(rb"\\(?:\\|x([0-9a-f]{2}))", lambda m: bytes([int(m[1], 16)]) if m[1] else b"\\",
@@ -1454,21 +1458,32 @@ def process_cwds() -> list[tuple[int, str, str]]:
                 name = val
             elif tag == "n" and val.startswith("/"):
                 out.append((pid, name, val))
-        return out
+        return out if any(p == me for p, _n, _c in out) else None
     proc = pathlib.Path("/proc")
+    if not proc.is_dir():
+        return None
     out = []
-    for d in proc.glob("[0-9]*") if proc.is_dir() else []:
+    for d in proc.glob("[0-9]*"):
         try:
             out.append((int(d.name), (d / "comm").read_text().strip(), os.readlink(d / "cwd")))
         except OSError:
             continue
-    return out
+    return out if any(p == me for p, _n, _c in out) else None
+
+
+UNKNOWN_USERS = "?"   # cwd_users' one entry when who works in a folder can't be found out
 
 
 def cwd_users(path: str | pathlib.Path, procs: list | None = None) -> list[str]:
-    """Processes whose working directory is in this folder (subfolders included): "program name(pid)". procs: process_cwds(), already read."""
+    """Processes whose working directory is in this folder (subfolders included): "program name(pid)". procs:
+    process_cwds(), already read. When that can't be found out, [UNKNOWN_USERS] with why: never an empty list, which
+    callers take as "nobody is there"."""
     root = os.path.realpath(path)
-    return sorted({f"{name}({pid})" for pid, name, cwd in (process_cwds() if procs is None else procs)
+    procs = process_cwds() if procs is None else procs
+    if procs is None:
+        return [f"{UNKNOWN_USERS} (" + _("which processes work there can't be found out: the process listing failed")
+                + ")"]
+    return sorted({f"{name}({pid})" for pid, name, cwd in procs
                    if cwd == root or cwd.startswith(root.rstrip("/") + "/")})
 
 
