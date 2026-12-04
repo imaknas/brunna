@@ -2180,6 +2180,11 @@ class Broker:
             raise Answer(_("git through the platform isn't supported on this system ({why}); nothing was run", why=why))
         self.ready()
         projects = self.projects()
+        import policy
+        try:   # an entry read line by line (the index can't be read): no profile is built from it
+            policy.refuse_roster(project, projects.get(project))
+        except policy.RosterOnly as e:
+            raise Answer(str(e)) from None
         doc = {**projects[project], "name": project}
         want = pathlib.Path(os.path.abspath(path))
         roots = project_roots(doc)

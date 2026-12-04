@@ -411,6 +411,14 @@ class WriterProfile(Fixture):
                     self.assertEqual(canary.exists(), not guard, name)
                     canary.unlink(missing_ok=True)
 
+    def test_an_entry_read_line_by_line_gets_the_refusal(self):
+        """the index can't be read (hubconf.roster_projects): no repo is made and the caller is told why"""
+        self.docs["pa"] = {**self.docs["pa"], "_roster": True}
+        with self.assertRaises(git_broker.Answer) as e:
+            self.broker.make_repo("pa", self.ws / "sub" / "r")
+        self.assertIn("pa", str(e.exception))
+        self.assertFalse((self.ws / "sub" / "r").exists())
+
     def test_init_profile(self):
         """make_repo's repo holds only allowlisted keys and the presets; under the init profile a write outside the new
         .git is refused, and lands with no profile."""
