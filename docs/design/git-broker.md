@@ -5361,8 +5361,8 @@ until a scan of the git dir (`git_fence.py`'s) finds nothing and clears the mark
 too** (r5 S5): a turn, or a running Codex process, in a switched-on project whose Codex version has no `git-fence`
 pass marks the project the same way, and `update-runtimes` runs `git-fence` for each newly seen daemon or app version.
 The alert is evaluated from the turn's entries first, before and apart from `confinement()`'s other checks
-(`unconfined`, the static check, the version), so none of them can skip it. By the time it fires, Codex's own git (its snapshots, M16)
-may already have read what such a turn planted; the switch rule above is what prevents it.
+(`unconfined`, the static check, the version), so none of them can skip it. By the time it fires, Codex's own git
+(its snapshots, M16) may already have read what such a turn planted; the switch rule above is what prevents it.
 
 **Every check that can't answer refuses** (r4): the process table, an own-uid process whose executable can't be
 resolved, an installed Codex or a session whose version can't be read, the `git-fence` result (none, an error or
