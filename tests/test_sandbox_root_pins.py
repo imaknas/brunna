@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
@@ -57,6 +58,10 @@ class Refused(Base):
                 landlock.plan(self.pol(), [self.ws, link])
 
     def test_a_link_the_owner_made_elsewhere_is_followed(self):
+        """elsewhere: outside the roots and the temp area (the test's own folder stands in for one, so the temp area is
+        moved away: on a machine whose test folder is the system temp, CI's, a link there is one the sandbox could make)"""
+        self.enterContext(mock.patch.object(seatbelt, "TMP", ["/nonexistent-temp"]))
+        self.enterContext(mock.patch.object(landlock, "TMP", ["/nonexistent-temp"]))
         (self.tmp / "alias").mkdir()
         (self.tmp / "alias" / "ws").symlink_to(self.ws)
         p = seatbelt.service_profile(self.pol(), [self.tmp / "alias" / "ws"])

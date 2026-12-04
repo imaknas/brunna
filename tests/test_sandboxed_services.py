@@ -449,6 +449,9 @@ class Profile(Fixture):
                 "credentials": [], "credential_files": [], **kw}
 
     def test_a_denied_link_is_denied_by_both_spellings(self):
+        # the own folder's link is the owner's, outside the temp area (where the sandbox could have made it): the test's
+        # folder may be in the system temp (CI), so the temp area is moved away
+        self.enterContext(mock.patch.object(seatbelt, "TMP", ["/nonexistent-temp"]))
         real = self.tmp / "real"
         (real / "secrets").mkdir(parents=True)
         (real / "secrets" / "key").write_text("x")
