@@ -123,11 +123,14 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      Left: worktrees, the daemon (TUI) measurements, a turn field that shows the network (runtime-codex.md, "Step 4 layer
      1 as built (12-01)"). D9 still decides how B1 itself is closed.
      **The git fence for a switched-on project's Codex sessions designed 12-04** (git-broker.md, "Step 4, Codex:
-     design", r7 after six blind reviews, on measurements of 0.172 without a model): the top `.git` an exact `read`,
+     design", r8 after seven blind reviews, on measurements of 0.172 without a model): the top `.git` an exact `read`,
      nested `.git` and `HEAD` names denied by character-class globs (a Codex `deny` also refuses reads, so nested repos
      can't be read in place), the broker's session socket listed under the proxy, the wrappers on PATH, only texts
      rendered with the fence accepted for a turn, the switch rendering the fence first and refusing while any Codex
      process runs, two canaries. Not built; waits on Claude's half (the session PATH); six owner points.
+     **Lacks (broker-wide, Claude's half on main too):** switch state as positive evidence (git-broker.md, "Switch
+     state: when a project counts as rebuilt"): today `rebuilt()` reads a record that switching off never clears, so a
+     project switched off and on again counts as rebuilt and skips the switch steps. Lands before `FINISHED`.
    - **D9, the git config fence** (`git-config-fence.md`, planned 11-14 on measurements): nothing in a sandboxed
      project's sandbox writes git configuration; the platform writes what is needed, and "the fence holds" becomes
      Codex's confined condition.
