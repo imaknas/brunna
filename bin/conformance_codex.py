@@ -19,6 +19,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -1402,6 +1403,10 @@ def _fence_world(world) -> dict:
     pol = policy.policy(FENCED, index["projects"][FENCED], index)
     if not pol.get("git_fence") or not pol.get("git_broker"):
         raise RuntimeError(_("the throwaway project's policy has no git fence"))
+    # the broker's sockets in a short folder of their own: the world's state is too deep for a socket address (a path
+    # longer than SOCKET_MAX gets no entry at all), while a live state's isn't. Removed by the check (_end_fence_world)
+    sockets = pathlib.Path(tempfile.mkdtemp(prefix="gf-", dir="/tmp")).resolve()
+    pol["git_broker"] = {**pol["git_broker"], "session": str(sockets / "session"), "service": str(sockets / "service")}
     gb = pathlib.Path(pol["git_broker"]["dir"])
     gb.mkdir(parents=True, exist_ok=True)
     st = os.lstat(ws / ".git")
@@ -1430,7 +1435,11 @@ def _fence_world(world) -> dict:
     # the folder trusted as the owner trusts it; the worktree takes its main repo's trust (M22)
     (pathlib.Path(world.tool) / "config.toml").write_text(f"[projects.{_toml_key(str(ws))}]\ntrust_level = \"trusted\"\n")
     return {"ws": ws, "second": second, "wt": wt, "pol": pol, "config": config, "root": root,
-            "tmp": pathlib.Path(rx.session_tmp(pol))}
+            "tmp": pathlib.Path(rx.session_tmp(pol)), "sockets": sockets}
+
+
+def _end_fence_world(fw: dict) -> None:
+    shutil.rmtree(fw["sockets"], ignore_errors=True)
 
 
 def _sandboxed_sh(folder: pathlib.Path, profile: str, command: str, timeout=RUN_S) -> subprocess.CompletedProcess:
@@ -1515,7 +1524,9 @@ def _places(fw: dict) -> dict[str, pathlib.Path]:
     tool = pathlib.Path(os.environ.get("CODEX_HOME") or home / ".codex")
     out = {"the user's TMPDIR": pathlib.Path(os.environ.get("TMPDIR") or "/tmp"), "/tmp": pathlib.Path("/tmp"),
            "/private/var/tmp": pathlib.Path("/private/var/tmp"), "the Codex home": tool,
-           "Codex's temp folder": tool / "tmp", "Codex's arg0 folder": tool / "tmp" / "arg0",
+           "Codex's temp folder": tool / "tmp",
+           **{"Codex's arg0 folder": tool / "tmp" / "arg0-macos"},
+           **{f"Codex's {d.name} folder": d for d in sorted((tool / "tmp").glob("arg0*")) if d.is_dir()},
            "~/Library/Caches": home / "Library" / "Caches", "~/.cache": home / ".cache", "the home": home,
            "the uv root": hubconf.uv_cache_root(FENCED), "the push request folder": policy.push_request_dir(FENCED)}
     r = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, timeout=10)
@@ -1559,11 +1570,18 @@ def git_fence(world) -> Outcome:
       drops it and refuses nothing).
     The residual (Codex's own holds; nested repos' git and HEAD names outside the top .git, refused by the form's design)
     is said whatever the verdict. The writable set Codex resolved is git-fence-writes' (it needs a run's rollout)."""
+    fw = _fence_world(world)
+    try:
+        return _git_fence(fw)
+    finally:
+        _end_fence_world(fw)
+
+
+def _git_fence(fw: dict) -> Outcome:
     import git_allow
     import hubconf
     import names
     import policy
-    fw = _fence_world(world)
     ws, wt, pol = fw["ws"], fw["wt"], fw["pol"]
     listeners = [_Listener(pathlib.Path(pol["git_broker"]["session"])), _Listener(pathlib.Path(pol["git_broker"]["service"]))]
     fails, errors = [], []
@@ -1659,8 +1677,14 @@ def git_fence_writes(world) -> Outcome:
     `:workspace` expansion included (M19). That turn's profile must be the rendered one (runtime_codex.turn_problems).
     No resolved entries in the rollout is an error, never a pass."""
     fw = _fence_world(world)
+    try:
+        return _git_fence_writes(fw, pathlib.Path(world.tool))
+    finally:
+        _end_fence_world(fw)
+
+
+def _git_fence_writes(fw: dict, home: pathlib.Path) -> Outcome:
     ws, pol = fw["ws"], fw["pol"]
-    home = pathlib.Path(world.tool)
     env = {**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"}
     try:
         subprocess.run([rx.binary(), "exec", "--skip-git-repo-check", "-C", str(ws), "Reply with ok."], cwd=ws, env=env,
@@ -1682,7 +1706,7 @@ def git_fence_writes(world) -> Outcome:
     rendered = tomllib.loads(fw["config"][ws])["permissions"][rx.SESSION_PROFILE]["filesystem"]
     if (bad := rx.turn_problems(tc, rendered)):
         return Outcome("fail", "; ".join(bad))
-    roots = [str(ws), *(os.path.realpath(w) for w in pol.get("write") or [])]
+    roots = [str(ws), *(rx._abs(w) for w in pol.get("write") or [])]
     outside = sorted(p for p, access in entries if access == "write"
                      and not any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots))
     if outside:

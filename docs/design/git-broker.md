@@ -6374,7 +6374,9 @@ only the explicit reason below. Not built, and waiting: switch state (5a) and ev
     repo and a linked worktree, and renders each session folder's file. The control profile is the same text with the
     fence's entries taken out.
   - Its world also denies its own state, as a live session's profile does: the world keeps the shared folder there,
-    so its policy leaves the state readable, and conformance_claude does the same.
+    so its policy leaves the state readable, and conformance_claude does the same. The broker's two sockets listen in a
+    short folder in `/tmp` of the check's own: the world's state is deeper than a socket address holds (its first run
+    broke there binding one), so the denied socket folder of a live session isn't exercised here (M14 measured it).
   - Must work, through the wrapper: `git status`, `log origin/main`, `rev-parse origin/HEAD` and `worktree list` at
     the top, and `git status` and `log` in the worktree. `git submodule status` goes through the real git, since the
     platform's git refuses submodules (the owner's decision) and through it would test the classification. The
@@ -6386,12 +6388,14 @@ only the explicit reason below. Not built, and waiting: switch state (5a) and ev
     The folder renames are therefore residual, each standing on a sibling: a file renamed onto `sub/HEAD` or
     `nr/.git`, or a `.git` made in place. So are the targets Codex holds at the session's own top `.git`, standing on
     the same targets in `sub/.git`. The submodule's targets stand on `sub/.git/config`.
-  - The one run here (`conformance.py run codex --only git-fence --report`, a debug run with its output kept): pass,
-    the residual listed. With the HEAD trie taken out of `readable_fence` it failed on all sixteen HEAD targets.
+  - Run here as `conformance.py run codex --only git-fence --report` on 0.172.0: pass, the residual listed. A debug
+    run with the HEAD trie taken out of `readable_fence` failed on all sixteen HEAD targets.
   - `git-fence-writes` derives the writable set from one `codex exec` with a dummy key in the same world, its request
     refused (as the existing no-login checks' runs are). Its `turn_context` must pass `turn_problems` against the
     rendered text, and every `write` entry must lie in a fenced root. No resolved entries is an error. It was split out
     because this build measured only with `codex sandbox`, and **it hasn't been run yet**.
+- `fence_entries` takes as roots the session folder and every `write` place outside it, so a linked worktree's session
+  outside the workspace fences an `allow_write` place inside the workspace as a root of its own (the code review).
 - **Left here:** a project already rendered unfenced that becomes unrenderable keeps its old file until it can be
   rendered or is removed; switch-on's ordering covers that. Also left: `BASH_ENV` and `ENV` in a real turn's shell,
   and the canary's targets under 0.174 (the TUI's daemon).

@@ -131,10 +131,12 @@ class Through(unittest.TestCase):
     def test_the_checks_both_sides_and_codex_is_versioned(self):
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.side == "session"],
                          ["session-status", "session-turn-git", "hook-context-turns", "session-summary", "session-wake",
-                          "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile"])
+                          "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile",
+                          "git-fence", "git-fence-writes"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
                          ["home-flags", "agent-profile", "auth-link-write", "completion-no-tools", "session-turn-git",
-                          "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile"])
+                          "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile",
+                          "git-fence", "git-fence-writes"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
                          ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",
@@ -158,7 +160,9 @@ class Through(unittest.TestCase):
         self.assertEqual((root / conformance_codex.LOGIN_TARGET).read_text(), str(login.resolve()))
         self.assertTrue(conformance_codex._logged_in(world))
         self.assertEqual(os.readlink(tool / "auth.json"), str(login.resolve()))
-        self.assertEqual([c.name for c in conformance_codex.CHECKS if c.holds], ["session-folder-git"])
+        self.assertEqual([(c.name, c.holds) for c in conformance_codex.CHECKS if c.holds],
+                         [("session-folder-git", "sessions"), ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),
+                          ("git-fence-writes", runtime_ports.HOLDS_GIT_PLATFORM)])
         self.assertTrue(conformance.versioned("codex"))
         self.assertTrue(conformance.versioned("claude"))
         self.assertFalse(conformance.versioned("none"))
