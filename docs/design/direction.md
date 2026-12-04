@@ -130,7 +130,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      process runs, two canaries. Not built; waits on Claude's half (the session PATH); six owner points.
      **Lacks (broker-wide, Claude's half on main too):** switch state as positive evidence (git-broker.md, "Switch
      state: when a project counts as rebuilt"): today `rebuilt()` reads a record that switching off never clears, so a
-     project switched off and on again counts as rebuilt and skips the switch steps. Lands before `FINISHED`.
+     project switched off and on again counts as rebuilt and skips the switch steps. Lands before `FINISHED`, with
+     `brunna git-broker off` as the one way off (the registry refuses any other) and the roster fallback fixed.
    - **D9, the git config fence** (`git-config-fence.md`, planned 11-14 on measurements): nothing in a sandboxed
      project's sandbox writes git configuration; the platform writes what is needed, and "the fence holds" becomes
      Codex's confined condition.
