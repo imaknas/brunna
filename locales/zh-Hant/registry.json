@@ -267,6 +267,7 @@
  "enforce.git_drivers needs enforce.git: platform": "enforce.git_drivers 需要 enforce.git: platform",
  "no registry index is published to read ({path}: {error}){why}": "沒有已發布的 registry index 可以讀({path}:{error}){why}",
  "the checkout moved on while this process validated": "這個 process 檢查的期間,checkout 已經往前走了",
+ "enforce must be written in block format, one key per line, or as a flow mapping on its own line (`enforce: {{sandbox: true}}`): the reader that does not use YAML got {got}, YAML has {want}": "enforce 要用 block 格式一行一個 key 寫,或者寫成單獨一行的 flow mapping(`enforce: {{sandbox: true}}`):不用 YAML 的讀法讀到的是 {got},而 YAML 讀到的是 {want}",
  "this process doesn't publish it (a linked worktree, or code the checkout moved on from)": "這個 process 不發布 index(它是 linked worktree,或者跑的是 checkout 已經往前走了的舊程式)",
  "the registry's refresh lock wasn't free within {s} seconds ({path}); nothing published, the published index is used": "registry 的 refresh 鎖在 {s} 秒內都沒空出來({path}),所以這次什麼都沒發布,改用已發布的 index",
  "not an index": "不是 index"

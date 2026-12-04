@@ -1071,23 +1071,103 @@ def ideas() -> list[str]:
     return out
 
 
-def projects() -> dict[str, dict]:
-    """Name -> validated registry entry (dict). If the cache has not been produced yet (new machine, the laptop),
-    roster() supplies the minimal fields."""
-    if REGISTRY_INDEX.exists():
-        try:
-            return json.loads(REGISTRY_INDEX.read_text())["projects"]
-        except (ValueError, KeyError):
-            pass
+# enforce's keys the line-by-line reader carries (registry.py checks that it reads them as YAML does): every one that
+# decides what fences a project's work. git_push is left out: without it a push is refused, never let through
+ROSTER_ENFORCE_SCALARS = ("sandbox", "git", "work", "git_ci")
+ROSTER_ENFORCE_LISTS = ("capabilities", "git_drivers")
+_YAML_TRUE, _YAML_FALSE = {"true", "yes", "on"}, {"false", "no", "off"}
+
+
+def _roster_scalar(raw: str):
+    v = raw.strip().strip("'\"")
+    return True if v.lower() in _YAML_TRUE else False if v.lower() in _YAML_FALSE else v
+
+
+def _roster_list(raw: str) -> list[str] | None:
+    raw = raw.strip()
+    if not (raw.startswith("[") and raw.endswith("]")):
+        return None
+    return [x.strip().strip("'\"") for x in raw[1:-1].split(",") if x.strip()]
+
+
+def roster_enforce(text: str) -> dict:
+    """One registry file's `enforce:` as YAML reads it, line by line (block style, or a flow mapping on its line), for
+    the keys in ROSTER_ENFORCE_SCALARS and ROSTER_ENFORCE_LISTS. sandbox errs towards true (roster_sandboxed: every
+    spelling YAML reads as true); registry.py checks during validation that the rest matches what YAML reads."""
+    out: dict = {}
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        bare = line.split("#")[0].rstrip()
+        if (m := re.match(r"^enforce:\s*\{(.*)\}\s*$", bare)):
+            body = m.group(1)
+            for key in ROSTER_ENFORCE_SCALARS:
+                if (v := re.search(rf"(?:^|[{{,]\s*){key}:\s*([^,{{}}\[\]]+)", body)):
+                    out[key] = _roster_scalar(v.group(1))
+            for key in ROSTER_ENFORCE_LISTS:
+                if (v := re.search(rf"(?:^|[{{,]\s*){key}:\s*(\[[^\]]*\])", body)):
+                    out[key] = _roster_list(v.group(1))
+            break
+        if bare != "enforce:":
+            continue
+        indent, key = None, None
+        for sub in lines[i + 1:]:
+            code = sub.split("#")[0].rstrip()
+            if not code.strip():
+                continue
+            if not sub.startswith((" ", "\t")):
+                break
+            depth = len(code) - len(code.lstrip())
+            indent = depth if indent is None else indent
+            if depth >= indent and (m := re.match(r"^\s+-\s+(.*)$", code)):   # a list's item (YAML lets it sit at its key's depth)
+                if key in ROSTER_ENFORCE_LISTS and isinstance(out.get(key), list):
+                    out[key].append(m.group(1).strip().strip("'\""))
+            elif depth == indent and (m := re.match(r"^\s+(\w+):\s*(.*)$", code)):
+                key, val = m.group(1), m.group(2)
+                if key in ROSTER_ENFORCE_SCALARS and val:
+                    out[key] = _roster_scalar(val)
+                elif key in ROSTER_ENFORCE_LISTS:
+                    out[key] = _roster_list(val) if val else []
+        break
+    if roster_sandboxed(text):
+        out["sandbox"] = True
+    return out
+
+
+def roster_projects() -> dict[str, dict]:
+    """Every project's entry as far as the registry files say it read line by line (no PyYAML, no validation): name,
+    paths and enforce, each marked "_roster": true. Nothing that builds a sandbox or a policy is made from such an entry
+    (policy.RosterOnly): what it doesn't carry (network, allow_write, services...) would be missing from the fence. A
+    file that can't be read is kept as a sandboxed entry with nothing else, never dropped: a project left out reads as
+    unregistered, and an unregistered folder's work runs with the user's authority."""
     out = {}
     d = registry_dir()
-    for f in sorted(d.glob("*.yaml")) if d and d.is_dir() else []:
-        if f.stem != hub_project():
+    try:
+        files = sorted(d.glob("*.yaml")) if d and d.is_dir() else []
+    except OSError:
+        files = []
+    for f in files:
+        if f.stem == hub_project():
+            continue
+        try:
             text = f.read_text()
-            # whether it is sandboxed must not be lost here: everything that decides to wrap a project's work reads it
-            out[f.stem] = {"name": f.stem, "paths": roster_paths(text),
-                           **({"enforce": {"sandbox": True}} if roster_sandboxed(text) else {})}
+        except (OSError, UnicodeDecodeError):
+            out[f.stem] = {"name": f.stem, "paths": {}, "enforce": {"sandbox": True}, "_roster": True}
+            continue
+        enf = roster_enforce(text)
+        out[f.stem] = {"name": f.stem, "paths": roster_paths(text), **({"enforce": enf} if enf else {}), "_roster": True}
     return out
+
+
+def projects() -> dict[str, dict]:
+    """Name -> validated registry entry (dict), from the registry's index. Where it can't be read (not produced yet: a new
+    machine, the laptop; or unreadable), roster_projects() supplies what the files say line by line, marked _roster."""
+    try:
+        projs = json.loads(REGISTRY_INDEX.read_text())["projects"]
+        if isinstance(projs, dict):
+            return projs
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return roster_projects()
 
 
 def reflection_private() -> set[str] | None:

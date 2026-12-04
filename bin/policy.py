@@ -75,9 +75,12 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
+import i18n  # noqa: E402
 import names  # noqa: E402
 # registry needs PyYAML: imported only when computing the path policy; approvals() uses only the standard library
 # (so lease-relay can import this without yaml)
+
+_ = i18n.domain(__file__)
 
 HOME = pathlib.Path.home()
 # each tool's cache (and uv's Python installs and tools) per repo, under its git dir: not shared, never untracked files
@@ -385,8 +388,8 @@ def runner_capability(name: str, doc: dict | None, cap: str) -> dict | None:
               keyed so), whose allowlist is the project's session domains (DOMAINS and its registry network); none
               while the proxy has no socket for it
     None for anything else."""
-    if cap != UV_CAPABILITY or cap not in implied_capabilities(doc):
-        return None
+    if cap != UV_CAPABILITY or cap not in implied_capabilities(doc) or (doc or {}).get("_roster"):
+        return None   # an entry read line by line (hubconf.roster_projects): none is given from it
     import registry
     root = hubconf.uv_cache_root(name)
     ws = registry.dirs({**(doc or {}), "name": name})["workspace"]
@@ -679,7 +682,22 @@ def instance_dirs() -> list[pathlib.Path]:
     return _uniq([home, *[p for p in parts if not home or home not in p.parents]])
 
 
+class RosterOnly(ValueError):
+    """The entry is only what hubconf.roster_projects() read line by line from the registry file (marked _roster: the
+    index couldn't be read). No sandbox or policy is built from it: its network, allow_write, services and the rest
+    aren't in it, so the fence would be the wrong one."""
+
+
+def refuse_roster(name: str, doc: dict | None) -> None:
+    """Raises RosterOnly for an entry read line by line (hubconf.roster_projects)."""
+    if (doc or {}).get("_roster"):
+        raise RosterOnly(_("{project}: the registry index can't be read, so its sandbox isn't built from what its file "
+                           "says line by line; nothing of it runs until the index is back (registry.py check)",
+                           project=name))
+
+
 def policy(name: str, doc: dict, index: dict) -> dict:
+    refuse_roster(name, doc)
     import registry
     d = registry.dirs(doc)
     outbox = mail_outbox(doc)

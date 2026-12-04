@@ -1605,15 +1605,27 @@ def find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
 
 def roster_mismatch(doc, text: str) -> list[str]:
     """The paths hubconf.roster() reads (a line-by-line parse without PyYAML, used by recover, sync-all-memory and
-    the roster) must match the YAML, or those scripts silently get empty or wrong paths."""
-    if not isinstance(doc, dict) or not isinstance(doc.get("paths") or {}, dict):
+    the roster) must match the YAML, or those scripts silently get empty or wrong paths. So must the enforce keys
+    hubconf.roster_enforce reads (what hubconf.projects() falls back to when the index can't be read): a fallback that
+    lost enforce.git would build a switched-on project's work unfenced."""
+    if not isinstance(doc, dict):
         return []
-    want = {k: (None if v is None else str(v)) for k, v in (doc.get("paths") or {}).items()}
-    got = hubconf.roster_paths(text)
-    if got == want:
-        return []
-    return [_("paths must be written in block format, one key per line (`paths:`, then `workspace: …` indented on the "
-              "next line): the reader that does not use YAML got {got}, YAML has {want}", got=got, want=want)]
+    errs = []
+    if isinstance(doc.get("paths") or {}, dict):
+        want = {k: (None if v is None else str(v)) for k, v in (doc.get("paths") or {}).items()}
+        got = hubconf.roster_paths(text)
+        if got != want:
+            errs.append(_("paths must be written in block format, one key per line (`paths:`, then `workspace: …` "
+                          "indented on the next line): the reader that does not use YAML got {got}, YAML has {want}",
+                          got=got, want=want))
+    if isinstance(enf := doc.get("enforce"), dict):
+        want = {k: enf[k] for k in (*hubconf.ROSTER_ENFORCE_SCALARS, *hubconf.ROSTER_ENFORCE_LISTS) if k in enf}
+        got = hubconf.roster_enforce(text)
+        if got != want:
+            errs.append(_("enforce must be written in block format, one key per line, or as a flow mapping on its own "
+                          "line (`enforce: {{sandbox: true}}`): the reader that does not use YAML got {got}, YAML has "
+                          "{want}", got=got, want=want))
+    return errs
 
 
 def wrong_registry(old: dict, reg: pathlib.Path, files: list[pathlib.Path]) -> str | None:

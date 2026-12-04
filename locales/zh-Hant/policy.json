@@ -1,0 +1,3 @@
+{
+ "{project}: the registry index can't be read, so its sandbox isn't built from what its file says line by line; nothing of it runs until the index is back (registry.py check)": "{project}:registry 的 index 讀不到,而只靠逐行讀它的檔案不足以建出 sandbox,所以在 index 恢復之前它什麼都不會跑(registry.py check)"
+}

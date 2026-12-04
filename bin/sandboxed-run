@@ -180,7 +180,10 @@ def main(argv: list[str]) -> int:
     doc = projects.get(a.project)
     if not doc:
         return refuse(f"{a.project} is not in the registry")
-    pol = policy.policy(a.project, doc, {"projects": projects})
+    try:
+        pol = policy.policy(a.project, doc, {"projects": projects})
+    except policy.RosterOnly as e:   # the index can't be read: no sandbox is built from the file read line by line
+        return refuse(str(e))
     if (why := isolation.unmet(pol)):   # the git fence where this OS's sandbox can't make it (docs/design/git-broker.md)
         return refuse(why)
     svc = None
