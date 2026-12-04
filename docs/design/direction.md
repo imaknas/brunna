@@ -133,8 +133,10 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      above a project outside the guarantee, with the scan and a managed requirements file if one exists); none open.
      **Lacks (broker-wide, Claude's half on main too):** switch state as positive evidence (git-broker.md, "Switch
      state: when a project counts as rebuilt"): today `rebuilt()` reads a record that switching off never clears, so a
-     project switched off and on again counts as rebuilt and skips the switch steps. Lands before `FINISHED`, with
-     `brunna git-broker off` as the one way off (the registry refuses any other) and the roster fallback fixed.
+     project switched off and on again counts as rebuilt and skips the switch steps. Lands before `FINISHED`:
+     `registry.refresh()` clears the evidence before it publishes an index that would unfence the project (the owner's
+     edit stays as today; a stray one costs a full rebuild), the exempt list moves into the index, and the roster
+     fallback is fixed.
    - **D9, the git config fence** (`git-config-fence.md`, planned 11-14 on measurements): nothing in a sandboxed
      project's sandbox writes git configuration; the platform writes what is needed, and "the fence holds" becomes
      Codex's confined condition.

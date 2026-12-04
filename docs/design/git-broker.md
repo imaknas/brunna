@@ -5092,80 +5092,110 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
-### Switch state: when a project counts as rebuilt (12-04, r3)
+### Switch state: when a project counts as rebuilt (12-04, r4)
 
 Broker-wide: Claude's half (on main) and Codex's alike. It replaces every "is this project rebuilt?" in the step 4
 sections below. It lands before `git_broker.FINISHED` flips, and before any Codex item.
 
-**After its blind reviews (12-04).** r1 kept the evidence in `repos.json` and cleared it on unfenced session renders.
-r2 moved it to a locked file with an epoch, wrote it last, and cleared it wherever a project's policy is computed while
-off. Its review found that "off" has many doors that never reach `policy()`:
-- `enforce.sandbox` false or `enforce` removed: render-services, `run_as_project`, `project_git`, the scheduler's
-  jobs and `unapply` decide on `isolation.sandboxed(doc)` first;
-- `service_sandbox_exempt`: refresh keeps the last valid "on" entry while `isolation.sandboxed()` says no;
-- `hubconf.projects()`'s roster fallback: with `index.json` missing or torn, docs without `enforce.git`, so unfenced
-  builds while refresh says on.
-
-Chasing every decision point is the loop the earlier rounds were in. r3 gives "off" exactly one door.
+**After its blind reviews (12-04).** How the section got here:
+- r1 kept the evidence in `repos.json` and cleared it on unfenced session renders.
+- r2 moved it to a locked file with an epoch, wrote it last, and cleared it wherever a project's policy was computed
+  while off. Its review found doors to "off" that never reach `policy()`.
+- r3 gave "off" one door: the registry refused the edit until the owner ran `git-broker off`. Its review found that
+  this changes the owner's procedure, which would need his sign-off.
+- r4 keeps today's procedure: the owner edits the registry as now, and `registry.refresh()` itself clears the evidence
+  before it publishes an index in which the project would run unfenced. That holds only if every fencing decision reads
+  the published index, which r4 also makes true (`service_sandbox_exempt`, the roster fallback).
 
 **The problem.** `git_broker.rebuilt()` reads only the workspace's entry in `repos.json`, written once by the rebuild.
 Nothing clears it: a project switched off keeps it, its sandboxes are built without the fence, and when it is switched
 on again the record makes it count as rebuilt, so none of the switch steps run.
 
-**One door: `brunna git-broker off`.**
-- **The registry refuses to unfence a project that has switch evidence.** `registry.refresh()` treats as invalid any
-  change that would let such a project run without the fence:
-  - `enforce.git` no longer `platform`;
-  - `enforce.sandbox` false, or `enforce` removed;
-  - `service_sandbox_exempt` naming it;
-  - the project removed, or renamed by hand.
+**The clear happens in `refresh`, before publishing.** `registry.refresh()`, in this order:
+1. computes the new docs, the effective `service_sandbox_exempt` included (below);
+2. for each project with evidence (`git_broker.has_evidence`) whose new doc would run unfenced, clears the evidence
+   under the switch lock, bumping the epoch. "Unfenced" means any of:
+   - `enforce.git` no longer `platform`;
+   - `enforce.sandbox` false, or `enforce` removed;
+   - exempt;
+   - the project removed (cleared first, then dropped: S4);
+   - `paths.workspace` or `paths.runtime` changed;
+   - its folders claimed by another entry: another entry whose workspace or runtime resolves into them, as a copy
+     under a new name would (S3). Another project's `allow_write` covering the folder counts as a claim too: that
+     project's sandboxes would write it unfenced;
+3. then writes the per-project caches (`<stem>.json` by `write_atomic`, S4) and `index.json` atomically.
 
-  As for any invalid entry, it keeps the last valid one and alerts the owner. The message says to run
-  `brunna git-broker off <project>` first.
-- **`brunna git-broker off <project>`** (the owner's, with an interactive yes) clears the evidence under the lock,
-  bumping the epoch, then tells the owner to make the registry change. The registry then accepts it. Switching on
-  again needs `git-broker rebuild` with every step.
-- **The roster fallback never unfences** (an existing bug, fixed in the build). When `hubconf.projects()` falls back
-  to the roster (`index.json` missing or unreadable), its docs lack `enforce.git`. For a project with switch evidence,
-  and for any sandboxed project, a launch built from such a doc is refused rather than built unfenced. `refresh`
-  writes `index.json` atomically (a unique temp file, then rename), so a torn file isn't read.
-- **So the window is closed by the owner's command** (S4). After a clear, an unfenced build needs the registry change,
-  which needs the clear: nothing unfenced is built for a project while its evidence stands.
+**Failures and costs.**
+- **If a clear fails,** refresh publishes the last valid entry for that project instead (fail closed). It alerts the
+  owner directly, not through `alert.route`'s day of waiting, deduped by `alert.once` (S8). The scheduler's refresh
+  sends it.
+- **A stray edit costs a full rebuild.** Any of these edits, even one undone a minute later, clears the evidence, so
+  the next switch-on needs `git-broker rebuild` with every step. The owner is told so when the clear happens.
+- **`brunna git-broker off <project>`** stays as an optional explicit command. It clears the evidence and says the
+  registry edit can follow. It is not a required door.
+
+**The directions the platform gives match it.** These now say that switching off clears the evidence and that
+switching on again needs a full rebuild:
+- `git_rebuild_write.py` (~731, the restore's "switch it off in its registry entry first");
+- `agenthub` (~1961, doctor's exempt row);
+- `registry.py` (~511 and ~592, the exempt checks).
+
+**Every fencing decision reads the published index.**
+- **`service_sandbox_exempt`** (B1): today `isolation.sandboxed()` reads it live from `brunna.json`, through
+  `hubconf.config()`'s per-process cache. Instead `refresh` writes each project's effective exempt status into its
+  index doc (`sandbox_exempt: true`), and `isolation.sandboxed()` reads only the doc. An exemption added to `brunna.json`
+  then takes effect only when refresh publishes it, after the clear.
+- **The roster fallback** (S5): when `hubconf.projects()` falls back to the roster (`index.json` missing or
+  unreadable), its docs carry `"_roster": true` and lack `enforce.git`. `policy()` refuses a marked doc of a sandboxed
+  project before anything else, so nothing is built from it, and its belt-and-braces check never clears on one. This
+  is an existing bug, fixed in the build.
+- **The scheduler and render-services** read `index.json` directly. That is fine once the index is published after
+  the clear.
+- **A hand-edited `index.json`** is outside the property.
 
 **The evidence and its lock.**
-- **`<state>/git-broker/<project>/switch.json`**, its own file: `{epoch, fenced: {epoch, at}}`. `repos.json` and its
-  writers (`drop_record`, `record`, `drop_records`) never touch it. It is written only under the lock, each time by a
-  temp file and rename:
-  - the rebuild creates it with the epoch alone at its start (S1);
-  - the clear bumps `epoch` and drops `fenced` whenever the file exists;
-  - the rebuild's final record sets `fenced`.
-- **The lock:** `<state>/git-broker/<project>/switch.lock`, an exclusive `flock` per project. Readers don't take it.
-  Its takers are `git-broker off`, the rebuild and the belt-and-braces clear below. It is always the outermost lock,
-  never taken under a broker lock. The rebuild holds it only briefly (S3): once to create the file and note the epoch,
-  and once for the final compare-and-record, never across the render or a broker call. A session start that must wait
-  for it waits up to 10 s, then the folder is refused with the reason.
-- **The epoch:** a counter, monotonic; every clear bumps it, fenced renders never do. The rebuild records `fenced` only
-  if the epoch is still the one it noted at its start; otherwise it refuses and says why.
+- **`<state>/git-broker/<project>/switch.json`**, its own file; `repos.json` and its writers never touch it. Its states
+  (S1):
+  - the rebuild's start writes `{epoch, rebuilding: true}`;
+  - the final record writes `fenced: {epoch, at}` and drops `rebuilding`;
+  - a clear drops both and bumps `epoch`.
 
-**Belt and braces in `policy()`** (S2). If a policy built for a registry project has `git_fence` None while that
-project has a `switch.json`, it clears the evidence under the lock before returning. A clear that fails raises, and
-nothing is built. The check is keyed on the policy being returned, not on a registry read: `policy()` never calls
-`refresh()`. For a name with no `switch.json` it is a no-op, and makes no folder or lock (N1). With the one door, this
-fires only on a path the door didn't foresee.
+  **Evidence** is `fenced` or `rebuilding`. A `switch.json` that can't be read counts as evidence, and a clear may
+  replace it. Each write is a temp file and rename, under the lock.
+- **`git_broker.has_evidence(project)`** (S2) needs no registry: true when the file holds `fenced` or `rebuilding`, or
+  can't be read. `refresh` and `isolation` use it; `switch_state` stays for the readers below.
+- **The lock:** `<state>/git-broker/<project>/switch.lock`, an exclusive `flock` per project. Readers don't take it.
+  It is always the outermost lock, never taken under a broker lock. Its takers:
+  - refresh's clear;
+  - `git-broker off`;
+  - the rebuild, only to write its start and for the final compare-and-record, never across the render or a broker
+    call;
+  - the belt-and-braces clear.
+- **The epoch:** monotonic; every clear bumps it, fenced renders never do. The final record re-checks under the lock
+  that the epoch is still the one noted at the start, **and** that the project is switched on and sandboxed in the
+  published index. Otherwise it records nothing and says why.
+
+**Belt and braces in `policy()`** (S6). If a policy built for a registry project has `git_fence` None while that project
+has evidence, it clears the evidence under the lock before returning, only when:
+- the name is in the published index;
+- the doc is the index's own (not a roster doc, not one the caller built);
+- the call isn't a report (`--report` and the like never clear).
+
+A process that isn't the live platform (a linked worktree's, whose `.state` is the main checkout's) refuses rather
+than clears. A clear that fails raises, and nothing is built. For a name with no `switch.json` it is a no-op and makes
+no folder or lock.
 
 **Written last.** The rebuild records `fenced` only after every repo it rebuilds has been swapped in and recorded in
-`repos.json`, and after the post-swap render. A rebuild that stops anywhere before that, or rebuilds only some of a
-multi-repo project's repos, reads "not rebuilt". It may leave a `before-*` folder behind, as a crash does today; the
-next rebuild names it. The rebuild gains a render step for Claude's half (today render-project-settings' next tick
-does it), and its post-swap render covers every installed runtime's session settings.
+`repos.json`, and after the post-swap render. A rebuild that stops before that, or rebuilds only some of a multi-repo
+project's repos, stays `rebuilding`: evidence for refresh (so an off clears it), and "not rebuilt" for readers. It may
+leave a `before-*` folder behind, as a crash does today; the next rebuild names it. The rebuild gains a render step for
+Claude's half, and its post-swap render covers every installed runtime's session settings.
 
 **Validity is checked when read.** One accessor, `git_broker.switch_state(project) -> (state, at)`, where `state` is
-"off", "not rebuilt" or "rebuilt". It reads:
-- switched on now, through the registry;
-- `fenced` present with the current `epoch`;
-- the workspace repo's identity: the broker's workspace record in `repos.json` whose `dev`/`ino` match the current
-  `.git`, as `Broker.recorded` checks today. A `.state` restored onto a machine where `.git` was rebuilt or recovered
-  then reads "not rebuilt".
+"off", "not rebuilt" or "rebuilt". "Rebuilt" needs all of:
+- switched on in the published index;
+- `fenced` with the current `epoch`;
+- the broker's workspace record in `repos.json` whose `dev`/`ino` match the current `.git`.
 
 A file that can't be read is "not rebuilt". Every reader uses it and none re-derives it:
 - the broker: `Broker.recorded`, `records`, `context()`;
@@ -5176,44 +5206,45 @@ A file that can't be read is "not rebuilt". Every reader uses it and none re-der
 - `agenthub`'s status line.
 
 `rebuilt()` becomes a wrapper for the move, then goes. A grep test refuses any read of `repos.json` or `switch.json`
-outside `git_broker`.
+outside `git_broker`. The report paths only read.
 
-The report paths (N2) only read: doctor's row and the status page show the state and its time, and `git-broker off`'s
-own report says what it cleared. `render-project-settings --report` changes nothing.
-
-**Renames, restores, backups.**
-- `rename-project.sh` moves `git-broker/<old>/` whole, the lock taken; a rename by hand is refused by the registry
-  (above).
+**Renames, uninstall, restores, backups** (S7).
+- `rename-project.sh` moves `git-broker/<old>/` to `<new>/` before `registry.py rename`, under the lock. It says what
+  the path-keyed `repos.json` records read after a `--path` move; if `switch_state` then says "not rebuilt", the owner
+  runs the rebuild again.
+- `uninstall` clears the evidence in its step 3, as part of its own yes.
 - `brunna git-broker restore` drops `switch.json` with the rest of the project's broker records.
-- The backup leaves `git-broker/*/switch.json` out altogether (S5), so a restored `.state` never carries evidence.
+- `registry.py check --rebuild` applies the clear as refresh does.
+- `config-check --staged` runs against a throwaway `STATE`, so its refresh clears nothing real (fine).
+- The backup leaves `git-broker/*/switch.json` out altogether, so a restored `.state` carries no evidence.
 
-**Landing order** (N3): the switch-state code, the registry's refusal, `git-broker off` and the roster fix land
-together. The long-running runners are then restarted, since the capability runner and the lease runner hold the old
-code.
+**Landing order:** the switch-state code, refresh's clear, the exempt status in the index, the roster mark and
+`policy()`'s check land together. The capability runner and the lease runner are then restarted, as a landing step,
+since they hold the old code.
 
 **The two rules it has to satisfy, checked:**
 - switched on and not yet rebuilt: "not rebuilt" (no `fenced`), so `holding` holds the sessions;
-- switching off goes through `git-broker off`, which clears first, so switching on again reads "not rebuilt" and runs
-  every step. Off and on again without `git-broker off` can't happen: the registry refuses the off.
+- switched off by any edit: refresh clears the evidence before the index that unfences the project exists, so nothing
+  is built unfenced while evidence stands, and switching on again reads "not rebuilt" and runs every step.
 
 **Tests:**
-- **the registry's refusal:** each change kept from applying and alerted, the old entry kept: `enforce.git` off,
-  `enforce.sandbox` off, `enforce` removed, `service_sandbox_exempt` naming it, the project removed, renamed by hand;
-  the same change accepted for a project with no `switch.json`;
-- **the door:** `git-broker off`, then the registry change, then on → "not rebuilt", and the rebuild runs every step
-  (with a stand-in loaded Codex thread and a Claude session's settings);
-- **the roster fallback:** with `index.json` missing, a sandboxed project's launch is refused; a torn `index.json` is
-  never read (the atomic write);
-- **the epoch:** a clear during a rebuild makes it refuse to record;
+- **refresh's clear,** for each unfencing change: the evidence is cleared and the epoch bumped before the index is
+  published, and a sandbox built from the new index finds no evidence. The changes: `enforce.git` off, `enforce.sandbox`
+  off, `enforce` removed, exempt, removed, `paths.workspace` changed, a copy under a new name claiming the folder;
+- **a clear that fails:** the last valid entry is published, and the owner is alerted once;
+- **exempt** (B1): exempt plus evidence → refresh clears first, and the unit, job or tier runs unsandboxed only after
+  the clear; `isolation.sandboxed()` ignores `brunna.json`'s list and reads the doc;
+- **off and on again:** an edit off, then on → "not rebuilt", and the rebuild runs every step (with a stand-in loaded
+  Codex thread and a Claude session's settings);
+- **the states:** `rebuilding` counts as evidence; an unreadable `switch.json` counts as evidence and is replaced by a
+  clear; the record refused when the project isn't switched on and sandboxed in the published index;
+- **the roster fallback:** a `_roster` doc of a sandboxed project is refused by `policy()` and never cleared on;
+- **belt and braces:** clears only for an index doc and not in a report; a linked worktree's process refuses; a name
+  without `switch.json` creates nothing;
 - **identity:** a workspace record whose `dev`/`ino` don't match `.git` → "not rebuilt";
-- **written last:** a rebuild stopped after the swap and before the post-swap render, and one that rebuilt only one of
-  two repos → "not rebuilt";
-- **the lock:** taken only around the start and the record; a session start that can't take it within 10 s is
-  refused;
-- **belt and braces:** `policy()` with `git_fence` None for a project with `switch.json` clears it; a name without one
-  creates nothing;
+- **written last:** a rebuild stopped after the swap → "not rebuilt", and still evidence for refresh;
+- **renames and uninstall:** the folder moved before `registry.py rename`; uninstall's step 3 clears;
 - **one accessor:** the grep test;
-- **a crash:** one before the record reads "not rebuilt" and leaves a `before-*` folder the next rebuild names;
 - **backups:** the backup's file list leaves out `switch.json`.
 
 ### Step 4, Codex: design (12-04, r8)
