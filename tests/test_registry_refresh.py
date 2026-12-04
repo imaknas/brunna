@@ -154,7 +154,8 @@ class Refresh(unittest.TestCase):
     def test_an_index_newer_code_published_is_not_used(self):
         self.refresh()
         index = json.loads((self.cache / "index.json").read_text())
-        (self.cache / "index.json").write_text(json.dumps({**index, "format": index["format"] + 1}))
+        # newer than this code reads (an index without a switch record is written in an older format than it reads)
+        (self.cache / "index.json").write_text(json.dumps({**index, "format": 99}))
         p = self.start(REFRESH, 1)
         out, err = p.communicate(timeout=60)
         self.assertNotEqual(p.returncode, 0)

@@ -73,5 +73,6 @@
  "{project}: switched off; the registry index follows its entry": "{project}:關掉了;registry index 照它的登記走",
  "{project}: the registry index wasn't published after its switch record was written; the record was taken back and nothing was changed": "{project}:寫下開關紀錄之後 registry index 沒有發布;紀錄已經收回,什麼都沒改",
  "{project}: the registry index wasn't published, so its switch record stays and it stays switched on": "{project}:registry index 沒有發布,所以開關紀錄留著,它仍然開著",
- "{script} exited {code}: run brunna config apply": "{script} 結束碼 {code}:跑 brunna config apply"
+ "{script} exited {code}: run brunna config apply": "{script} 結束碼 {code}:跑 brunna config apply",
+ "{project}'s switch record can't be read: run brunna git-broker off {project}, then the rebuild": "{project} 的開關紀錄讀不了:先跑 brunna git-broker off {project},再跑重建"
 }

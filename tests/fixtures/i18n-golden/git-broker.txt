@@ -672,7 +672,7 @@ worktree <wt> 不在它的 admin dir 說的地方
 <path> 已經存在;什麼都沒交換
 <path> 重建了,但記錄不了(<why>);舊的留在 <kept>
 worktree <wt> 已經不在了:它的 admin dir 沒帶過去
-<project>:寫下開關紀錄之後 registry index 沒有發布;紀錄已經收回,什麼都沒改
+<project> 的開關紀錄讀不了:先跑 brunna git-broker off <project>,再跑重建
 <project> 的開關紀錄在重建途中變了;不再記任何東西(它仍然隔離著)
 <project> 的資料夾已經不是重建開始時釘住的那些;不再記任何東西(它仍然隔離著)
 <project>:開關紀錄寫著已重建,但之後 registry index 沒有發布:跑 brunna config apply(在那之前專案仍然隔離著)
@@ -686,6 +686,7 @@ worktree <wt> 已經不在了:它的 admin dir 沒帶過去
 <path> 交換了,但舊的沒辦法搬到留存的地方:它在 <build>;什麼都沒刪
 worktree <wt> 留著斷開:檔案還在,git 在那裡會說不是 repository;把工作搬出來,再刪掉那個資料夾(同名的新 worktree 會被它舊的 gitfile 找到)
 警示送不出去:<error>
+<project>:寫下開關紀錄之後 registry index 沒有發布;紀錄已經收回,什麼都沒改
 <path>/info/exclude 沒帶過去:<why>
 <path>/<name> 不是資料夾:沒帶過去
 <path> 沒帶過去(讀的時候變了)

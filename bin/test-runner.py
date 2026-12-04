@@ -175,7 +175,7 @@ def claimant(path: pathlib.Path) -> tuple[str, dict] | None:
     """The sandboxed project whose folders hold this path (the deepest root when they nest), by path alone: never what
     git in it says, since a sandboxed project writes its repo's pointers (commondir, a worktree's .git file).
     By identity (gitdirs.holder: the nearest root, as named, then as it resolves; another case or Unicode form of a
-    root is the root), a project with a switch record winning a tie (docs/design/git-broker.md, "Switch state", r5)."""
+    root is the root). same_project passes top and common as gitdirs.dirs gives them, already resolved, a project with a switch record winning a tie (docs/design/git-broker.md, "Switch state", r5)."""
     import gitdirs
     docs, keyed, prefer = {}, {}, set()
     for name, doc in hubconf.projects().items():

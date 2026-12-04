@@ -243,8 +243,9 @@ TOP = {"v", "name", "type", "purpose", "paths", "memory", "privacy", "runtime", 
 TOP_V2 = TOP | {"tests", "code", "inputs", "commit_gate"}
 # what the index's documents are: 2 = project v2 (v1 files upgraded as they are read). Readers that need v2 fields
 # (merge-branch) refuse an index of an older format; registry.refresh never overwrites a newer one
-INDEX_FORMAT = 3   # 3: a project with a switch record is published overlaid (switch_overlay); older code must not
-#                   overwrite such an index, nor decide from it (git-broker.md, "Switch state", r3)
+INDEX_FORMAT = 3   # what this code reads and writes at most: 3 = an index carrying a switch record's overlay
+PLAIN_FORMAT = 2   # an index with no switch record is written as 2, so code from before the overlay (which refuses 3)
+#                    keeps reading every index until a first project is rebuilt (git-broker.md, "Switch state")
 MOMENTS = ("commit", "merge", "nightly", "deploy")
 TIER_KEYS = {"tier", "run", "when", "paths", "jobs"}
 ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
@@ -497,13 +498,17 @@ def capabilities() -> dict[str, dict]:
     return hubconf.capabilities()
 
 
-_recorded = threading.local()   # the names with a switch record, while switch_overlay validates their overlaid docs
+_recorded = threading.local()   # names: the projects with a switch record, as a refresh listed them (None: ask the record)
 
 
 def exempt(name) -> bool:
     """name is in service_sandbox_exempt, and isn't a project with a switch record: isolation.sandboxed ignores the
-    exemption for one (git-broker.md, "Switch state", S3), so its overlaid doc is validated without the exempt rules."""
-    return name in (hubconf.get("service_sandbox_exempt", []) or []) and name not in getattr(_recorded, "names", ())
+    exemption for one (git-broker.md, "Switch state", S3), so its entries validate without the exempt rules. Inside a
+    refresh the names it listed decide; elsewhere (manifest.update, registry.py check of one entry) the record itself."""
+    if name not in (hubconf.get("service_sandbox_exempt", []) or []):
+        return False
+    names = getattr(_recorded, "names", None)
+    return name not in names if names is not None else not switch_state.present(name)
 
 
 def validate_enforce(doc: dict) -> list[str]:
@@ -1859,7 +1864,7 @@ def paths_differ(stem: str, doc: dict | None, rec: dict) -> list[str]:
         out.append(_("its workspace is {path}, the record's is {recorded}", path=ws, recorded=rec["workspace"]))
     want = rec.get("runtime")
     has = doc.get("runtime") is not None
-    rt = hubconf.p("services_root") / stem if has else None
+    rt = hubconf.runtime_dir(stem, {k: v for k, v in doc.items() if k != "switch"}) if has else None
     if want and not has:
         out.append(_("it has no runtime: key, the record has the runtime folder {recorded}", recorded=want))
     elif want and not switch_state.same(rt, want, (rec.get("ids") or {}).get("runtime")):
@@ -1882,12 +1887,28 @@ def fenced(doc: dict, stem: str, rec, yaml_doc: dict | None, yaml_present: bool)
     if switch_state.valid(rec):
         doc["paths"] = {**(doc.get("paths") or {}), "workspace": rec["workspace"]}
         sw.update(at=rec.get("at"), workspace=rec["workspace"], runtime=rec.get("runtime"))
-    else:   # unreadable: no folders known, none published (a by-folder lookup can't land on it)
+    else:   # unreadable: no folders published (a by-folder lookup can't land on it); the ones it last had are kept in
+        # switch.held, which no lookup reads, for the overlap pass (an entry can't claim them meanwhile)
+        sw["held"] = held_folders(doc, stem)
         doc["paths"] = {k: v for k, v in (doc.get("paths") or {}).items() if k != "workspace"}
         doc.pop("allow_write", None)
         sw["runtime"] = None
+    if not sw.get("runtime"):   # no runtime folder recorded: no runtime: either (no service or job runs with no folder)
+        doc.pop("runtime", None)
     doc["switch"] = sw
     return doc
+
+
+def held_folders(doc: dict, stem: str) -> list[str]:
+    """The folders a doc published last had: its switch's held ones, else its workspace and runtime folder."""
+    sw = doc.get("switch") if isinstance(doc.get("switch"), dict) else {}
+    if sw.get("held"):
+        return [str(x) for x in sw["held"]]
+    try:
+        d = dirs({**doc, "name": stem})
+    except Exception:   # noqa: BLE001
+        return []
+    return [os.path.realpath(x) for x in (d.get("workspace"), d.get("runtime")) if x]
 
 
 def minimal_fenced(stem: str, rec) -> dict:
@@ -1958,6 +1979,10 @@ def switch_overlay(projects: dict, read: dict, last: dict, old: dict, recs: dict
         elif differ:
             notices[stem] = _("{project}'s registry entry moved its folders, but its switch record stands: {still}",
                               project=stem, still=still_on(stem))
+    for stem, rec in recs.items():   # an unreadable record: the folders its project last had stay claimed
+        if not switch_state.valid(rec) and stem in projects:
+            held = ((projects[stem].get("switch") or {}).get("held")) or []
+            folders[stem] = [(x, switch_state.identity(x)) for x in held]
     # two recorded projects overlapping each other: both stay fenced (r5 N-2), the error is reported
     for a in sorted(recs):
         for b in sorted(recs):
@@ -2024,8 +2049,8 @@ def yaml_entry(stem: str) -> dict | None:
         doc = yaml.safe_load(f.read_text())
     except (OSError, yaml.YAMLError, UnicodeDecodeError):
         return None
-    held = getattr(_recorded, "names", ())
-    if switch_state.present(stem):   # validated as refresh validates a recorded entry (exempt())
+    held = getattr(_recorded, "names", None)
+    if held is not None and switch_state.present(stem):   # validated as refresh validates a recorded entry (exempt())
         _recorded.names = {*held, stem}
     try:
         if validate(doc, stem):
@@ -2071,7 +2096,7 @@ def _refresh(live: bool, rebuild: bool, computed: bool, without: frozenset = fro
     try:
         return _refresh_index(live, rebuild, computed, without)
     finally:
-        _recorded.names = ()
+        _recorded.names = None
 
 
 def _refresh_index(live: bool, rebuild: bool, computed: bool, without: frozenset) -> dict:
@@ -2117,6 +2142,7 @@ def _refresh_index(live: bool, rebuild: bool, computed: bool, without: frozenset
         files = sorted([f for f in files if f.stem != plat.stem] + [plat])
     projects, errors = {}, {}
     read: dict[str, dict] = {}      # the valid ones, as read
+    uncached: set[str] = set()      # valid only while their switch record stands
     last: dict[str, dict] = {}      # each one's last valid version
     for f in files:
         stem = f.stem
@@ -2124,6 +2150,13 @@ def _refresh_index(live: bool, rebuild: bool, computed: bool, without: frozenset
             text = f.read_text()
             doc = yaml.safe_load(text)
             errs = validate(doc, stem) + roster_mismatch(doc, text)
+            if not errs and stem in recs:   # valid only because its record stands (exempt()): never cached as last valid
+                held, _recorded.names = _recorded.names, set()
+                try:
+                    if validate(doc, stem):
+                        uncached.add(stem)
+                finally:
+                    _recorded.names = held
             doc = normalise(tiers.upgrade(doc))   # what the index holds is v2, whatever the file says
             if not errs:
                 written(doc)
@@ -2153,7 +2186,7 @@ def _refresh_index(live: bool, rebuild: bool, computed: bool, without: frozenset
     for stem in [f.stem for f in files]:
         if stem in read:
             projects[stem] = read[stem]
-            if live and not superseded():
+            if live and not superseded() and stem not in uncached:
                 _write_if_changed(CACHE / f"{stem}.json", written(read[stem]))
         elif stem in last:   # keep using the last valid version (upgraded too: it may predate v2)
             projects[stem] = last[stem]
@@ -2173,7 +2206,7 @@ def _refresh_index(live: bool, rebuild: bool, computed: bool, without: frozenset
     errors.update(mod_errors)
     # before every index-wide computation below (r5 N-1)
     switched = switch_overlay(projects, read, last, old, recs, {f.stem for f in files}, errors)
-    index = {"v": 1, "format": INDEX_FORMAT, "generated": datetime.datetime.now().isoformat(timespec="seconds"), "registry_dir": str(reg.resolve()),
+    index = {"v": 1, "format": INDEX_FORMAT if recs else PLAIN_FORMAT, "generated": datetime.datetime.now().isoformat(timespec="seconds"), "registry_dir": str(reg.resolve()),
              "projects": projects, "modules": modules, "errors": errors}
     index["refused"] = {}   # filled below; scheduler_jobs adds what it can't read
     if switched:

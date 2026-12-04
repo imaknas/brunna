@@ -815,16 +815,25 @@ class Switch:
         import switch_state
         with registry.switch_lock():
             cur = switch_state.read(project, self.state)
-            ws, rt = self._checked(project, cur if switch_state.valid(cur) and cur["state"] == "rebuilt" else None)
+            if cur is not None and not switch_state.valid(cur):   # the precondition, again under the lock
+                raise Refused(_("{project}'s switch record can't be read: run brunna git-broker off {project}, then the "
+                                "rebuild", project=project))
+            ws, rt = self._checked(project, cur if cur is not None and cur["state"] == "rebuilt" else None)
             rec = switch_state.record("rebuilding", ws, rt)
             switch_state.write(project, rec, self.state)
-            if registry.publish_switch() is None:
+            try:
+                published = registry.publish_switch() is not None
+                why = None
+            except Exception as e:   # noqa: BLE001 (whatever it was, nothing is swapped yet: the record goes back)
+                published, why = False, f"{type(e).__name__}: {e}"[:300]
+            if not published:
                 if cur is None:
                     switch_state.remove(project, self.state)
                 else:
                     switch_state.write(project, cur, self.state)
                 raise Refused(_("{project}: the registry index wasn't published after its switch record was written; "
-                                "the record was taken back and nothing was changed", project=project))
+                                "the record was taken back and nothing was changed", project=project)
+                              + (f" ({why})" if why else ""))
         return rec
 
     def finish(self, project: str, pinned: dict, at: str) -> dict:

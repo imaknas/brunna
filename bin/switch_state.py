@@ -14,8 +14,8 @@ Absent means ENOENT or ENOTDIR only (S5): any other error reading it, or a file 
 UNREADABLE, which counts as present (fenced) and carries no paths.
 
 Folders are compared by identity, never by path string alone (r3). An identity is "<volume>:<inode>": the volume is
-its UUID on macOS (getattrlist ATTR_VOL_UUID, cached per st_dev for the process, so one call per device, about 20 µs;
-st_dev alone can change across reboots, r4 S4), and "dev<st_dev>" elsewhere (Linux: the device number, stable for a
+its UUID on macOS (getattrlist ATTR_VOL_UUID, asked on every call, about 25 µs: st_dev alone can change across
+reboots, r4 S4, and the System and Data volumes share one, so it can't key a cache), and "dev<st_dev>" elsewhere (Linux: the device number, stable for a
 fixed disk; the live stat and realpath comparisons cover the rest). A recorded folder is matched three ways: its
 stored identity, a live stat of its recorded real path, and that path's realpath string. overlap() walks:
   - "is" and "inside": the entry folder and each of its ancestors, as written and as it resolves;
@@ -136,9 +136,6 @@ def present(project: str, state=None) -> bool:
 
 # ---------- identity ----------
 
-_volumes: dict[tuple[int, bool], str] = {}
-
-
 def _volume_uuid(p: str, follow: bool) -> str | None:
     """The volume's UUID (macOS: getattrlist ATTR_VOL_UUID); None where it can't be had."""
     if sys.platform != "darwin":
@@ -164,12 +161,9 @@ def _volume_uuid(p: str, follow: bool) -> str | None:
 
 
 def _ident(st: os.stat_result, p: str, follow: bool = True) -> str:
-    vol = _volumes.get((st.st_dev, follow))
-    if vol is None:
-        got = _volume_uuid(p, follow)
-        vol = got or f"dev{st.st_dev}"
-        if got:   # a failed lookup is asked again next time, never cached as the device number
-            _volumes[(st.st_dev, follow)] = vol
+    """Asked every time, never cached by st_dev: on macOS the System and Data volumes of one APFS group share st_dev
+    and have different UUIDs (about 25 µs a call)."""
+    vol = _volume_uuid(p, follow) or f"dev{st.st_dev}"
     return f"{vol}:{st.st_ino}"
 
 
@@ -180,7 +174,7 @@ def identity(p, follow: bool = True) -> str | None:
     s = str(p)
     try:
         st = os.stat(s) if follow else os.lstat(s)
-    except OSError:
+    except (OSError, ValueError):
         return None
     return _ident(st, s, follow)
 
@@ -311,7 +305,7 @@ def remove(project: str, state=None) -> bool:
         raise
 
 
-def new_project_refusal(name: str, folders_, state=None, contains: bool = True) -> str | None:
+def new_project_refusal(name: str | None, folders_, state=None, contains: bool = True) -> str | None:
     """Why a new project (connecting a folder, onboarding, an idea sandbox) can't take this name or these folders: a
     name with a record, or a folder that is, holds or sits inside a recorded one, by identity (r3). Asked before
     anything is written."""
@@ -319,7 +313,7 @@ def new_project_refusal(name: str, folders_, state=None, contains: bool = True) 
         recs = listing(state)
     except OSError as e:
         return _("the switch records can't be listed ({why})", why=e.strerror or e)
-    if name in recs:
+    if name and name in recs:
         return _("{name} has a switch record (run brunna git-broker off {name} first)", name=name)
     for other, rec in sorted(recs.items()):
         if not valid(rec):

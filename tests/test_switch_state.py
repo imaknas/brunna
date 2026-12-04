@@ -123,9 +123,15 @@ class RegistryEdit(Base):
     def test_exempt(self):
         self.settings["service_sandbox_exempt"] = ["pa"]
         self.write_settings()
+        self.entry("pa", extra="purpose: exempt now\n")
         got = self.check_fenced()
         self.assertNotIn("pa", got["errors"])   # the exempt rule is skipped for a recorded name: it validates
         self.assertIn("service_sandbox_exempt", got["switched"]["pa"])
+        # valid only because the record stands: never the cached last valid entry
+        self.assertNotIn("purpose", json.loads((self.state / "shared" / "registry" / "pa.json").read_text()))
+        got = self.run_py("""out["letter"] = registry.validate({"v": 1, "name": "pa", "paths": {"workspace": "/x"},
+                                                            "enforce": {"sandbox": True, "git": "platform"}}, "pa")""")
+        self.assertEqual(got["letter"], [])   # outside a refresh (manifest.update), the record decides too
 
     def test_file_removed(self):
         (self.reg / "pa.yaml").unlink()
@@ -312,6 +318,47 @@ class Missing(Base):
             self.assertTrue(switch_state.overlap(self.tmp / "ws" / "pb", rec, stat_=st))
 
 
+class RosterInSandbox(unittest.TestCase):
+    """The roster fallback takes a denied read of the records for none only where the platform's state can't be read at
+    all (a sandbox); outside one it raises, never reads as no record."""
+
+    def test_a_denied_read(self):
+        import hubconf
+        import isolation
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="swr")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        out = {"pa": {"name": "pa", "paths": {"workspace": "/w"}, "_roster": True}}
+        denied = mock.patch.object(hubconf.os, "lstat", side_effect=PermissionError(errno.EPERM, "denied"))
+        with denied, mock.patch.object(isolation, "platform_readable", lambda: False):
+            self.assertEqual(hubconf.roster_switch(dict(out), tmp), out)
+        with denied, mock.patch.object(isolation, "platform_readable", lambda: True):
+            with self.assertRaises(OSError):
+                hubconf.roster_switch(dict(out), tmp)
+        (tmp / "git-broker").mkdir()
+        listing = mock.patch.object(switch_state, "listing", side_effect=PermissionError(errno.EPERM, "denied"))
+        with listing, mock.patch.object(isolation, "platform_readable", lambda: False):
+            self.assertEqual(hubconf.roster_switch(dict(out), tmp), out)
+        with listing, mock.patch.object(isolation, "platform_readable", lambda: True):
+            with self.assertRaises(OSError):
+                hubconf.roster_switch(dict(out), tmp)
+
+
+class Identity(unittest.TestCase):
+    @unittest.skipUnless(APPLE, "APFS: the System and Data volumes")
+    def test_the_system_volume_then_a_data_volume_folder(self):
+        """Looked up in this order, the Data folder still gets its own volume's UUID (no cache keyed by st_dev)."""
+        sys_id = switch_state.identity("/")
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="swi")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        data_id = switch_state.identity(tmp)
+        self.assertNotEqual(sys_id.split(":")[0], data_id.split(":")[0])
+        self.assertEqual(data_id.split(":")[0], switch_state.identity("/System/Volumes/Data" + str(tmp)).split(":")[0])
+
+    def test_a_path_that_cant_be_stated_has_no_identity(self):
+        self.assertIsNone(switch_state.identity("/no\0such"))
+        self.assertIsNone(switch_state.identity("/nonexistent/x"))
+
+
 class Records(Base):
     def test_absent_only_on_enoent_and_enotdir(self):
         self.assertIsNone(switch_state.read("pa", self.state))
@@ -341,6 +388,32 @@ class Records(Base):
         self.assertTrue(got["fenced"])
         self.assertIsNone(got["ws"])
         self.assertEqual(got["state"], "recorded, mismatch")
+
+    def test_an_unreadable_record_keeps_its_folders_claimed(self):
+        a = self.ws("pa")
+        self.entry("pa")
+        self.run_py(f"rec('pa', {str(a)!r})\nregistry.refresh()")
+        switch_state.path("pa", self.state).write_text("{torn")
+        self.entry("pb", ws=a / "copy", on=False)   # a copy claiming the folder while the record can't be read
+        got = self.run_py("""
+            out["first"] = registry.refresh()["projects"]["pb"].get("disabled")
+            out["second"] = registry.refresh()["projects"]["pb"].get("disabled")   # still, a refresh later
+            out["pa_ws"] = (pub()["projects"]["pa"].get("paths") or {}).get("workspace")
+        """)
+        self.assertEqual(got["first"], {"overlaps": ["pa"]})
+        self.assertEqual(got["second"], {"overlaps": ["pa"]})
+        self.assertIsNone(got["pa_ws"])
+
+    def test_no_runtime_folder_recorded_no_runtime_published(self):
+        a = self.ws("pa")
+        self.entry("pa", extra="runtime: {}\n")
+        got = self.run_py(f"""
+            rec('pa', {str(a)!r})
+            d = registry.refresh()["projects"]["pa"]
+            out["runtime"] = "runtime" in d
+            out["dir"] = registry.dirs({{**d, "name": "pa"}})["runtime"]
+        """)
+        self.assertEqual(got, {"runtime": False, "dir": None})
 
     def test_no_old_doc_publishes_the_minimal_fenced_doc(self):
         self.entry("pb")
@@ -394,11 +467,15 @@ class Records(Base):
         self.assertTrue([e for e in got["errors"] if "doesn't validate" in e], got)
 
     def test_the_format(self):
+        """3 only when the index carries an overlay; older code (which reads at most 2) keeps every plain index."""
         self.entry("pa")
-        got = self.run_py("""
+        got = self.run_py(f"""
+            registry.refresh()
+            out["plain"] = pub()["format"]
+            rec('pa', {str(self.ws('pa'))!r})
             registry.refresh()
             out["format"] = pub()["format"]
-            registry.INDEX_FORMAT = 2   # older code
+            registry.INDEX_FORMAT, registry.PLAIN_FORMAT = 2, 2   # older code
             try:
                 registry.published()
             except registry.NoIndex as e:
@@ -408,7 +485,7 @@ class Records(Base):
             except registry.NoIndex as e:
                 out["refresh"] = str(e)
         """)
-        self.assertEqual(got["format"], 3)
+        self.assertEqual((got["plain"], got["format"]), (2, 3))
         self.assertIn("newer code", got["published"])
         self.assertIn("newer code", got["refresh"])
 
@@ -549,6 +626,22 @@ class Commands(Base):
         """)
         self.assertIn("taken back", got["why"])
         self.assertIsNone(got["record"])
+
+    def test_a_begin_whose_publish_raises_takes_the_record_back(self):
+        got = self.run_py(f"""
+            import git_rebuild_write as w
+            prev = rec('pa', {str(self.a)!r})
+            def boom(without=frozenset()):
+                raise RuntimeError("disk full")
+            registry.publish_switch = boom
+            try:
+                w.Switch().begin("pa")
+            except w.Refused as e:
+                out["why"] = str(e)
+            out["same"] = switch_state.read("pa") == prev
+        """)
+        self.assertIn("disk full", got["why"])
+        self.assertTrue(got["same"])
 
     def test_the_precondition_and_a_record_standing(self):
         got = self.run_py(f"""
@@ -761,6 +854,12 @@ class MoreRefusals(Base):
         """)
         self.assertEqual(got, {"code": 1, "kept": True})
 
+    def test_upgrade_idea_rename_refuses_a_recorded_name(self):
+        r = subprocess.run([sys.executable, str(BIN / "upgrade-idea.py"), "pa", "--rename", "pq", "--json"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("switch record", r.stdout + r.stderr)
+
     def test_roster_fallback_disables_an_overlapping_entry(self):
         self.entry("pb", ws=self.a / "x", on=False)
         got = self.run_py("""out["pb"] = hubconf.roster_projects()["pb"]""")
@@ -777,8 +876,50 @@ class Backups(unittest.TestCase):
         with mock.patch.object(hubconf, "STATE", tmp / "state"), \
                 mock.patch.object(backup, "owner_included", lambda: [tmp / "state"]):
             self.assertIn(f"{tmp / 'state'}/git-broker/*/switch.json", backup.switch_excludes())
-        # a restore never brings one back, and deletes nothing on its target
-        self.assertEqual(backup.restore_args("/r", "x")[-2:], ["--exclude", "**/git-broker/*/switch.json"])
+        # restic refuses --include and --exclude together: never both
+        self.assertEqual(backup.restore_args("/r")[-2:], ["--exclude", "**/git-broker/*/switch.json"])
+        self.assertNotIn("--exclude", backup.restore_args("/r", "x"))
+        # with --include, the records it brought are removed afterwards: only new ones, never in the live state
+        tgt = tmp / "restored"
+        old = tgt / "a" / "git-broker" / "pa" / "switch.json"
+        old.parent.mkdir(parents=True)
+        old.write_text("{}")
+        before = backup.switch_records_under(tgt)
+        new = tgt / "b" / "git-broker" / "pb" / "switch.json"
+        new.parent.mkdir(parents=True)
+        new.write_text("{}")
+        (new.parent / "repos.json").write_text("{}")
+        with mock.patch.object(hubconf, "STATE", tmp / "state"):
+            self.assertEqual(backup.restored_records(tgt, before), [new])
+        self.assertTrue(old.exists() and (new.parent / "repos.json").exists())
+        new.write_text("{}")
+        with mock.patch.object(hubconf, "STATE", tgt / "b"):   # a target holding the live state: nothing removed
+            self.assertEqual(backup.restored_records(tgt, before), [])
+
+    @unittest.skipUnless(shutil.which("restic"), "needs restic")
+    def test_restic_takes_the_arguments(self):
+        import backup
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="swr")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        src = tmp / "src"
+        (src / "git-broker" / "pa").mkdir(parents=True)
+        (src / "git-broker" / "pa" / "switch.json").write_text("{}")
+        (src / "git-broker" / "pa" / "repos.json").write_text("{}")
+        env = {**os.environ, "RESTIC_REPOSITORY": str(tmp / "repo"), "RESTIC_PASSWORD": "test",
+               "RESTIC_CACHE_DIR": str(tmp / "cache")}
+        run = lambda *a: subprocess.run(["restic", "--quiet", *a], env=env, capture_output=True, text=True)
+        self.assertEqual(run("init").returncode, 0)
+        self.assertEqual(run("backup", str(src)).returncode, 0)
+        for include, dest in ((None, tmp / "d1"), (str(src / "git-broker"), tmp / "d2")):
+            r = run(*backup.restore_args(str(dest), include))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = backup.switch_records_under(dest)
+            if include:   # restored, then taken out by the command
+                self.assertEqual(len(got), 1)
+                backup.restored_records(dest, set())
+                got = backup.switch_records_under(dest)
+            self.assertEqual(got, set(), include)
+            self.assertTrue(list(dest.rglob("repos.json")), include)
 
 
 class Accessor(unittest.TestCase):

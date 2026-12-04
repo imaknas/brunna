@@ -672,7 +672,7 @@ the worktree <wt> isn't where its admin dir says
 <path> is already there; nothing was swapped
 <path> was rebuilt, but it couldn't be recorded (<why>); the old one is kept in <kept>
 the worktree <wt> is gone: its admin dir wasn't carried
-<project>: the registry index wasn't published after its switch record was written; the record was taken back and nothing was changed
+<project>'s switch record can't be read: run brunna git-broker off <project>, then the rebuild
 <project>'s switch record changed during the rebuild; nothing more was recorded (it stays fenced)
 <project>'s folders aren't the ones pinned when the rebuild began; nothing more was recorded (it stays fenced)
 <project>: its switch record says rebuilt, but the registry index wasn't published after it: run brunna config apply (the project stays fenced meanwhile)
@@ -686,6 +686,7 @@ files named HEAD appeared in <project>'s folders since the check (<paths>): noth
 <path> was swapped, but the old one couldn't be moved to where it is kept: it is in <build>; nothing was removed
 the worktree <wt> is left detached: its files stay, git there says it isn't a repository; move its work out, then remove the folder (a new worktree of the same name would be found by its old gitfile)
 the alert couldn't be sent: <error>
+<project>: the registry index wasn't published after its switch record was written; the record was taken back and nothing was changed
 <path>/info/exclude not carried: <why>
 <path>/<name> isn't a folder: not carried
 <path> not carried (it changed while it was read)

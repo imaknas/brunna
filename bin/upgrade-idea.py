@@ -206,6 +206,15 @@ def main(argv: list[str]) -> int:
     name = args[0]
     if (why := unfinished_rename(name)):
         fail(why)
+    if new:   # a switch record (docs/design/git-broker.md, "Switch state", S1): renamed only switched off, asked first
+        import switch_state
+        try:
+            recorded = sorted(n for n in (name, new) if n in switch_state.listing())
+        except OSError as e:
+            fail(_("the switch records can't be read ({why}); nothing was changed", why=e.strerror or e))
+        if recorded:
+            fail(_("{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna "
+                   "git-broker rebuild; nothing was changed", names=", ".join(recorded)), "name_taken")
     prev = records().get(name)
     if prev and prev.get("stage", "done") == "done" and (hubconf.registry_dir() / f"{prev['name']}.yaml").exists():
         done("already", 0, name=prev["name"], origin=prev["origin"])  # already upgraded: resending is safe
@@ -235,15 +244,6 @@ def main(argv: list[str]) -> int:
     if errs:
         fail(_("the upgraded registry entry would not be valid; nothing was changed: {errors}", errors='; '.join(errs)))
     if new:
-        # a switch record (docs/design/git-broker.md, "Switch state", S1): renamed only switched off
-        import switch_state
-        try:
-            recorded = sorted(n for n in (name, new) if n in switch_state.listing())
-        except OSError as e:
-            fail(_("the switch records can't be read ({why}); nothing was changed", why=e.strerror or e))
-        if recorded:
-            fail(_("{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna "
-                   "git-broker rebuild; nothing was changed", names=", ".join(recorded)), "name_taken")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", new):
             fail(_("the new name may only use lowercase letters, digits and -: {name}", name=new), "name_taken")
         taken = [w for w, hit in ((f"projects/{new}.yaml", (hubconf.registry_dir() / f"{new}.yaml").exists()),
