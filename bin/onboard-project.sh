@@ -153,6 +153,10 @@ if [ "$NO_REMOTE" != true ] && ! { [ -e "$1/.git" ] && sgit -C "$1" remote get-u
 fi
 # a folder that isn't connected as it is: refused before anything is made
 WHY="$("$AGENT_HUB/bin/py" "$AGENT_HUB/bin/repo_guard.py" check "$1" 2>&1)" || fail "$WHY"
+# a name with a switch record, or a folder that is, holds or sits inside a recorded one (by identity), before anything is
+# written (docs/design/git-broker.md, "Switch state", r3)
+WHY="$("$AGENT_HUB/bin/py" "$AGENT_HUB/bin/switch_state.py" new "$(basename "$1")" "$1" 2>&1)" \
+  || fail "$(hub_msg "{why}; nothing was done" why="$WHY")"
 mkdir -p "$1"
 # the real path (-P): a folder given through a symlink is onboarded where it really is (docs/design/newcomer-path.md B6)
 PROJ_PATH="$(cd "$1" && pwd -P)"

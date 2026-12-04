@@ -78,6 +78,14 @@ case "$HUB" in
   "$HOME"/*) on_mini && hubdir=$(printf %q "$HUB") || hubdir="~/$(printf %q "${HUB#"$HOME"/}")" ;;
   *) hubdir=$(printf %q "$HUB") ;;
 esac
+# a project with a switch record (docs/design/git-broker.md, "Switch state", S1) is renamed only switched off: the
+# order is `brunna git-broker off`, the rename, then `brunna git-broker rebuild`
+rc=0; recorded=$(mini_sh "$hubdir/bin/py $hubdir/bin/switch_state.py recorded $(printf %q "$OLD") $(printf %q "$NEW")") || rc=$?
+case "$rc" in
+  1) ;;
+  0) fail "$(hub_msg "{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna git-broker rebuild; nothing was changed" names="$(echo $recorded)")" ;;
+  *) fail "$(hub_msg "the hub machine's switch records can't be read; nothing was changed")" ;;
+esac
 # its runtime folder (<services_root>/<name>: what its long-running services run in, its data and secrets under it)
 # moves along, first of all, and the old path is left as a link to the new one, so paths already handed to other
 # projects keep working; a folder that is itself a link (another disk) moves as the link

@@ -218,9 +218,30 @@ def included() -> list[pathlib.Path]:
         [folder for _n, folder, _x in services()]
 
 
+def switch_excludes() -> list[str]:
+    """The projects' switch records (<state>/git-broker/<project>/switch.json, docs/design/git-broker.md "Switch state"):
+    never backed up, so a project restored onto a machine isn't rebuilt there. Spelled as backup.include spells .state
+    (restic matches the path as given), and as the state resolves."""
+    spellings = {str(p) for p in owner_included() if p.resolve() == hubconf.STATE.resolve()}
+    spellings |= {str(hubconf.STATE), str(hubconf.STATE.resolve())}
+    return sorted(f"{s}/git-broker/*/switch.json" for s in spellings)
+
+
+def drop_switch_records(target) -> list[pathlib.Path]:
+    """A restore leaves no switch record behind (one from an older snapshot, from before they were excluded)."""
+    gone = []
+    for f in pathlib.Path(target).rglob("switch.json"):
+        if f.parent.parent.name == "git-broker" and not f.is_symlink():
+            f.unlink()
+            gone.append(f)
+    return gone
+
+
 def excludes() -> list[str]:
-    """Every restic --exclude pattern: the owner's (~ expanded) and each declared entry's, on its resolved path."""
+    """Every restic --exclude pattern: the owner's (~ expanded), the switch records, and each declared entry's, on its
+    resolved path."""
     out = [str(hubconf.path(x)) if x.startswith("~") else x for x in CFG.get("exclude") or []]
+    out += switch_excludes()
     for e in declared():
         out += e.patterns()
     for _n, _folder, skip in services():
@@ -450,7 +471,9 @@ def main() -> int:
         args = ["restore", "latest", "--target", a[1]]
         if "--include" in a:
             args += ["--include", a[a.index("--include") + 1]]
-        return restic(*args).returncode
+        code = restic(*args).returncode
+        drop_switch_records(a[1])
+        return code
     print(_(__doc__))
     return 2
 

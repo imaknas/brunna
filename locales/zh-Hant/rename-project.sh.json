@@ -44,5 +44,7 @@
  "[local] the coding agents' records of the folder moved to the new path, their old names linked to them": "[本機] coding agent 為這個資料夾留的紀錄搬到新路徑，舊的名字留連結指過去",
  "moving the coding agents' records of the folder stopped partway (see above); the folder itself has moved: check their records folder before going on": "搬 coding agent 為這個資料夾留的紀錄時中途停了(見上面);資料夾本身已經搬了，繼續之前先檢查紀錄的資料夾",
  "[local] the coding agents' records of the folder were left where they are: {why}": "[本機] coding agent 為這個資料夾留的紀錄沒有搬:{why}",
- "which processes work there can't be found out": "查不出有哪些 process 在那裡工作"
+ "which processes work there can't be found out": "查不出有哪些 process 在那裡工作",
+ "the hub machine's switch records can't be read; nothing was changed": "hub 機器上的開關紀錄讀不了;什麼都沒改",
+ "{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna git-broker rebuild; nothing was changed": "{names} 有開關紀錄:先跑 brunna git-broker off {names},再改名,然後跑 brunna git-broker rebuild;什麼都沒改"
 }

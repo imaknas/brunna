@@ -107,6 +107,9 @@ def refusal(p: pathlib.Path, root: bool = False) -> str | None:
         if ws and (p == pathlib.Path(os.path.expanduser(ws)).resolve()
                    or p.is_relative_to(pathlib.Path(os.path.expanduser(ws)).resolve())):
             return _("{path} is already part of the project {name}", path=p, name=name)
+    import switch_state   # a recorded name or folder, by identity (docs/design/git-broker.md, "Switch state", r3)
+    if (why := switch_state.new_project_refusal(p.name, [p])):
+        return _("{path} can't be connected: {why}", path=p, why=why)
     if not p.is_dir():
         return _("{path} is not a folder", path=p)
     return None

@@ -103,6 +103,9 @@ def create(name: str, purpose: str) -> int:
     if taken:
         return out("exists", 1, detail=_("{name} is not registered, but these already exist: {paths}", name=name,
                                                paths=', '.join(taken)))
+    import switch_state   # a recorded name or folder, by identity, before anything is written (git-broker.md, "Switch state")
+    if (why := switch_state.new_project_refusal(name, [ws, svc])):
+        return out("exists", 1, detail=_("{name} can't be created: {why}", name=name, why=why))
 
     limit = int(hubconf.get("ideas.limit", 20))
     current = sum(1 for d in docs.values() if d.get("type") == "idea")

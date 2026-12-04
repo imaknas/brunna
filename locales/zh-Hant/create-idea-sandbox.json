@@ -11,5 +11,6 @@
  "There {current:is|are} already {current} idea {current:sandbox|sandboxes} (limit {limit})": "已經有 {current} 個想法沙盒(上限 {limit})",
  "# {name}\n\nA project for exploring an idea (an idea sandbox), opened by the assistant for this idea:\n\n> {purpose}\n\nConclusions, decisions and to-dos from discuss leases go in memory (`.agent-memory/`); to turn it into a real project, use brunna's `bin/upgrade-idea.py`.\n": "# {name}\n\n探討用的專案(想法沙盒),由 {assistant} 替這個想法開的:\n\n> {purpose}\n\n深談的結論、決定、待辦記在 memory(`.agent-memory/`);要變成正式專案時用 brunna 的 `bin/upgrade-idea.py`。\n",
  " (the registry file was already committed, so it was not deleted: handle it by hand)": "(登錄檔已經 commit,沒有刪,要手動處理)",
- "onboard failed: {tail}{note}": "onboard 失敗:{tail}{note}"
+ "onboard failed: {tail}{note}": "onboard 失敗:{tail}{note}",
+ "{name} can't be created: {why}": "{name} 開不出來:{why}"
 }

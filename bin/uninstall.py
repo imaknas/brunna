@@ -350,6 +350,21 @@ def kept_inside_the_hub() -> list[str]:
     return sorted({str(p) for p in there if p and p.exists() and pathlib.Path(os.path.realpath(p)).is_relative_to(hub)})
 
 
+def switch_records_refusal() -> str | None:
+    """Why uninstall can't go on: a project's switch record stands (docs/design/git-broker.md, "Switch state", B2). Only
+    `brunna git-broker off` removes one, so the owner sees each project he switches off."""
+    import switch_state
+    try:
+        recs = switch_state.listing()
+    except OSError as e:
+        return _("brunna uninstall: {path} can't be listed ({why}), so whether a project is still switched on can't be "
+                 "told; nothing was done", path=hubconf.STATE / "git-broker", why=e.strerror or e)
+    if recs:
+        return _("brunna uninstall: {projects}: a switch record still stands: run `brunna "
+                 "git-broker off <project>` for each first; nothing was done", projects=", ".join(sorted(recs)))
+    return None
+
+
 def main(argv: list[str]) -> int:
     flags = set(argv)
     unknown = flags - {"--apply", "--purge", "--yes", "-h", "--help"}
@@ -361,6 +376,9 @@ def main(argv: list[str]) -> int:
         print(_("brunna uninstall: run it from the hub's main checkout ({main}), not a linked worktree; nothing was "
                 "done", main=hubconf.MAIN), file=sys.stderr)
         return 2
+    if (why := switch_records_refusal()):
+        print(why, file=sys.stderr)
+        return 1
     import runtime_ports
     projects = {n: d for n, d in sorted((hubconf.projects() or {}).items()) if n != hubconf.hub_project()}
     core = core_units()

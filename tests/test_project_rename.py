@@ -50,7 +50,7 @@ class Script(unittest.TestCase):
         self.hub = self.tmp / "hub"
         (self.hub / "bin").mkdir(parents=True)
         (self.hub / "projects").mkdir()
-        for f in ("project-rename.py", "hubconf.py", "i18n.py", "names.py"):
+        for f in ("project-rename.py", "hubconf.py", "i18n.py", "names.py", "switch_state.py"):
             shutil.copy(ROOT / "bin" / f, self.hub / "bin" / f)
         (self.hub / "locales" / "zh-Hant").mkdir(parents=True)
         shutil.copy(ROOT / "locales" / "zh-Hant" / "project-rename.json", self.hub / "locales" / "zh-Hant")

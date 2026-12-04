@@ -17,5 +17,7 @@
  "(dry-run; add --apply to run it)": "(dry-run,加 --apply 執行)",
  "renaming the GitHub repo failed: {err}": "GitHub repo 改名失敗:{err}",
  "processes are still in the {name} folder (e.g. an open session); close them first: {out}": "有程序還在 {name} 的資料夾裡(例:開著的 session),先關掉:{out}",
- "rename-project.sh failed: {out}": "rename-project.sh 失敗:{out}"
+ "rename-project.sh failed: {out}": "rename-project.sh 失敗:{out}",
+ "the switch records can't be read ({why}); nothing was changed": "開關紀錄讀不了({why});什麼都沒改",
+ "{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna git-broker rebuild; nothing was changed": "{names} 有開關紀錄:先跑 brunna git-broker off {names},再改名,然後跑 brunna git-broker rebuild;什麼都沒改"
 }

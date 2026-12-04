@@ -129,6 +129,15 @@ def main(argv: list[str]) -> int:
                               hubconf.p("memory_copies", "~/.memory-copies") / new) if p.exists()]
     if taken:
         fail(_("{name} is already taken: {paths}", name=new, paths=', '.join(taken)), "name_taken")
+    # a switch record (docs/design/git-broker.md, "Switch state", r4 S6): refused here, before GitHub is touched
+    import switch_state
+    try:
+        recorded = sorted(n for n in (old, new) if n in switch_state.listing())
+    except OSError as e:
+        fail(_("the switch records can't be read ({why}); nothing was changed", why=e.strerror or e), "switched_on")
+    if recorded:
+        fail(_("{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna "
+               "git-broker rebuild; nothing was changed", names=", ".join(recorded)), "switched_on")
 
     doc = load(old)
     origin = (doc.get("paths") or {}).get("origin") or "(native)"

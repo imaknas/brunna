@@ -32,5 +32,7 @@
  "usage: upgrade-idea.py <sandbox name> [--rename <new name>] [--public] [--push none|others|all] [--apply]": "用法:upgrade-idea.py <沙盒名稱> [--rename <新名稱>] [--public] [--push none|others|all] [--apply]",
  "the platform's push for {project} was not set up ({why}); run brunna push setup {project}": "{project} 的平台推送沒設好({why});請跑 brunna push setup {project}",
  "--push takes none, others or all": "--push 只能是 none、others 或 all",
- "none, and a to-do to decide with brunna push setup": "none,加一個用 brunna push setup 決定的待辦"
+ "none, and a to-do to decide with brunna push setup": "none,加一個用 brunna push setup 決定的待辦",
+ "the switch records can't be read ({why}); nothing was changed": "開關紀錄讀不了({why});什麼都沒改",
+ "{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna git-broker rebuild; nothing was changed": "{names} 有開關紀錄:先跑 brunna git-broker off {names},再改名,然後跑 brunna git-broker rebuild;什麼都沒改"
 }
