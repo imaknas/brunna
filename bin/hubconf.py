@@ -1139,13 +1139,12 @@ def roster_projects() -> dict[str, dict]:
     paths and enforce, each marked "_roster": true. Nothing that builds a sandbox or a policy is made from such an entry
     (policy.RosterOnly): what it doesn't carry (network, allow_write, services...) would be missing from the fence. A
     file that can't be read is kept as a sandboxed entry with nothing else, never dropped: a project left out reads as
-    unregistered, and an unregistered folder's work runs with the user's authority."""
+    unregistered, and an unregistered folder's work runs with the user's authority. Raises OSError when the registry
+    folder is there and can't be listed: no project at all would read as none registered."""
     out = {}
     d = registry_dir()
-    try:
-        files = sorted(d.glob("*.yaml")) if d and d.is_dir() else []
-    except OSError:
-        files = []
+    # os.listdir, not glob: glob returns nothing for a folder it can't read
+    files = sorted(d / n for n in os.listdir(d) if n.endswith(".yaml")) if d and d.is_dir() else []
     for f in files:
         if f.stem == hub_project():
             continue

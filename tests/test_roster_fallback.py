@@ -83,6 +83,13 @@ class Fallback(unittest.TestCase):
         self.assertEqual(got["enforce"], {"sandbox": True})
         self.assertTrue(got["_roster"])
 
+    @unittest.skipIf(os.geteuid() == 0, "root lists every folder")
+    def test_a_registry_folder_that_cant_be_listed_raises(self):
+        self.reg.chmod(0o300)   # there, not listable
+        self.addCleanup(self.reg.chmod, 0o755)
+        with self.assertRaises(OSError):
+            hubconf.projects()
+
     def test_no_policy_or_sandbox_is_built_from_it(self):
         doc = hubconf.projects()["pa"]
         with self.assertRaises(policy.RosterOnly):
