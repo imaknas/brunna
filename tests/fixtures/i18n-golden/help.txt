@@ -123,6 +123,8 @@ owner(你本人;不是專案 session 的指令):
                         已經切到經由平台的 git 的專案(enforce.git: platform,你自己改):把它的 repo 重建成平台的
                         git broker 擁有的,舊的留著;--check 只說有什麼擋著。restore <專案> --at <時間> 在切回來
                         之後把舊的放回去(bin/git_rebuild.py)
+  brunna git-broker off <專案>
+                        把重建過的專案關掉:從此它照登記走,要再打開就得完整重建(只改登記什麼都關不掉)
 專案的 session 用的(規則檔裡寫的就是這些;權限規則只放行這幾個,不放行上面的管理指令):
   brunna send | inbox | show | ack | pass | done | thread | open-questions | review …   = 專案信箱(bin/hubbus 同名的子指令)
   brunna manifest          這個資料夾所屬專案的登記,manifest.update 合併上去的那份(唯讀;= bin/hubbus manifest)
