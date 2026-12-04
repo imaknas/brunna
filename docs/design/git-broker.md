@@ -5382,10 +5382,11 @@ capability runner, the service proxy, the status page) is restarted, since each 
 - **`brunna git-broker off <project>`** is `git_rebuild.py`'s third command (so `brunna git-broker` routes it as it
   routes `rebuild`): an interactive yes at a terminal, `Switch.off`, then `render-services` and
   `render-project-settings --only <project>` after the lock is released.
-- **The broker** serves a project only when `switch_state()` says `REBUILT`; `MISMATCH` has its own refusal.
+- **The broker** serves a project only when `switch_state()` says `REBUILT`; `MISMATCH` has its own refusal. A
+  runtime folder that had no identity at the rebuild (not made yet) is pinned by its path alone.
   `rebuilt()` is gone (`rebuilt_at()` for doctor), and a test keeps every other reader of `repos.json` out.
 - **Refusals:** `uninstall` (dry run too), `rename-project.sh` (asked on the hub machine through `switch_state.py
-  recorded`), `project-rename.py` before GitHub, `upgrade-idea.py --rename`; `connect.py`, `onboard-project.sh` (before
+  recorded`), `project-rename.py` before GitHub (result `busy`, 409 in the lease runner's contract), `upgrade-idea.py --rename`; `connect.py`, `onboard-project.sh` (before
   its `mkdir`) and `create-idea-sandbox.py` through `switch_state.new_project_refusal()`. The backup excludes
   `<state>/git-broker/*/switch.json` in each spelling of `.state` that `backup.include` has, and `backup.py restore`
   excludes `**/git-broker/*/switch.json` from what it restores (it deletes nothing on its target: a record standing
@@ -5401,9 +5402,11 @@ Build-review items, settled:
   `same_project` asks) now walks `gitdirs.holder` over every sandboxed project's roots. `gitdirs.holder` takes
   `prefer`, and `sandbox_of`, `holding`, `claimant` and `policy.project_at` all prefer a recorded project on a tie.
   `policy.project_at` stays a string comparison in the policy's own use, since a miss there fails closed.
-- **The runtime folder's other derivations go through `registry.dirs()`:** `lease-runner.secret_paths`,
-  `hub-run.find_workspace`, `git_remote.project_of_folder` and `sandboxed_folder`, and `project_data._own_folders`.
-  `service_mail` names `<services_root>/<name>` only for installed services, never projects, so it stays.
+- **The runtime folder is derived in one place:** `hubconf.runtime_dir()` (the record's folder for a recorded
+  project, else `<services_root>/<name>`), which `registry.dirs()` calls, and so do `lease-runner.secret_paths`,
+  `hub-run.find_workspace`, `git_remote.project_of_folder` and `sandboxed_folder`, and `project_data._own_folders`
+  (hub-run and git_remote's client run inside a sandbox, so they don't import the registry). `service_mail` names
+  `<services_root>/<name>` only for installed services, never projects, so it stays.
 - **The volume UUID:** macOS `getattrlist(ATTR_VOL_UUID)` through `ctypes` (any path on the volume answers; about 20
   µs), cached per `st_dev` for the process, so a refresh pays one call per device. A failed lookup isn't cached and
   falls back to `dev<st_dev>`. On Linux the identity is `dev<st_dev>:<ino>`: the device number is stable for a fixed
