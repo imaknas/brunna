@@ -663,12 +663,26 @@ class Command(unittest.TestCase):
                 yield
             finally:
                 ev.append("unlock")
-        with self.assertRaises(w.Refused) as e:
+        with self.assertRaises(w.LeftStopped) as e:
             with w.hold("pa", {}, stop=lambda p, d, s: s.append("svc"), start=lambda s: ev.append("start") or ["svc"],
                         lock=lock):
                 ev.append("ran")
         self.assertEqual(ev, ["lock", "ran", "start", "unlock"])
         self.assertIn("left stopped", str(e.exception))
+        ev.clear()
+        # the command: every repo was rebuilt, so that is said and the scan runs; the stopped services fail it
+        plan = gr.Plan("pa", self.docs["pa"], [gr.Repo(root=self.tmp / "a", workspace=True)], [], [], [])
+        out = io.StringIO()
+        with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []), \
+                mock.patch.object(w, "rebuild_repo", lambda *a, **k: {"git": "g", "before": "b"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), scan_=lambda p: ev.append("scan"),
+                                       hold_=lambda p, d: w.hold(p, d, stop=lambda p, d, s: s.append("svc"),
+                                                                 start=lambda s: ["svc"], lock=lock)), 1)
+        self.assertEqual(ev, ["lock", "unlock", "scan"])
+        self.assertIn("g: rebuilt", out.getvalue())
+        self.assertIn("left stopped", out.getvalue())
+        self.assertNotIn("rebuild stopped", out.getvalue())
         ev.clear()
         with self.assertRaises(RuntimeError):   # the rebuild's own error is the one that goes on
             with w.hold("pa", {}, stop=lambda p, d, s: s.append("svc"), start=lambda s: ev.append("start") or ["svc"],
@@ -725,6 +739,26 @@ class Command(unittest.TestCase):
             # the control: an unsandboxed project's plain unit is its own, and is started again
             self.assertEqual(w.start_services([(rs, 501, label)], "pa", {**doc, "enforce": {}}), [])
         self.assertEqual(booted, [label])
+
+    def test_a_unit_that_cant_be_read_is_left_stopped_and_the_others_still_start(self):
+        import git_rebuild_write as w
+        import registry
+        rs = w._services_module()
+        booted = []
+
+        def installed():
+            raise OSError("unit folder unreadable")
+        with mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {}, "modules": {}, "errors": {}}), \
+                mock.patch.object(rs, "_desired", lambda idx: ({}, [], set(), set())), \
+                mock.patch.object(rs, "installed", installed), \
+                mock.patch.object(rs, "loaded_from", lambda uid, lb: None), \
+                mock.patch.object(rs, "bootstrap", lambda uid, lb, path: booted.append(lb) or mock.Mock(returncode=0)), \
+                mock.patch.object(w, "_alert", lambda text: None), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(w.start_services([(rs, 501, "local.pa.a"), (rs, 501, "local.pa.b")], "pa",
+                                              self.docs["pa"]), ["local.pa.a", "local.pa.b"])
+            self.assertEqual(w.start_services([(rs, 501, "local.pa.a")], "pa", {**self.docs["pa"], "enforce": {}}),
+                             [])   # the control: an unsandboxed project's unit isn't read, it is started
+        self.assertEqual(booted, ["local.pa.a"])
 
     def test_unsupported_here_is_a_refusal(self):
         with mock.patch.object(git_broker, "unsupported", lambda: "no adapter"):

@@ -564,10 +564,12 @@ git:這個程序無法證明自己是 broker 在這個 socket 上服務的專案
 --- git_rebuild.py
 用法:brunna git-broker rebuild <專案> [--check] [--accept <路徑>]… [--accept-detached <路徑>]…
       brunna git-broker restore <專案> --at <時間>
+<project> 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台
 <project> 不是登記過的專案
+registry 的 index 讀不到,因此 <project> 的登記不完整:先跑 registry.py check,再做 rebuild
 <project> 的 git 沒有經由平台:先在它的登記裡設 enforce.git: platform(擁有者自己改),再跑重建
 這個系統不支援經由平台的 git(<why>)
-<project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
+查不出有哪些程式在 <project> 的資料夾裡跑(列出 process 失敗了):請再試一次
 <project> 的 workspace 沒有可以重建的 .git
 <project> 的資料夾裡超過 <cap> 個項目:找名叫 HEAD 的檔案沒有找完
 --accept <path>:檢查沒有列出這一項
@@ -587,6 +589,8 @@ git-broker:<root> 是 hub 的 linked worktree;重建和還原只從主 checkout(
 <path>:它的 index 沒辦法重建(<why>)
 <path>:index 裡有 submodule 項目(<entry>):不支援 submodule(擁有者的決定)
 <path>/worktrees 不跟著連結就打不開(<why>)
+<project> 的 service <service> 沒辦法產生 sandbox 版的 unit(<why>),所以 rebuild 之後也沒辦法再啟動它
+<project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
 <path> 叫做 HEAD(圍欄拒絕的 git dir 形狀):刪掉它,或用 --accept <path> 接受
 <project> 現在不能重建:
 <project> 可以重建(各分支的 tree 在重建時檢查):
@@ -606,10 +610,14 @@ worktree <wt> 不是平台認得的(不是 .agent-memory、coding agent 的 work
 <path>:<why>
 --- git_rebuild_write.py
 <project>:在 <at> 重建好了(要復原:先切回來,再跑 brunna git-broker restore <project> --at <at>)
+<project> 的 service <labels> 維持停止:因為它們的 unit 不是 sandbox 版的
+<label>(<project>)在 rebuild 之後沒有再啟動:因為它的 unit 不是 sandbox 版的(也許是專案關掉期間寫的),而 render-services 也沒能寫出 sandbox 版;所以它會一直停著,直到 `brunna config apply` 寫好並載入它的 sandbox 版 unit
 <project>:重建停了:<why>
 <git>:重建好了;舊的留在 <before>
+<project>:<why>
 <project> 不是登記過的專案
 <project> 的開關還開著(enforce.git: platform):先在它的登記裡關掉(擁有者自己改),再還原
+查不出有哪些程式在 <project> 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有還原
 <project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
 <project> 沒有 <at> 的重建可以還原
 <git>:放回重建前的樣子了
@@ -625,6 +633,7 @@ worktree <wt> 不是平台認得的(不是 .agent-memory、coding agent 的 work
 <path> 沒帶過去:資料夾巢狀超過 <n> 層
 worktree <wt>:寫完之後它的 gitfile 跟 admin dir 的 gitdir 沒有互相指到對方(中間被改了);什麼都沒交換
 排程器的鎖 5 分鐘內沒空出來(某次 tick 跑很久):再試一次
+render-services:<why>
 重建之後 <label> 沒有重新啟動(<why>):brunna config apply 會把它載入
 <project>:停下來之前已經重建了:<repos>(要復原:把專案切回來之後跑 brunna git-broker restore <project> --at <at>)
 <path> 不是平台留著的 git dir
@@ -640,6 +649,7 @@ worktree <wt> 不在它的 admin dir 說的地方
 <path> 已經存在;什麼都沒交換
 <path> 重建了,但記錄不了(<why>);舊的留在 <kept>
 worktree <wt> 已經不在了:它的 admin dir 沒帶過去
+查不出有哪些程式在 <project> 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有改
 <project> 的資料夾裡還有程式在跑(<who>):什麼都沒改
 檢查之後 <project> 的資料夾裡出現了名叫 HEAD 的檔案(<paths>):什麼都沒改
 <path> 或 <kept> 不是資料夾;什麼都沒交換
@@ -647,6 +657,7 @@ worktree <wt> 已經不在了:它的 admin dir 沒帶過去
 <path> 沒帶過去:它有不只一個名字(hard link)
 <path> 交換了,但舊的沒辦法搬到留存的地方:它在 <build>;什麼都沒刪
 worktree <wt> 留著斷開:檔案還在,git 在那裡會說不是 repository;把工作搬出來,再刪掉那個資料夾(同名的新 worktree 會被它舊的 gitfile 找到)
+警示送不出去:<error>
 <path>/info/exclude 沒帶過去:<why>
 <path>/<name> 不是資料夾:沒帶過去
 <path> 沒帶過去(讀的時候變了)

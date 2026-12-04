@@ -51,5 +51,6 @@
  "which programs run in {project}'s folders can't be found out (the process listing failed): nothing was restored": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有還原",
  "render-services: {why}": "render-services:{why}",
  "which programs run in {project}'s folders can't be found out (the process listing failed): nothing was changed": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有改",
- "the alert couldn't be sent: {error}": "警示送不出去:{error}"
+ "the alert couldn't be sent: {error}": "警示送不出去:{error}",
+ "{project}: {why}": "{project}:{why}"
 }

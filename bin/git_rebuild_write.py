@@ -82,6 +82,11 @@ class Refused(Exception):
     """The rebuild stopped before the swap: nothing of the project's changed. Its text lists why."""
 
 
+class LeftStopped(Exception):
+    """The rebuild went through, and services of the project were left stopped (hold): their units aren't the
+    sandboxed ones. The command says what was rebuilt, runs the scan and fails."""
+
+
 def stamp() -> str:
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -618,7 +623,7 @@ def hold(project: str, doc: dict, stop=None, start=None, lock=None):
     """The project's services stopped and the scheduler's lock held (no job starts) for the rebuild; the services
     started again whatever happened, each from the unit rendered anew from the published index (start_services). A
     service whose unit isn't its sandboxed one stays stopped: then, when the rebuild itself went through, this raises
-    Refused after the lock is let go (the rebuild's command fails; its own error, if it had one, is the one said).
+    LeftStopped after the lock is let go (the rebuild's command fails; its own error, if it had one, is the one said).
     stop/start/lock: seams for the test (start(stopped) -> the labels left stopped)."""
     stop = stop or stop_services
     start = start or (lambda stopped: start_services(stopped, project, doc))
@@ -632,8 +637,8 @@ def hold(project: str, doc: dict, stop=None, start=None, lock=None):
         finally:
             left = start(stopped)
     if left:
-        raise Refused(_("{project}'s services {labels} were left stopped: their units aren't the sandboxed ones",
-                        project=project, labels=", ".join(left)))
+        raise LeftStopped(_("{project}'s services {labels} were left stopped: their units aren't the sandboxed ones",
+                            project=project, labels=", ".join(left)))
 
 
 @contextlib.contextmanager
@@ -716,12 +721,20 @@ def start_services(stopped: list[tuple], project: str | None = None, doc: dict |
     for why in problems:   # its own about these services (the run's others are said by its own runs)
         if any(label in why for label in labels):
             print(_("render-services: {why}", why=why), file=sys.stderr)
-    # sandboxed if either the published entry or the one the rebuild was planned from says so
-    fenced = bool(project) and (registry.runs_sandboxed({**(doc or {}), "name": project}, project)
-                                or bool(pub) and registry.runs_sandboxed({**pub, "name": project}, project))
+    # sandboxed if either the published entry or the one the rebuild was planned from says so (if that can't be told: so)
+    try:
+        fenced = bool(project) and (registry.runs_sandboxed({**(doc or {}), "name": project}, project)
+                                    or bool(pub) and registry.runs_sandboxed({**pub, "name": project}, project))
+    except Exception:   # noqa: BLE001
+        fenced = True
     left = []
     for _rs, uid, label in stopped:
-        if fenced and not sandboxed_unit(rs, project, label):
+        try:   # this runs in hold's finally: nothing here may leave the other services unstarted or unsaid
+            plain_unit = fenced and not sandboxed_unit(rs, project, label)
+        except Exception as e:   # noqa: BLE001 (a unit that can't be read is not taken for the sandboxed one)
+            print(_("render-services: {why}", why=f"{label}: {type(e).__name__}: {e}"[:300]), file=sys.stderr)
+            plain_unit = True
+        if plain_unit:
             left.append(label)
             text = _("{label} ({project}) was not started again after the rebuild: its unit isn't the sandboxed one "
                      "(one written while the project was switched off?), and render-services couldn't write that; it "
@@ -738,8 +751,8 @@ def start_services(stopped: list[tuple], project: str | None = None, doc: dict |
                 continue
             r = rs.bootstrap(uid, label, rs.AGENTS / f"{label}.plist")
             why = None if r.returncode == 0 else (r.stderr or "").strip()[:200] or f"exit {r.returncode}"
-        except (OSError, RuntimeError) as e:
-            why = str(e)
+        except Exception as e:   # noqa: BLE001 (said, and the next one is still started)
+            why = str(e) or type(e).__name__
         if why:
             print(_("{label} didn't start again after the rebuild ({why}): brunna config apply loads it", label=label,
                     why=why), file=sys.stderr)
@@ -758,7 +771,7 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
     project, doc = plan.project, plan.doc
     broker = broker or gb.Broker()
     at = stamp()
-    done, failed = [], None
+    done, failed, stopped = [], None, None
     try:
         with (hold_ or hold)(project, doc):
             if (who := gr.users(doc)) is None:
@@ -775,6 +788,8 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
             for rep in plan.repos:
                 done.append(rebuild_repo(broker, project, rep.root, accepted, [str(p) for p in plan.detached], at,
                                          say=print))
+    except LeftStopped as e:   # every repo was rebuilt: said below, the scan run, and the command fails
+        stopped = e
     except (Refused, gb.Answer, OSError, RuntimeError, RecursionError) as e:
         failed = e
     if failed is not None:
@@ -789,6 +804,9 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
     print(_("{project}: rebuilt at {at} (undo: switch it off, then brunna git-broker restore {project} --at {at})",
             project=project, at=at))
     (scan_ or scan)(project)
+    if stopped is not None:
+        print(_("{project}: {why}", project=project, why=stopped), file=sys.stderr)
+        return 1
     return 0
 
 

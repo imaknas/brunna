@@ -564,10 +564,12 @@ git: this process can't prove the project the broker serves on this socket (<why
 --- git_rebuild.py
 usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
        brunna git-broker restore <project> --at <time>
+<project>'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform
 <project> isn't a registered project
+the registry index can't be read, so <project>'s entry isn't known whole: run registry.py check, then the rebuild
 <project>'s git doesn't go through the platform: set enforce.git: platform in its registry entry first (the owner's own edit), then run the rebuild
 git through the platform isn't supported on this system (<why>)
-programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
+which programs run in <project>'s folders can't be found out (the process listing failed): try again
 <project>'s workspace has no .git to rebuild
 <project>'s folders hold over <cap> entries: the check for files named HEAD didn't finish
 --accept <path>: the check lists no such entry
@@ -587,6 +589,8 @@ git-broker: <root> is a linked worktree of the hub; the rebuild and the restore 
 <path>: its index can't be rebuilt (<why>)
 <path>: the index holds a submodule entry (<entry>): submodules aren't served (the owner's decision)
 <path>/worktrees can't be opened without following a link (<why>)
+<project>'s service <service> can't be rendered sandboxed (<why>), so it couldn't be started again after the rebuild
+programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
 <path> is named HEAD (a git-dir shape the fence refuses): remove it, or accept it with --accept <path>
 <project> can't be rebuilt now:
 <project> can be rebuilt (the branches' trees are checked during the rebuild):
@@ -606,10 +610,14 @@ the worktree <wt> isn't one the platform knows (not .agent-memory, a coding agen
 <path>: <why>
 --- git_rebuild_write.py
 <project>: rebuilt at <at> (undo: switch it off, then brunna git-broker restore <project> --at <at>)
+<project>'s services <labels> were left stopped: their units aren't the sandboxed ones
+<label> (<project>) was not started again after the rebuild: its unit isn't the sandboxed one (one written while the project was switched off?), and render-services couldn't write that; it stays stopped until `brunna config apply` writes and loads its sandboxed unit
 <project>: the rebuild stopped: <why>
 <git>: rebuilt; the old one is kept in <before>
+<project>: <why>
 <project> isn't a registered project
 <project>'s switch is on (enforce.git: platform): switch it off in its registry entry first (the owner's own edit), then restore
+which programs run in <project>'s folders can't be found out (the process listing failed): nothing was restored
 programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
 <project> has no rebuild at <at> to restore
 <git>: put back as it was before the rebuild
@@ -625,6 +633,7 @@ git <what> failed in the rebuild of <path>: <why>
 <path> not carried: folders nested over <n> deep
 the worktree <wt>: its gitfile and its admin dir's gitdir don't name each other after they were written (changed meanwhile); nothing was swapped
 the scheduler's lock wasn't free within 5 minutes (a long tick): try again
+render-services: <why>
 <label> didn't start again after the rebuild (<why>): brunna config apply loads it
 <project>: rebuilt before it stopped: <repos> (undo with brunna git-broker restore <project> --at <at>, after switching the project off)
 <path> isn't a kept git dir of the platform's
@@ -640,6 +649,7 @@ the worktree <wt> isn't where its admin dir says
 <path> is already there; nothing was swapped
 <path> was rebuilt, but it couldn't be recorded (<why>); the old one is kept in <kept>
 the worktree <wt> is gone: its admin dir wasn't carried
+which programs run in <project>'s folders can't be found out (the process listing failed): nothing was changed
 programs still run in <project>'s folders (<who>): nothing was changed
 files named HEAD appeared in <project>'s folders since the check (<paths>): nothing was changed
 <path> or <kept> isn't a folder; nothing was swapped
@@ -647,6 +657,7 @@ files named HEAD appeared in <project>'s folders since the check (<paths>): noth
 <path> not carried: it has more than one name (a hard link)
 <path> was swapped, but the old one couldn't be moved to where it is kept: it is in <build>; nothing was removed
 the worktree <wt> is left detached: its files stay, git there says it isn't a repository; move its work out, then remove the folder (a new worktree of the same name would be found by its old gitfile)
+the alert couldn't be sent: <error>
 <path>/info/exclude not carried: <why>
 <path>/<name> isn't a folder: not carried
 <path> not carried (it changed while it was read)

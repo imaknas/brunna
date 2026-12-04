@@ -734,6 +734,10 @@ class Broker:
         doc = projects.get(project)
         if not self._switched_on(project, doc):
             raise Answer(_("git through the platform isn't on for {project}; nothing was run", project=project))
+        try:   # an entry read line by line (the index can't be read): no profile is built from it
+            policy.refuse_roster(project, doc)
+        except policy.RosterOnly as e:
+            raise Answer(str(e)) from None
         doc = {**doc, "name": project}
         gb = policy.git_broker(doc, project, self.state)
         if not gb or not gb.get("nonce_dir"):
