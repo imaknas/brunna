@@ -5092,52 +5092,136 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
-### Switch state: the rebuild's record is the authority (12-04, the owner's choice)
+### Switch state: the rebuild's record is the authority (12-04, the owner's choice, r2)
 
 **The problem.** Once a project's git dir is rebuilt to be written only through the platform, everything that runs
-its code must keep the fence. Before this, the record of the rebuild (`git_broker.rebuilt()`, the broker's
-`repos.json`) was a cache of a fact decided elsewhere: the registry entry's `enforce`, `brunna.json`'s
-`service_sandbox_exempt`, the published index and its roster fallback. Switching the project off and on again left
-the record standing while services, jobs, tests and sessions had run unfenced in between, and four designs that kept
-the record in step with every way of switching off were refused by review (the section below, kept for reference).
-The owner chose (12-04) to turn it round: the record decides, and the registry follows it.
+its code must keep the fence. Until now the record of the rebuild was a cache of a fact decided elsewhere:
+`git_broker.rebuilt()`, the broker's `repos.json`. The deciding places were the registry entry's `enforce`,
+`brunna.json`'s `service_sandbox_exempt`, the published index and its roster fallback. Switching the project off and
+on again left the record standing while services, jobs, tests and sessions had run unfenced in between. Four designs
+that kept the record in step with every way of switching off were refused by review (the section below, kept for
+reference). The owner chose (12-04) to turn it round: the record decides, and the registry follows it.
 
-**The rule.**
-- **The record.** `<state>/git-broker/<project>/switch.json`, written only by `git-broker rebuild` (last, after every
-  repo is swapped in and recorded, every unit re-rendered and the session files rendered fenced) and removed only by
-  `brunna git-broker off <project>` (owner only, an interactive yes). It holds the time, the workspace's (and
-  runtime's) real path and the `.git` dev/ino the rebuild made. It is left out of every backup, and a restore of
-  `.state` drops it; a project restored onto a machine is not rebuilt there.
-- **While it exists, the project is switched on, whatever the registry says.** Every place that decides whether a
-  project's code runs sandboxed and git-fenced reads that decision through the record:
-  - `registry.refresh()` publishes the project's doc with `enforce.sandbox: true` and `enforce.git: platform`
-    whatever its YAML says, and not exempt, and keeps the entry (its last published doc) if the YAML is removed or
-    no longer validates; the doc carries `switch: {at}` so readers can say why;
-  - `hubconf.projects()`'s roster fallback does the same for a project with a record (hubconf reads the record's
-    JSON, standard library only);
-  - `isolation.sandboxed()` ignores `service_sandbox_exempt` for a project with a record;
-  - `policy.git_platform()` reads the doc as published, so it follows.
-  A record that can't be read counts as present (fenced): failing closed only ever keeps a project more protected.
-- **The registry edit alone does nothing to the fence.** Doctor, the status page and `registry.py check` say, for a
-  project whose YAML is off, exempt or removed while the record stands: "still switched on: run `brunna git-broker off
-  <project>` to switch it off". The refusal messages that today tell the owner to edit the registry
-  (`git_rebuild_write`, `agenthub`, `registry.py`) say the same.
-- **Switching off.** `brunna git-broker off <project>` removes the record (under the per-project lock the rebuild
-  takes), then re-renders the project's units and session settings from the published index, which now follows the
-  YAML. From then on the git dir is not trusted: switching on again is the full `git-broker rebuild`, every step.
-- **Rebuilt, as readers see it.** `git_broker.switch_state(project)` is the one accessor: "rebuilt" when the record
-  exists and its `.git` dev/ino and path match the workspace's `.git` now; "not rebuilt" when the record exists but
-  doesn't match (the project stays fenced, the broker doesn't serve it, doctor says to rebuild); "off" without a
-  record. Every reader of `rebuilt()` and of `repos.json` for this question goes through it (a grep test).
-- **What this leaves out on purpose.** A project switched on in the registry but never rebuilt is "not rebuilt" and
-  fenced where the policy says (as today). The record isn't a cache to keep in step: nothing but the two commands
-  writes it, so no other door can make it stale in the unsafe direction.
+**After its blind review (12-04): r2.** The owner's approach stands: the record decides, only `git-broker off`
+removes it, and a registry edit alone never unfences. The review found three gaps within it:
+- **B1:** the record pinned the name, not the folders. Everything else decides by folder, so a copy under a new name
+  or a path edited away escaped it. The recorded paths are now published, and overlapping entries are refused.
+- **B2:** `uninstall` was a second way to remove records. It now refuses while one stands.
+- **B3:** the rebuild and a registry edit could interleave. Every change to the record now happens under the registry
+  lock, followed by a publish in the same critical section.
 
-**Tests.** A YAML switched off, exempt, sandbox off, `enforce` removed, the file removed or made invalid: the
-published doc, the roster fallback, `isolation.sandboxed()` and `policy.git_platform()` all still say fenced while the
-record exists, and doctor says how to switch off. `git-broker off` then the same edit: unfenced, and a later switch-on
-needs the rebuild. An unreadable record: fenced. A record whose dev/ino don't match: "not rebuilt", still fenced. A
-backup leaves the record out. The grep test for the accessor.
+The should-fix items and nits are folded in below.
+
+**The record.**
+- `<state>/git-broker/<project>/switch.json`. Its states:
+  - `{state: "rebuilding"}`: written by `git-broker rebuild` before the swap. It counts as present for everything
+    below (the project is fenced), and `switch_state` reads it as not rebuilt (B3);
+  - `{state: "rebuilt", at, workspace, runtime}`: written last. That is after every repo is swapped in and recorded,
+    every unit re-rendered, and the session files rendered fenced. It carries the real paths of the workspace and
+    runtime, and the `.git` dev/ino the rebuild made.
+- **Only two commands change it** (B2):
+  - `git-broker rebuild` writes it;
+  - `brunna git-broker off <project>` removes it (the owner's, an interactive yes).
+
+  `uninstall` refuses while any `switch.json` exists: "run `brunna git-broker off <project>` first". The owner then
+  sees each project he is switching off.
+- **Every write or removal happens under `registry.refresh_lock` (exclusive), followed by a publish in the same
+  critical section** (B3). So every published index matches the record, and refresh reads the records under that
+  lock.
+- **Absent means `ENOENT` or `ENOTDIR` only** (S5). Any other error reading it (`EPERM`, a torn file) counts as
+  present: failing closed only ever keeps a project more protected.
+- It is left out of every backup (the pattern `git-broker/*/switch.json` in the backup's excludes), and a restore of
+  `.state` drops it. A project restored onto a machine is not rebuilt there.
+
+**While a record exists, the project is switched on, whatever the registry says.** Every place that decides whether a
+project's code runs sandboxed and git-fenced reads that decision through the record:
+- **`registry.refresh()`** (under its lock) lists `git-broker/*/switch.json` itself (S2). A listing that fails keeps
+  the old index. For each project with a record it publishes the doc with:
+  - `enforce.sandbox: true` and `enforce.git: platform`, not exempt;
+  - **`paths.workspace` and `paths.runtime` taken from the record** (B1). A YAML whose paths differ is an error, and
+    the recorded paths are kept;
+  - `switch: {at, yaml_enforce, yaml_present}`, so doctor can tell where the YAML disagrees.
+- **That overlaid doc is validated** (S3). An invalid one keeps the project's last valid fenced doc, and refresh
+  reports an error. The overlay applies only to the published projects, never to the per-entry cache. It applies in
+  `computed=True` too.
+- **With no old doc** (the YAML removed and no earlier publish), refresh publishes a minimal fenced doc from the
+  record: the name, the paths, `enforce`, and no services or jobs. The cache-cleaning loop spares the stems that have
+  a record.
+- **Refresh refuses any other entry that overlaps a recorded folder** (B1). That is an entry whose workspace or
+  runtime is, contains, or sits inside a recorded real path, or whose `allow_write` covers one. It is an error, and
+  that entry isn't published (or its last valid doc is kept). `policy.project_at`, `project_git.sandbox_of` /
+  `registered_main`, `Broker.claimant` and render-project-settings all decide by folder, so none of them can find the
+  recorded folder under another name.
+- **`hubconf.projects()`'s roster fallback** does the same for a project with a record: it lists the records, reads
+  each record's JSON (standard library only), and takes the paths from it.
+- **`isolation.sandboxed()`** reads the record on each call and ignores `service_sandbox_exempt` for a project with
+  one. A reader that can't see `STATE` (inside a sandbox) decides from the published doc's `switch` field, never from
+  the file (S5).
+- **`policy.git_platform()`** reads the doc as published, so it follows.
+
+**The registry edit alone does nothing to the fence.** Doctor, the status page and `registry.py check` say, for a
+project whose YAML is off, exempt, removed or moved while the record stands: "still switched on: run `brunna
+git-broker off <project>` to switch it off". The refusal messages that today tell the owner to edit the registry say
+the same (`git_rebuild_write`, `agenthub`, `registry.py`).
+
+**What else refuses while a record stands.**
+- **Renames** (S1): `rename-project.sh` and `upgrade-idea.py --rename` refuse. The order is `git-broker off`, the
+  rename, then `git-broker rebuild`.
+- **New projects:** onboarding and idea creation refuse a name that has a record.
+
+**Switching off, in order** (S4). `brunna git-broker off <project>`:
+1. refuses from a linked worktree, or when the running code is superseded;
+2. removes the record, under the registry lock;
+3. refreshes, publishing in the same critical section (the published doc now follows the YAML);
+4. runs render-services for the project;
+5. runs render-project-settings, with each runtime's session files.
+
+If that refresh can't publish, the project stays fenced (the old index keeps the overlay), and `off` exits non-zero
+saying so. From then on the git dir is not trusted: switching on again is the full `git-broker rebuild`, every step.
+
+**The rebuild's precondition** (S7) requires the YAML's own `enforce` to be on (`sandbox: true`, `git: platform`),
+read without the overlay. A record alone doesn't make a project eligible for a new rebuild.
+
+**Rebuilt, as readers see it.** `git_broker.switch_state(project)` is the one accessor, with four states:
+- **"off":** no record;
+- **"on, not rebuilt":** the registry has it on and there is no record yet, or the record says `rebuilding`;
+- **"recorded, mismatch":** the record exists, but its paths or `.git` dev/ino don't match the workspace's now. The
+  project stays fenced, the broker doesn't serve it, and doctor says to rebuild;
+- **"rebuilt":** the record exists, its state is `rebuilt`, and its paths and dev/ino match.
+
+Every reader of `rebuilt()`, and of `repos.json` for this question, goes through it (a grep test).
+
+**What this leaves out on purpose.** A project switched on in the registry but never rebuilt is "on, not rebuilt",
+fenced where the policy says (as today). The record isn't a cache to keep in step: only the two commands change it,
+both under the registry lock, so no other door can make it stale in the unsafe direction.
+
+**Landing step** (S6): the capability runner and the lease runner are restarted, since they hold the old code.
+
+**Tests:**
+- **the registry edit:** a YAML switched off, exempt, sandbox off, `enforce` removed, the file removed or made invalid.
+  The published doc, the roster fallback, `isolation.sandboxed()` and `policy.git_platform()` all still say fenced
+  while the record exists, and doctor says how to switch off;
+- **the paths** (B1): a path change in the YAML is an error and the recorded paths are published; A → B → A keeps
+  them throughout;
+- **overlap** (B1): a copy under a new name, an entry inside or around a recorded folder, another entry's
+  `allow_write` covering one: each refused, not published;
+- **no old doc** (S2): a removed YAML publishes the minimal fenced doc; the cache loop spares its stem; a failed
+  listing keeps the old index;
+- **validation** (S3): an overlay that doesn't validate keeps the last valid fenced doc and reports;
+- **uninstall** (B2): refuses while a record exists;
+- **renames and new names** (S1): `rename-project.sh`, `upgrade-idea --rename`, onboarding and idea creation refuse
+  a recorded name;
+- **the rebuild against a registry edit** (B3): an edit racing the rebuild's `rebuilding` write and its final record.
+  Every published index matches the record, and the switch reads "on, not rebuilt" until the final write;
+- **switching off** (S4): its order (the record, the publish, the units, the session files); a refresh that can't
+  publish keeps the project fenced and exits non-zero; a linked worktree's `off` refuses;
+- **readers** (S5): `EPERM` on the record counts as present; a sandboxed reader decides from the doc's `switch` field;
+- **the precondition** (S7): a YAML off with a record standing doesn't make the project eligible for a rebuild;
+- **off then the same edit:** unfenced, and a later switch-on needs the rebuild;
+- **the states:** an unreadable record is fenced; a record whose dev/ino or paths don't match is "recorded,
+  mismatch", still fenced;
+- **backups:** a backup leaves the record out;
+- **the accessor:** the grep test.
 
 ### Switch state: when a project counts as rebuilt (12-04, r4)
 
