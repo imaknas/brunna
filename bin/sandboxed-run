@@ -178,6 +178,15 @@ def main(argv: list[str]) -> int:
         return refuse("--project or --installed is required")
     projects = hubconf.projects()
     doc = projects.get(a.project)
+    if not doc or doc.get("_roster"):
+        # the index can't be read (hubconf.roster_projects), or hasn't the project yet (registered since the last
+        # refresh): built now, where this process may (registry.refresh), and never a sandbox from what the file says
+        # line by line (policy.RosterOnly below otherwise)
+        try:
+            projects = registry.refresh()["projects"]
+        except Exception as e:   # noqa: BLE001 (NoIndex, or a refresh this process can't do)
+            return refuse(f"{a.project}: the registry index can't be read or built ({type(e).__name__}: {e})"[:600])
+        doc = projects.get(a.project)
     if not doc:
         return refuse(f"{a.project} is not in the registry")
     try:

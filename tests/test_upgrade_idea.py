@@ -230,6 +230,9 @@ class Upgrade(unittest.TestCase):
         self.assertFalse(self.remote().exists())
 
     def test_invalid_registry_touches_nothing(self):
+        # the idea's last valid entry is in the index, as on any running platform: its git is asked through its sandbox
+        # (never one built from the file read line by line), and the invalid file is what the upgrade refuses
+        subprocess.run([PY, str(ROOT / "bin" / "registry.py"), "check"], env=self.env, capture_output=True, timeout=60)   # publishes; its exit says what else in this test hub is invalid
         before = IDEA + "bogus: 1\n"
         (self.hub / "projects" / "idea-7.yaml").write_text(before)
         res, code = self.upgrade()

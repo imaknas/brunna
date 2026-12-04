@@ -91,7 +91,7 @@ class Fallback(unittest.TestCase):
         whole = {k: v for k, v in doc.items() if k != "_roster"}
         self.assertIsNotNone(policy.runner_capability("pa", whole, policy.UV_CAPABILITY))   # the control
 
-    def test_sandboxed_run_refuses(self):
+    def test_sandboxed_run_builds_the_index_and_never_runs_from_the_lines(self):
         import isolation
         if (why := isolation.can_sandbox()):
             self.skipTest(why)
@@ -103,10 +103,23 @@ class Fallback(unittest.TestCase):
         env = {**{k: v for k, v in os.environ.items() if not k.startswith(("AGENT_HUB_", "BRUNNA_"))},
                "HOME": str(self.tmp / "home"), "AGENT_HUB_CONFIG": str(cfg), "AGENT_HUB_STATE": str(state),
                "AGENT_HUB_LANG_UI": "en"}
-        r = subprocess.run([sys.executable, str(BIN / "sandboxed-run"), "--project", "pa", "--cwd", str(self.tmp),
-                            "--", "/usr/bin/true"], env=env, capture_output=True, text=True, timeout=60)
+        def run(project):
+            return subprocess.run([sys.executable, str(BIN / "sandboxed-run"), "--project", project, "--cwd",
+                                   str(self.tmp), "--", "/usr/bin/true"], env=env, capture_output=True, text=True,
+                                  timeout=60)
+        # pa's entry doesn't validate (git_push with no origin): the index sandboxed-run builds hasn't it, and nothing
+        # is run from what its file says line by line
+        r = run("pa")
         self.assertEqual(r.returncode, 78, r.stdout + r.stderr)
-        self.assertIn("index can't be read", r.stderr)
+        self.assertIn("pa is not in the registry", r.stderr)
+        index = json.loads((state / "shared" / "registry" / "index.json").read_text())
+        self.assertNotIn("pa", index["projects"])
+        self.assertIn("pa", index["errors"])
+        ws = self.tmp / "ws" / "pd"   # the control: one registered since that refresh, valid, runs in its sandbox
+        ws.mkdir()
+        (self.reg / "pd.yaml").write_text(f"v: 1\nname: pd\npaths:\n  workspace: {ws}\nenforce:\n  sandbox: true\n")
+        r = run("pd")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 class TheRegistryChecksTheLineReader(unittest.TestCase):

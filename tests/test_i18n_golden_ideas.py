@@ -253,13 +253,16 @@ class Golden(unittest.TestCase):
         self.call("already", s, ["idea-7", "--apply", "--json"], env)
 
         t, hub, ws, env = self.upgrade_hub("b")
+        # the idea's last valid entry in the index, as on any running platform: its git is asked through its sandbox
+        # (never one built from the file read line by line) whatever its file says next
+        subprocess.run([PY, str(ROOT / "bin" / "registry.py"), "check"], env=env, capture_output=True, timeout=60)   # publishes; its exit says what else in this test hub is invalid
         (hub / "projects" / "idea-7.yaml").write_text(IDEA.replace("type: idea", "type: project"))
         self.call("not an idea", s, ["idea-7"], env)
         (hub / "projects" / "idea-7.yaml").write_text(IDEA + "bogus: 1\n")
         self.call("invalid registry", s, ["idea-7"], env)
         (hub / "projects" / "idea-7.yaml").write_text(IDEA)
         state = hub / ".shared"   # hubconf.shared(): beside the hub's .state
-        state.mkdir()
+        state.mkdir(exist_ok=True)   # sandboxed-run may have built the registry index there already
         (state / "project-renames.json").write_text(json.dumps({"idea-7": {"new": "garden", "stage": "github"}}))
         self.call("unfinished rename", s, ["idea-7"], env)
         (state / "project-renames.json").unlink()
@@ -306,7 +309,7 @@ class Golden(unittest.TestCase):
         self.call("dry-run github", s, ["proj", "garden-app"], env)
         self.call("dry-run native", s, ["sandbox", "room-3d"], env)
         state = hub / ".state"
-        state.mkdir()
+        state.mkdir(exist_ok=True)   # sandboxed-run may have built the registry index there already
         (state / "idea-upgrades.json").write_text(json.dumps({"sandbox": {"name": "orchard", "stage": "renamed"}}))
         self.call("unfinished upgrade", s, ["sandbox", "room-3d"], env)
         (state / "idea-upgrades.json").unlink()
