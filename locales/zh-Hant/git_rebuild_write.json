@@ -46,6 +46,10 @@
  "files named HEAD appeared in {project}'s folders since the check ({paths}): nothing was changed": "檢查之後 {project} 的資料夾裡出現了名叫 HEAD 的檔案({paths}):什麼都沒改",
  "{path} not carried: it has more than one name (a hard link)": "{path} 沒帶過去:它有不只一個名字(hard link)",
  "{path} not carried: folders nested over {n} deep": "{path} 沒帶過去:資料夾巢狀超過 {n} 層",
+ "{project}'s services {labels} were left stopped: their units aren't the sandboxed ones": "{project} 的 service {labels} 維持停止:因為它們的 unit 不是 sandbox 版的",
+ "{label} ({project}) was not started again after the rebuild: its unit isn't the sandboxed one (one written while the project was switched off?), and render-services couldn't write that; it stays stopped until `brunna config apply` writes and loads its sandboxed unit": "{label}({project})在 rebuild 之後沒有再啟動:因為它的 unit 不是 sandbox 版的(也許是專案關掉期間寫的),而 render-services 也沒能寫出 sandbox 版;所以它會一直停著,直到 `brunna config apply` 寫好並載入它的 sandbox 版 unit",
  "which programs run in {project}'s folders can't be found out (the process listing failed): nothing was restored": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有還原",
- "which programs run in {project}'s folders can't be found out (the process listing failed): nothing was changed": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有改"
+ "render-services: {why}": "render-services:{why}",
+ "which programs run in {project}'s folders can't be found out (the process listing failed): nothing was changed": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有改",
+ "the alert couldn't be sent: {error}": "警示送不出去:{error}"
 }

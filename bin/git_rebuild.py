@@ -527,6 +527,32 @@ def users(doc: dict, but: set[int] = frozenset()) -> list[str] | None:
     return sorted(found)
 
 
+def unit_refusals(project: str, doc: dict) -> list[str]:
+    """Why a service of the project couldn't be started again sandboxed after the rebuild (git_rebuild_write.hold renders
+    each one anew and leaves stopped one whose unit isn't its sandboxed one): asked before anything is changed."""
+    if not doc.get("services") or hubconf.service_manager() != "launchd":
+        return []   # only launchd's services are stopped and started again (git_rebuild_write.stop_services)
+    import importlib.util
+    import registry
+    spec = importlib.util.spec_from_file_location("render_services", hubconf.ROOT / "bin" / "render-services.py")
+    rs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rs)
+    out = []
+    if not registry.runs_sandboxed(doc, project):
+        return [_("{project}'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go "
+                  "through the platform", project=project)]
+    for svc in doc.get("services") or []:
+        try:
+            _plist, problem = rs.render(project, doc, svc)
+        except Exception as e:   # noqa: BLE001
+            problem = f"{type(e).__name__}: {e}"[:300]
+        if problem:
+            name = svc.get("name") if isinstance(svc, dict) else svc
+            out.append(_("{project}'s service {service} can't be rendered sandboxed ({why}), so it couldn't be started "
+                         "again after the rebuild", project=project, service=name, why=problem))
+    return out
+
+
 def preconditions(project: str, accepted=(), detached=(), projects=None, state=None, procs_but=None) -> Plan:
     """What the rebuild of project would do, and every reason it can't (Plan.refusals). Only reads."""
     import git_broker
@@ -542,12 +568,18 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
         say(_("{project} isn't a registered project", project=project))
         return plan
     doc = plan.doc
+    if doc.get("_roster"):   # hubconf.roster_projects: the index can't be read, and nothing is built from the file's lines
+        say(_("the registry index can't be read, so {project}'s entry isn't known whole: run registry.py check, then "
+              "the rebuild", project=project))
+        return plan
     if not policy.git_platform(doc):
         say(_("{project}'s git doesn't go through the platform: set enforce.git: platform in its registry entry first "
               "(the owner's own edit), then run the rebuild", project=project))
     if (why := git_broker.unsupported()):
         say(_("git through the platform isn't supported on this system ({why})", why=why))
     for why in git_broker.not_ready(project, doc):
+        say(why)
+    for why in unit_refusals(project, doc) if policy.git_platform(doc) else []:
         say(why)
     but = service_pids(project, doc) if procs_but is None else procs_but
     if (who := users(doc, but)) is None:

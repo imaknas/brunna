@@ -647,6 +647,85 @@ class Command(unittest.TestCase):
         self.assertIn("can't be found out", out.getvalue())
         self.assertIn("can't be found out", str(e.exception))
 
+    def test_an_entry_read_line_by_line_is_refused(self):
+        docs = {"pa": {**self.docs["pa"], "_roster": True}}
+        plan = gr.preconditions("pa", projects=docs, state=self.tmp / "state", procs_but=set())
+        self.assertTrue([r for r in plan.refusals if "index can't be read" in r], plan.refusals)
+
+    def test_services_left_stopped_fail_the_rebuild_after_the_lock(self):
+        import git_rebuild_write as w
+        ev = []
+
+        @contextlib.contextmanager
+        def lock():
+            ev.append("lock")
+            try:
+                yield
+            finally:
+                ev.append("unlock")
+        with self.assertRaises(w.Refused) as e:
+            with w.hold("pa", {}, stop=lambda p, d, s: s.append("svc"), start=lambda s: ev.append("start") or ["svc"],
+                        lock=lock):
+                ev.append("ran")
+        self.assertEqual(ev, ["lock", "ran", "start", "unlock"])
+        self.assertIn("left stopped", str(e.exception))
+        ev.clear()
+        with self.assertRaises(RuntimeError):   # the rebuild's own error is the one that goes on
+            with w.hold("pa", {}, stop=lambda p, d, s: s.append("svc"), start=lambda s: ev.append("start") or ["svc"],
+                        lock=lock):
+                raise RuntimeError("the rebuild's own")
+        self.assertEqual(ev, ["lock", "start", "unlock"])
+
+    def test_a_plain_unit_on_disk_isnt_started_for_a_switched_on_project(self):
+        """The unit on disk may be one written unsandboxed while the project was switched off: it is rendered anew from
+        the published index first, and one that still isn't the sandboxed one stays stopped, said and alerted."""
+        import git_rebuild_write as w
+        import registry
+        rs = w._services_module()
+        svc = {"name": "web", "run": "/bin/sleep 1000"}
+        doc = {**self.docs["pa"], "services": [svc]}
+        label = registry.service_label("pa", doc, svc)
+        skeleton, problem = rs.render("pa", doc, svc)
+        plain_, _problem = rs.render("pa", {**doc, "enforce": {}}, svc)
+        if problem:
+            self.skipTest(f"no sandbox here: {problem}")
+        units = {"now": rs.content(plain_)}
+        loaded, booted, alerts = set(), [], []
+
+        def perform(todo, problems):   # render-services as it is when the unit can be written: its skeleton, loaded
+            for _ch, _cur, plist in todo:
+                units["now"] = rs.content(plist)
+                loaded.add(label)
+        index = {"projects": {"pa": doc}, "modules": {}, "errors": {}}
+        with mock.patch.object(registry, "refresh", lambda *a, **k: index), \
+                mock.patch.object(rs, "installed", lambda: {label: units["now"]}), \
+                mock.patch.object(rs, "_desired", lambda idx: ({label: ("pa", skeleton)}, [], set(), set())), \
+                mock.patch.object(rs, "_changes", lambda want, keep, only=None, problems=None:
+                                  [(mock.Mock(op="update"), None, want[only][1])] if only in want and only not in keep
+                                  else []), \
+                mock.patch.object(rs, "perform", perform), \
+                mock.patch.object(rs, "loaded_from", lambda uid, lb: "x" if lb in loaded else None), \
+                mock.patch.object(rs, "bootstrap", lambda uid, lb, path: booted.append(lb) or mock.Mock(returncode=0)), \
+                mock.patch.object(w, "_alert", alerts.append), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(w.start_services([(rs, 501, label)], "pa", doc), [])   # rendered anew: its skeleton
+            self.assertTrue(w.sandboxed_unit(rs, "pa", label))
+            self.assertEqual((booted, alerts), ([], []))
+            units["now"], loaded = rs.content(plain_), set()
+            with mock.patch.object(rs, "_desired", lambda idx: ({label: ("pa", skeleton)}, [], {label}, set())):
+                # render-services keeps it (work in flight, a file that isn't its): the plain one is never started
+                self.assertEqual(w.start_services([(rs, 501, label)], "pa", doc), [label])
+        self.assertEqual(booted, [])
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("stays stopped", err.getvalue())
+        with mock.patch.object(rs, "installed", lambda: {label: rs.content(plain_)}), \
+                mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {}, "modules": {}, "errors": {}}), \
+                mock.patch.object(rs, "_desired", lambda idx: ({}, [], set(), set())), \
+                mock.patch.object(rs, "loaded_from", lambda uid, lb: None), \
+                mock.patch.object(rs, "bootstrap", lambda uid, lb, path: booted.append(lb) or mock.Mock(returncode=0)):
+            # the control: an unsandboxed project's plain unit is its own, and is started again
+            self.assertEqual(w.start_services([(rs, 501, label)], "pa", {**doc, "enforce": {}}), [])
+        self.assertEqual(booted, [label])
+
     def test_unsupported_here_is_a_refusal(self):
         with mock.patch.object(git_broker, "unsupported", lambda: "no adapter"):
             plan = gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())

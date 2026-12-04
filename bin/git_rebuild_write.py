@@ -4,7 +4,9 @@ bin/git_rebuild.py is the command and its read-only preconditions; this module i
 
 The order (S2): the project's services stopped and the scheduler's lock held (no job of any project starts meanwhile),
 the folders checked again with nothing excepted, each repo the fence names rebuilt (the workspace's, the runtime
-folder's: open point 11) and recorded, the services started again whatever happened; then `git_fence.py --report`.
+folder's: open point 11) and recorded, the services started again whatever happened, each from its unit rendered anew
+from the published index (one whose unit still isn't its sandboxed one stays stopped, is alerted and fails the rebuild);
+then `git_fence.py --report`.
 
 Per repo (as the slice lists it, with the readings below):
   1. The old repo's objects go out on stdout, under the project's own profile with the exec guard (P2's rules), into
@@ -614,17 +616,24 @@ def drop_records(state, project: str, gits: set[str]) -> None:
 @contextlib.contextmanager
 def hold(project: str, doc: dict, stop=None, start=None, lock=None):
     """The project's services stopped and the scheduler's lock held (no job starts) for the rebuild; the services
-    started again whatever happened. stop/start/lock: seams for the test."""
+    started again whatever happened, each from the unit rendered anew from the published index (start_services). A
+    service whose unit isn't its sandboxed one stays stopped: then, when the rebuild itself went through, this raises
+    Refused after the lock is let go (the rebuild's command fails; its own error, if it had one, is the one said).
+    stop/start/lock: seams for the test (start(stopped) -> the labels left stopped)."""
     stop = stop or stop_services
-    start = start or start_services
+    start = start or (lambda stopped: start_services(stopped, project, doc))
     lock = lock or scheduler_lock
+    left: list | None = None
     with lock():
         stopped: list = []   # filled as each is stopped, so one that fails midway still starts the others again
         try:
             stop(project, doc, stopped)
             yield
         finally:
-            start(stopped)
+            left = start(stopped)
+    if left:
+        raise Refused(_("{project}'s services {labels} were left stopped: their units aren't the sandboxed ones",
+                        project=project, labels=", ".join(left)))
 
 
 @contextlib.contextmanager
@@ -662,10 +671,71 @@ def stop_services(project: str, doc: dict, stopped: list) -> None:
             rs._unload(uid, label)
 
 
-def start_services(stopped: list[tuple]) -> None:
-    """Each stopped service loaded again; one that doesn't load is said (never silent)."""
-    for rs, uid, label in stopped:
+def sandboxed_unit(rs, project: str, label: str) -> bool:
+    """Whether every file installed under label is the project's sandboxed unit as render-services writes it now: its
+    sandboxed-run skeleton (isolation.wrap_service, the platform's Python isolated), never a plain one."""
+    files = rs.installed().get(label) or {}
+    if not files or any(d is None for d in files.values()):
+        return False
+    for n, data in files.items():
+        if n.endswith(".timer"):
+            continue
+        w = rs.as_written(label, n, data)
+        if not w or rs.sandboxed_for(w) != project or rs.without_shell(w.argv)[1:3] != ["-I", "-B"]:
+            return False
+    return True
+
+
+def _alert(text: str) -> None:
+    import alert
+    alert.send(text)
+
+
+def start_services(stopped: list[tuple], project: str | None = None, doc: dict | None = None) -> list[str]:
+    """Each stopped service rendered again from the published index (render-services for its label: the unit on disk
+    may be one written plain while the project was switched off, and render-services loads what it writes), then
+    loaded if it isn't yet. A sandboxed project's service whose unit still isn't its sandboxed one (render-services
+    couldn't write it: it can't be rendered, its work in flight held it back, a file that isn't the platform's) is not
+    started: it stays stopped, said and alerted, and its label is returned. One that doesn't load is said (never
+    silent)."""
+    if not stopped:
+        return []
+    import registry
+    rs = stopped[0][0]
+    labels = [label for _rs, _uid, label in stopped]
+    problems: list[str] = []
+    pub = {}
+    try:
+        index = registry.refresh()   # the published index: never one this process computed and didn't publish
+        pub = (index.get("projects") or {}).get(project) or {} if project else {}
+        want, problems, keep, _keepalive = rs._desired(index)
+        for label in labels:
+            rs.perform(rs._changes(want, keep, only=label, problems=problems), problems)
+    except Exception as e:   # noqa: BLE001 (what is on disk is checked below whatever happened here)
+        print(_("render-services: {why}", why=f"{type(e).__name__}: {e}"[:300]), file=sys.stderr)
+    for why in problems:   # its own about these services (the run's others are said by its own runs)
+        if any(label in why for label in labels):
+            print(_("render-services: {why}", why=why), file=sys.stderr)
+    # sandboxed if either the published entry or the one the rebuild was planned from says so
+    fenced = bool(project) and (registry.runs_sandboxed({**(doc or {}), "name": project}, project)
+                                or bool(pub) and registry.runs_sandboxed({**pub, "name": project}, project))
+    left = []
+    for _rs, uid, label in stopped:
+        if fenced and not sandboxed_unit(rs, project, label):
+            left.append(label)
+            text = _("{label} ({project}) was not started again after the rebuild: its unit isn't the sandboxed one "
+                     "(one written while the project was switched off?), and render-services couldn't write that; it "
+                     "stays stopped until `brunna config apply` writes and loads its sandboxed unit", label=label,
+                     project=project)
+            print(text, file=sys.stderr)
+            try:
+                _alert(text)
+            except Exception as e:   # noqa: BLE001 (said above in any case)
+                print(_("the alert couldn't be sent: {error}", error=e), file=sys.stderr)
+            continue
         try:
+            if rs.loaded_from(uid, label) is not None:   # render-services loaded it
+                continue
             r = rs.bootstrap(uid, label, rs.AGENTS / f"{label}.plist")
             why = None if r.returncode == 0 else (r.stderr or "").strip()[:200] or f"exit {r.returncode}"
         except (OSError, RuntimeError) as e:
@@ -673,6 +743,7 @@ def start_services(stopped: list[tuple]) -> None:
         if why:
             print(_("{label} didn't start again after the rebuild ({why}): brunna config apply loads it", label=label,
                     why=why), file=sys.stderr)
+    return left
 
 
 def scan(project: str) -> int:

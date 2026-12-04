@@ -40,5 +40,8 @@
  "{name} has more than one name (a hard link)": "{name} 有不只一個名字(hard link)",
  "{path} keeps its refs in a reftable: not rebuilt": "{path} 的 ref 存在 reftable 裡:不重建",
  "{path}: an admin dir's name holds a control character": "{path}:有個 admin dir 的名字含控制字元",
- "which programs run in {project}'s folders can't be found out (the process listing failed): try again": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了):請再試一次"
+ "{project}'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform": "{project} 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台",
+ "the registry index can't be read, so {project}'s entry isn't known whole: run registry.py check, then the rebuild": "registry 的 index 讀不到,因此 {project} 的登記不完整:先跑 registry.py check,再做 rebuild",
+ "which programs run in {project}'s folders can't be found out (the process listing failed): try again": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了):請再試一次",
+ "{project}'s service {service} can't be rendered sandboxed ({why}), so it couldn't be started again after the rebuild": "{project} 的 service {service} 沒辦法產生 sandbox 版的 unit({why}),所以 rebuild 之後也沒辦法再啟動它"
 }
