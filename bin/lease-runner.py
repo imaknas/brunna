@@ -1125,11 +1125,9 @@ def relay_event(b: dict) -> tuple:
 def secret_paths(project: str) -> list:
     """The files the project registry's secrets: declares (relative to runtime, or to workspace if there's no runtime):
     never sent when showing the user a file."""
-    import registry
     doc = hubconf.projects().get(project) or {}
     # the runtime folder as registry.dirs derives it (a recorded project's is its switch record's)
-    base = registry.dirs({**doc, "name": project})["runtime"] if doc.get("runtime") is not None \
-        else hubconf.workspace(project)
+    base = hubconf.runtime_dir(project, doc) if doc.get("runtime") is not None else hubconf.workspace(project)
     out = []
     for sec in doc.get("secrets") or []:
         if not sec.get("path"):   # a platform credential (kind): in the platform's secrets directory, not the project's

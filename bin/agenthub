@@ -118,6 +118,9 @@ owner (you; not commands for project sessions):
                         its repos rebuilt into ones the platform's git broker owns, the old ones kept; --check only
                         says what stops it. restore <project> --at <time> puts them back once it is switched off
                         (bin/git_rebuild.py)
+  brunna git-broker off <project>
+                        switch a rebuilt project off: from then on it follows its registry entry, and switching it on
+                        again is the full rebuild (an edit of the registry alone switches nothing off)
 for project sessions (these are what the rules files name; the permission rules allow only these, not the admin commands above):
   brunna send | inbox | show | ack | pass | done | thread | open-questions | review …   = the project mailbox (bin/hubbus
                         subcommands of the same name)

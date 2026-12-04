@@ -284,10 +284,8 @@ def dirs(doc: dict) -> dict[str, pathlib.Path | None]:
     if name == hubconf.hub_project() or doc.get("type") in ("module", "platform"):
         return {"runtime": hubconf.ROOT, "workspace": hubconf.ROOT, "hub": hubconf.ROOT}
     ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
-    rt = hubconf.p("services_root") / name if doc.get("runtime") is not None else None
-    if isinstance(sw := doc.get("switch"), dict):   # a recorded project: its runtime folder is the record's (switch_overlay)
-        rt = pathlib.Path(sw["runtime"]) if sw.get("runtime") else None
-    return {"runtime": rt, "workspace": ws, "hub": hubconf.ROOT}
+    # <services_root>/<name>, or a recorded project's record's (switch_overlay)
+    return {"runtime": hubconf.runtime_dir(name, doc), "workspace": ws, "hub": hubconf.ROOT}
 
 
 def secret_location(project: str, doc: dict, raw: str) -> pathlib.Path | None:
@@ -2026,11 +2024,16 @@ def yaml_entry(stem: str) -> dict | None:
         doc = yaml.safe_load(f.read_text())
     except (OSError, yaml.YAMLError, UnicodeDecodeError):
         return None
+    held = getattr(_recorded, "names", ())
+    if switch_state.present(stem):   # validated as refresh validates a recorded entry (exempt())
+        _recorded.names = {*held, stem}
     try:
         if validate(doc, stem):
             return None
     except Exception:   # noqa: BLE001
         return None
+    finally:
+        _recorded.names = held
     return normalise(tiers.upgrade(doc))
 
 

@@ -1158,11 +1158,24 @@ def roster_projects() -> dict[str, dict]:
     return roster_switch(out)
 
 
+def runtime_dir(name: str, doc: dict) -> pathlib.Path | None:
+    """A project's runtime folder: <services_root>/<name> when its entry has a runtime: key; a project published with a
+    switch record has the record's (docs/design/git-broker.md, "Switch state", B1). The one derivation: registry.dirs()
+    and every by-folder lookup that can't import the registry (hub-run, git_remote's client) use it."""
+    if isinstance(sw := (doc or {}).get("switch"), dict):
+        return pathlib.Path(sw["runtime"]) if sw.get("runtime") else None
+    if (doc or {}).get("runtime") is None:
+        return None
+    root = p("services_root")
+    return root / name if root else None
+
+
 def roster_switch(out: dict[str, dict], state: pathlib.Path | None = None) -> dict[str, dict]:
     """The roster with the switch records applied as registry.refresh applies them (docs/design/git-broker.md, "Switch
     state", r4 nit): a recorded project fenced with the record's folders, an entry overlapping one disabled (no
-    paths). Inside a sandbox, where the platform's state can't be read (isolation.platform_readable), the records
-    aren't read: a denied read is never taken for a record. A records folder that can't be listed raises OSError."""
+    paths). Inside a sandbox the platform's state can't be read: an error there is taken for a record only where this
+    process reads the platform's state at all (isolation.platform_readable), never a sandbox's denied read. A records
+    folder that can't be listed otherwise raises OSError."""
     state = state or STATE
     try:
         os.lstat(state / "git-broker")
@@ -1173,11 +1186,14 @@ def roster_switch(out: dict[str, dict], state: pathlib.Path | None = None) -> di
         if not isolation.platform_readable():
             return out
         raise
-    import isolation
     import switch_state
-    if not isolation.platform_readable():
-        return out
-    recs = switch_state.listing(state)
+    try:
+        recs = switch_state.listing(state)
+    except OSError:
+        import isolation
+        if not isolation.platform_readable():
+            return out
+        raise
     if not recs:
         return out
     folders = {n: switch_state.folders(r) for n, r in recs.items()}

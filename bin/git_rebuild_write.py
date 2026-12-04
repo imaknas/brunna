@@ -838,7 +838,9 @@ class Switch:
                                 "(it stays fenced)", project=project))
             ws, rt = self._checked(project, pinned)
             rec = switch_state.record("rebuilt", ws, rt, git=switch_state.git_identity(ws), at=at)
-            if (rec["workspace"], rec["runtime"], rec["ids"]) != (pinned["workspace"], pinned["runtime"], pinned["ids"]):
+            same_rt = pinned["ids"].get("runtime") is None or rec["ids"].get("runtime") == pinned["ids"]["runtime"]
+            if (rec["workspace"], rec["runtime"], rec["ids"]["workspace"]) != \
+                    (pinned["workspace"], pinned["runtime"], pinned["ids"]["workspace"]) or not same_rt:
                 raise Refused(_("{project}'s folders aren't the ones pinned when the rebuild began; nothing more was "
                                 "recorded (it stays fenced)", project=project))
             switch_state.write(project, rec, self.state)

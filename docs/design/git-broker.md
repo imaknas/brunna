@@ -5388,7 +5388,8 @@ capability runner, the service proxy, the status page) is restarted, since each 
   recorded`), `project-rename.py` before GitHub, `upgrade-idea.py --rename`; `connect.py`, `onboard-project.sh` (before
   its `mkdir`) and `create-idea-sandbox.py` through `switch_state.new_project_refusal()`. The backup excludes
   `<state>/git-broker/*/switch.json` in each spelling of `.state` that `backup.include` has, and `backup.py restore`
-  deletes any record it restored.
+  excludes `**/git-broker/*/switch.json` from what it restores (it deletes nothing on its target: a record standing
+  there is removed only by `off`).
 - **The landing step:** `INDEX_FORMAT` is 3. Once this is on main, every long-running service started from the
   platform's code (the lease runner, the capability runner, the service proxy, the status page) is restarted, since
   older code refuses an index of format 3. Before reverting past it, `git-broker off` each recorded project (none exists

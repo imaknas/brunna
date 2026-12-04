@@ -134,10 +134,10 @@ def main(argv: list[str]) -> int:
     try:
         recorded = sorted(n for n in (old, new) if n in switch_state.listing())
     except OSError as e:
-        fail(_("the switch records can't be read ({why}); nothing was changed", why=e.strerror or e), "switched_on")
+        fail(_("the switch records can't be read ({why}); nothing was changed", why=e.strerror or e), "busy")
     if recorded:
         fail(_("{names} has a switch record: run brunna git-broker off {names} first, then the rename, then brunna "
-               "git-broker rebuild; nothing was changed", names=", ".join(recorded)), "switched_on")
+               "git-broker rebuild; nothing was changed", names=", ".join(recorded)), "busy")
 
     doc = load(old)
     origin = (doc.get("paths") or {}).get("origin") or "(native)"

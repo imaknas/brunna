@@ -68,9 +68,7 @@ def _within(p: pathlib.Path, root: pathlib.Path) -> bool:
 def _own_folders(name: str, doc: dict) -> list[pathlib.Path]:
     ws = (doc.get("paths") or {}).get("workspace")
     out = [hubconf.path(ws)] if ws else []
-    if doc.get("runtime") is not None or isinstance(doc.get("switch"), dict):
-        import registry   # the runtime folder as registry.dirs derives it (a recorded project's is its switch record's)
-        out.append(registry.dirs({**doc, "name": name})["runtime"])
+    out.append(hubconf.runtime_dir(name, doc))   # as registry.dirs derives it (a recorded project's is its record's)
     return [pathlib.Path(os.path.normpath(p)) for p in out if p]
 
 

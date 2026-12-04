@@ -214,10 +214,11 @@ def _ancestors(p: str):
         p = parent
 
 
-def overlap(folder, recorded, stat_=None) -> bool:
+def overlap(folder, recorded, stat_=None, contains: bool = True) -> bool:
     """Whether folder is, sits inside, or contains one of the recorded folders [(real path, identity)]. A missing
     folder is compared from its nearest existing ancestor and contains nothing; any other error counts as
-    overlapping. stat_: a seam for the test."""
+    overlapping. stat_: a seam for the test. contains=False: only "is" and "inside" (a folder of projects may hold a
+    recorded one; each project in it is asked on its own)."""
     if not recorded or not folder:
         return False
     st = stat_ or os.stat
@@ -243,7 +244,7 @@ def overlap(folder, recorded, stat_=None) -> bool:
                 own = own or pid
             if _matches(pid, os.path.realpath(p), recorded, live):
                 return True
-    if own is None:
+    if own is None or not contains:
         return False
     for rpath, _rid in recorded:   # contains: a recorded folder's ancestors, as recorded and as they resolve now
         for base in dict.fromkeys((rpath, live.get(rpath, (None, os.path.realpath(rpath)))[1])):
@@ -310,7 +311,7 @@ def remove(project: str, state=None) -> bool:
         raise
 
 
-def new_project_refusal(name: str, folders_, state=None) -> str | None:
+def new_project_refusal(name: str, folders_, state=None, contains: bool = True) -> str | None:
     """Why a new project (connecting a folder, onboarding, an idea sandbox) can't take this name or these folders: a
     name with a record, or a folder that is, holds or sits inside a recorded one, by identity (r3). Asked before
     anything is written."""
@@ -324,7 +325,7 @@ def new_project_refusal(name: str, folders_, state=None) -> str | None:
         if not valid(rec):
             continue
         for f in folders_:
-            if f and overlap(f, folders(rec)):
+            if f and overlap(f, folders(rec), contains=contains):
                 return _("{path} is, holds or sits inside {other}'s folders, which have a switch record", path=f,
                          other=other)
     return None

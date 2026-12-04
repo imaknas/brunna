@@ -367,24 +367,31 @@ class Records(Base):
         self.assertEqual((self.state / "shared" / "registry" / "index.json").read_text(), before)
 
     def test_an_overlay_that_doesnt_validate_keeps_the_last_valid_fenced_doc(self):
+        """The YAML valid (switched off), its overlaid doc not: the doc published last (old["projects"]) is kept, fenced."""
         self.entry("pa", extra="purpose: first\n")
         a = self.ws("pa")
         got = self.run_py(f"""
             rec('pa', {str(a)!r})
             registry.refresh()
-            first = registry.validate
-            registry.validate = lambda doc, stem: ["no"] if doc.get("switch") is None and stem == "pa" and doc.get("purpose") == "second" else first(doc, stem)
-            open({str(self.reg / 'pa.yaml')!r}, "a").write("")
-            import yaml
+            real = registry.validate
+            def validate(doc, stem):
+                enf = doc.get("enforce") or {{}}
+                if stem == "pa" and doc.get("purpose") == "second" and enf.get("git") == "platform":
+                    return ["no (the overlaid doc only)"]
+                return real(doc, stem)
+            registry.validate = validate
             p = pathlib.Path({str(self.reg / 'pa.yaml')!r})
-            p.write_text(p.read_text().replace("first", "second"))
+            p.write_text(p.read_text().replace("first", "second").replace("  git: platform\\n", ""))
             i = registry.refresh()
             out["purpose"] = i["projects"]["pa"].get("purpose")
-            out["fenced"] = i["projects"]["pa"].get("switch") is not None
+            out["fenced"] = isolation.sandboxed(i["projects"]["pa"]) and policy.git_platform(i["projects"]["pa"])
             out["errors"] = i["errors"].get("pa")
+            out["cached"] = json.loads((registry.CACHE / "pa.json").read_text()).get("purpose")
         """)
         self.assertTrue(got["fenced"])
         self.assertEqual(got["purpose"], "first", got)
+        self.assertEqual(got["cached"], "second")   # the YAML itself was valid: its cache is the new one
+        self.assertTrue([e for e in got["errors"] if "doesn't validate" in e], got)
 
     def test_the_format(self):
         self.entry("pa")
@@ -597,7 +604,8 @@ class Refusals(Base):
         r = subprocess.run([sys.executable, str(BIN / "project-rename.py"), "pa", "pq", "--json"], env=self.env,
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("switched_on", r.stdout + r.stderr)
+        self.assertIn("\"busy\"", r.stdout + r.stderr)   # 409 in the lease runner's contract; the detail says why
+        self.assertIn("switch record", r.stdout + r.stderr)
 
     def test_doctor_names_the_escape(self):
         (self.state / "git-broker" / "pa").mkdir(parents=True)
@@ -618,6 +626,148 @@ class Refusals(Base):
         self.assertTrue([r for r in got["rows"] if "no switch record" in r[1]], got)
 
 
+class Consumers(Base):
+    """A disabled doc, a minimal fenced doc and an unreadable record's doc (sandbox on, no workspace) go through
+    everything that reads the index without breaking it, and give nothing a workspace or a service."""
+
+    def test_the_odd_docs_through_their_readers(self):
+        a = self.ws("pa")
+        self.entry("pa")
+        self.entry("pb", ws=a / "inside", on=False, extra="services:\n  - {name: s, run: sleep 1, keepalive: true}\n")
+        self.entry("pz")
+        f = switch_state.path("pc", self.state)
+        f.parent.mkdir(parents=True)
+        f.write_text("{torn")   # an unreadable record of a project with no entry
+        got = self.run_py(f"""
+            import importlib.util, git_broker
+            rec('pa', {str(a)!r}, state="rebuilding")
+            rec('pm', {str(self.ws('pm'))!r})   # a record with no entry and no old doc: the minimal fenced doc
+            i = registry.refresh()
+            ps = i["projects"]
+            out["kinds"] = {{n: ("disabled" if ps[n].get("disabled") else "switch" if ps[n].get("switch") else "plain")
+                             for n in ("pa", "pb", "pc", "pm", "pz")}}
+            out["pc_ws"] = (ps["pc"].get("paths") or {{}}).get("workspace")
+            pols = {{}}
+            for n in ("pb", "pc", "pm"):
+                try:
+                    pol = policy.policy(n, {{**ps[n], "name": n}}, i)
+                    pols[n] = str(pol.get("workspace"))
+                except Exception as e:
+                    pols[n] = type(e).__name__ + ": " + str(e)[:200]
+            out["policy"] = pols
+            spec = importlib.util.spec_from_file_location("rs", os.path.join(sys.argv[1], "render-services.py"))
+            rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)
+            want, problems, keep, _k = rs._desired(i)
+            out["labels"] = sorted(want)
+            jobs, _skipped, _renames = registry.scheduler_jobs(i, set())
+            out["jobs"] = sorted(j["name"] for j in jobs if j["name"].split("/")[0] in ("pb", "pc", "pm"))
+            b = git_broker.Broker(STATE, STATE / "sh", projects=lambda: ps)
+            out["overlap"] = {{n: b.overlap(n, {{**ps[n], "name": n}}, ps) for n in ("pa", "pm")}}
+        """)
+        self.assertEqual(got["kinds"], {"pa": "switch", "pb": "disabled", "pc": "switch", "pm": "switch",
+                                        "pz": "plain"})
+        self.assertIsNone(got["pc_ws"])
+        self.assertFalse([l for l in got["labels"] if ".pb." in l or l.endswith(".pb")], got["labels"])
+        self.assertEqual(got["jobs"], [])
+        self.assertEqual(got["overlap"], {"pa": None, "pm": None})
+        for n, v in got["policy"].items():   # no workspace: refused or empty, never another project's folder
+            self.assertNotIn(str(a), v, (n, v))
+        r = subprocess.run([sys.executable, str(BIN / "render-project-settings.py"), "--report"], env=self.env,
+                           capture_output=True, text=True, timeout=120)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+
+
+class MoreRefusals(Base):
+    def setUp(self):
+        super().setUp()
+        self.a = self.ws("pa")
+        self.entry("pa")
+        self.run_py(f"rec('pa', {str(self.a)!r})")
+
+    def test_a_folder_of_projects_isnt_refused_for_holding_a_recorded_one(self):
+        """connect asks the folder it is given with contains=False (each project in it is asked on its own, whole)."""
+        got = self.run_py(f"""
+            out["named"] = switch_state.new_project_refusal("ws", [{str(self.a.parent)!r}], contains=False)
+            out["whole"] = switch_state.new_project_refusal("ws", [{str(self.a.parent)!r}])
+            out["inside"] = switch_state.new_project_refusal("x", [{str(self.a / 'x')!r}], contains=False)
+        """)
+        self.assertIsNone(got["named"])
+        self.assertIn("switch record", got["whole"] or "")
+        self.assertIn("switch record", got["inside"] or "")
+
+    def test_create_idea_sandbox_refuses_a_recorded_name(self):
+        self.settings["workspace_root"] = str(self.tmp / "ws")
+        self.write_settings()
+        self.run_py(f"rec('pq', {str(self.tmp / 'elsewhere')!r})")   # not registered, but recorded
+        (self.tmp / "elsewhere").mkdir()
+        r = subprocess.run([sys.executable, str(BIN / "create-idea-sandbox.py"), "pq", "an idea"], env=self.env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("switch record", r.stdout + r.stderr)
+
+    def test_onboard_refuses_a_folder_inside_a_recorded_one_before_writing(self):
+        inner = self.a / "inner"
+        r = subprocess.run(["bash", str(BIN / "onboard-project.sh"), "--no-remote", str(inner)], env=self.env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(inner.exists(), r.stdout + r.stderr)
+
+    def test_uninstall_refuses_when_the_records_cant_be_listed(self):
+        got = self.run_py("""
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("uninstall", os.path.join(sys.argv[1], "uninstall.py"))
+            u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
+            switch_state.listing = lambda state=None: (_ for _ in ()).throw(PermissionError(1, "denied"))
+            out["why"] = u.switch_records_refusal()
+        """)
+        self.assertIn("can't be listed", got["why"])
+
+    def test_doctor_names_a_leftover_rebuilding_record(self):
+        (self.reg / "pa.yaml").unlink()
+        self.entry("pb")
+        got = self.run_py(f"""
+            rec('pa', {str(self.a)!r}, state="rebuilding")
+            registry.refresh()
+            from importlib.machinery import SourceFileLoader
+            import importlib.util
+            loader = SourceFileLoader("agenthub_cli", os.path.join(sys.argv[1], "agenthub"))
+            spec = importlib.util.spec_from_loader("agenthub_cli", loader)
+            m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+            rows = []
+            m.doctor_switch_records(lambda level, text, fix=None: rows.append([level, text]))
+            out["rows"] = rows
+        """)
+        self.assertTrue([r for r in got["rows"] if "never finished" in r[1]], got)
+
+    def test_a_runtime_folder_made_after_the_rebuild_is_the_same_folder(self):
+        self.entry("pa", extra="runtime: {}\n")
+        (self.a / ".git").mkdir()
+        got = self.run_py(f"""
+            import git_broker
+            rec('pa', {str(self.a)!r}, {str(self.svc / 'pa')!r})
+            os.makedirs({str(self.svc / 'pa')!r})
+            out["state"] = git_broker.switch_state("pa")
+        """)
+        self.assertEqual(got["state"], "rebuilt")
+
+    def test_a_publish_that_doesnt_happen_inside_refresh(self):
+        """publish_switch returns None when _refresh returns normally without publishing (here: wrong_registry)."""
+        self.run_py("registry.refresh()")
+        (self.reg / "pa.yaml").unlink()   # a registry with no files: an index with projects isn't rebuilt from it
+        got = self.run_py("""
+            import git_rebuild_write as w
+            out["code"] = w.off_command("pa", ask=lambda q: "y", render=lambda p: 0)
+            out["kept"] = switch_state.read("pa") is not None
+        """)
+        self.assertEqual(got, {"code": 1, "kept": True})
+
+    def test_roster_fallback_disables_an_overlapping_entry(self):
+        self.entry("pb", ws=self.a / "x", on=False)
+        got = self.run_py("""out["pb"] = hubconf.roster_projects()["pb"]""")
+        self.assertEqual(got["pb"]["disabled"], {"overlaps": ["pa"]})
+        self.assertEqual(got["pb"]["paths"], {})
+
+
 class Backups(unittest.TestCase):
     def test_a_backup_leaves_the_record_out_and_a_restore_drops_one(self):
         import backup
@@ -627,12 +777,8 @@ class Backups(unittest.TestCase):
         with mock.patch.object(hubconf, "STATE", tmp / "state"), \
                 mock.patch.object(backup, "owner_included", lambda: [tmp / "state"]):
             self.assertIn(f"{tmp / 'state'}/git-broker/*/switch.json", backup.switch_excludes())
-        f = tmp / "restored" / "x" / "git-broker" / "pa" / "switch.json"
-        f.parent.mkdir(parents=True)
-        f.write_text("{}")
-        (f.parent / "repos.json").write_text("{}")
-        self.assertEqual(backup.drop_switch_records(tmp / "restored"), [f])
-        self.assertTrue((f.parent / "repos.json").exists())
+        # a restore never brings one back, and deletes nothing on its target
+        self.assertEqual(backup.restore_args("/r", "x")[-2:], ["--exclude", "**/git-broker/*/switch.json"])
 
 
 class Accessor(unittest.TestCase):
@@ -650,8 +796,8 @@ class Accessor(unittest.TestCase):
                 continue
             if "git_broker.rebuilt(" in text or "def rebuilt(" in text:
                 bad.append(f"{f.name}: rebuilt()")
-            if ("repos_file(" in text or "repos.json" in text) and f.name not in keepers \
-                    and "repos.json" not in "".join(text.split('"""')[1:2]):
+            code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+            if ("repos_file(" in code or "repos.json\"" in code or "'repos.json" in code) and f.name not in keepers:
                 bad.append(f"{f.name}: reads repos.json")
         self.assertEqual(bad, [])
 

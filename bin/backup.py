@@ -227,14 +227,18 @@ def switch_excludes() -> list[str]:
     return sorted(f"{s}/git-broker/*/switch.json" for s in spellings)
 
 
-def drop_switch_records(target) -> list[pathlib.Path]:
-    """A restore leaves no switch record behind (one from an older snapshot, from before they were excluded)."""
-    gone = []
-    for f in pathlib.Path(target).rglob("switch.json"):
-        if f.parent.parent.name == "git-broker" and not f.is_symlink():
-            f.unlink()
-            gone.append(f)
-    return gone
+RESTORE_SKIPS = ("**/git-broker/*/switch.json",)   # a switch record from a snapshot older than the exclude
+
+
+def restore_args(target: str, include: str | None = None) -> list[str]:
+    """restic's arguments for a restore: never a switch record (a project restored onto a machine isn't rebuilt there),
+    and nothing deleted on the target afterwards (a record standing there is the owner's to switch off)."""
+    args = ["restore", "latest", "--target", target]
+    if include:
+        args += ["--include", include]
+    for pat in RESTORE_SKIPS:
+        args += ["--exclude", pat]
+    return args
 
 
 def excludes() -> list[str]:
@@ -468,12 +472,7 @@ def main() -> int:
     if a[:1] == ["snapshots"]:
         return restic("snapshots").returncode
     if a[:1] == ["restore"] and len(a) >= 2:
-        args = ["restore", "latest", "--target", a[1]]
-        if "--include" in a:
-            args += ["--include", a[a.index("--include") + 1]]
-        code = restic(*args).returncode
-        drop_switch_records(a[1])
-        return code
+        return restic(*restore_args(a[1], a[a.index("--include") + 1] if "--include" in a else None)).returncode
     print(_(__doc__))
     return 2
 

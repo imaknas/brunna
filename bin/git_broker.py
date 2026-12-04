@@ -491,7 +491,10 @@ def switch_state(project: str, doc: dict | None = None, state: pathlib.Path | No
     ids = rec.get("ids") or {}
     if not ids.get("workspace") or ids["workspace"] != switch_record.identity(rec["workspace"]):
         return MISMATCH
-    if rec.get("runtime") and ids.get("runtime") != switch_record.identity(rec["runtime"]):
+    # a runtime folder not made yet at the rebuild has no stored identity: its path alone is pinned (the overlap rules
+    # compare it by name), and one made since is the same folder
+    if rec.get("runtime") and ids.get("runtime") is not None \
+            and ids["runtime"] != switch_record.identity(rec["runtime"]):
         return MISMATCH
     if not rec.get("git") or rec["git"] != switch_record.git_identity(rec["workspace"]):
         return MISMATCH

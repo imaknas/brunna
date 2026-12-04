@@ -90,9 +90,10 @@ def hidden(p: pathlib.Path) -> bool:
     return any(part.startswith(".") for part in p.relative_to(p.anchor).parts)
 
 
-def refusal(p: pathlib.Path, root: bool = False) -> str | None:
+def refusal(p: pathlib.Path, root: bool = False, whole: bool = True) -> str | None:
     """Why this folder can't be connected, or None. root: for a folder of projects (add_root), which may hold the hub or
-    the instance (connecting them is still refused) but not be or sit inside them."""
+    the instance (connecting them is still refused) but not be or sit inside them. whole=False: the folder named, which
+    may hold several projects (each candidate is asked again, whole)."""
     home = pathlib.Path.home().resolve()
     if p == home or home.is_relative_to(p):
         return _("{path} is your home folder or contains it; name the folder of one project (or of several)", path=p)
@@ -108,7 +109,7 @@ def refusal(p: pathlib.Path, root: bool = False) -> str | None:
                    or p.is_relative_to(pathlib.Path(os.path.expanduser(ws)).resolve())):
             return _("{path} is already part of the project {name}", path=p, name=name)
     import switch_state   # a recorded name or folder, by identity (docs/design/git-broker.md, "Switch state", r3)
-    if (why := switch_state.new_project_refusal(p.name, [p])):
+    if (why := switch_state.new_project_refusal(p.name, [p], contains=whole and not root)):
         return _("{path} can't be connected: {why}", path=p, why=why)
     if not p.is_dir():
         return _("{path} is not a folder", path=p)
@@ -335,7 +336,7 @@ def main(argv: list[str]) -> int:
     if name:
         print(_("{path} is already connected, as the project {name}; nothing to do", path=folder, name=name))
         return 0
-    if (why := refusal(folder)):
+    if (why := refusal(folder, whole=False)):
         print(_("brunna connect: {reason}; nothing was done", reason=why), file=sys.stderr)
         return 2
     kind, candidates = layout(folder)
