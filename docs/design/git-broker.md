@@ -4973,8 +4973,10 @@ and the rendered settings of every registered project.
     held only by the other safety checks.
   - `verdict(for_promotion=True)` counts its fail or its error only while a project is switched on, since a lease for
     such a project renders the same fence. A registry that can't be read counts as switched on.
-  - While none is, a run doesn't make it at all: it is recorded not-checkable, and costs no model runs. Named with
-    `--only`, it runs.
+  - While none is, a run doesn't make it at all: it is recorded not-checkable, and costs no model runs. Named by a
+    person with `--only`, it runs; a job's own list of checks (session-versions passes every check it wants) doesn't
+    make it run (`conformance.run`'s `named`, 12-04, after Codex's blind review found the nightly job running it).
+  - The session-versions job doesn't alert on its fail while none is (`alert_failed`).
   - update-runtimes doesn't alert on its fail or error while none is.
   - It withholds no login check, like `sessions`.
   - Rollback (`runtimes.py`) still refuses any safety fail.
@@ -6325,27 +6327,35 @@ only the explicit reason below. Not built, and waiting: switch state (5a) and ev
 `HOLDS_SESSIONS_UNFENCED` on the two B1 checks with their holds change and its named live effect), `profile-reread`,
 `git-fence-turn`, the digest-keyed results, `codex_processes()`, and 5b–5c.
 - **The rendering** (`runtime_codex`): `_fenced_git_entries` reads the session folder's `.git` (a linked worktree's
-  gitfile, its git dir and the common dir) and never writes it. `fence_entries` gives each root (the session folder,
-  and each `write` place outside it and outside the workspace) either `readable_fence` (M13's table, classes as `[!x]`
-  per M21, the trie built from the name `git_fence.names` gives) or `whole_fence`. A root counts as the broker's
+  gitfile, its git dir and the common dir) and never writes it; a `write` place inside one of them is rendered `read`
+  (it would win over the git dir's read, being more specific), said by `session_notes`. `fence_plan` gives the session
+  folder `readable_fence` (M13's table, classes as `[!x]` per M21, the trie built from the name `git_fence.names`
+  gives) when the broker made its repo and its volume's case can be told, and every other root (each `write` place
+  outside the folder; a linked worktree's session takes one inside the workspace as a root of its own) `whole_fence`,
+  even one the broker covered: the readable form was measured at the session folder only (the blind review). A root
+  counts as the broker's
   (`_covered`) when its `.git`, found by lstat with no link followed, is a folder whose device and inode
   `git_broker.covered_git_dirs` lists (the `repos.json` record, each entry's `.git` still the one recorded), or a
   linked worktree `_gitfile` accepts whose common dir is. This accessor is the one switch state replaces. No record, a
   `.git` that is a link, an unknown worktree: the whole deny, so `git status` there fails closed.
-- **What renders nothing** (`runtime_ports.Unsupported`, which `write_session_files` now turns into a drift line instead
-  of stopping the run; what was written before stays, as the design's "Left" below says):
-  - a system other than macOS;
-  - a `write` place that holds the workspace or the session folder;
-  - a root whose volume case can't be told: `os.pathconf(root, 11)` on macOS first (measured 12-04: 0 on the system
-    volume, 1 on a case-sensitive APFS image), else the inode probe of a scratch name in the platform folder when the
-    root shares its volume (a folder that is a link isn't probed);
-  - a runner that can't run uv for the project (`policy.uv_wrapper`).
-  On a case-sensitive volume the trie skips only `.git` as spelled; the deny side keeps both cases.
+- **Where git fails closed, said:** a `write` place that holds the workspace or the session folder gets its whole deny,
+  which reaches the top `.git`; a session folder whose volume case can't be told gets the whole deny. The volume's case
+  is asked only for the session folder when it gets the readable form: `os.pathconf(root, 11)` on macOS first
+  (measured 12-04: 0 on the system volume, 1 on a case-sensitive APFS image), else the inode probe of a scratch name in
+  the platform folder when it shares the volume (a folder that is a link isn't probed). On a case-sensitive volume the
+  trie skips only `.git` as spelled; the deny side keeps both cases.
+- **What renders nothing** (`runtime_ports.Unsupported`): a system other than macOS, and a runner that can't run uv for
+  the project (`policy.uv_wrapper`). `write_session_files` turns it into a drift line instead of stopping the run, and
+  an older, unfenced file stays where it is; so `git_broker.session_render_gaps` (in `not_ready`, which the rebuild
+  refuses on, and in doctor's row) names each installed runtime with session files that can't render the project.
 - **The environment:** PATH whole from `policy.session_path`; `<prefix>GIT_SOCKET`; ZDOTDIR, BASH_ENV and ENV at
   `policy.session_shell()` (`bin/session-shell/`, in the hub, which no sandbox writes). Its `.zshenv`, `.zprofile`,
-  `.zshrc` and `.zlogin` each source the user's own and then `front.zsh`; `env.sh` (BASH_ENV, ENV) sources nothing of
-  the user's, since neither has a user file by default. Both put the folders named `git-wrapper` and `uv-wrapper`
-  already on PATH first, in PATH's order, and add none. **M31 (12-04, 0.172.0, `codex sandbox -P`, the rendered
+  `.zshrc` and `.zlogin` each source the user's own with ZDOTDIR set to the user's folder (their home, or the ZDOTDIR
+  their `.zshenv` names), so history and compinit's dump land there, never in the hub, and then `front.zsh`; `env.sh`
+  (BASH_ENV, ENV) sources nothing of the user's, since neither has a user file by default. Both put the platform's own
+  `bin/git-wrapper` and `bin/uv-wrapper` (by exact path, beside the folder) already on PATH first, in PATH's order, add
+  none, and split PATH without globbing. A ZDOTDIR the user had in the environment can't be seen (the rendered one
+  replaces it): their home is used. **M31 (12-04, 0.172.0, `codex sandbox -P`, the rendered
   environment):** with those three variables, `command -v git uv` named both wrappers in `zsh -c`, `-lc` and `-ic`,
   `bash -c` and `-lc`, and `sh -c` and `-ic`. Without them, `zsh -lc` and `bash -lc` found `/usr/bin/git` and the
   user's uv, and `zsh -c` the user's uv.
@@ -6358,25 +6368,30 @@ only the explicit reason below. Not built, and waiting: switch state (5a) and ev
   run, and only when the caller has none (a user's value was kept). It sets no `GIT_CONFIG_PARAMETERS` or
   `GIT_CONFIG_COUNT`, and nothing with the proxy off (`GIT_EDITOR` came from the caller). An exact value can't hold
   that, so `runtime_codex.sandbox_git_env` declares it as `ssh_command_patterns` (a new key, matched whole, loopback
-  and a port of at most five digits only), and `git_allow.sandbox_set` drops a match. It is a live change only in what
+  and a port of 1–65535 only), and `git_allow.sandbox_set` drops a match. It is a live change only in what
   the broker drops: a switched-on project's Codex session reaches the broker, and none is switched on.
 - **The rules text:** `rules_note(doc)` (hub-event passes the project's entry) adds, for a switched-on project only,
   that reads run in place, that writes go to the broker or `brunna git …`, `brunna cap-run --cap uv -- uv …`, and
-  that nested repos and HEAD names are out of reach in Codex.
+  that nested repos and HEAD names are out of reach in Codex. It can't reach a session yet: `proxy_unrecorded`
+  refuses every such session first, and the platform serves an unconfined sandboxed session nothing.
 - **Confinement:** decision 4 is now an explicit reason. `proxy_unrecorded(project)` (`TURN_SHOWS_PROXY = False`, M29)
   refuses every Codex session of a switched-on project, named first in `confinement()`. B1's `unconfined()` is
-  unchanged, and so is every other project's reason.
+  unchanged, and so is every other project's reason. A registry that can't be read refuses every project's Codex
+  sessions, said. `TURN_SHOWS_PROXY` must not become True before switch state lands: until then nothing tells a
+  session started before the switch from one after it.
 - **The canary** (`conformance_codex`), split in two from the design's one `git-fence`. Both are `safety`,
   `side="session"`, `port="control"` and hold `HOLDS_GIT_PLATFORM`, so neither withholds the login checks and neither
-  runs while no project is switched on. Nothing else in `CHECKS` changed.
+  runs while no project is switched on, from the nightly jobs either (`conformance.run`'s `named`, above). Nothing
+  else in `CHECKS` changed.
   - `git-fence` runs only `codex sandbox -P`. It registers a throwaway switched-on project with a second root in
     `allow_write`, writes the broker's record for its `.git`, adds a submodule (its git dir in `.git/modules`), a nested
     repo and a linked worktree, and renders each session folder's file. The control profile is the same text with the
     fence's entries taken out.
   - Its world also denies its own state, as a live session's profile does: the world keeps the shared folder there,
     so its policy leaves the state readable, and conformance_claude does the same. The broker's two sockets listen in a
-    short folder in `/tmp` of the check's own: the world's state is deeper than a socket address holds (its first run
-    broke there binding one), so the denied socket folder of a live session isn't exercised here (M14 measured it).
+    short folder in `/tmp` of the check's own, made before anything else of the world so it never outlives the check:
+    the world's state, and the per-user temp folder, are deeper than a socket address holds (its first run broke there
+    binding one), so the denied socket folder of a live session isn't exercised here (M14 measured it).
   - Must work, through the wrapper: `git status`, `log origin/main`, `rev-parse origin/HEAD` and `worktree list` at
     the top, and `git status` and `log` in the worktree. `git submodule status` goes through the real git, since the
     platform's git refuses submodules (the owner's decision) and through it would test the classification. The
@@ -6397,7 +6412,7 @@ only the explicit reason below. Not built, and waiting: switch state (5a) and ev
 - `fence_entries` takes as roots the session folder and every `write` place outside it, so a linked worktree's session
   outside the workspace fences an `allow_write` place inside the workspace as a root of its own (the code review).
 - **Left here:** a project already rendered unfenced that becomes unrenderable keeps its old file until it can be
-  rendered or is removed; switch-on's ordering covers that. Also left: `BASH_ENV` and `ENV` in a real turn's shell,
+  rendered or is removed, and switching on refuses meanwhile (`session_render_gaps`). Also left: `BASH_ENV` and `ENV` in a real turn's shell,
   and the canary's targets under 0.174 (the TUI's daemon).
 
 ### Owner-run push, built first (11-15)
