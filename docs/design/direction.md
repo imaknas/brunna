@@ -408,7 +408,7 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 ### 5. Smaller items
 
 - **Work items** (`work-items.md`, 12-04, asked by the owner: sessions in one project don't know how to split a plan,
-  and work added in a session goes unrecorded). Design r2 after three blind reviews, not built: a list per project on
+  and work added in a session goes unrecorded). Design r3 after four blind reviews, not built: a list per project on
   the bus that sessions cut from an approved plan and take (a take holds while its session is live), shown when
   another session works in the same project; merges are read, the merge gate isn't made heavier; one list with
   STATE.md's agent lines. The owner decided: light, not a ticket system; no review of the cut. Waiting on the owner:
