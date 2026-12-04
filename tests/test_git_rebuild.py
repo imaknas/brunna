@@ -108,8 +108,20 @@ class Base(Fixture):
                 "worktrees": g("worktree", "list", "--porcelain")}
 
     def rebuild(self, **kw):
+        """The workspace's repo rebuilt, and the switch record written as the command writes it last (the command's
+        own order is Command's; here the registry isn't involved)."""
         import git_rebuild_write
-        return git_rebuild_write.rebuild_repo(self.broker, "pa", self.ws, **kw)
+        import switch_state
+        got = git_rebuild_write.rebuild_repo(self.broker, "pa", self.ws, **kw)
+        switch_state.write("pa", switch_state.record("rebuilt", self.ws, git=switch_state.git_identity(self.ws),
+                                                     at=kw.get("at") or "now"), self.state)
+        return got
+
+    def switched_off(self):
+        """What `brunna git-broker off` leaves: the record gone, the entry switched off."""
+        import switch_state
+        switch_state.remove("pa", self.state)
+        self.docs["pa"]["enforce"] = {"sandbox": True}
 
 
 @unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
@@ -133,7 +145,8 @@ class Survives(Base):
         self.assertEqual((self.ws / ".git" / "info" / "exclude").read_text(), "*.log\n/.brunna/\n/.agent-hub/\n")
         self.assertTrue(pathlib.Path(got["before"]).is_dir())
         self.assertEqual(os.stat(got["before"]).st_ino, old_ino)
-        self.assertIsNotNone(git_broker.rebuilt("pa", self.state))
+        self.assertEqual(git_broker.switch_state("pa", self.docs["pa"], self.state), git_broker.REBUILT)
+        self.assertIsNotNone(git_broker.rebuilt_at("pa", self.state))
         self.assertFalse(any(p.name.startswith("build-") for p in (self.state / "git-broker" / "pa").iterdir()))
         # the stash's contents too, both entries
         self.assertEqual(self.owner_git("stash", "show", "-p", "stash@{1}").stdout.count("stash one"), 1)
@@ -433,16 +446,21 @@ class Restore(Base):
         got = self.rebuild(at="20261201-120000")
         self.assertNotEqual(tree_digest(self.ws / ".git"), digest)
         scans = []
-        with self.assertRaises(w.Refused) as e:   # the switch is still on
+        with self.assertRaises(w.Refused) as e:   # the switch record stands
+            w.restore("pa", "20261201-120000", projects=self.docs, state=self.state, scan_=scans.append)
+        self.assertIn("git-broker off pa", str(e.exception))
+        import switch_state
+        switch_state.remove("pa", self.state)
+        with self.assertRaises(w.Refused) as e:   # the record gone, the entry still has the switch on
             w.restore("pa", "20261201-120000", projects=self.docs, state=self.state, scan_=scans.append)
         self.assertIn("switch it off", str(e.exception))
-        self.docs["pa"]["enforce"] = {"sandbox": True}
+        self.switched_off()
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []):
             put = w.restore("pa", "20261201-120000", projects=self.docs, state=self.state, scan_=scans.append)
         self.assertEqual(put, [str(self.ws / ".git")])
         self.assertEqual(tree_digest(self.ws / ".git"), digest)
         self.assertEqual(scans, ["pa"])
-        self.assertIsNone(git_broker.rebuilt("pa", self.state))
+        self.assertEqual(git_broker.switch_state("pa", self.docs["pa"], self.state), git_broker.OFF)
         self.assertFalse(pathlib.Path(got["before"]).exists())
         self.assertTrue((self.state / "git-broker" / "pa" / "rebuilt-20261201-120000-workspace").is_dir())
         self.assertEqual(len(self.owner_git("stash", "list").stdout.splitlines()), 2)
@@ -474,7 +492,7 @@ class TwoRepos(Base):
         log = json.loads((self.state / "git-broker" / "pa" / "rebuilds.json").read_text())
         self.assertEqual(len(log["rebuilds"]), 1)
         self.assertEqual(len(log["rebuilds"][0]["repos"]), 2)
-        self.docs["pa"]["enforce"] = {"sandbox": True}
+        self.switched_off()
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []):
             put = w.restore("pa", at, projects=self.docs, state=self.state, scan_=lambda p: None)
         self.assertEqual(sorted(put), sorted([str(self.ws / ".git"), str(rt / ".git")]))
@@ -498,10 +516,29 @@ class TwoRepos(Base):
         self.assertEqual(tree_digest(build / "w" / ".git"), digest)   # the old repo, whole, where the text says
 
 
+class FakeSwitch:
+    """The switch record's writes (git_rebuild_write.Switch), recorded instead of made: the registry isn't touched."""
+
+    def __init__(self, ev):
+        self.ev = ev
+
+    def begin(self, project):
+        self.ev.append("begin")
+        return {"state": "rebuilding"}
+
+    def render(self, project):
+        self.ev.append("render")
+
+    def finish(self, project, pinned, at):
+        self.ev.append("finish")
+        return {"state": "rebuilt"}
+
+
 class Command(unittest.TestCase):
     """The command's path, on any OS: its options, no bypass of the preconditions, the order. Nothing real runs."""
 
     def setUp(self):
+        self.sw = []
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="gr")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         ws = self.tmp / "a"
@@ -574,9 +611,12 @@ class Command(unittest.TestCase):
         out = io.StringIO()
         with users, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(w, "rebuild_repo", lambda *a, **k: ev.append("rebuild") or {"git": "g", "before": "b"}):
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=hold,
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
                                        scan_=lambda p: ev.append("scan")), 0)
         self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "start ['svc']", "unlock", "scan"])
+        # the switch record: rebuilding before the hold, rebuilt after it and the session settings
+        self.assertEqual(self.sw, ["begin", "render", "finish"])
+        self.sw.clear()
         ev.clear()
 
         def boom(*a, **k):
@@ -584,14 +624,17 @@ class Command(unittest.TestCase):
             raise w.Refused("no")
         with users, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(w, "rebuild_repo", boom):
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=hold,
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
                                        scan_=lambda p: ev.append("scan")), 1)
         self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "start ['svc']", "unlock"])
+        self.assertEqual(self.sw, ["begin"])   # stopped: the record stays rebuilding (fenced, not rebuilt)
+        self.assertIn("stays fenced", out.getvalue())
+        self.sw.clear()
         ev.clear()
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): ev.append("users") or ["x(1)"]), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(w, "rebuild_repo", boom):
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=hold), 1)
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold), 1)
         self.assertEqual(ev, ["lock", "stop", "users", "start ['svc']", "unlock"])
         ev.clear()
 
@@ -611,10 +654,10 @@ class Command(unittest.TestCase):
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []), \
                 mock.patch.object(w, "rebuild_repo", lambda *a, **k: calls.append(a) or {"git": "g", "before": "b"}), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=nohold,
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=nohold,
                                        scan_=lambda p: None), 0)   # the control
             (self.tmp / "a" / "HEAD").write_text("x\n")
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=nohold,
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=nohold,
                                        scan_=lambda p: None), 1)
         self.assertEqual(len(calls), 1)
         self.assertIn("appeared", out.getvalue())
@@ -638,7 +681,7 @@ class Command(unittest.TestCase):
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): None), \
                 mock.patch.object(w, "rebuild_repo", lambda *a, **k: calls.append(a)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), hold_=nohold,
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=nohold,
                                        scan_=lambda p: None), 1)
             off = {"pa": {**self.docs["pa"], "enforce": {"sandbox": True}}}
             with self.assertRaises(w.Refused) as e:
@@ -676,7 +719,7 @@ class Command(unittest.TestCase):
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): []), \
                 mock.patch.object(w, "rebuild_repo", lambda *a, **k: {"git": "g", "before": "b"}), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), scan_=lambda p: ev.append("scan"),
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), scan_=lambda p: ev.append("scan"),
                                        hold_=lambda p, d: w.hold(p, d, stop=lambda p, d, s: s.append("svc"),
                                                                  start=lambda s: ["svc"], lock=lock)), 1)
         self.assertEqual(ev, ["lock", "unlock", "scan"])

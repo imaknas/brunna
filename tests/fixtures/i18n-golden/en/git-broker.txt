@@ -240,7 +240,6 @@ git <sub> <action> isn't in the allowlist
 <var> names a file git would write
 --- git_broker.py
 git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store, drop and apply --index, checking paths out of the index, applying to the worktree, reset --hard HEAD); nothing was run
-<project> is in service_sandbox_exempt: its services and jobs run with no sandbox
 <project>'s services and jobs aren't fenced here (<why>)
 safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
 the platform's git broker isn't finished: <project>'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)
@@ -255,7 +254,8 @@ submodules aren't served (the owner's decision)
 <url>: a scratch repo's remote is an https URL without credentials (the registry's own URL is the only other)
 <url>: write the scheme as https:// (git looks for a helper by the scheme as written)
 <host> isn't in <project>'s network list (the registry's network, which the owner sets)
-<project>'s session files can't be checked (<why>)
+<project> is in service_sandbox_exempt: its services and jobs run with no sandbox
+<project> is in service_sandbox_exempt, which doesn't apply while its switch record stands: take it out of service_sandbox_exempt first
 the platform's <runtime> <version> failed <checks>: its sessions in a project switched on wouldn't be fenced
 <project>'s git drivers couldn't be read to compare with what the platform's git runs (<why>)
 <project>'s attributes select the <kind> driver <name>, which your git defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
@@ -287,6 +287,7 @@ the working folder isn't an absolute path; nothing was run
 <project> isn't served: its repo <path> is inside <other>'s folders, which <other> writes; nothing was run
 fatal: not a git repository: <path>
 this worktree's pointers don't agree with its repo; nothing was run
+<project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
 this repo (<path>) isn't one the platform made for <project>; nothing was run
 the platform's hooks didn't run for this commit
 this repo's git dir was replaced since the platform recorded it; nothing was run
@@ -315,7 +316,7 @@ git: stopped after <s> seconds (the platform's limit for one call)
 a commit is under way in this worktree (its hooks are running): nothing else changes its index or HEAD until it ends; nothing was run
 another git call is changing this worktree; the commit wasn't started, try it again when that one ends
 the working folder can't be resolved; nothing was run
-<project>'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: the owner runs the rebuild; git can't write here until then; nothing was run
+<project>'s switch record doesn't match its workspace now (moved, or its repo replaced): it stays fenced and isn't served until the owner rebuilds it; nothing was run
 the platform's ref guard isn't in place (<path>); nothing was run
 git: a hook's request is over its limit; the commit is refused
 a tracked path named HEAD can't be committed through the platform (<path>)
@@ -328,7 +329,6 @@ error: remote <name> already exists.
 <key>: only the URL the registry declares for <project>
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
-<runtime> can't render <project>'s fenced session files here (<why>): an older, unfenced one would stay in place
 info/exclude couldn't be written (<why>); nothing was changed
 land's merge isn't served (<why>); nothing was landed
 the message on stdin is over <n> bytes; nothing was run
@@ -566,7 +566,11 @@ git: this process can't prove the project the broker serves on this socket (<why
 --- git_rebuild.py
 usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
        brunna git-broker restore <project> --at <time>
+       brunna git-broker off <project>
 <project>'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform
+<project>'s registry file can't be read as a valid entry: fix it, then run the rebuild
+<other>'s folders (its workspace, runtime folder or allow_write) are, hold or sit inside <project>'s: change <other>'s entry so they don't, then run the rebuild
+<project>'s switch record can't be read: run brunna git-broker off <project>, then the rebuild
 <project> isn't a registered project
 the registry index can't be read, so <project>'s entry isn't known whole: run registry.py check, then the rebuild
 <project>'s git doesn't go through the platform: set enforce.git: platform in its registry entry first (the owner's own edit), then run the rebuild
@@ -577,7 +581,7 @@ which programs run in <project>'s folders can't be found out (the process listin
 --accept <path>: the check lists no such entry
 --accept-detached <path>: the check lists no such worktree
 <path>: <n> linked worktree(s) carried, <d> left detached
-git-broker: <root> is a linked worktree of the hub; the rebuild and the restore run only from the main checkout (<main>); --check works here
+git-broker: <root> is a linked worktree of the hub; the rebuild, the restore and off run only from the main checkout (<main>); --check works here
 <project> wasn't rebuilt; nothing was changed:
 <name> can't be opened (<why>)
 <name> isn't a regular file
@@ -592,6 +596,7 @@ git-broker: <root> is a linked worktree of the hub; the rebuild and the restore 
 <path>: the index holds a submodule entry (<entry>): submodules aren't served (the owner's decision)
 <path>/worktrees can't be opened without following a link (<why>)
 <project>'s service <service> can't be rendered sandboxed (<why>), so it couldn't be started again after the rebuild
+<project>'s switch record has other folders than its registry entry (<what>): run brunna git-broker off <project>, then the rebuild
 programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
 <path> is named HEAD (a git-dir shape the fence refuses): remove it, or accept it with --accept <path>
 <project> can't be rebuilt now:
@@ -611,18 +616,25 @@ a sparse index
 the worktree <wt> isn't one the platform knows (not .agent-memory, a coding agent's worktree folder or a registry path): remove it, or leave it detached with --accept-detached <wt> (its gitfile then points nowhere; re-attach it later with git worktree add at the same path)
 <path>: <why>
 --- git_rebuild_write.py
-<project>: rebuilt at <at> (undo: switch it off, then brunna git-broker restore <project> --at <at>)
 <project>'s services <labels> were left stopped: their units aren't the sandboxed ones
 <label> (<project>) was not started again after the rebuild: its unit isn't the sandboxed one (one written while the project was switched off?), and render-services couldn't write that; it stays stopped until `brunna config apply` writes and loads its sandboxed unit
 <project>: the rebuild stopped: <why>
+<project> stays fenced, not rebuilt (its switch record says rebuilding): run the rebuild again, or brunna git-broker off <project>
 <git>: rebuilt; the old one is kept in <before>
+<project>: rebuilt at <at> (undo: brunna git-broker off <project>, then brunna git-broker restore <project> --at <at>)
 <project>: <why>
 <project> isn't a registered project
+<project>'s switch record stands: run brunna git-broker off <project> first, then restore
 <project>'s switch is on (enforce.git: platform): switch it off in its registry entry first (the owner's own edit), then restore
 which programs run in <project>'s folders can't be found out (the process listing failed): nothing was restored
 programs run in <project>'s folders (<who>): close its sessions and stop what runs there first
 <project> has no rebuild at <at> to restore
 <git>: put back as it was before the rebuild
+git-broker off asks the owner at a terminal; nothing was changed
+Switch <project> off? Its services, jobs and sessions follow its registry entry from now on, and its git dir isn't trusted again: switching on is the full rebuild. [y/N] 
+nothing was changed
+<project>: switched off; the registry index follows its entry
+<project> had no switch record; the index was published and its renders run again
 git <what> failed in the rebuild of <path>: <why>
 <path> keeps its refs in a reftable: not rebuilt
 <path>/HEAD isn't as git writes it
@@ -637,9 +649,18 @@ the worktree <wt>: its gitfile and its admin dir's gitdir don't name each other 
 the scheduler's lock wasn't free within 5 minutes (a long tick): try again
 render-services: <why>
 <label> didn't start again after the rebuild (<why>): brunna config apply loads it
-<project>: rebuilt before it stopped: <repos> (undo with brunna git-broker restore <project> --at <at>, after switching the project off)
+<project>'s registry entry doesn't have enforce.git: platform on (anymore); nothing was recorded
+<project>'s registry entry changed its folders during the rebuild (<what>); nothing was recorded
+<others>'s folders overlap <project>'s; nothing was recorded
+<project> is in service_sandbox_exempt; nothing was recorded
+<project> has no workspace; nothing was recorded
+<project>'s session settings couldn't be rendered (render-project-settings exited <code>)
+<project> wasn't rebuilt; nothing was changed: <why>
+<project>: rebuilt before it stopped: <repos> (undo with brunna git-broker restore <project> --at <at>, after brunna git-broker off <project>)
 <path> isn't a kept git dir of the platform's
 <project> wasn't restored: <why>
+<project> wasn't switched off: <why>
+<script> exited <code>: run brunna config apply
 <path> has an alternates file (objects/info/<name>): the rebuild stops and never follows it
 <path> can't be rebuilt (<why>)
 the old config can't be read (<why>)
@@ -651,6 +672,11 @@ the worktree <wt> isn't where its admin dir says
 <path> is already there; nothing was swapped
 <path> was rebuilt, but it couldn't be recorded (<why>); the old one is kept in <kept>
 the worktree <wt> is gone: its admin dir wasn't carried
+<project>: the registry index wasn't published after its switch record was written; the record was taken back and nothing was changed
+<project>'s switch record changed during the rebuild; nothing more was recorded (it stays fenced)
+<project>'s folders aren't the ones pinned when the rebuild began; nothing more was recorded (it stays fenced)
+<project>: its switch record says rebuilt, but the registry index wasn't published after it: run brunna config apply (the project stays fenced meanwhile)
+<project>: the registry index wasn't published, so its switch record stays and it stays switched on
 which programs run in <project>'s folders can't be found out (the process listing failed): nothing was changed
 programs still run in <project>'s folders (<who>): nothing was changed
 files named HEAD appeared in <project>'s folders since the check (<paths>): nothing was changed

@@ -110,5 +110,7 @@
  "{url}: plain http isn't taken: https only": "{url}:不接受純 http,只接受 https",
  "{url}: write the scheme as https:// (git looks for a helper by the scheme as written)": "{url}:scheme 請寫成 https://(git 會照寫法去找對應的 helper)",
  "{project}'s session files can't be checked ({why})": "沒辦法檢查 {project} 的 session 設定檔({why})",
- "{runtime} can't render {project}'s fenced session files here ({why}): an older, unfenced one would stay in place": "{runtime} 在這裡沒辦法為 {project} 產生有圍欄的 session 設定檔({why}):舊的、沒有圍欄的那份會留在原地"
+ "{runtime} can't render {project}'s fenced session files here ({why}): an older, unfenced one would stay in place": "{runtime} 在這裡沒辦法為 {project} 產生有圍欄的 session 設定檔({why}):舊的、沒有圍欄的那份會留在原地",
+ "{project} is in service_sandbox_exempt, which doesn't apply while its switch record stands: take it out of service_sandbox_exempt first": "{project} 在 service_sandbox_exempt 裡,但開關紀錄還在時這個豁免不算數:先把它從 service_sandbox_exempt 拿掉",
+ "{project}'s switch record doesn't match its workspace now (moved, or its repo replaced): it stays fenced and isn't served until the owner rebuilds it; nothing was run": "{project} 的開關紀錄和它現在的 workspace 對不上(搬過了,或 repo 被換掉):它仍然隔離著,要等擁有者重建後才會服務;什麼都沒跑"
 }

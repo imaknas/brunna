@@ -1,5 +1,4 @@
 {
- "usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n       brunna git-broker restore <project> --at <time>": "用法:brunna git-broker rebuild <專案> [--check] [--accept <路徑>]… [--accept-detached <路徑>]…\n      brunna git-broker restore <專案> --at <時間>",
  "{project} isn't a registered project": "{project} 不是登記過的專案",
  "{project}'s git doesn't go through the platform: set enforce.git: platform in its registry entry first (the owner's own edit), then run the rebuild": "{project} 的 git 沒有經由平台:先在它的登記裡設 enforce.git: platform(擁有者自己改),再跑重建",
  "git through the platform isn't supported on this system ({why})": "這個系統不支援經由平台的 git({why})",
@@ -9,7 +8,6 @@
  "--accept {path}: the check lists no such entry": "--accept {path}:檢查沒有列出這一項",
  "--accept-detached {path}: the check lists no such worktree": "--accept-detached {path}:檢查沒有列出這個 worktree",
  "{path}: {n} linked worktree(s) carried, {d} left detached": "{path}:帶過去 {n} 個 linked worktree,{d} 個留著斷開",
- "git-broker: {root} is a linked worktree of the hub; the rebuild and the restore run only from the main checkout ({main}); --check works here": "git-broker:{root} 是 hub 的 linked worktree;重建和還原只從主 checkout({main})跑;--check 在這裡可以用",
  "{project} wasn't rebuilt; nothing was changed:": "{project} 沒有重建;什麼都沒改:",
  "{name} can't be opened ({why})": "{name} 打不開({why})",
  "{name} isn't a regular file": "{name} 不是一般檔案",
@@ -43,5 +41,11 @@
  "{project}'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform": "{project} 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台",
  "the registry index can't be read, so {project}'s entry isn't known whole: run registry.py check, then the rebuild": "registry 的 index 讀不到,因此 {project} 的登記不完整:先跑 registry.py check,再做 rebuild",
  "which programs run in {project}'s folders can't be found out (the process listing failed): try again": "查不出有哪些程式在 {project} 的資料夾裡跑(列出 process 失敗了):請再試一次",
- "{project}'s service {service} can't be rendered sandboxed ({why}), so it couldn't be started again after the rebuild": "{project} 的 service {service} 沒辦法產生 sandbox 版的 unit({why}),所以 rebuild 之後也沒辦法再啟動它"
+ "{project}'s service {service} can't be rendered sandboxed ({why}), so it couldn't be started again after the rebuild": "{project} 的 service {service} 沒辦法產生 sandbox 版的 unit({why}),所以 rebuild 之後也沒辦法再啟動它",
+ "git-broker: {root} is a linked worktree of the hub; the rebuild, the restore and off run only from the main checkout ({main}); --check works here": "git-broker:{root} 是 hub 的 linked worktree;重建、還原和 off 只能在主 checkout({main})跑;--check 在這裡可以用",
+ "usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n       brunna git-broker restore <project> --at <time>\n       brunna git-broker off <project>": "用法:brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n      brunna git-broker restore <project> --at <time>\n      brunna git-broker off <project>",
+ "{other}'s folders (its workspace, runtime folder or allow_write) are, hold or sit inside {project}'s: change {other}'s entry so they don't, then run the rebuild": "{other} 的資料夾(workspace、runtime 資料夾或 allow_write)就是、包含或位在 {project} 的資料夾裡:先改 {other} 的登記讓它們不重疊,再跑重建",
+ "{project}'s registry file can't be read as a valid entry: fix it, then run the rebuild": "{project} 的登錄檔讀不成有效的登記:先修好,再跑重建",
+ "{project}'s switch record can't be read: run brunna git-broker off {project}, then the rebuild": "{project} 的開關紀錄讀不了:先跑 brunna git-broker off {project},再跑重建",
+ "{project}'s switch record has other folders than its registry entry ({what}): run brunna git-broker off {project}, then the rebuild": "{project} 的開關紀錄和它的登記是不同的資料夾({what}):先跑 brunna git-broker off {project},再跑重建"
 }

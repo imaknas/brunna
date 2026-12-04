@@ -32,6 +32,7 @@ import landlock  # noqa: E402
 import names  # noqa: E402
 import policy  # noqa: E402
 import seatbelt  # noqa: E402
+import switch_state  # noqa: E402
 
 FENCED = seatbelt.can_sandbox() is None and "git-dirs-fenced" in isolation.guarantees()
 WRAPPER = BIN / "git-wrapper" / "git"
@@ -111,6 +112,14 @@ class Fixture(unittest.TestCase):
         self.addCleanup(sp.stop)
         self.broker = git_broker.Broker(self.state, self.shared, projects=lambda: self.docs, policy_for=self.pol,
                                         tmp=lambda: self.priv)
+        def make_repo(name, path, *a, **k):   # a workspace's repo made: the switch record the rebuild would write
+            real = type(self.broker).make_repo(self.broker, name, path, *a, **k)   # the class's, as a test patches it
+            ws = (self.docs.get(name) or {}).get("paths", {}).get("workspace")
+            if ws and os.path.realpath(ws) == str(real):
+                switch_state.write(name, switch_state.record("rebuilt", real, git=switch_state.git_identity(real),
+                                                             at="20261204-000000"), self.state)
+            return real
+        self.broker.make_repo = make_repo
         self.broker.start()
         self.serving()
 
@@ -693,11 +702,16 @@ class Answers(Fixture):
         shutil.copytree(self.tmp / "copy.git", self.ws / ".git", symlinks=True)   # same path, another inode
         code, _o, err = self.client(["commit", "--allow-empty", "-m", "x"])
         self.assertEqual(code, 2)
-        self.assertIn("isn't rebuilt", err)
+        self.assertIn("doesn't match its workspace", err)   # the record's .git identity: "recorded, mismatch"
         self.assertEqual(self.head(), head)
         self.assertNotIn("p1", [x["path"] for x in self.log()])
-        self.assertIsNotNone(git_broker.rebuilt("pa", self.state))
-        self.assertIsNone(git_broker.rebuilt("pc", self.state))
+        self.assertEqual(git_broker.switch_state("pa", self.docs["pa"], self.state), git_broker.MISMATCH)
+        self.assertIsNone(git_broker.rebuilt_at("pa", self.state))
+        self.assertEqual(git_broker.switch_state("pc", self.docs["pc"], self.state), git_broker.NOT_REBUILT)
+        switch_state.remove("pa", self.state)   # no record: switched on in the registry, not rebuilt
+        code, _o, err = self.client(["commit", "--allow-empty", "-m", "x"])
+        self.assertIn("isn't rebuilt", err)
+        self.assertEqual(git_broker.switch_state("pa", {"enforce": {"sandbox": True}}, self.state), git_broker.OFF)
 
 
 @unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced")

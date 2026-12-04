@@ -5,9 +5,15 @@ session command.
 
   brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
   brunna git-broker restore <project> --at <time>
+  brunna git-broker off <project>
 
 The owner's two steps (open point 7): enforce.git: platform set by hand in the registry, then `rebuild`. In between the
-broker answers "switched on, not rebuilt" and git writes fail loudly. `restore` refuses while the switch is on.
+broker answers "switched on, not rebuilt" and git writes fail loudly. The rebuild writes the project's switch record
+(bin/switch_state.py; docs/design/git-broker.md, "Switch state: the rebuild's record is the authority", r5): rebuilding
+before the first swap, rebuilt last, each under the registry's lock and followed by a publish. While the record stands
+the project is switched on whatever its registry entry says; `off` is the one way to switch it off: under the lock the
+index is published as if the record were absent, then the record is unlinked, then its services and session settings
+are rendered again (an interactive yes; from the main checkout only). `restore` refuses while a record stands.
 
 This module only reads. preconditions() opens what it looks at read-only (no-follow descriptors, regular files only,
 size caps), runs no git and no sandbox (so `--check` runs to the end under a profile that denies every write), and
@@ -16,7 +22,10 @@ never by `--check`. No option, environment variable or setting skips preconditio
 three above.
 
 The rebuild refuses unless all of these hold:
-  - the registry has the switch on (policy.git_platform);
+  - the registry file itself has the switch on (S7: its own enforce, never the record's overlay; a record alone
+    doesn't make a project eligible), and the project isn't exempt;
+  - no other entry overlaps its folders, by identity (r4 B-1), and a record standing has its paths (a record whose
+    .git alone differs is rebuilt over, a leftover rebuilding record overwritten; an unreadable one refuses);
   - the adapter fences git dirs (git_broker.unsupported: refused on Linux's Landlock);
   - the project is otherwise ready (git_broker.not_ready: what doctor's row for it says besides "not rebuilt"; in step
     2 its sessions aren't fenced, so this refuses for every project);
@@ -553,6 +562,74 @@ def unit_refusals(project: str, doc: dict) -> list[str]:
     return out
 
 
+def own_entry(project: str, doc: dict) -> dict | None:
+    """The project's entry as its registry file has it, without the switch record's overlay (S7): the published doc
+    when it carries no overlay, else the file's own validated entry (None when it is missing or invalid)."""
+    if not isinstance(doc.get("switch"), dict):
+        return doc
+    import registry
+    got = registry.yaml_entry(project)
+    return {**got, "name": project} if got else None
+
+
+def folders_of(project: str, doc: dict | None) -> list[tuple[str, str | None]]:
+    """The project's workspace and runtime folder (real paths, identities now), as the switch record would pin them."""
+    import registry
+    import switch_state
+    if not doc:
+        return []
+    d = registry.dirs({**doc, "name": project})
+    return [(os.path.realpath(p), switch_state.identity(p)) for p in (d.get("workspace"), d.get("runtime")) if p]
+
+
+def overlapping(project: str, doc: dict | None, projects: dict) -> list[str]:
+    """Every other entry whose folders are, hold or sit inside this project's, by identity (r4 B-1); an entry the
+    registry published disabled for overlapping this project's record counts too."""
+    import registry
+    import switch_state
+    mine = folders_of(project, doc)
+    out = []
+    for other, odoc in sorted((projects or {}).items()):
+        if other == project or not isinstance(odoc, dict) or registry.platform_doc(odoc, other):
+            continue
+        if project in ((odoc.get("disabled") or {}).get("overlaps") or []):
+            out.append(other)
+            continue
+        try:
+            theirs = registry.entry_folders(odoc, other)
+        except Exception:   # noqa: BLE001 (folders that can't be told are taken for overlapping)
+            out.append(other)
+            continue
+        if mine and any(switch_state.overlap(p, mine) for p in theirs):
+            out.append(other)
+    return out
+
+
+def switch_refusals(project: str, own: dict | None, projects: dict, state) -> list[str]:
+    """The switch record's part of the precondition: no other entry overlapping the project's folders, and a record
+    standing that the rebuild may go over (r3: one whose paths match, or a leftover rebuilding)."""
+    import registry
+    import switch_state
+    out = []
+    if own is None:
+        return [_("{project}'s registry file can't be read as a valid entry: fix it, then run the rebuild",
+                  project=project)]
+    for other in overlapping(project, own, projects):
+        out.append(_("{other}'s folders (its workspace, runtime folder or allow_write) are, hold or sit inside "
+                     "{project}'s: change {other}'s entry so they don't, then run the rebuild", other=other,
+                     project=project))
+    rec = switch_state.read(project, state)
+    if rec is None:
+        return out
+    if not switch_state.valid(rec):
+        out.append(_("{project}'s switch record can't be read: run brunna git-broker off {project}, then the rebuild",
+                     project=project))
+    elif rec["state"] == "rebuilt" and (differ := registry.paths_differ(project, own, rec)):
+        out.append(_("{project}'s switch record has other folders than its registry entry ({what}): run brunna "
+                     "git-broker off {project}, then the rebuild", project=project, what="; ".join(differ)))
+    return out
+
+
 def preconditions(project: str, accepted=(), detached=(), projects=None, state=None, procs_but=None) -> Plan:
     """What the rebuild of project would do, and every reason it can't (Plan.refusals). Only reads."""
     import git_broker
@@ -572,9 +649,12 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
         say(_("the registry index can't be read, so {project}'s entry isn't known whole: run registry.py check, then "
               "the rebuild", project=project))
         return plan
-    if not policy.git_platform(doc):
+    own = own_entry(project, doc)
+    if not policy.git_platform(own):
         say(_("{project}'s git doesn't go through the platform: set enforce.git: platform in its registry entry first "
               "(the owner's own edit), then run the rebuild", project=project))
+    for why in switch_refusals(project, own, projects, state):
+        say(why)
     if (why := git_broker.unsupported()):
         say(_("git through the platform isn't supported on this system ({why})", why=why))
     for why in git_broker.not_ready(project, doc):
@@ -628,13 +708,16 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
 
 def usage() -> str:
     return _("usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n"
-             "       brunna git-broker restore <project> --at <time>")
+             "       brunna git-broker restore <project> --at <time>\n"
+             "       brunna git-broker off <project>")
 
 
 def parse(argv: list[str]) -> tuple[str, str, dict] | None:
     """(command, project, options) or None: only the options above, each value a path."""
-    if len(argv) < 2 or argv[0] not in ("rebuild", "restore") or argv[1].startswith("-"):
+    if len(argv) < 2 or argv[0] not in ("rebuild", "restore", "off") or argv[1].startswith("-"):
         return None
+    if argv[0] == "off":
+        return ("off", argv[1], {"check": False}) if len(argv) == 2 else None
     cmd, project, rest = argv[0], argv[1], argv[2:]
     opts: dict = {"check": False, "accept": [], "detached": [], "at": None}
     i = 0
@@ -676,9 +759,12 @@ def main(argv: list[str]) -> int:
         return 2
     cmd, project, opts = got
     if hubconf.worktree_lookup() and not opts["check"]:   # --check only reads
-        print(_("git-broker: {root} is a linked worktree of the hub; the rebuild and the restore run only from the main "
-                "checkout ({main}); --check works here", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+        print(_("git-broker: {root} is a linked worktree of the hub; the rebuild, the restore and off run only from the "
+                "main checkout ({main}); --check works here", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
         return 1
+    if cmd == "off":
+        import git_rebuild_write
+        return git_rebuild_write.off_command(project)
     if cmd == "restore":
         import git_rebuild_write
         return git_rebuild_write.restore_command(project, opts["at"])

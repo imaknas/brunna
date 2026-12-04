@@ -399,12 +399,15 @@ class Doctor(unittest.TestCase):
         self.assertEqual(self.git_rows(), [("ok", T(self.BARE_OK), ""),
                                            ("bad", T(self.GIT_ON, project="boxed", rebuilt=T("not rebuilt")),
                                             T(self.GIT_ON_FIX))])
-        rec = self.tmp / "state" / "git-broker" / "boxed" / "repos.json"
-        rec.parent.mkdir(parents=True)
-        rec.write_text('{"repos": [{"git": "/w/.git", "dev": 1, "ino": 2, "workspace": true, '
-                       '"at": "2026-11-15T10:00:00+08:00"}]}')
+        # rebuilt: its switch record (docs/design/git-broker.md, "Switch state"), and only `git-broker off` switches
+        # it off from here
+        import switch_state
+        ws = self.tmp / "w"
+        (ws / ".git").mkdir(parents=True)
+        switch_state.write("boxed", switch_state.record("rebuilt", ws, git=switch_state.git_identity(ws),
+                                                        at="2026-11-15T10:00:00+08:00"), self.tmp / "state")
         self.assertEqual(self.git_rows()[1], ("bad", T(self.GIT_ON, project="boxed", rebuilt=T(
-            "rebuilt {time}", time="2026-11-15T10:00:00+08:00")), T(self.GIT_ON_FIX)))
+            "rebuilt {time}", time="2026-11-15T10:00:00+08:00")), T("brunna git-broker off {project}", project="boxed")))
 
     def toolchain(self):
         if getattr(self, "no_compiler", None):

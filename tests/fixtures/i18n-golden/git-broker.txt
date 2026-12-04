@@ -240,7 +240,6 @@ git <sub> <action> 不在允許清單裡
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
 git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store、drop 和 apply --index、從 index checkout 路徑、apply 到 worktree、reset --hard HEAD);什麼都沒執行
-<project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
 <project> 的服務和 job 在這台沒有圍起來(<why>)
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
 平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
@@ -255,7 +254,8 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <url>:暫用 repo 的 remote 只能是不含帳密的 https URL(另外只接受登記的那個 URL)
 <url>:scheme 請寫成 https://(git 會照寫法去找對應的 helper)
 <host> 不在 <project> 的網路清單裡(登記的 network,由擁有者設定)
-沒辦法檢查 <project> 的 session 設定檔(<why>)
+<project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
+<project> 在 service_sandbox_exempt 裡,但開關紀錄還在時這個豁免不算數:先把它從 service_sandbox_exempt 拿掉
 平台的 <runtime> <version> 沒通過 <checks>:已開啟的專案,它的 session 會沒有圍欄
 讀不到 <project> 的 git driver,沒辦法跟平台的 git 會執行的比對(<why>)
 <project> 的 attributes 選了 <kind> driver <name>,你的 git 有定義它，但平台的 git 不會執行<named>:agent 對這些檔案的 stage 或 merge 會跟你的不一樣
@@ -287,6 +287,7 @@ land 只用在專案自己的 repo;什麼都沒執行
 不服務 <project>:它的 repo <path> 在 <other> 的資料夾裡,<other> 能寫;什麼都沒執行
 fatal:不是 git repository:<path>
 這個 worktree 的指標和它的 repo 對不上;什麼都沒執行
+<project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
 這個 repo(<path>)不是平台替 <project> 建的;什麼都沒執行
 這次 commit 沒有跑平台的 hook
 平台記錄之後,這個 repo 的 git dir 被換掉了;什麼都沒執行
@@ -315,7 +316,7 @@ git:<s> 秒後停止(平台對單次呼叫的上限)
 這個 worktree 有一個 commit 正在進行(它的 hook 在跑):在它結束之前，其他呼叫都不能改它的 index 或 HEAD;什麼都沒執行
 另一個 git 呼叫正在改這個 worktree;commit 沒有開始，等那個呼叫結束再試一次
 工作資料夾解析不出來;什麼都沒執行
-<project> 的 git 經由平台(enforce.git),但它的 repo 還沒重建:由擁有者執行重建;在那之前 git 不能在這裡寫入;什麼都沒執行
+<project> 的開關紀錄和它現在的 workspace 對不上(搬過了,或 repo 被換掉):它仍然隔離著,要等擁有者重建後才會服務;什麼都沒跑
 平台的 ref guard 不在(<path>);什麼都沒執行
 git:hook 送來的請求超過上限;這次 commit 被拒絕
 名叫 HEAD 的追蹤路徑不能透過平台 commit(<path>)
@@ -328,7 +329,6 @@ error:remote <name> 已經存在。
 <key>:只能是登錄替 <project> 宣告的 URL
 error:無法鎖定設定檔:config.lock 已存在(另一個 git 正在改它);什麼都沒執行
 <path> 裡已經有 .git;什麼都沒執行
-<runtime> 在這裡沒辦法為 <project> 產生有圍欄的 session 設定檔(<why>):舊的、沒有圍欄的那份會留在原地
 info/exclude 寫不進去(<why>);什麼都沒改
 land 的 merge 不被服務(<why>);什麼都沒 land
 stdin 上的訊息超過 <n> 位元組;什麼都沒執行
@@ -564,9 +564,13 @@ git:連不上平台的 git broker(<why>):git <sub> 要經由它寫入,所以現�
 git:平台的 git broker 關掉了連線;這次呼叫的結果不明
 git:這個程序無法證明自己是 broker 在這個 socket 上服務的專案(<why>);什麼都沒執行
 --- git_rebuild.py
-用法:brunna git-broker rebuild <專案> [--check] [--accept <路徑>]… [--accept-detached <路徑>]…
-      brunna git-broker restore <專案> --at <時間>
+用法:brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
+      brunna git-broker restore <project> --at <time>
+      brunna git-broker off <project>
 <project> 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台
+<project> 的登錄檔讀不成有效的登記:先修好,再跑重建
+<other> 的資料夾(workspace、runtime 資料夾或 allow_write)就是、包含或位在 <project> 的資料夾裡:先改 <other> 的登記讓它們不重疊,再跑重建
+<project> 的開關紀錄讀不了:先跑 brunna git-broker off <project>,再跑重建
 <project> 不是登記過的專案
 registry 的 index 讀不到,因此 <project> 的登記不完整:先跑 registry.py check,再做 rebuild
 <project> 的 git 沒有經由平台:先在它的登記裡設 enforce.git: platform(擁有者自己改),再跑重建
@@ -577,7 +581,7 @@ registry 的 index 讀不到,因此 <project> 的登記不完整:先跑 registry
 --accept <path>:檢查沒有列出這一項
 --accept-detached <path>:檢查沒有列出這個 worktree
 <path>:帶過去 <n> 個 linked worktree,<d> 個留著斷開
-git-broker:<root> 是 hub 的 linked worktree;重建和還原只從主 checkout(<main>)跑;--check 在這裡可以用
+git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在主 checkout(<main>)跑;--check 在這裡可以用
 <project> 沒有重建;什麼都沒改:
 <name> 打不開(<why>)
 <name> 不是一般檔案
@@ -592,6 +596,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建和還原只從主 checkout(
 <path>:index 裡有 submodule 項目(<entry>):不支援 submodule(擁有者的決定)
 <path>/worktrees 不跟著連結就打不開(<why>)
 <project> 的 service <service> 沒辦法產生 sandbox 版的 unit(<why>),所以 rebuild 之後也沒辦法再啟動它
+<project> 的開關紀錄和它的登記是不同的資料夾(<what>):先跑 brunna git-broker off <project>,再跑重建
 <project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
 <path> 叫做 HEAD(圍欄拒絕的 git dir 形狀):刪掉它,或用 --accept <path> 接受
 <project> 現在不能重建:
@@ -611,18 +616,25 @@ sparse index
 worktree <wt> 不是平台認得的(不是 .agent-memory、coding agent 的 worktree 資料夾,也不是登記裡的路徑):刪掉它,或用 --accept-detached <wt> 讓它斷開(它的 gitfile 之後指向不存在的地方;之後在同一個路徑用 git worktree add 接回來)
 <path>:<why>
 --- git_rebuild_write.py
-<project>:在 <at> 重建好了(要復原:先切回來,再跑 brunna git-broker restore <project> --at <at>)
 <project> 的 service <labels> 維持停止:因為它們的 unit 不是 sandbox 版的
 <label>(<project>)在 rebuild 之後沒有再啟動:因為它的 unit 不是 sandbox 版的(也許是專案關掉期間寫的),而 render-services 也沒能寫出 sandbox 版;所以它會一直停著,直到 `brunna config apply` 寫好並載入它的 sandbox 版 unit
 <project>:重建停了:<why>
+<project> 仍然隔離著,但還沒重建好(開關紀錄寫著 rebuilding):再跑一次重建,或跑 brunna git-broker off <project>
 <git>:重建好了;舊的留在 <before>
+<project>:在 <at> 重建好了(要復原:先跑 brunna git-broker off <project>,再跑 brunna git-broker restore <project> --at <at>)
 <project>:<why>
 <project> 不是登記過的專案
+<project> 的開關紀錄還在:先跑 brunna git-broker off <project>,再還原
 <project> 的開關還開著(enforce.git: platform):先在它的登記裡關掉(擁有者自己改),再還原
 查不出有哪些程式在 <project> 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有還原
 <project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
 <project> 沒有 <at> 的重建可以還原
 <git>:放回重建前的樣子了
+git-broker off 要在終端機問擁有者;什麼都沒改
+要把 <project> 關掉嗎?從現在起它的 service、job 和 session 都照它的登記走,而它的 git dir 不再被信任:要再打開就得完整重建。[y/N] 
+什麼都沒改
+<project>:關掉了;registry index 照它的登記走
+<project> 沒有開關紀錄;index 照樣發布了,它的設定也重新產生了
 重建 <path> 時 git <what> 失敗:<why>
 <path> 的 ref 存在 reftable 裡:不重建
 <path>/HEAD 不是 git 寫的樣子
@@ -637,9 +649,18 @@ worktree <wt>:寫完之後它的 gitfile 跟 admin dir 的 gitdir 沒有互相�
 排程器的鎖 5 分鐘內沒空出來(某次 tick 跑很久):再試一次
 render-services:<why>
 重建之後 <label> 沒有重新啟動(<why>):brunna config apply 會把它載入
-<project>:停下來之前已經重建了:<repos>(要復原:把專案切回來之後跑 brunna git-broker restore <project> --at <at>)
+<project> 的登記(已經)沒有開 enforce.git: platform;什麼都沒記
+<project> 的登記在重建途中換了資料夾(<what>);什麼都沒記
+<others> 的資料夾和 <project> 的重疊;什麼都沒記
+<project> 在 service_sandbox_exempt 裡;什麼都沒記
+<project> 沒有 workspace;什麼都沒記
+<project> 的 session 設定產生不出來(render-project-settings 結束碼 <code>)
+<project> 沒有重建;什麼都沒改:<why>
+<project>:停下來之前已經重建了:<repos>(要復原:先跑 brunna git-broker off <project>,再跑 brunna git-broker restore <project> --at <at>)
 <path> 不是平台留著的 git dir
 <project> 沒有還原:<why>
+<project> 沒有關掉:<why>
+<script> 結束碼 <code>:跑 brunna config apply
 <path> 有 alternates 檔(objects/info/<name>):重建停下來,也從不跟著它走
 <path> 沒辦法重建(<why>)
 舊的 config 讀不了(<why>)
@@ -651,6 +672,11 @@ worktree <wt> 不在它的 admin dir 說的地方
 <path> 已經存在;什麼都沒交換
 <path> 重建了,但記錄不了(<why>);舊的留在 <kept>
 worktree <wt> 已經不在了:它的 admin dir 沒帶過去
+<project>:寫下開關紀錄之後 registry index 沒有發布;紀錄已經收回,什麼都沒改
+<project> 的開關紀錄在重建途中變了;不再記任何東西(它仍然隔離著)
+<project> 的資料夾已經不是重建開始時釘住的那些;不再記任何東西(它仍然隔離著)
+<project>:開關紀錄寫著已重建,但之後 registry index 沒有發布:跑 brunna config apply(在那之前專案仍然隔離著)
+<project>:registry index 沒有發布,所以開關紀錄留著,它仍然開著
 查不出有哪些程式在 <project> 的資料夾裡跑(列出 process 失敗了),所以什麼都沒有改
 <project> 的資料夾裡還有程式在跑(<who>):什麼都沒改
 檢查之後 <project> 的資料夾裡出現了名叫 HEAD 的檔案(<paths>):什麼都沒改

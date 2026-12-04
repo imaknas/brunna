@@ -439,5 +439,16 @@
  "shown inside the session hosts at the last tick: {why}": "上一輪在 session host 裡顯示時:{why}",
  "docs/design/git-broker.md, \"Step 3 slice 4\"": "docs/design/git-broker.md 的 \"Step 3 slice 4\"",
  "docs/design/git-broker.md, \"Step 4\"": "docs/design/git-broker.md 的 \"Step 4\"",
- "docs/design/git-broker.md, \"Step 4, Codex\"": "docs/design/git-broker.md 的 \"Step 4, Codex\""
+ "docs/design/git-broker.md, \"Step 4, Codex\"": "docs/design/git-broker.md 的 \"Step 4, Codex\"",
+ "brunna git-broker off <project>": "brunna git-broker off <project>",
+ "brunna git-broker off {project}, then brunna git-broker rebuild {project}": "先跑 brunna git-broker off {project},再跑 brunna git-broker rebuild {project}",
+ "brunna git-broker rebuild {project}, or brunna git-broker restore {project}": "跑 brunna git-broker rebuild {project},或 brunna git-broker restore {project}",
+ "change {project}'s paths or allow_write so they don't overlap": "改 {project} 的路徑或 allow_write,讓它們不再重疊",
+ "the switch records ({path}) can't be listed ({why}): no project's switch can be told": "開關紀錄({path})列不出來({why}):哪個專案開著都說不準",
+ "{project} has a leftover switch record from a rebuild that never finished, and no registry entry: it is published fenced with nothing else": "{project} 留著一份沒做完的重建所寫的開關紀錄,而且已經沒有登記:它以隔離狀態發布,其他什麼都沒有",
+ "{project} has a rebuilt repo recorded by the git broker, but no switch record (deleted by hand, or from before switch records): it counts as not rebuilt": "git broker 記著 {project} 有重建過的 repo,但沒有開關紀錄(被手動刪掉,或是開關紀錄出現以前的):所以它算是還沒重建",
+ "{project} has a switch record, but the published index doesn't show it (an older publish, or one that failed): it isn't fenced where the index is read": "{project} 有開關紀錄,但發布的 index 沒有顯示(是較舊的發布,或發布失敗了):讀 index 的地方因此不會隔離它",
+ "{project} is published disabled: its folders are, hold or sit inside {others}'s, with a switch record": "{project} 以停用狀態發布:它的資料夾就是、包含或位在 {others} 的資料夾裡,而那邊有開關紀錄",
+ "{project}'s switch record doesn't match its workspace now (its folders or its repo changed): it stays fenced and its git isn't served": "{project} 的開關紀錄和它現在的 workspace 對不上(資料夾或 repo 變了):它仍然隔離著,git 也不會替它服務",
+ "brunna git-broker off {project}": "brunna git-broker off {project}"
 }

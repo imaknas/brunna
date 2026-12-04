@@ -70,7 +70,10 @@ macOS only: on an adapter without git-dirs-fenced (Linux's Landlock) it refuses 
   Broker(state, shared, projects, policy_for, tmp)   .start() binds; .serve(stop) accepts until stop is set
   make_repo(project, path) → Path                     (Broker method) a repo made for the project, recorded (and the
                                                       records of scratch repos gone since dropped)
-  rebuilt(project, state) → str | None                when the project's workspace repo was recorded (doctor)
+  switch_state(project, doc, state) → str             OFF, NOT_REBUILT, MISMATCH or REBUILT: the one accessor for "is
+                                                      this project rebuilt?" (git-broker.md, "Switch state", r5); the
+                                                      switch record (bin/switch_state.py) decides, never repos.json
+  rebuilt_at(project, state) → str | None             when it was rebuilt, while switch_state says REBUILT (doctor)
 """
 from __future__ import annotations
 
@@ -100,6 +103,7 @@ import git_hooks  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import names  # noqa: E402
+import switch_state as switch_record  # noqa: E402
 
 _ = i18n.domain(__file__)
 
@@ -338,7 +342,9 @@ def not_ready(project: str, doc: dict) -> list[str]:
     out = []
     if project in (hubconf.get("service_sandbox_exempt", []) or []):
         out.append(_("{project} is in service_sandbox_exempt: its services and jobs run with no sandbox",
-                     project=project))
+                     project=project) if switch_record.read(project) is None else
+                   _("{project} is in service_sandbox_exempt, which doesn't apply while its switch record stands: take "
+                     "it out of service_sandbox_exempt first", project=project))
     if "git-dirs-fenced" not in isolation.guarantees():
         out.append(_("{project}'s services and jobs aren't fenced here ({why})", project=project,
                      why=isolation.can_sandbox() or isolation.unmet({"git_fence": True})))
@@ -462,13 +468,41 @@ def repos_file(state: pathlib.Path, project: str) -> pathlib.Path:
     return policy.git_broker_dir(project, pathlib.Path(state)) / "repos.json"
 
 
-def rebuilt(project: str, state: pathlib.Path | None = None) -> str | None:
-    """When the project's workspace repo was recorded (made or rebuilt by the platform); None: not rebuilt."""
-    try:
-        recs = json.loads(repos_file(state or hubconf.STATE, project).read_text()).get("repos") or []
-    except (OSError, ValueError):
+OFF, NOT_REBUILT, MISMATCH, REBUILT = "off", "on, not rebuilt", "recorded, mismatch", "rebuilt"
+
+
+def switch_state(project: str, doc: dict | None = None, state: pathlib.Path | None = None) -> str:
+    """Whether the project is rebuilt, from its switch record (docs/design/git-broker.md, "Switch state", r5):
+    OFF          no record, and the registry doesn't have it on
+    NOT_REBUILT  no record and the registry has it on (doc, else the published entry), or the record says rebuilding
+    MISMATCH     a record that can't be read, or whose folders or .git identity aren't the workspace's now: still
+                 fenced, never served; doctor says to rebuild
+    REBUILT      the record says rebuilt and its folders and .git identity match"""
+    rec = switch_record.read(project, state)
+    if rec is None:
+        import policy
+        if doc is None:
+            doc = hubconf.projects().get(project)
+        return NOT_REBUILT if policy.git_platform(doc) else OFF
+    if not switch_record.valid(rec):
+        return MISMATCH
+    if rec["state"] == "rebuilding":
+        return NOT_REBUILT
+    ids = rec.get("ids") or {}
+    if not ids.get("workspace") or ids["workspace"] != switch_record.identity(rec["workspace"]):
+        return MISMATCH
+    if rec.get("runtime") and ids.get("runtime") != switch_record.identity(rec["runtime"]):
+        return MISMATCH
+    if not rec.get("git") or rec["git"] != switch_record.git_identity(rec["workspace"]):
+        return MISMATCH
+    return REBUILT
+
+
+def rebuilt_at(project: str, state: pathlib.Path | None = None) -> str | None:
+    """When the project was rebuilt, while switch_state says REBUILT; else None."""
+    if switch_state(project, {}, state) != REBUILT:
         return None
-    return next((r.get("at") for r in recs if r.get("workspace")), None)
+    return (switch_record.read(project, state) or {}).get("at")
 
 
 def covered_git_dirs(broker_dir) -> set[tuple[int, int]]:
@@ -1387,6 +1421,14 @@ class Broker:
         if found.git_dir != found.common and not gitdirs.confirmed(found):
             raise Answer(_("this worktree's pointers don't agree with its repo; nothing was run"))
         ws_git = pathlib.Path(os.path.realpath(registry_ws(doc))) / ".git"
+        if (st := switch_state(project, doc, self.state)) != REBUILT:   # the record decides, never repos.json (r5)
+            if st == MISMATCH:
+                raise Answer(_("{project}'s switch record doesn't match its workspace now (moved, or its repo replaced): "
+                               "it stays fenced and isn't served until the owner rebuilds it; nothing was run",
+                               project=project))
+            raise Answer(_("{project}'s git goes through the platform (enforce.git), but its repo isn't rebuilt yet: "
+                           "the owner runs the rebuild; git can't write here until then; nothing was run",
+                           project=project))
         rec = self.recorded(project, common)
         if rec is None:
             if common == ws_git:

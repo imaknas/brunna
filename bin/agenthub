@@ -1926,6 +1926,68 @@ def shown_guarantees() -> list[str]:
     return [g for g in isolation.guarantees() if on or g != "git-dirs-fenced"]
 
 
+def doctor_switch_records(add) -> None:
+    """The switch records (docs/design/git-broker.md, "Switch state: the rebuild's record is the authority", r5): a
+    recorded project whose YAML says otherwise (still switched on, and how to switch it off), one whose record doesn't
+    match its workspace (rebuild), an entry published disabled for overlapping a recorded folder, a record the published
+    index doesn't show, a leftover rebuilding record with nothing else, and the escape: a broker record in repos.json
+    with no switch record."""
+    import git_broker
+    import registry
+    import switch_state
+    try:
+        recs = switch_state.listing()
+    except OSError as e:
+        add("bad", _("the switch records ({path}) can't be listed ({why}): no project's switch can be told",
+                     path=hubconf.STATE / "git-broker", why=e.strerror or e))
+        return
+    try:
+        index = registry.published()
+    except registry.NoIndex:
+        index = {"projects": {}, "errors": {}}
+    pub = index.get("projects") or {}
+    off = _("brunna git-broker off <project>")
+    for name, why in sorted((index.get("switched") or {}).items()):
+        add("warn", why, off.replace("<project>", name))
+    for name, rec in sorted(recs.items()):
+        doc = pub.get(name)
+        if not isinstance((doc or {}).get("switch"), dict):
+            add("bad", _("{project} has a switch record, but the published index doesn't show it (an older publish, or "
+                         "one that failed): it isn't fenced where the index is read", project=name),
+                "brunna config apply")
+        if rec.get("state") == "rebuilding" and doc is not None and not doc.get("services") and not doc.get("jobs") \
+                and not (hubconf.registry_dir() / f"{name}.yaml").exists():
+            add("warn", _("{project} has a leftover switch record from a rebuild that never finished, and no registry "
+                          "entry: it is published fenced with nothing else", project=name), off.replace("<project>", name))
+        st = git_broker.switch_state(name, doc)
+        if st == git_broker.MISMATCH:
+            add("bad", _("{project}'s switch record doesn't match its workspace now (its folders or its repo changed): it "
+                         "stays fenced and its git isn't served", project=name),
+                _("brunna git-broker off {project}, then brunna git-broker rebuild {project}", project=name))
+    for name, doc in sorted(pub.items()):
+        if isinstance((doc or {}).get("disabled"), dict):
+            add("bad", _("{project} is published disabled: its folders are, hold or sit inside {others}'s, with "
+                         "a switch record", project=name,
+                         others=", ".join((doc["disabled"].get("overlaps") or []))),
+                _("change {project}'s paths or allow_write so they don't overlap", project=name))
+    root = hubconf.STATE / "git-broker"
+    try:
+        listed = sorted(n for n in os.listdir(root) if not n.startswith("."))
+    except OSError:
+        listed = []
+    for name in listed:
+        if name in recs:
+            continue
+        try:
+            got = json.loads(git_broker.repos_file(hubconf.STATE, name).read_text()).get("repos") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        if any(r.get("workspace") for r in got if isinstance(r, dict)):
+            add("warn", _("{project} has a rebuilt repo recorded by the git broker, but no switch record (deleted by "
+                          "hand, or from before switch records): it counts as not rebuilt", project=name),
+                _("brunna git-broker rebuild {project}, or brunna git-broker restore {project}", project=name))
+
+
 def doctor_git_platform(add) -> None:
     """Git through the platform (docs/design/git-broker.md): the precondition, safe.bareRepository=explicit in the
     owner's global git config (r2 B2: a folder shaped like a git dir moved into a project is otherwise entered by the
@@ -1935,6 +1997,7 @@ def doctor_git_platform(add) -> None:
     said to be fenced whole."""
     import isolation
     import policy
+    doctor_switch_records(add)
     on = [n for n, d in sorted(hubconf.projects().items()) if policy.git_platform(d)]
     held = (global_git_setting("safe.bareRepository") or "").lower() == "explicit"
     fix = "git config --global safe.bareRepository explicit"
@@ -1954,8 +2017,11 @@ def doctor_git_platform(add) -> None:
         except git_hooks.Unavailable as e:
             add("bad", _("the platform's git broker can't build its hook forwarder, so it won't start: {why}", why=e),
                 "xcode-select --install")
+    import switch_state
     for project in on:
-        if project in exempt:   # no sandbox at all for its services and jobs (registry refuses the pair too)
+        # a project with a switch record is switched off only by `brunna git-broker off` (a registry edit does nothing)
+        off = _("brunna git-broker off {project}", project=project) if switch_state.read(project) is not None else None
+        if project in exempt and off is None:   # no sandbox at all for its services and jobs (registry refuses the pair too)
             add("bad", _("{project}: enforce.git is on, but it is in service_sandbox_exempt: its services and jobs run "
                          "with no sandbox, so nothing is fenced", project=project),
                 _("take it out of service_sandbox_exempt, or switch enforce.git off"))
@@ -1969,12 +2035,12 @@ def doctor_git_platform(add) -> None:
                          project=project), fix)
         else:   # until the broker is finished (step 2's slices, steps 3 to 6), switching on breaks git writes
             import git_broker
-            at = git_broker.rebuilt(project)
+            at = git_broker.rebuilt_at(project)
             add("bad", _("{project}: enforce.git is on ({rebuilt}), but the platform's git broker isn't finished: git's "
                          "own writes from its services and jobs, and the platform's git work done as the project, "
                          "fail; its sessions aren't fenced either", project=project,
                          rebuilt=_("rebuilt {time}", time=at) if at else _("not rebuilt")),
-                _("switch enforce.git off until the broker is finished (docs/design/git-broker.md)"))
+                off or _("switch enforce.git off until the broker is finished (docs/design/git-broker.md)"))
     if on:   # drivers of the owner's git a switched-on project's attributes select, which the broker doesn't run
         import git_broker
         for why in git_broker.session_fence_failures():   # what switching on refuses too (git_broker.not_ready)

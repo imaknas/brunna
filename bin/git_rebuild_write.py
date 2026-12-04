@@ -40,13 +40,29 @@ Per repo (as the slice lists it, with the readings below):
 Reflogs aren't carried (refs/stash's entries are, as entries). Anything that fails before the swap removes the build
 folder and leaves the old repo as it was.
 
-restore: refused while the switch is on (the owner switches the project off first) or while anything runs in its
-folders; each kept dir of that rebuild swapped back the same way (the rebuilt one kept beside it as rebuilt-<time>),
-its records dropped, then the scan.
+The switch record (docs/design/git-broker.md, "Switch state: the rebuild's record is the authority", r5): before the
+first swap, under the registry's lock, the precondition is checked again (the registry file's own enforce on, no other
+entry overlapping the project's folders, a record standing with the same folders), the record written as rebuilding
+with the folders' real paths and identities, and the index published (the project is fenced from here); a publish that
+didn't happen takes the record back and stops. After every repo is swapped in, the services started again from units
+rendered fenced (hold) and the project's session settings rendered (render-project-settings), the same checks are made
+again under the lock, with the folders compared to the rebuilding record's, and the record written rebuilt with the
+.git identity the rebuild made, then published; a publish that didn't happen fails the command (the record stays: the
+project stays fenced).
+
+restore: refused while a switch record stands (`brunna git-broker off` first), while the registry still has the switch
+on, or while anything runs in its folders; each kept dir of that rebuild swapped back the same way (the rebuilt one
+kept beside it as rebuilt-<time>), its records dropped, then the scan.
+
+off: the record's one remover (Switch.off): from the main checkout, after an interactive yes; under the lock the index
+published as if the record were absent, and only once it is the record unlinked; then render-services and
+render-project-settings for the project. A publish that fails leaves the record (still fenced) and exits non-zero.
+Idempotent: with no record it still publishes and renders.
 
   rebuild_repo(broker, project, root, accepted, detached, at=None, between=None) → dict
   restore(project, at, …) → list[str]                  the repos put back
-  command(plan, accepted) / restore_command(project, at) → exit code
+  command(plan, accepted) / restore_command(project, at) / off_command(project) → exit code
+  Switch(state)                                        the record's writes and their publishes (a seam for the tests)
 """
 from __future__ import annotations
 
@@ -759,6 +775,97 @@ def start_services(stopped: list[tuple], project: str | None = None, doc: dict |
     return left
 
 
+# ---------- the switch record ----------
+
+class Switch:
+    """The switch record's writes, each under the registry's lock and followed by a publish in the same critical
+    section (registry.switch_lock, registry.publish_switch). state: where the records are (the broker's)."""
+
+    def __init__(self, state=None):
+        self.state = pathlib.Path(state or hubconf.STATE)
+
+    def _checked(self, project: str, pinned: dict | None) -> tuple[pathlib.Path, pathlib.Path | None]:
+        """Under the lock: the registry file's own entry on, its folders the pinned record's (when given), no other
+        entry overlapping them. Returns (workspace, runtime folder) as the entry derives them."""
+        import policy
+        import registry
+        own = registry.yaml_entry(project)
+        if not policy.git_platform(own):
+            raise Refused(_("{project}'s registry entry doesn't have enforce.git: platform on (anymore); nothing was "
+                            "recorded", project=project))
+        own = {**own, "name": project}
+        if pinned is not None and (differ := registry.paths_differ(project, own, pinned)):
+            raise Refused(_("{project}'s registry entry changed its folders during the rebuild ({what}); nothing was "
+                            "recorded", project=project, what="; ".join(differ)))
+        index = registry._refresh(False, False, True)   # computed under the lock, not published
+        if (others := gr.overlapping(project, own, index.get("projects") or {})):
+            raise Refused(_("{others}'s folders overlap {project}'s; nothing was recorded", others=", ".join(others),
+                            project=project))
+        if project in (hubconf.get("service_sandbox_exempt", []) or []):
+            raise Refused(_("{project} is in service_sandbox_exempt; nothing was recorded", project=project))
+        d = registry.dirs(own)
+        ws = d.get("workspace")
+        if not ws:
+            raise Refused(_("{project} has no workspace; nothing was recorded", project=project))
+        return ws, d.get("runtime")
+
+    def begin(self, project: str) -> dict:
+        """The rebuilding record, before the first swap (r5 S-1: its folders and identities from the start)."""
+        import registry
+        import switch_state
+        with registry.switch_lock():
+            cur = switch_state.read(project, self.state)
+            ws, rt = self._checked(project, cur if switch_state.valid(cur) and cur["state"] == "rebuilt" else None)
+            rec = switch_state.record("rebuilding", ws, rt)
+            switch_state.write(project, rec, self.state)
+            if registry.publish_switch() is None:
+                if cur is None:
+                    switch_state.remove(project, self.state)
+                else:
+                    switch_state.write(project, cur, self.state)
+                raise Refused(_("{project}: the registry index wasn't published after its switch record was written; "
+                                "the record was taken back and nothing was changed", project=project))
+        return rec
+
+    def finish(self, project: str, pinned: dict, at: str) -> dict:
+        """The rebuilt record, last: the folders checked against the rebuilding record's, under the lock."""
+        import registry
+        import switch_state
+        with registry.switch_lock():
+            cur = switch_state.read(project, self.state)
+            if cur != pinned:
+                raise Refused(_("{project}'s switch record changed during the rebuild; nothing more was recorded "
+                                "(it stays fenced)", project=project))
+            ws, rt = self._checked(project, pinned)
+            rec = switch_state.record("rebuilt", ws, rt, git=switch_state.git_identity(ws), at=at)
+            if (rec["workspace"], rec["runtime"], rec["ids"]) != (pinned["workspace"], pinned["runtime"], pinned["ids"]):
+                raise Refused(_("{project}'s folders aren't the ones pinned when the rebuild began; nothing more was "
+                                "recorded (it stays fenced)", project=project))
+            switch_state.write(project, rec, self.state)
+            if registry.publish_switch() is None:
+                raise Refused(_("{project}: its switch record says rebuilt, but the registry index wasn't published "
+                                "after it: run brunna config apply (the project stays fenced meanwhile)",
+                                project=project))
+        return rec
+
+    def render(self, project: str) -> None:
+        """The project's session settings rendered from the index just published (fenced)."""
+        r = subprocess.run([*hubconf.launch(hubconf.ROOT / "bin" / "render-project-settings.py"), "--only", project])
+        if r.returncode != 0:
+            raise Refused(_("{project}'s session settings couldn't be rendered (render-project-settings exited {code})",
+                            project=project, code=r.returncode))
+
+    def off(self, project: str) -> bool:
+        """The record removed: the index published as if it were absent, then unlinked. False: there was none."""
+        import registry
+        import switch_state
+        with registry.switch_lock():
+            if registry.publish_switch(without={project}) is None:
+                raise Refused(_("{project}: the registry index wasn't published, so its switch record stays and it "
+                                "stays switched on", project=project))
+            return switch_state.remove(project, self.state)
+
+
 def scan(project: str) -> int:
     return subprocess.run([*hubconf.launch(hubconf.ROOT / "bin" / "git_fence.py"), "--report", "--project",
                            project]).returncode
@@ -766,12 +873,20 @@ def scan(project: str) -> int:
 
 # ---------- the commands ----------
 
-def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
-    """The rebuild of every repo of the plan (preconditions found nothing), in the slice's order."""
+def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) -> int:
+    """The rebuild of every repo of the plan (preconditions found nothing), in the slice's order, between the switch
+    record's two writes."""
+    import registry
     project, doc = plan.project, plan.doc
     broker = broker or gb.Broker()
+    switch = switch or Switch(broker.state)
     at = stamp()
-    done, failed, stopped = [], None, None
+    done, failed, stopped, pinned = [], None, None, None
+    try:
+        pinned = switch.begin(project)
+    except (Refused, registry.SwitchRefused, OSError) as e:
+        print(_("{project} wasn't rebuilt; nothing was changed: {why}", project=project, why=e), file=sys.stderr)
+        return 1
     try:
         with (hold_ or hold)(project, doc):
             if (who := gr.users(doc)) is None:
@@ -792,20 +907,31 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None) -> int:
         stopped = e
     except (Refused, gb.Answer, OSError, RuntimeError, RecursionError) as e:
         failed = e
+    if failed is None and stopped is None:
+        try:   # the rebuilt record last: after the units (hold) and the session settings are rendered fenced
+            switch.render(project)
+            switch.finish(project, pinned, at)
+        except (Refused, registry.SwitchRefused, OSError) as e:
+            failed = e
     if failed is not None:
         print(_("{project}: the rebuild stopped: {why}", project=project, why=failed), file=sys.stderr)
+        print(_("{project} stays fenced, not rebuilt (its switch record says rebuilding): run the rebuild again, or "
+                "brunna git-broker off {project}", project=project), file=sys.stderr)
         if done:
             print(_("{project}: rebuilt before it stopped: {repos} (undo with brunna git-broker restore {project} --at "
-                    "{at}, after switching the project off)", project=project, repos=", ".join(d["git"] for d in done),
-                    at=at), file=sys.stderr)
+                    "{at}, after brunna git-broker off {project})", project=project,
+                    repos=", ".join(d["git"] for d in done), at=at), file=sys.stderr)
         return 1
     for d in done:
         print(_("{git}: rebuilt; the old one is kept in {before}", git=d["git"], before=d["before"]))
-    print(_("{project}: rebuilt at {at} (undo: switch it off, then brunna git-broker restore {project} --at {at})",
-            project=project, at=at))
+    if stopped is None:
+        print(_("{project}: rebuilt at {at} (undo: brunna git-broker off {project}, then brunna git-broker restore "
+                "{project} --at {at})", project=project, at=at))
     (scan_ or scan)(project)
     if stopped is not None:
         print(_("{project}: {why}", project=project, why=stopped), file=sys.stderr)
+        print(_("{project} stays fenced, not rebuilt (its switch record says rebuilding): run the rebuild again, or "
+                "brunna git-broker off {project}", project=project), file=sys.stderr)
         return 1
     return 0
 
@@ -819,6 +945,10 @@ def restore(project: str, at: str, projects=None, state=None, scan_=None) -> lis
     if not doc:
         raise Refused(_("{project} isn't a registered project", project=project))
     doc = {**doc, "name": project}
+    import switch_state
+    if switch_state.read(project, state) is not None:
+        raise Refused(_("{project}'s switch record stands: run brunna git-broker off {project} first, then restore",
+                        project=project))
     if policy.git_platform(doc):
         raise Refused(_("{project}'s switch is on (enforce.git: platform): switch it off in its registry entry first "
                         "(the owner's own edit), then restore", project=project))
@@ -874,3 +1004,42 @@ def restore_command(project: str, at: str) -> int:
     for g in put:
         print(_("{git}: put back as it was before the rebuild", git=g))
     return 0
+
+
+def off_command(project: str, switch=None, ask=None, render=None) -> int:
+    """`brunna git-broker off <project>`: the owner's way to switch a project off (an interactive yes)."""
+    import registry
+    switch = switch or Switch()
+    ask = ask or input
+    if ask is input and not sys.stdin.isatty():
+        print(_("git-broker off asks the owner at a terminal; nothing was changed"), file=sys.stderr)
+        return 1
+    try:
+        answer = ask(_("Switch {project} off? Its services, jobs and sessions follow its registry entry from now on, and "
+                       "its git dir isn't trusted again: switching on is the full rebuild. [y/N] ", project=project))
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        print(_("nothing was changed"))
+        return 1
+    try:
+        had = switch.off(project)
+    except (Refused, registry.SwitchRefused, OSError) as e:
+        print(_("{project} wasn't switched off: {why}", project=project, why=e), file=sys.stderr)
+        return 1
+    print(_("{project}: switched off; the registry index follows its entry", project=project) if had else
+          _("{project} had no switch record; the index was published and its renders run again", project=project))
+    code = (render or render_off)(project)
+    return code
+
+
+def render_off(project: str) -> int:
+    """After off (the lock released): render-services, then render-project-settings with each runtime's session files."""
+    code = 0
+    for script, args in (("render-services.py", []), ("render-project-settings.py", ["--only", project])):
+        r = subprocess.run([*hubconf.launch(hubconf.ROOT / "bin" / script), *args])
+        if r.returncode != 0:
+            print(_("{script} exited {code}: run brunna config apply", script=script, code=r.returncode),
+                  file=sys.stderr)
+            code = 1
+    return code
