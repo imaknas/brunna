@@ -108,5 +108,7 @@
  "{path} holds another repo or worktree ({inside}): it isn't removed with it; nothing was removed": "{path} 裡面還有另一個 repo 或 worktree({inside}):不會跟著它一起移除;什麼都沒移除",
  "{url}: an https URL with credentials or spaces in it isn't taken": "{url}:含帳密或空白的 https URL 不接受",
  "{url}: plain http isn't taken: https only": "{url}:不接受純 http,只接受 https",
- "{url}: write the scheme as https:// (git looks for a helper by the scheme as written)": "{url}:scheme 請寫成 https://(git 會照寫法去找對應的 helper)"
+ "{url}: write the scheme as https:// (git looks for a helper by the scheme as written)": "{url}:scheme 請寫成 https://(git 會照寫法去找對應的 helper)",
+ "{project}'s session files can't be checked ({why})": "沒辦法檢查 {project} 的 session 設定檔({why})",
+ "{runtime} can't render {project}'s fenced session files here ({why}): an older, unfenced one would stay in place": "{runtime} 在這裡沒辦法為 {project} 產生有圍欄的 session 設定檔({why}):舊的、沒有圍欄的那份會留在原地"
 }

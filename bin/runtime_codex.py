@@ -48,7 +48,8 @@ What hub-event and hubbus read from here besides the ports (each declared, never
                            hook-context-turns checks it on every version). SessionEnd records presence and tells nothing
   LETTERS_AS_NOTICE        its injected context is developer-role (it outranks the user): letters are a notice with ids
                            and the `brunna inbox` pointer, never a letter's body
-  RULES_AT_START           the platform's rules arrive as SessionStart context (rules_note() adds what is Codex's own)
+  RULES_AT_START           the platform's rules arrive as SessionStart context (rules_note(doc) adds what is Codex's
+                           own, and for a project whose git goes through the platform how its git and uv run)
   PLATFORM_RUNS_FIRE_HOOKS a platform run can't skip the user's hooks (M5 on 0.165): hub-event does nothing under
                            HUB_LLM_POINT
   SESSION_STALE_S          the records are shared-process ones (runtime_ports.record_session stale_s)
@@ -615,37 +616,57 @@ def _inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def fence_entries(pol: dict, folder) -> dict[str, str]:
+def _git_dir_writes(pol: dict, folder: str, gits: dict[str, str]) -> list[str]:
+    """The policy's write places inside a git dir a switched-on project's session only reads."""
+    dirs = [g for g, a in gits.items() if a == "read"]
+    return [w for w in dict.fromkeys(_abs(p) for p in pol.get("write") or []) if any(_inside(w, g) for g in dirs)]
+
+
+def fence_plan(pol: dict, folder) -> tuple[dict[str, str], list[str]]:
     """A switched-on project's git fence in a session's profile (policy git_fence; docs/design/git-broker.md, "Step 4,
-    Codex"), for each place the session writes: the folder, and each of the policy's write places outside it (one inside
-    it is covered by its entries; a linked worktree's session covers a place in the workspace as a root of its own).
-    The readable form for a root whose repo the broker made
-    (_covered), the whole deny everywhere else. {} for a project that isn't switched on. Raises
-    runtime_ports.Unsupported, and nothing is rendered for the project: on a system whose Codex sandbox isn't measured,
-    for a write place that holds the workspace or the folder (its whole deny would reach the top .git and refuse git's
-    reads), and where a root's volume case can't be told."""
+    Codex"), and why git fails closed in such a session where it does: ({entry: access}, reasons). For each place the
+    session writes, the folder and each of the policy's write places outside it (one inside it is covered by its
+    entries; a linked worktree's session covers a place in the workspace as a root of its own):
+    - the readable form only for the session folder itself, when the broker made its repo (_covered) and its volume's
+      case can be told (the readable form under another root wasn't measured: a covered second root gets the whole
+      deny too);
+    - the whole deny everywhere else. Where it reaches the top .git (a write place that holds the workspace or the
+      folder, a volume whose case can't be told), git's reads there fail too: closed, and said.
+    ({}, []) for a project that isn't switched on. Raises runtime_ports.Unsupported, and nothing is rendered for the
+    project, only on a system whose Codex sandbox isn't measured."""
     import sys as _sys
 
     import runtime_ports
     fence = pol.get("git_fence")
     if not fence:
-        return {}
+        return {}, []
     if _sys.platform != "darwin":
         raise runtime_ports.Unsupported(_("Codex's sandbox isn't measured on this system, so a project whose git goes "
                                           "through the platform gets no Codex profile here"))
     ws, f = _abs(pol["workspace"]), _abs(folder)
     writes = list(dict.fromkeys(_abs(p) for p in pol.get("write") or []))
-    for w in writes:
-        if (w != ws and _inside(ws, w)) or (w != f and _inside(f, w)):
-            raise runtime_ports.Unsupported(_("{place} may be written and holds the project's folder: Codex can't keep "
-                                              "the project's .git readable under it", place=w))
+    notes = [_("{place} may be written and holds the project's folder: its fence denies the project's .git too, so git "
+               "fails in these sessions", place=w)
+             for w in writes if (w != ws and _inside(ws, w)) or (w != f and _inside(f, w))]
     own = _abs(fence["platform_dir"]) if fence.get("platform_dir") else None
     out: dict[str, str] = {}
-    for root in [f, *(w for w in writes if not _inside(w, f))]:
-        sensitive = case_sensitive(root, own)   # asked of every root: one that can't be told renders nothing
-        out.update(readable_fence(root, pol["git_fence"], sensitive) if _covered(pol, root, ws)
-                   else whole_fence(root, pol["git_fence"]))
-    return out
+    readable = False
+    if _covered(pol, f, ws):
+        try:
+            out.update(readable_fence(f, fence, case_sensitive(f, own)))
+            readable = True
+        except runtime_ports.Unsupported as e:
+            notes.append(_("{why}: the whole deny is rendered, so git fails in these sessions", why=e))
+    if not readable:
+        out.update(whole_fence(f, fence))
+    for root in (w for w in writes if not _inside(w, f)):
+        out.update(whole_fence(root, fence))
+    return out, notes
+
+
+def fence_entries(pol: dict, folder) -> dict[str, str]:
+    """fence_plan's entries."""
+    return fence_plan(pol, folder)[0]
 
 
 def session_entries(pol: dict, folder) -> dict[str, str]:
@@ -675,7 +696,13 @@ def session_entries(pol: dict, folder) -> dict[str, str]:
     for p in [x for k in ("deny_write", "deny_write_files") for x in pol.get(k) or []]:
         if out.get(_abs(p)) != "deny":
             out[_abs(p)] = "read"
-    out.update(_fenced_git_entries(f, ws) if pol.get("git_fence") else _git_entries(f, ws))
+    gits = _fenced_git_entries(f, ws) if pol.get("git_fence") else _git_entries(f, ws)
+    out.update(gits)
+    if pol.get("git_fence"):
+        # a write place inside a git dir the session only reads (<ws>/.git/lfs, a worktree's git dir) would win over
+        # that read, being more specific: kept read-only instead (said by session_notes)
+        for p in _git_dir_writes(pol, f, gits):
+            out[p] = "read"
     for s in SPECIAL_READ:
         out[s] = "read"
     names = [c["name"] for c in pol.get("protect") or [] if c.get("tree")]
@@ -736,7 +763,8 @@ def _platform_env(pol: dict) -> dict[str, str]:
 # The platform's git drops exactly this (runtime_ports.sandbox_git_env, git_allow.sandbox_set): the broker never runs
 # git in the caller's environment
 SANDBOX_SSH_COMMAND = (re.escape("CODEX_PROXY_GIT_SSH_COMMAND=1 ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:")
-                       + "[0-9]{1,5}" + re.escape(" %h %p'"))
+                       + "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])"
+                       + re.escape(" %h %p'"))
 
 
 def sandbox_git_env() -> dict:
@@ -823,7 +851,18 @@ def session_notes(pol: dict) -> list[str]:
     out = [_("network domains Codex's proxy can't name are left out of its sessions' allowlist: {domains}",
              domains=", ".join(bad))] if bad else []
     _sock, why = session_socket(pol)
-    return out + ([why] if why else [])
+    out += [why] if why else []
+    if pol.get("git_fence"):
+        import runtime_ports
+        ws = _abs(pol["workspace"])
+        try:
+            out += fence_plan(pol, ws)[1]
+            gits = _fenced_git_entries(ws, ws)
+        except (runtime_ports.Unsupported, ValueError, OSError):
+            gits = {}
+        out += [_("{place} may be written but lies in a git dir its Codex sessions only read: rendered read-only",
+                  place=w) for w in _git_dir_writes(pol, ws, gits)]
+    return out
 
 
 def session_dirs(pol: dict) -> list[pathlib.Path]:
@@ -1129,13 +1168,15 @@ def turn_problems(tc: dict, rendered: dict[str, str]) -> list[str]:
 # field that shows the proxy on, the unix_sockets entry or the domains (docs/design/git-broker.md, M29). With the proxy
 # off a session reaches every socket and the whole network (M14), and the git fence of a project whose git goes through
 # the platform leans on the proxy's socket rule, so its Codex sessions aren't confined until a version records it (the
-# owner's decision 4, 12-04: not recorded means not confined)
+# owner's decision 4, 12-04: not recorded means not confined). It must not become True before switch state lands
+# (git-broker.md, "Switch state"): until then nothing tells a session started before the switch from one after it
 TURN_SHOWS_PROXY = False
 
 
 def proxy_unrecorded(project: str) -> str | None:
     """Why a Codex session of this project isn't confined by what a turn records of the network (above), for a project
-    whose git goes through the platform; None for any other project, whose sessions the other checks decide."""
+    whose git goes through the platform; None for any other project, whose sessions the other checks decide. A
+    registry that can't be read can't say which a project is, so every project's session is refused then, said."""
     import hubconf
     import policy
     if TURN_SHOWS_PROXY:

@@ -155,6 +155,8 @@
  "whether {root}'s volume tells names apart by case can't be told, and the git fence's spelling depends on it": "看不出 {root} 所在的磁碟區是否區分大小寫,而 git 圍欄的寫法取決於這一點",
  "Codex's sandbox isn't measured on this system, so a project whose git goes through the platform gets no Codex profile here": "這個系統上沒有量測過 Codex 的沙箱,所以 git 走平台的專案在這裡不會拿到 Codex profile",
  "the git broker's session socket path is longer than a socket address holds ({path}): its Codex sessions can't reach it, so their git writes fail": "git broker 的 session socket 路徑比 socket 位址能容納的還長({path}):它的 Codex session 連不到,因此 git 寫入會失敗",
- "{place} may be written and holds the project's folder: Codex can't keep the project's .git readable under it": "{place} 可以寫入,而且包含了專案資料夾:在它底下 Codex 沒辦法讓專案的 .git 保持可讀",
- "whether {project}'s git goes through the platform can't be read ({why})": "讀不出 {project} 的 git 是否走平台({why})"
+ "whether {project}'s git goes through the platform can't be read ({why})": "讀不出 {project} 的 git 是否走平台({why})",
+ "{place} may be written and holds the project's folder: its fence denies the project's .git too, so git fails in these sessions": "{place} 可以寫入,而且包含了專案資料夾:它的圍欄連專案的 .git 也一起擋掉,所以在這些 session 裡 git 會失敗",
+ "{place} may be written but lies in a git dir its Codex sessions only read: rendered read-only": "{place} 可以寫入,但位在 Codex session 只能讀的 git 目錄裡:因此以唯讀產生",
+ "{why}: the whole deny is rendered, so git fails in these sessions": "{why}:因此產生的是整個 deny,在這些 session 裡 git 會失敗"
 }

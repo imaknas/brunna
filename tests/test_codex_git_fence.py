@@ -135,15 +135,16 @@ class Rendering(Fenced):
         for k, v in self.readable(wt).items():
             self.assertEqual(fs.get(k), v, k)
 
-    def test_a_runtime_folder_the_broker_covered_and_an_allow_write_place_holding_a_git(self):
+    def test_a_second_root_gets_the_whole_deny_even_when_the_broker_covered_it(self):
         self.rt.mkdir()
         subprocess.run(["git", "init", "-q", str(self.rt)], check=True)
         aw = self.tmp / "aw"
         subprocess.run(["git", "init", "-q", str(aw)], check=True)
         self.record(self.ws / ".git", self.rt / ".git")
         fs = self.fs(self.fpol(write=[str(self.rt), str(aw)]))
-        for k, v in {**self.readable(self.rt), **self.whole(aw)}.items():
+        for k, v in {**self.readable(self.ws), **self.whole(self.rt), **self.whole(aw)}.items():
             self.assertEqual(fs.get(k), v, k)
+        self.assertNotIn(str(self.rt / ".git"), fs, "the readable form only at the session folder (measured there only)")
 
     def test_a_place_in_the_workspace_is_fenced_for_a_worktree_outside_it(self):
         subprocess.run(["git", "-C", str(self.ws), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q",
@@ -156,10 +157,41 @@ class Rendering(Fenced):
         for k, v in self.whole(inside).items():
             self.assertEqual(fs.get(k), v, k)
 
-    def test_a_write_place_above_the_workspace_renders_nothing_and_one_inside_gets_no_entries(self):
-        with self.assertRaises(runtime_ports.Unsupported) as e:
-            rc.session_config(self.fpol(write=[str(self.tmp)]), self.ws)
-        self.assertIn(str(self.tmp), str(e.exception))
+    def test_a_write_place_above_the_workspace_fails_git_closed_and_says_so(self):
+        self.record(self.ws / ".git")
+        pol = self.fpol(write=[str(self.tmp)])
+        fs = self.fs(pol)
+        for k, v in self.whole(self.tmp).items():
+            self.assertEqual(fs.get(k), v, "its deny reaches the top .git: git's reads fail too")
+        self.assertTrue(any(str(self.tmp) in n and "holds the project's folder" in n for n in rc.session_notes(pol)))
+
+    def test_a_volume_whose_case_cant_be_told_gets_the_whole_deny(self):
+        self.record(self.ws / ".git")
+        def unknown(root, own):
+            raise runtime_ports.Unsupported("case unknown")
+        with mock.patch.object(rc, "case_sensitive", unknown):
+            fs = self.fs()
+            notes = rc.session_notes(self.fpol())
+        for k, v in self.whole(self.ws).items():
+            self.assertEqual(fs.get(k), v, k)
+        self.assertTrue(any("case unknown" in n for n in notes))
+
+    def test_a_write_place_inside_a_git_dir_it_reads_stays_read_only(self):
+        self.record(self.ws / ".git")
+        lfs = self.ws / ".git" / "lfs"
+        pol = self.fpol(write=[str(lfs)])
+        fs = self.fs(pol)
+        self.assertEqual(fs[str(lfs)], "read", "more specific than the .git read, it would have won")
+        self.assertTrue(any(str(lfs) in n for n in rc.session_notes(pol)))
+        subprocess.run(["git", "-C", str(self.ws), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        wt = self.tmp / "wt"
+        subprocess.run(["git", "-C", str(self.ws), "worktree", "add", "-q", str(wt)], check=True)
+        gd = os.path.realpath(self.ws / ".git" / "worktrees" / "wt")
+        fs = self.fs(self.fpol(write=[f"{gd}/x"]), folder=wt)
+        self.assertEqual(fs[f"{gd}/x"], "read", "a worktree's own git dir too")
+
+    def test_one_inside_the_workspace_gets_no_entries(self):
         inside = self.ws / "data"
         fs = self.fs(self.fpol(write=[str(inside)]))
         self.assertFalse([k for k in fs if k.startswith(f"{inside}/") and (G in k or H in k)])
@@ -330,15 +362,17 @@ class Shells(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.home.mkdir()
-        self.wrappers = [self.tmp / "hub" / "git-wrapper", self.tmp / "hub" / "uv-wrapper"]
-        for w in self.wrappers:
-            w.mkdir(parents=True)
+        bin_ = policy.session_shell().parent
+        self.wrappers = [bin_ / "git-wrapper", bin_ / "uv-wrapper"]
+        self.decoy = self.tmp / "elsewhere" / "git-wrapper"   # another folder of that name: never moved
+        self.decoy.mkdir(parents=True)
         self.user = self.tmp / "user-bin"
         self.user.mkdir()
 
     def run_(self, *argv):
         shell = policy.session_shell()
-        env = {"HOME": str(self.home), "PATH": ":".join([*map(str, self.wrappers), "/usr/bin", "/bin"]),
+        env = {"HOME": str(self.home), "PATH": ":".join([str(self.decoy), *map(str, self.wrappers), "/x/*", "/usr/bin",
+                                                         "/bin"]),
                "ZDOTDIR": str(shell), "BASH_ENV": str(shell / "env.sh"), "ENV": str(shell / "env.sh")}
         r = subprocess.run([*argv, 'printf %s "$PATH"'], env=env, capture_output=True, text=True, timeout=30,
                            stdin=subprocess.DEVNULL)
@@ -348,12 +382,22 @@ class Shells(unittest.TestCase):
     def test_zsh_reads_the_users_file_and_puts_the_wrappers_first(self):
         (self.home / ".zshenv").write_text(f'export PATH="{self.user}:$PATH"\n')
         got = self.run_(shutil.which("zsh"), "-c")
-        self.assertEqual(got[:3], [*map(str, self.wrappers), str(self.user)])
+        self.assertEqual(got[:4], [*map(str, self.wrappers), str(self.user), str(self.decoy)])
+
+    @unittest.skipUnless(shutil.which("zsh"), "no zsh here")
+    def test_what_the_users_files_write_in_zdotdir_stays_in_their_home(self):
+        (self.home / ".zshrc").write_text('print -r -- x > "$ZDOTDIR/.zcompdump-probe"\n')
+        got = self.run_(shutil.which("zsh"), "-ic")
+        self.assertEqual(got[:2], list(map(str, self.wrappers)))
+        self.assertTrue((self.home / ".zcompdump-probe").exists())
+        self.assertFalse((policy.session_shell() / ".zcompdump-probe").exists())
 
     def test_bash_and_sh_put_the_wrappers_first(self):
         bash = shutil.which("bash")
         if bash:
-            self.assertEqual(self.run_(bash, "-c")[:2], list(map(str, self.wrappers)))
+            got = self.run_(bash, "-c")
+            self.assertEqual(got[:3], [*map(str, self.wrappers), str(self.decoy)])
+            self.assertIn("/x/*", got, "PATH split without globbing")
 
     def test_a_wrapper_not_on_path_isnt_added(self):
         self.wrappers = self.wrappers[1:]
@@ -361,7 +405,7 @@ class Shells(unittest.TestCase):
         if bash:
             got = self.run_(bash, "-c")
             self.assertEqual(got[0], str(self.wrappers[0]))
-            self.assertFalse([p for p in got if p.endswith("/git-wrapper")])
+            self.assertNotIn(str(policy.session_shell().parent / "git-wrapper"), got)
 
 
 class Renderer(Fenced):
@@ -375,7 +419,7 @@ class Renderer(Fenced):
         import skills_sync
         for p in (mock.patch.object(self.rps, "RENDERED", self.state / "rendered-settings"),
                   mock.patch.object(self.rps, "session_runtimes", lambda: ["codex"]),
-                  mock.patch.object(self.rps.policy, "policy", lambda n, d, i: self.fpol(write=[str(self.tmp)])),
+                  mock.patch.object(self.rps.policy, "policy", lambda n, d, i: self.fpol()),
                   mock.patch.object(registry, "dirs", lambda doc: {"workspace": self.ws}),
                   mock.patch.object(project_git, "data", lambda *a, **k: []),
                   mock.patch.object(project_git, "job", lambda *a, **k: None),
@@ -384,13 +428,24 @@ class Renderer(Fenced):
             self.addCleanup(p.stop)
         (self.state / "rendered-settings").mkdir()
 
-    def test_unsupported_is_drift_and_nothing_is_written(self):
-        drift = self.rps.write_session_files("proj", {}, {}, False)
+    def test_unsupported_is_drift_an_older_file_stays_and_switching_on_refuses(self):
+        import registry
+        older = self.ws / ".codex" / "config.toml"
+        older.parent.mkdir()
+        older.write_text("# rendered before the switch\n")
+        on = {"enforce": {"sandbox": True, "git": "platform"}}
+        with mock.patch.object(runtime_ports, "installed", lambda: ["codex"]), \
+                mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {}}):
+            with mock.patch.object(sys, "platform", "linux"):
+                drift = self.rps.write_session_files("proj", {}, {}, False)
+                gaps = git_broker.session_render_gaps("proj", on)
+            self.assertEqual(git_broker.session_render_gaps("proj", on), [], "rendered here: nothing in the way")
         self.assertEqual(len(drift), 1)
         self.assertIn("no session files for proj", drift[0])
-        self.assertIn(str(self.tmp), drift[0])
-        self.assertFalse((self.ws / ".codex" / "config.toml").exists())
+        self.assertEqual(older.read_text(), "# rendered before the switch\n", "left as it was")
         self.assertEqual(runtime_ports.rendered_session_files("proj", "codex"), {})
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("older, unfenced", gaps[0])
 
 
 if __name__ == "__main__":

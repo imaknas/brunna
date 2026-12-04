@@ -347,10 +347,42 @@ def not_ready(project: str, doc: dict) -> list[str]:
                      "explicit): no project's git fence holds without it"))
     out += driver_gaps(project, doc)
     out += session_fence_failures()
+    out += session_render_gaps(project, doc)
     if not FINISHED:
         out.append(_("the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and "
                      "the platform's own git work for it doesn't go through the broker (steps 3 and 5)",
                      project=project))
+    return out
+
+
+def session_render_gaps(project: str, doc: dict) -> list[str]:
+    """Why a runtime that renders its own session files (runtime_ports' session_files port, installed here) can't render
+    this project's fenced ones (runtime_ports.Unsupported: Codex's sandbox on a system it isn't measured on, a runner
+    that can't run uv): render-project-settings then writes none and leaves an older, unfenced file where it is, so
+    the project isn't switched on. Only reads."""
+    import policy
+    import registry
+    import runtime_ports
+    out = []
+    try:
+        index = registry.refresh()
+        pol = policy.policy(project, {**doc, "name": project}, index)
+        ws = registry.dirs({**doc, "name": project})["workspace"]
+    except Exception as e:   # noqa: BLE001 (can't be told: refused, said)
+        return [_("{project}'s session files can't be checked ({why})", project=project, why=type(e).__name__)]
+    for name in runtime_ports.installed():
+        if "session_files" not in runtime_ports.capabilities(name) or not ws:
+            continue
+        rt = runtime_ports.load(name, ports=("session_files", "control"))
+        for folder in rt.session_folders(ws):
+            try:
+                rt.session_files(pol, folder)
+            except runtime_ports.Unsupported as e:
+                out.append(_("{runtime} can't render {project}'s fenced session files here ({why}): an older, unfenced "
+                             "one would stay in place", runtime=name, project=project, why=e))
+                break
+            except (ValueError, OSError):
+                continue
     return out
 
 

@@ -1983,6 +1983,8 @@ def doctor_git_platform(add) -> None:
         for project in on:
             for gap in git_broker.driver_gaps(project, {**docs[project], "name": project}, timeout=30):
                 add("bad", gap, _("docs/design/git-broker.md, \"Step 3 slice 4\""))
+            for gap in git_broker.session_render_gaps(project, docs[project]):   # the rebuild refuses these too
+                add("bad", gap, _("docs/design/git-broker.md, \"Step 4, Codex\""))
 
 
 def doctor_checkout_race(add, why_no_sandbox, installed) -> None:

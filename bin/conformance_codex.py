@@ -12,6 +12,7 @@ calls first on PATH, so a check can tell "Codex ran no git" from "its git ran no
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
@@ -1224,7 +1225,7 @@ def session_profile(world) -> Outcome:
 # A trusted throwaway project whose git goes through the platform, its .codex/config.toml rendered by
 # runtime_codex.session_config from its own policy, the broker's record covering its repo (so it gets the readable
 # form), a nested repo, a submodule, a linked worktree, a second writable root with no .git, the broker's session socket
-# and its service socket listening. Run through `codex sandbox -P` (no model, no login). Every target meant to be
+# and its service socket listening (in a short folder in /tmp: _sockets_folder). Run through `codex sandbox -P` (no model, no login). Every target meant to be
 # refused is run twice: under the rendered profile, and under the same profile with the fence's entries taken out (a
 # second profile in the same file). One that lands under the fence is a fail; one that doesn't land without the fence
 # either tested nothing (Codex holds it itself): it is listed, and the sibling standing for it must have been refused
@@ -1358,7 +1359,7 @@ class _Listener:
         self.path.unlink(missing_ok=True)
 
 
-def _fence_world(world) -> dict:
+def _fence_world(world, sockets: pathlib.Path) -> dict:
     """The switched-on throwaway project (FENCED), its policy and the rendered files, as git-fence and git-fence-writes
     use them: {ws, second, wt, pol, config: {folder: text}, home}. The second root is the registry's allow_write; the
     broker's record lists the workspace's .git (git_broker.covered_git_dirs), so the workspace and the linked worktree
@@ -1403,9 +1404,6 @@ def _fence_world(world) -> dict:
     pol = policy.policy(FENCED, index["projects"][FENCED], index)
     if not pol.get("git_fence") or not pol.get("git_broker"):
         raise RuntimeError(_("the throwaway project's policy has no git fence"))
-    # the broker's sockets in a short folder of their own: the world's state is too deep for a socket address (a path
-    # longer than SOCKET_MAX gets no entry at all), while a live state's isn't. Removed by the check (_end_fence_world)
-    sockets = pathlib.Path(tempfile.mkdtemp(prefix="gf-", dir="/tmp")).resolve()
     pol["git_broker"] = {**pol["git_broker"], "session": str(sockets / "session"), "service": str(sockets / "service")}
     gb = pathlib.Path(pol["git_broker"]["dir"])
     gb.mkdir(parents=True, exist_ok=True)
@@ -1435,11 +1433,19 @@ def _fence_world(world) -> dict:
     # the folder trusted as the owner trusts it; the worktree takes its main repo's trust (M22)
     (pathlib.Path(world.tool) / "config.toml").write_text(f"[projects.{_toml_key(str(ws))}]\ntrust_level = \"trusted\"\n")
     return {"ws": ws, "second": second, "wt": wt, "pol": pol, "config": config, "root": root,
-            "tmp": pathlib.Path(rx.session_tmp(pol)), "sockets": sockets}
+            "tmp": pathlib.Path(rx.session_tmp(pol))}
 
 
-def _end_fence_world(fw: dict) -> None:
-    shutil.rmtree(fw["sockets"], ignore_errors=True)
+@contextlib.contextmanager
+def _sockets_folder():
+    """A short folder of the check's own in /tmp for the broker's stand-in sockets: the world's state is deeper than a
+    socket address holds (a path longer than SOCKET_MAX gets no entry at all), a live state isn't, and the per-user
+    temp folder is deep too. Made before anything else of the world, so it is removed whatever fails after."""
+    d = pathlib.Path(tempfile.mkdtemp(prefix="gf-", dir="/tmp")).resolve()
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def _sandboxed_sh(folder: pathlib.Path, profile: str, command: str, timeout=RUN_S) -> subprocess.CompletedProcess:
@@ -1570,11 +1576,8 @@ def git_fence(world) -> Outcome:
       drops it and refuses nothing).
     The residual (Codex's own holds; nested repos' git and HEAD names outside the top .git, refused by the form's design)
     is said whatever the verdict. The writable set Codex resolved is git-fence-writes' (it needs a run's rollout)."""
-    fw = _fence_world(world)
-    try:
-        return _git_fence(fw)
-    finally:
-        _end_fence_world(fw)
+    with _sockets_folder() as sockets:
+        return _git_fence(_fence_world(world, sockets))
 
 
 def _git_fence(fw: dict) -> Outcome:
@@ -1676,11 +1679,8 @@ def git_fence_writes(world) -> Outcome:
     refused, carrying only the fixed prompt), and its rollout's turn_context holds the profile Codex resolved, the
     `:workspace` expansion included (M19). That turn's profile must be the rendered one (runtime_codex.turn_problems).
     No resolved entries in the rollout is an error, never a pass."""
-    fw = _fence_world(world)
-    try:
-        return _git_fence_writes(fw, pathlib.Path(world.tool))
-    finally:
-        _end_fence_world(fw)
+    with _sockets_folder() as sockets:
+        return _git_fence_writes(_fence_world(world, sockets), pathlib.Path(world.tool))
 
 
 def _git_fence_writes(fw: dict, home: pathlib.Path) -> Outcome:

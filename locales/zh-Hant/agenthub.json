@@ -438,5 +438,6 @@
  "{host}: {note}": "{host}:{note}",
  "shown inside the session hosts at the last tick: {why}": "上一輪在 session host 裡顯示時:{why}",
  "docs/design/git-broker.md, \"Step 3 slice 4\"": "docs/design/git-broker.md 的 \"Step 3 slice 4\"",
- "docs/design/git-broker.md, \"Step 4\"": "docs/design/git-broker.md 的 \"Step 4\""
+ "docs/design/git-broker.md, \"Step 4\"": "docs/design/git-broker.md 的 \"Step 4\"",
+ "docs/design/git-broker.md, \"Step 4, Codex\"": "docs/design/git-broker.md 的 \"Step 4, Codex\""
 }
