@@ -231,14 +231,36 @@ RESTORE_SKIPS = ("**/git-broker/*/switch.json",)   # a switch record from a snap
 
 
 def restore_args(target: str, include: str | None = None) -> list[str]:
-    """restic's arguments for a restore: never a switch record (a project restored onto a machine isn't rebuilt there),
-    and nothing deleted on the target afterwards (a record standing there is the owner's to switch off)."""
+    """restic's arguments for a restore. Without --include, switch records are excluded (a project restored onto a
+    machine isn't rebuilt there); restic refuses --include and --exclude together, so with --include none is passed
+    and restored_records() takes them out afterwards."""
     args = ["restore", "latest", "--target", target]
     if include:
-        args += ["--include", include]
+        return args + ["--include", include]
     for pat in RESTORE_SKIPS:
         args += ["--exclude", pat]
     return args
+
+
+def switch_records_under(target) -> set[pathlib.Path]:
+    root = pathlib.Path(target)
+    if not root.is_dir():
+        return set()
+    return {f for f in root.rglob("switch.json") if f.parent.parent.name == "git-broker" and not f.is_symlink()}
+
+
+def restored_records(target, before: set[pathlib.Path]) -> list[pathlib.Path]:
+    """The switch records a restore brought into target, removed: only ones that weren't there before it, and never
+    in a target that holds the live state (a record standing there is the owner's to switch off)."""
+    real = pathlib.Path(target).resolve()
+    live = hubconf.STATE.resolve()
+    if live == real or live.is_relative_to(real):
+        return []
+    gone = []
+    for f in sorted(switch_records_under(target) - before):
+        f.unlink()
+        gone.append(f)
+    return gone
 
 
 def excludes() -> list[str]:
@@ -472,7 +494,14 @@ def main() -> int:
     if a[:1] == ["snapshots"]:
         return restic("snapshots").returncode
     if a[:1] == ["restore"] and len(a) >= 2:
-        return restic(*restore_args(a[1], a[a.index("--include") + 1] if "--include" in a else None)).returncode
+        include = a[a.index("--include") + 1] if "--include" in a else None
+        before = switch_records_under(a[1]) if include else set()
+        code = restic(*restore_args(a[1], include)).returncode
+        if include:
+            for f in restored_records(a[1], before):
+                print(_("{path}: a switch record from the snapshot, removed (a restored project isn't rebuilt here)",
+                        path=f))
+        return code
     print(_(__doc__))
     return 2
 
