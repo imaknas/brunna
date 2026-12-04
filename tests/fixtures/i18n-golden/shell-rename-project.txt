@@ -136,6 +136,28 @@ rename-project: alpha → beta
 --- stderr
 rename-project: 還有程序的工作目錄在 <TMP>/home/workspace/alpha:claude(4242) ——先關掉那個專案的 Claude session / 終端機分頁再跑
 
+=== who works in the folder can't be found out
+exit 75
+--- stdout
+rename-project: alpha → beta
+  projects/<name>.yaml    name alpha → beta
+                          path <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta
+                          origin (native) → (native)
+                          memory ~/git-origin/alpha-memory.git → ~/git-origin/beta-memory.git
+  mirror-list.txt         (native) → (native)
+  hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
+                          mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
+                          mv .state/alpha.sha → beta.sha
+                          mirrors/(native).git → (native).git(如果名稱有變)
+  本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
+                          mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
+  執行資料夾              (沒有執行資料夾)
+  其他登錄                consumes 和 callers 寫到 alpha 的:沒有
+  要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:沒有
+                          搬完要重建的 venv(它們的腳本寫著舊路徑):沒有
+--- stderr
+rename-project: 還有程序的工作目錄在 <TMP>/home/workspace/alpha:? (查不出有哪些 process 在那裡工作:列出 process 失敗了) ——先關掉那個專案的 Claude session / 終端機分頁再跑
+
 === dry-run, a service project
 exit 0
 --- stdout

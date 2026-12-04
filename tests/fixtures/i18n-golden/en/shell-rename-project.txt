@@ -136,6 +136,28 @@ rename-project: alpha → beta
 --- stderr
 rename-project: processes still have their working directory in <TMP>/home/workspace/alpha: claude(4242) (close that project's agent sessions / terminal tabs first, then run again)
 
+=== who works in the folder can't be found out
+exit 75
+--- stdout
+rename-project: alpha → beta
+  projects/<name>.yaml    name alpha → beta
+                          path <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta
+                          origin (native) → (native)
+                          memory ~/git-origin/alpha-memory.git → ~/git-origin/beta-memory.git
+  mirror-list.txt         (native) → (native)
+  hub machine             mv ~/git-origin/alpha-memory.git → beta-memory.git
+                          mv ~/.memory-copies/alpha → ~/.memory-copies/beta (origin points at the new bare repo)
+                          mv .state/alpha.sha → beta.sha
+                          mirrors/(native).git → (native).git (if the name changes)
+  this machine            remote memory → <TMP>/home/git-origin/beta-memory.git
+                          mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
+  runtime folder          (no runtime folder)
+  other entries           consumes and callers naming alpha: none
+  by hand                 service run/env strings that spell the runtime folder out: none
+                          venvs to rebuild after the move (their scripts name the old path): none
+--- stderr
+rename-project: processes still have their working directory in <TMP>/home/workspace/alpha: ? (which processes work there can't be found out: the process listing failed) (close that project's agent sessions / terminal tabs first, then run again)
+
 === dry-run, a service project
 exit 0
 --- stdout

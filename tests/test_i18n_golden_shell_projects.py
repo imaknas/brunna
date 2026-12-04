@@ -57,10 +57,12 @@ case "$1 $2" in
 esac
 """,
     "ssh": "#!/bin/bash\necho \"ssh (stand-in): no route to host\" >&2\nexit 255\n",
+    # as hubconf.process_cwds asks it (-d cwd -Fpcn): the asking process itself always, and with LSOF_BUSY a session
+    # working in that folder
     "lsof": r"""#!/bin/bash
-[ -n "${LSOF_BUSY:-}" ] || exit 1
-echo "COMMAND  PID USER FD TYPE DEVICE SIZE/OFF NODE NAME"
-echo "claude  4242 me   cwd DIR 1,4 64 2 /x"
+[ -z "${LSOF_FAIL:-}" ] || exit 1
+printf 'p%s\ncpython\nfcwd\nn/\n' "$PPID"
+[ -z "${LSOF_BUSY:-}" ] || printf 'p4242\ncclaude\nfcwd\nn%s\n' "$LSOF_BUSY"
 """,
     "launchctl": "#!/bin/bash\necho \"launchctl (stand-in): $1\"\n",
 }
@@ -339,7 +341,9 @@ class Golden(unittest.TestCase):
         git(self.home, "init", "-q", "--bare", str(self.remotes / "o" / "zeta2.git"))
         self.call("dry-run, new origin, same folder", s,
                   ["zeta", "zeta2", "--origin", self.remotes / "o" / "zeta2.git", "--path", zeta])
-        self.call("folder busy", s, ["alpha", "beta", "--apply"], {"LSOF_BUSY": "1"})
+        self.call("folder busy", s, ["alpha", "beta", "--apply"], {"LSOF_BUSY": str(alpha.resolve() / "sub")})
+        # lsof failing is never "nobody is in it"
+        self.call("who works in the folder can't be found out", s, ["alpha", "beta", "--apply"], {"LSOF_FAIL": "1"})
         slug = re.sub(r"[^a-zA-Z0-9]", "-", str(alpha))
         (self.home / ".claude" / "projects" / slug / "memory").mkdir(parents=True)
         (self.home / ".claude" / "projects" / slug / "memory" / "MEMORY.md").write_text("m\n")

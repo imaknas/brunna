@@ -132,17 +132,12 @@ hub_say "rename-project: {old} → {new}
 $APPLY || { hub_say "(dry-run; add --apply to carry it out)"; exit 0; }
 
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then
-  # lsof exits 1 when it finds no process; with pipefail + set -e and no `|| true`, the normal "nobody is using it"
-  # case would end the whole script silently (caught by the 10-25 idea-upgrade trial run)
-  # Only the working directory (-d cwd), and recursively (+D): a session in a worktree has its working directory in
-  # a subfolder, and +d, which looks only at the top level, misses it (10-25 review)
-  # Without lsof (common on Linux) ask hubconf (reads /proc); both mean "working directory in this folder or a
-  # subfolder"
-  if command -v lsof >/dev/null; then
-    users=$(lsof -a -d cwd +D "$OLD_PATH" 2>/dev/null | awk 'NR>1{print $1"("$2")"}' | sort -u | tr '\n' ' ' || true)
-  else
-    users=$("$HUB/bin/py" "$HUB/bin/hubconf.py" cwd-users "$OLD_PATH" || true)
-  fi
+  # Working directories in this folder or any subfolder (a session in a worktree has its own in a subfolder: 10-25
+  # review). hubconf asks lsof where there is one, else reads /proc (common on Linux), and says "?" when the listing failed or
+  # hasn't its own process: an lsof that fails is never "nobody is using it" (lsof's own exit can't tell the two)
+  users=$("$HUB/bin/py" "$HUB/bin/hubconf.py" cwd-users "$OLD_PATH") ||
+    users="? ($(hub_msg "which processes work there can't be found out"))"
+  users="${users:+$users }"   # the message puts its text right after the list
   # a dedicated exit code (75 = EX_TEMPFAIL, "in use right now"): the caller (project-rename.py) checks the code,
   # not the wording
   [ -z "$users" ] || { hub_say "rename-project: processes still have their working directory in {path}: {users}(close that project's agent sessions / terminal tabs first, then run again)" path="$OLD_PATH" users="$users" >&2; exit 75; }
