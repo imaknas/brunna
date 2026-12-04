@@ -762,7 +762,8 @@ class OwnerTold(unittest.TestCase):
         state, lines = self.branch(("nested", "inside another sandbox"))
         self.assertEqual(state[0], "nested")
         self.assertNotIn("THE-COMMAND", " ".join(lines))
-        self.assertIn("outside", state[2])
+        self.assertEqual(state[2], self.hub._("run it outside that sandbox: from your terminal, or as the agent's "
+                                              "command run outside its sandbox"), "in the instance's language")
 
     def test_not_landlock_says_nothing(self):
         with mock.patch.object(isolation, "adapter", lambda: ("seatbelt", None)):
