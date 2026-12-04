@@ -188,6 +188,13 @@ class Spec(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 landlock.load_plan(tmp / "p.json")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "O_PATH is Linux's")
+    def test_no_workspace_on_this_machine_binds_nothing(self):
+        """Nothing its sessions load is there, and the process can't make the folder (the workspace root is denied)."""
+        with mock.patch.object(lm, "_unshare") as unshare:
+            self.assertEqual(lm.enter({"workspace": "/nonexistent/ws", "roots": POL_ROOTS, "names": []}), [])
+        unshare.assert_not_called()
+
     def test_the_profile_names_the_interpreter_and_nothing_else(self):
         text = lm.profile_text("/opt/py/bin/python3.13")
         self.assertIn('"/opt/py/bin/python3.13" flags=(unconfined)', text)

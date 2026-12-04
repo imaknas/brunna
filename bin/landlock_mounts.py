@@ -399,7 +399,10 @@ def enter(sp: dict) -> list[str]:
     bound read-only (relative to the workspace), each checked read-only afterwards. Raises OSError at the first thing
     that fails: the caller runs nothing."""
     ws_path = sp["workspace"]
-    ws = os.open(ws_path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        ws = os.open(ws_path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return []   # no workspace on this machine: nothing its sessions load is there, and it can't make one
     opened: list[int] = [ws]
     locked: list[str] = []
     try:
