@@ -5092,7 +5092,7 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
-### Switch state: the rebuild's record is the authority (12-04, the owner's choice, r4)
+### Switch state: the rebuild's record is the authority (12-04, the owner's choice, r5)
 
 **The problem.** Once a project's git dir is rebuilt to be written only through the platform, everything that runs
 its code must keep the fence. Until now the record of the rebuild was a cache of a fact decided elsewhere:
@@ -5129,14 +5129,23 @@ Two blocking findings, both in the overlap rule:
 The should-fix items are folded in briefly. What can only be settled in code is listed as build-review items at the
 end.
 
+**After its fourth review (12-04): r5.** One blocking finding: the disabled doc kept its paths, so a by-folder lookup
+could still land on it. It now carries none, and on an identity tie the lookups prefer the recorded project. The
+`rebuilding` record now carries the paths and identities from the start, and the final write re-checks them under the
+lock. Three nits are folded in.
+
 **The record.**
 - `<state>/git-broker/<project>/switch.json`. Its states:
-  - `{state: "rebuilding"}`: written by `git-broker rebuild` before the swap. It counts as present for everything
-    below (the project is fenced), and `switch_state` reads it as not rebuilt (B3);
+  - `{state: "rebuilding", workspace, runtime}`: written by `git-broker rebuild` before the swap, with the real paths
+    and their volume-UUID/inode identities from the start (r5 S-1), so pinning and the overlap refusal hold during the
+    rebuild. It counts as present for everything below (the project is fenced), and `switch_state` reads it as not
+    rebuilt (B3);
   - `{state: "rebuilt", at, workspace, runtime}`: written last. That is after every repo is swapped in and recorded,
     every unit re-rendered, and the session files rendered fenced. It carries the workspace's and the runtime folder's
-    real paths with their `(st_dev, st_ino)`, and the `.git` dev/ino the rebuild made. If the publish that follows the
-    write didn't happen, the rebuild fails loudly.
+    real paths with their identities, and the `.git` dev/ino the rebuild made. Before it, under the lock, the rebuild
+    re-checks that the YAML's own `enforce` is on, that its paths equal the recorded ones, and that nothing overlaps;
+    otherwise it writes nothing and fails (r5 S-1). If the publish that follows the write didn't happen, the rebuild
+    fails loudly.
 - **Only two commands change it** (B2):
   - `git-broker rebuild` writes it;
   - `brunna git-broker off <project>` removes it (the owner's, an interactive yes).
@@ -5157,6 +5166,7 @@ end.
   `rebuild=True` too.
 - **Migration:** a `repos.json` without `switch.json` at landing is doctor's escape row below; such a project counts
   as not recorded.
+- Doctor names a leftover `rebuilding` record with no YAML and no old doc (r5 N-3).
 - **The escape when `off` can't run** (documented, by hand): deleting `switch.json` is the owner's own act; doctor
   flags a project with a broker record in `repos.json` and no `switch.json`.
 
@@ -5181,8 +5191,8 @@ project's code runs sandboxed and git-fenced reads that decision through the rec
   a record.
 - **Refresh refuses any other entry that overlaps a recorded folder** (B1). That is an entry whose workspace or
   runtime is, contains, or sits inside a recorded folder, or whose `allow_write` covers one. It is an error. **Such an
-  entry is published as a minimal disabled doc** (r4 B-1): no services, no jobs, no session settings, and doctor says
-  why. It is never published from a fallback (its last valid doc) whose own folders overlap. That covers an overlap
+  entry is published as a minimal disabled doc** (r4 B-1): no services, no jobs, no session settings, **and no paths,
+  runtime or `allow_write`** (r5), so no by-folder lookup can land on it. Doctor says why. It is never published from a fallback (its last valid doc) whose own folders overlap. That covers an overlap
   that predates the rebuild (a case-variant workspace, an `allow_write` that covered A), and one that came from the
   disk changing under an unchanged YAML (B's folder replaced by a link to A's).
 - **Overlap is decided by identity, not by path string** (r3):
@@ -5206,6 +5216,13 @@ project's code runs sandboxed and git-fenced reads that decision through the rec
   - **by string, and a miss carries on:** `render-project-settings`' `--worktree` (~1703), `policy.project_at` in
     `project_git.op_lock` (~266), `test-runner.same_project` (~193). These go through `gitdirs.holder` (identity), or
     the build says why the string is safe there (a build-review item).
+
+  **On any identity tie the recorded project wins** (r5): `policy.project_at` (and so `project_git.project_at`),
+  `scope_of`, `op_lock`, render-project-settings' `--worktree` and `gitdirs.holder`'s `setdefault` all prefer it.
+- **Order inside refresh** (r5 N-1): the overlay is applied to the projects before refresh's index-wide computations
+  (`job_cycles`, `state_name_clashes`, `ignored_before`, `unconfined_sandboxed`, which then refuses, and the label
+  clashes).
+- **Two recorded projects overlapping each other** (r5 N-2): both get the fenced overlay, and the error is reported.
 - **`hubconf.projects()`'s roster fallback** does the same for a project with a record: it lists the records, reads
   each record's JSON (standard library only), takes the paths from it, and applies the same identity overlap to the
   other entries (r4 nit).
@@ -5307,7 +5324,13 @@ capability runner, the service proxy, the status page) is restarted, since each 
 - **renames and new names** (S1): `rename-project.sh`, `upgrade-idea --rename`, onboarding and idea creation refuse
   a recorded name;
 - **the rebuild against a registry edit** (B3): an edit racing the rebuild's `rebuilding` write and its final record.
-  Every published index matches the record, and the switch reads "on, not rebuilt" until the final write;
+  Every published index matches the record, and the switch reads "on, not rebuilt" until the final write. A path edit
+  mid-rebuild, and a new overlapping entry mid-rebuild, are each pinned or refused while `rebuilding` stands; the final
+  write then writes nothing and fails (r5 S-1);
+- **lookups through the overlapping spelling** (r5): a session or worktree opened through B's spelling of A's folder
+  resolves to A and is fenced;
+- **two recorded projects overlapping:** both fenced, the error reported; a leftover `rebuilding` with no YAML and no
+  old doc named by doctor;
 - **switching off** (S4): the index published before the record is unlinked; a publish that fails leaves the record
   and exits non-zero; the renders run after the lock is released; `off` with no record still refreshes and renders; a
   linked worktree's `off` refuses;
