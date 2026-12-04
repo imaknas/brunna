@@ -979,6 +979,16 @@ class Control(Home):
         (other / ".codex").symlink_to(ws / ".codex")
         self.assertEqual(len(runtime_codex.foreign_controls(other)), 1)
 
+    def test_an_empty_skills_folder_is_the_platforms(self):
+        """Linux makes it empty where missing so it can be bound read-only (control_folders): nothing to report; one
+        with something in it is still said."""
+        self.assertIn(runtime_codex.SKILLS_FOLDER, runtime_codex.control_folders())
+        ws = self.tmp / "ws-empty"
+        (ws / runtime_codex.SKILLS_FOLDER).mkdir(parents=True)
+        self.assertEqual(runtime_codex.foreign_controls(ws), [])
+        (ws / runtime_codex.SKILLS_FOLDER / "x").mkdir()
+        self.assertEqual(len(runtime_codex.foreign_controls(ws)), 1)
+
     def test_nested_and_long_s_ones_are_found_but_not_past_the_skipped_folders(self):
         """review S5: planted before the protection came, at any depth"""
         ws = self.tmp / "ws3"

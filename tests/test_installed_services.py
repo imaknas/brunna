@@ -1314,6 +1314,8 @@ class Consumers(Instance):
 
     def test_a_sandboxed_projects_own_service(self):
         import yaml
+        if (why := isolation.projects_refused()):
+            self.skipTest(f"a sandboxed project's own service isn't run here: {why}")
         own = self.tmp / "boxed-svc"
         own.mkdir()
         (own / "mcp.pl").write_text(MCP)

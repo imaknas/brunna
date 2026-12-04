@@ -64,11 +64,12 @@ import hubconf  # noqa: E402
 # per architecture: the audit arch and the syscalls the filter and the supervisor use
 ARCH = {
     "x86_64": dict(audit=0xC000003E, socket=41, connect=42, sendto=44, sendmsg=46, listen=50, socketpair=53,
-                   setsockopt=54, sendmmsg=307, seccomp=317, process_vm_readv=310),
+                   setsockopt=54, sendmmsg=307, seccomp=317, process_vm_readv=310, unshare=272, clone=56),
     "aarch64": dict(audit=0xC00000B7, socket=198, socketpair=199, listen=201, connect=203, sendto=206, setsockopt=208,
-                    sendmsg=211, sendmmsg=269, seccomp=277, process_vm_readv=270),
+                    sendmsg=211, sendmmsg=269, seccomp=277, process_vm_readv=270, unshare=97, clone=220),
 }
-SYS_IO_URING_SETUP, SYS_PIDFD_OPEN, SYS_PIDFD_GETFD = 425, 434, 438
+SYS_IO_URING_SETUP, SYS_PIDFD_OPEN, SYS_PIDFD_GETFD, SYS_CLONE3 = 425, 434, 438, 435
+CLONE_NEWUSER = 0x10000000
 PR_SET_NO_NEW_PRIVS, PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER, PR_SET_DUMPABLE = 38, 1, 36, 4
 SECCOMP_SET_MODE_FILTER = 1
 FLAG_NEW_LISTENER, FLAG_WAIT_KILLABLE_RECV = 1 << 3, 1 << 5
@@ -143,7 +144,10 @@ def assemble(rows: list) -> bytes:
 
 def program(supervised: bool, connect_open: bool = False) -> bytes:
     """The installed service's one filter. supervised: connect goes to the listener; else it is refused, or with
-    connect_open let through (a capability job that declares network: TCP out only, everything else as here)."""
+    connect_open let through (a capability job that declares network: TCP out only, everything else as here). No user
+    namespace is made inside (unshare or clone with CLONE_NEWUSER → EPERM; clone3, whose flags are behind a pointer,
+    → ENOSYS, and the C library falls back to clone): in one it would hold every capability over a mount namespace of
+    its own (landlock_mounts makes the job's namespace before this filter)."""
     s = ARCH[platform.machine()]
     LD, JEQ, JGE, JSET, RET, AND = 0x20, 0x15, 0x35, 0x45, 0x06, 0x54
     arg = (lambda i: 16 + 8 * i)   # the argument's low 32 bits (little endian)
@@ -157,6 +161,9 @@ def program(supervised: bool, connect_open: bool = False) -> bytes:
         (JEQ, "pair", None, s["socketpair"]),
         (JEQ, "deny", None, s["listen"]),
         (JEQ, "deny", None, SYS_IO_URING_SETUP),
+        (JEQ, "userns", None, s["unshare"]),
+        (JEQ, "userns", None, s["clone"]),
+        (JEQ, "nosys", None, SYS_CLONE3),
         (JEQ, "flags3", None, s["sendto"]),
         (JEQ, "flags3", None, s["sendmmsg"]),
         (JEQ, "flags2", None, s["sendmsg"]),
@@ -198,6 +205,10 @@ def program(supervised: bool, connect_open: bool = False) -> bytes:
         (JEQ, "deny", "allow", 6),               # IPV6_2292PKTOPTIONS
         ("seccomp", LD, None, None, arg(1)),     # seccomp(op, flags, …)
         (JSET, "deny", "allow", FLAG_NEW_LISTENER),
+        ("userns", LD, None, None, arg(0)),      # unshare's and clone's flags
+        (JSET, "eperm", "allow", CLONE_NEWUSER),
+        ("eperm", RET, None, None, RET_ERRNO | errno.EPERM),
+        ("nosys", RET, None, None, RET_ERRNO | errno.ENOSYS),
         ("connect", RET, None, None, RET_NOTIF if supervised else RET_ALLOW if connect_open else deny),
         ("allow", RET, None, None, RET_ALLOW),
         ("deny", RET, None, None, deny),

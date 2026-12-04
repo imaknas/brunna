@@ -303,7 +303,8 @@ class Inside(unittest.TestCase):
         lines = (self.ws / "seen").read_text().splitlines()
         return dict(x.split("=", 1) for x in lines if "=" in x)
 
-    needs = unittest.skipUnless(isolation.can_sandbox() is None, "needs this machine's adapter (sandbox-exec, Landlock ABI 4)")
+    needs = unittest.skipUnless(isolation.projects_refused() is None,
+                                "needs this machine's adapter (sandbox-exec, Landlock ABI 4; on Linux a user namespace)")
 
     @needs
     def test_the_entrys_environment_reaches_the_command_and_nothing_outside(self):

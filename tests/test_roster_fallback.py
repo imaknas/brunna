@@ -100,7 +100,7 @@ class Fallback(unittest.TestCase):
 
     def test_sandboxed_run_builds_the_index_and_never_runs_from_the_lines(self):
         import isolation
-        if (why := isolation.can_sandbox()):
+        if (why := isolation.projects_refused()):
             self.skipTest(why)
         state = self.tmp / "state"
         cfg = self.tmp / "config"

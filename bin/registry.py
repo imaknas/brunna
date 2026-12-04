@@ -2321,7 +2321,7 @@ def scheduler_jobs(index: dict, legacy_names: set[str]) -> tuple[list[dict], lis
                 cmd = f"LLM_AUTH=subscription {cmd}"
         elif isolation.sandboxed(doc):
             # a sandboxed project's command job runs under its profile (bin/sandboxed-run; refuses where it can't)
-            cmd = shlex.join(isolation.wrap(name, cwd, ["/bin/sh", "-c", job["run"]]))
+            cmd = shlex.join(isolation.wrap(name, cwd, ["/bin/sh", "-c", job["run"]], job=True))
         else:
             cmd = f"cd {shlex.quote(str(cwd))} && {job['run']}"
         j = {"name": full, "command": cmd, "project": name}

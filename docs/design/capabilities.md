@@ -1151,30 +1151,62 @@ project's services and jobs (sandboxed-run, exit 78), its capability runs (`cap_
 as the project (`as_project`, `brunna test`) with the reason and the fix. Installed services don't need it: they
 write no project's folder.
 
-Not covered, and said so (Seatbelt denies these by name; `runtime-files-locked` stays undeclared on Linux): a
-protected name that isn't there when the process starts, outside the runtime folders (a file such as the MCP list at
-the top of the workspace, a skills folder); one in a checkout made after it started, or one that had no runtime folder
-of its own then (that checkout isn't pinned, so it can be moved aside and a folder of the process's own put there);
-anything
-deeper than the workspace and its checkouts. `render-project-settings` still reports and removes what the platform
-didn't write there. Links inside a bound folder are kept as they are, their targets as writable as before (as on
-macOS). A process started before this change keeps its old view until it restarts.
+Not covered, and said so (Seatbelt denies these by name; `runtime-files-locked` stays undeclared on Linux):
+
+- a protected file that isn't there when the process starts, outside the runtime folders and the protected folders:
+  the MCP list at the top of the workspace is a file, and a file can't be made empty in advance without the project
+  seeing it (a runtime's skills folder is a folder, declared by its adapter's `control_folders`, and made empty);
+- anything deeper than the workspace and, for a capability run or the platform's work as the project, its checkouts;
+- a protected file or folder **replaced from outside while the process runs** (renamed over, removed and made again,
+  checked out by git, a runtime folder emptied and removed by git and made again): the bind holds the old one, and the
+  new one is writable inside. A service is restarted for it: `sandboxed-run` records what its binds hold when it starts
+  (`isolation.record_locks`: device, inode and birth time of each protected name, or that it isn't there), and
+  `render-services` restarts a running sandboxed service whose record differs, is missing or is from an older
+  `isolation.LOCKS_V` (one started before an upgrade: restarted once). Between the change and render-services' next
+  pass (up to 15 minutes) the service can write it; a scheduled job or capability run keeps it until it ends. Measured
+  in the container: a protected file renamed over from outside is written from inside before the restart;
+- links inside a bound folder are kept as they are, their targets as writable as before (as on macOS).
+
+`render-project-settings` still reports and removes what the platform didn't write there.
 
 ### Detection and what the owner is told
 
-`landlock_mounts.probe()` → None, or `(kind, why)`: `apparmor` when the sysctl is on and `unshare` itself succeeded
-(AppArmor's restriction lets it, then refuses the maps or the mounts), with whether `/etc/apparmor.d/brunna-userns` is
-missing or doesn't cover this interpreter; `other` for everything else (a container's seccomp profile refusing
-`unshare`, user namespaces off). `brunna init` prints, on Linux only:
+`landlock_mounts.probe()` → None, or `(kind, why)`. The probe is a child process that makes its namespace as `enter`
+does, mounts a fresh tmpfs over `/tmp` inside it (so it writes nothing to any disk and asks for no folder of the
+platform's), and runs the whole sequence there: a folder bound read-only, its writable entry re-opened, the
+capabilities dropped. `apparmor` when the sysctl is on and `unshare` itself succeeded (AppArmor's restriction lets it,
+then refuses the maps or the mounts), with whether `/etc/apparmor.d/brunna-userns` is missing or doesn't cover this
+interpreter; `other` for everything else (a container's seccomp profile refusing `unshare`, user namespaces off). A
+yes is kept for the process, a no is tried again after 5 minutes. `brunna init` prints, on Linux only, before it
+installs any service (with `--no-launchd` too):
 
     <hub>/bin/py <hub>/bin/landlock_mounts.py --apparmor-profile | sudo tee /etc/apparmor.d/brunna-userns >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/brunna-userns
 
-`brunna doctor` has a row (red when a project is sandboxed) with the reason and that command, or what to allow.
+`brunna doctor` has a row (red when a project is sandboxed) with the reason and that command, or what to allow. CI's
+`test-linux-egress` job runs the same command, taken from `landlock_mounts.apparmor_command()`.
 
 The profile attaches to the platform's Python as AppArmor sees it exec'd (links resolved) and grants only `userns`,
-`flags=(unconfined)`, as Ubuntu's own profiles do for browsers and container tools. Everything that interpreter runs
-gains it, the sandboxed processes too, which Landlock keeps from mounting anything in one. A new Python (uv moves to
-another patch release) needs the profile installed again; doctor says so.
+`flags=(unconfined)`, as Ubuntu's own profiles do for browsers and container tools. A virtual environment's `python` is
+a link to its base interpreter, so **every venv made from the same CPython** is covered too, not only the platform's,
+and everything any of them runs gains it. Inside a sandbox it buys nothing: the seccomp filter of every sandboxed
+process (`landlock._seccomp`, `landlock_egress.program`) refuses `unshare` and `clone` with `CLONE_NEWUSER` (EPERM)
+and `clone3` (ENOSYS, whose flags are behind a pointer; the C library falls back to `clone`), installed after the
+process's own namespace is made, and Landlock refuses every mount besides. A new Python (uv moves to another patch
+release) needs the profile installed again; doctor says so.
+
+### After the blind review (12-04)
+
+- A checkout is pinned whenever anything in it is bound, not only when it holds a runtime folder (a checkout with only
+  the MCP list could be moved aside and replaced).
+- A project's services and scheduled jobs (`sandboxed-run --service`, and `--job` from `registry.scheduler_jobs`) get
+  the checkouts' folder read-only whole, so a checkout made after they started isn't writable to them for their whole
+  life. Its capability runs and the platform's own work as the project (`project_git`, git hooks, `brunna test`, the
+  session worktree hook) keep it writable: they make and remove checkouts. No service or job of a project is known to
+  make checkouts; one that does now fails with a read-only file system and must go through the platform.
+- The protected folders (`control_folders`: Codex's `.agents`) are made empty where missing and bound; an empty one is
+  not reported as planted.
+- `exec_service` closes every descriptor above 2 before the exec; `landlock.restrict` clears the ambient capabilities
+  for every plan, a plan without locks included.
 
 ### Measured (12-04)
 

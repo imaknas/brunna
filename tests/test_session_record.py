@@ -877,8 +877,11 @@ class WorktreeMail(tbs.WorktreeFixture):
 
     def test_a_letter_and_a_reminder_come_as_one_output(self):
         """Printed apart they'd be two JSON documents, which the runtime reads as none: the letter told, and lost."""
+        import isolation
         for project in ("open", "box"):
             with self.subTest(project=project):
+                if project == "box" and (why := isolation.projects_refused()):
+                    self.skipTest(f"its hook runs as the sandboxed project, which this machine refuses: {why}")
                 wt = self.behind(project)
                 self.letter_to(project, f"for {project}", typ="request")
                 out = self.hook_out("nudge", wt, "PostToolUse", tool_input={"command": "git commit -m x"})

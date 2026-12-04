@@ -42,8 +42,9 @@ jobs:
       # unprivileged user namespaces), so a sandboxed project's protected files are bound read-only here
       # (docs/design/capabilities.md, "12-04: the protected files on Linux")
       - run: |
-          bin/py bin/landlock_mounts.py --apparmor-profile | sudo tee /etc/apparmor.d/brunna-userns >/dev/null
-          sudo apparmor_parser -r /etc/apparmor.d/brunna-userns
+          cmd=$(bin/py -c 'import sys; sys.path.insert(0, "bin"); import landlock_mounts as m; print(m.apparmor_command())')
+          echo "$cmd"
+          sh -c "$cmd"
       # the tests' temp folder outside the system's, as bin/linux-test makes it (every sandbox may read /tmp)
       - run: |
           mkdir -m 700 -p "$HOME/tmp"

@@ -1573,7 +1573,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_the_whole_way(self):
         import isolation
-        if (why := isolation.can_sandbox()):
+        if (why := isolation.projects_refused()):
             self.skipTest(f"this machine can't sandbox the project's job: {why}")
         tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)

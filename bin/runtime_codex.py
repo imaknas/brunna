@@ -244,6 +244,12 @@ def control_root() -> tuple[str, tuple[str, ...]]:
     return TOOL_FOLDER, ()
 
 
+def control_folders() -> list[str]:
+    """runtime_ports' control port (optional): its skills folder is a folder; made empty where it isn't there, so a
+    sandboxed project's services can't make one first (landlock_mounts)."""
+    return [SKILLS_FOLDER]
+
+
 def session_folders(workspace) -> list[pathlib.Path]:
     """Where its sessions start: the folder itself (where Codex makes its own worktrees isn't measured; a nested .codex is
     covered by the control names at any depth)."""
@@ -285,10 +291,20 @@ def foreign_controls(workspace, owned=None, written=None) -> list[str]:
                     out.append(_("{file} can't be listed ({why})", file=rel, why=e))
             elif rel == SKILLS_FOLDER and owned:
                 out += _skills_folder(ws, owned)
+            elif rel == SKILLS_FOLDER and _empty_folder(here / n):
+                pass   # nothing in it to load: the platform makes it empty (control_folders)
             else:
                 out.append(_("{file} would be loaded by its Codex sessions", file=rel))
         dirs[:] = [d for d in dirs if d not in names and d not in FOREIGN_SKIP]
     return out
+
+
+def _empty_folder(p: pathlib.Path) -> bool:
+    """A real folder (not a link) with nothing in it."""
+    try:
+        return not p.is_symlink() and p.is_dir() and not any(p.iterdir())
+    except OSError:
+        return False
 
 
 def _as_written(ws: pathlib.Path, rel: str, written: dict) -> bool:

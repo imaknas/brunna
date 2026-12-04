@@ -95,7 +95,12 @@ DEVICES = ["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty", 
 
 # seccomp: per architecture (audit arch, socket's number)
 PR_SET_NO_NEW_PRIVS, PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 38, 22, 2
-ARCH = {"x86_64": (0xC000003E, 41, 53), "aarch64": (0xC00000B7, 198, 199)}   # audit arch, socket, socketpair
+PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL = 47, 4
+# audit arch, socket, socketpair, unshare, clone
+ARCH = {"x86_64": (0xC000003E, 41, 53, 272, 56), "aarch64": (0xC00000B7, 198, 199, 97, 220)}
+SYS_CLONE3 = 435   # unified table
+CLONE_NEWUSER = 0x10000000
+EPERM, ENOSYS = 1, 38
 X32_BIT = 0x40000000
 AF_UNIX = 1
 SOCK_STREAM, SOCK_SEQPACKET = 1, 5
@@ -156,6 +161,12 @@ def guarantees() -> set[str]:
     return {"own-writes-only", "isolated-reads", "declared-port-only", "unix-sockets-blocked", "no-mounts",
             *(["signals-blocked"] if abi() >= SIGNAL_ABI else []),
             *(["runtime-folders-locked"] if landlock_mounts.probe() is None else [])}
+
+
+def lock_snapshot(pol: dict) -> dict:
+    """isolation.py's backend interface (optional): what a service's binds would hold, by identity
+    (landlock_mounts.snapshot), recorded when it starts and compared by render-services."""
+    return landlock_mounts.snapshot(landlock_mounts.spec(pol))
 
 
 def guarantee_problem(g: str) -> str | None:
@@ -260,7 +271,10 @@ def plan(pol: dict, dirs: list, port: int | None = None) -> dict:
     write = [*own, *extra, *[pathlib.Path(t) for t in TMP]]
     readable = [pathlib.Path(os.path.realpath(r)) for r in pol.get("read") or []]   # the registry index (policy.read)
     return {"read": [*read_roots(denied(pol)), *readable], "write": write, "devices": [pathlib.Path(d) for d in DEVICES],
-            "bind": [int(port)] if port else [], "locks": landlock_mounts.spec(pol)}
+            "bind": [int(port)] if port else [],
+            # the checkouts' folder read-only unless the caller says it may write there (sandboxed-run: the platform's
+            # own work as the project, not a service or a scheduled job)
+            "locks": landlock_mounts.spec(pol, open_entries=bool(pol.get("checkouts_open")))}
 
 
 # ---------- the capability runner's jobs (docs/design/capabilities.md, "12-04: the runner on Linux") ----------
@@ -278,7 +292,7 @@ def cap_plan(pol: dict, spec: dict) -> dict:
     write = [ws, *[pathlib.Path(os.path.realpath(w)) for w in spec.get("write") or []], *[pathlib.Path(t) for t in TMP]]
     readable = [pathlib.Path(os.path.realpath(r)) for r in [*(pol.get("read") or []), *(spec.get("read") or [])]]
     return {"read": [*read_roots(denied(pol)), *readable], "write": write, "devices": [pathlib.Path(d) for d in DEVICES],
-            "bind": [], "network": bool(spec.get("network")), "locks": landlock_mounts.spec(pol)}
+            "bind": [], "network": bool(spec.get("network")), "locks": landlock_mounts.spec(pol, open_entries=True)}
 
 
 def cap_render(pol: dict, cap: str, spec: dict) -> tuple[str, str]:
@@ -380,9 +394,13 @@ def _add_path(fd: int, path: pathlib.Path, access: int, nofollow: bool = False) 
 def _seccomp() -> None:
     """socket(AF_UNIX) → EACCES; socketpair() of any type but stream or seqpacket → EACCES (a datagram pair can sendto
     any local datagram socket by its path or abstract name, the journal's or syslog's among them, without socket());
-    io_uring_setup → EACCES; a foreign architecture or x32 → EACCES; all else allowed."""
-    audit, nr_socket, nr_socketpair = ARCH[platform.machine()]
+    io_uring_setup → EACCES; unshare or clone with CLONE_NEWUSER → EPERM, clone3 → ENOSYS (its flags are behind a
+    pointer: the C library falls back to clone), so no user namespace is made inside, where it would have every
+    capability over a mount namespace of its own (installed after landlock_mounts' own namespace is made); a foreign
+    architecture or x32 → EACCES; all else allowed."""
+    audit, nr_socket, nr_socketpair, nr_unshare, nr_clone = ARCH[platform.machine()]
     ld, jeq, jge, ret, and_ = 0x20, 0x15, 0x35, 0x06, 0x54   # BPF_LD|W|ABS, JMP|JEQ|K, JMP|JGE|K, RET|K, ALU|AND|K
+    jset = 0x45   # JMP|JSET|K
     allow, deny = 0x7FFF0000, 0x00050000 | EACCES
     # (code, jump-if-true label, jump-if-false label, k): labels resolved to offsets below
     prog_l = [
@@ -391,6 +409,9 @@ def _seccomp() -> None:
         ("nr", ld, None, None, 0),                 # nr
         (jge, "deny", None, X32_BIT),              # x32 on x86_64 (never reached on aarch64)
         (jeq, "deny", None, SYS_IO_URING_SETUP),
+        (jeq, "userns", None, nr_unshare),
+        (jeq, "userns", None, nr_clone),
+        (jeq, "nosys", None, SYS_CLONE3),
         (jeq, "socket", None, nr_socket),
         (jeq, "pair", "allow", nr_socketpair),
         ("socket", ld, None, None, 16),            # args[0], low 32 bits: the domain
@@ -399,8 +420,12 @@ def _seccomp() -> None:
         (and_, None, None, 0xFFFFFFFF & ~SOCK_FLAGS),
         (jeq, "allow", None, SOCK_STREAM),
         (jeq, "allow", "deny", SOCK_SEQPACKET),
+        ("userns", ld, None, None, 16),            # args[0], low 32 bits: the flags (unshare's and clone's)
+        (jset, "eperm", "allow", CLONE_NEWUSER),
         ("allow", ret, None, None, allow),
         ("deny", ret, None, None, deny),
+        ("eperm", ret, None, None, 0x00050000 | EPERM),
+        ("nosys", ret, None, None, 0x00050000 | ENOSYS),
     ]
     labels, rows = {}, []
     for i, row in enumerate(prog_l):
@@ -435,6 +460,10 @@ def restrict(p: dict, seccomp=None) -> None:
         raise OSError(0, can_sandbox() or "no Landlock")
     if p.get("locks"):
         landlock_mounts.enter(p["locks"])
+    # nothing it runs holds an ambient capability, whatever started it (with locks, enter has cleared them already)
+    if libc().prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0):
+        e = ctypes.get_errno()
+        raise OSError(e, f"clearing ambient capabilities: {os.strerror(e)}")
     fs = fs_handled(v)
     scoped = (SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL) if v >= SIGNAL_ABI else 0
     net = NET_BIND_TCP | (NET_CONNECT_TCP if "connect" in p else 0)
@@ -469,6 +498,11 @@ def restrict(p: dict, seccomp=None) -> None:
         os.close(fd)
 
 
+def _maxfd() -> int:
+    n = os.sysconf("SC_OPEN_MAX")
+    return n if n > 0 else 1 << 16
+
+
 def exec_service(pol: dict, dirs: list, port: int | None, argv: list[str], entry=None):
     """Restrict this process and exec argv (looked up on PATH), with a service's entry (isolation.Entry) applied once
     the rules are in force. Raises OSError when the sandbox can't be applied (nothing was run); a log that can't be
@@ -495,6 +529,8 @@ def exec_service(pol: dict, dirs: list, port: int | None, argv: list[str], entry
                 os._exit(73)
             os.dup2(fd, 1)
             os.dup2(fd, 2)
+    # nothing but stdin, stdout and stderr reaches it: a descriptor opened outside could reach what its rules don't
+    os.closerange(3, _maxfd())
     try:
         os.execvpe(argv[0], argv, env)
     except OSError as e:   # sandboxed fine, the command itself can't start: say that, like a shell would

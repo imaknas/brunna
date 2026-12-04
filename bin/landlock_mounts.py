@@ -7,27 +7,33 @@ before Landlock and seccomp are applied (landlock.restrict). Only those paths: t
 Standard library only (ctypes); the new mount API (open_tree, mount_setattr, move_mount: Linux 5.12, below the 6.7 the
 port rules need), so every bind goes through a descriptor opened without following a link.
 
-What is bound, from the neutral policy (policy.protect_roots, policy.protect; the same names Seatbelt denies):
+What is bound, from the neutral policy (policy.protect_roots, protect, protect_folders; the same names Seatbelt denies):
   each runtime's own folder in the workspace   read-only whole, made first when missing (an empty folder, which git
-                                               doesn't see), its writable entries made when missing and re-opened
-                                               read-write inside it (its worktrees)
-  in each checkout in a writable entry          its own runtime folders, read-only, where present (the checkout itself
-                                               then pinned: it can't be moved aside and replaced by one of its own)
-  each other protected name, at the workspace   read-only (a file, or a folder named whole); a folder named only as the
-  and in each of those checkouts                entry itself is pinned (bound onto itself: it can't be moved, removed or
-                                               replaced), where present
+                                               doesn't see), its writable entries (the checkouts' folder) made when
+                                               missing: read-only with the rest for a project's services and scheduled
+                                               jobs (they run for long and make no checkout); re-opened read-write for
+                                               a capability run and the platform's own work as the project (spec open)
+  in each checkout there, when re-opened        its own runtime folders and protected names, read-only, where present;
+                                               the checkout itself pinned whenever anything in it is bound (it can't be
+                                               moved aside and replaced by one of the process's own)
+  each other protected name at the workspace   read-only (a file, or a folder named whole); a folder named only as the
+                                               entry itself is pinned (bound onto itself: it can't be moved, removed or
+                                               replaced), where present; a protected folder (protect_folders) is made
+                                               empty first where missing
   the same wherever else the namespace shows the workspace (another mount of its file system whose root holds it: a
   bind of a parent, a btrfs top level mounted elsewhere), since Landlock's rule on the workspace's folder holds there too
 Refused (OSError, nothing run): a link at any of those names or on the way to one (it would be followed to its target,
 and the name itself left free), a runtime folder that is a file, a protected file with another hard link (it would
 be written through that one), a mount showing only part of the workspace elsewhere, any step of the namespace or a bind
 that fails.
-Not covered (a bind needs something there when the process starts): a protected name that isn't there yet outside the
-runtime folders (a file at the top of the workspace, or anywhere deeper), one in a checkout made since it started or
-that had no runtime folder of its own then, and a protected name deeper than the top of the workspace and its
-checkouts. macOS denies those by name
-(runtime-files-locked); here the platform's renderer reports what it didn't write (render-project-settings). Links
-inside a bound folder are left as they are, their targets as writable as before (as on macOS).
+Not covered (a bind holds what was there when the process started): a protected file that isn't there yet outside the
+runtime and protected folders (a file at the top of the workspace, or anywhere deeper), a protected name deeper than the
+top of the workspace and its checkouts, and one replaced from outside while the process runs (renamed over, removed and
+made again, checked out by git): the bind keeps the old one and the new one is writable inside. A running service is
+restarted for that: snapshot() is recorded as it starts and compared by render-services (isolation.locks_stale), up to
+15 minutes later; a job or capability run keeps it until it ends. macOS denies all of these by name
+(runtime-files-locked); here the platform's renderer also reports what it didn't write (render-project-settings).
+Links inside a bound folder are left as they are, their targets as writable as before (as on macOS).
 
 The process maps only its own uid and gid (caps drop at exec as usual), and its ambient and bounding capabilities are
 cleared before the exec, so nothing it runs holds a capability in the namespace; Landlock then refuses every mount,
@@ -104,18 +110,24 @@ def _fail(what: str):
 
 # ---------- the spec: what a plan carries ----------
 
-def spec(pol: dict) -> dict | None:
+def spec(pol: dict, open_entries: bool = False) -> dict | None:
     """The neutral names to bind for this policy's workspace: {workspace, roots: [{name, writable}], names: [{name,
-    tree}]}; None when there is no workspace or nothing is protected. Names under a runtime's own folder are left out
-    (the folder is bound whole)."""
+    tree}], make: [name], open: bool}; None when there is no workspace or nothing is protected. Names under a runtime's
+    own folder are left out (the folder is bound whole). make: the protected names that are folders (policy
+    protect_folders), made empty at the top of the workspace where missing. open: the runtime folders' writable entries
+    (the checkouts' folder) re-opened read-write inside them (a capability run, and the platform's own work as the
+    project, which makes and removes checkouts); otherwise read-only with the rest (a project's services and
+    scheduled jobs, which run for long and make no checkout)."""
     ws = pol.get("workspace")
     roots = [{"name": r["name"], "writable": list(r.get("writable") or [])} for r in pol.get("protect_roots") or []]
     tops = {r["name"] for r in roots}
     names = [{"name": c["name"], "tree": bool(c["tree"])} for c in pol.get("protect") or []
              if pathlib.PurePosixPath(c["name"]).parts[0] not in tops]
+    listed = {n["name"] for n in names}
+    make = [f for f in pol.get("protect_folders") or [] if f in listed and "/" not in f]
     if not ws or not (roots or names):
         return None
-    return {"workspace": os.path.realpath(ws), "roots": roots, "names": names}
+    return {"workspace": os.path.realpath(ws), "roots": roots, "names": names, "make": make, "open": bool(open_entries)}
 
 
 def _plain(name) -> bool:
@@ -137,7 +149,10 @@ def check_spec(d) -> dict:
     if not isinstance(names, list) or not all(
             isinstance(n, dict) and _plain(n.get("name")) and isinstance(n.get("tree"), bool) for n in names):
         raise ValueError("the plan's locked names are not a list of names")
-    return {"workspace": d["workspace"], "roots": roots, "names": names}
+    make, opened = d.get("make"), d.get("open")
+    if not isinstance(make, list) or not all(_plain(m) and "/" not in m for m in make) or not isinstance(opened, bool):
+        raise ValueError("the plan's locks don't say which folders to make and whether checkouts are writable")
+    return {"workspace": d["workspace"], "roots": roots, "names": names, "make": make, "open": opened}
 
 
 # ---------- walking without following a link ----------
@@ -187,8 +202,10 @@ def _hard_links(fd: int, path: str, skip: set[str] = frozenset()) -> None:
     st = os.fstat(fd)
     if stat.S_ISREG(st.st_mode):
         if st.st_nlink > 1:
-            raise OSError(errno.EMLINK, f"{path} has another hard link, through which it could be written; remove the "
-                                        "other link")
+            raise OSError(errno.EMLINK, f"{path} (a file its sessions load) has {st.st_nlink} names on the disk (hard "
+                                        "links): a write through another name would change it past its read-only bind, "
+                                        "so its services, jobs and capability runs are refused; remove the other names "
+                                        f"(find them with: find <the file system> -samefile {path})")
         return
     if not stat.S_ISDIR(st.st_mode):
         return
@@ -361,9 +378,10 @@ def _lock_place(place: int, rel: str, sp: dict, opened: list[int], locked: list[
         if not stat.S_ISDIR(os.fstat(fd).st_mode):
             raise OSError(errno.ENOTDIR, f"{at(r['name'])} is not a folder")
         _hard_links(fd, at(r["name"]), set(r["writable"]))
-        # the writable entries cloned as they are now (read-write), before the folder is bound over them
+        # the writable entries cloned as they are now (read-write), before the folder is bound over them; only where
+        # they stay writable (sp["open"]): otherwise they are read-only with the rest of the folder
         keep = []
-        for w in r["writable"]:
+        for w in r["writable"] if sp.get("open") else []:
             wfd = _walk(fd, w, at(r["name"]))
             if wfd is None:
                 continue
@@ -415,6 +433,8 @@ def enter(sp: dict) -> list[str]:
                 raise OSError(errno.ENOTDIR, f"{r['name']} in {ws_path} is not a folder")
             for w in r["writable"]:
                 opened.append(_step(fd, w, f"{r['name']}/{w}", make=True))
+        for m in sp.get("make") or []:   # the protected folders, so there is something to bind (empty)
+            opened.append(_step(ws, m, m, make=True))
         want = os.fstat(ws)
         _unshare()
         checks = []
@@ -437,16 +457,17 @@ def enter(sp: dict) -> list[str]:
             mine: list[str] = []
             _lock_place(rfd, "", sp, opened, mine)
             # the checkouts only now, walked from the workspace through the binds just made (one opened before would
-            # bind under the read-only folder's old view, where nothing sees it)
-            for rel, fd in _checkouts(rfd, sp["roots"]):
+            # bind under the read-only folder's old view, where nothing sees it); with the checkouts' folder read-only
+            # (not sp["open"]) they are read-only whole already
+            for rel, fd in _checkouts(rfd, sp["roots"]) if sp.get("open") else []:
                 opened.append(fd)
                 held = []
-                for r in sp["roots"]:
-                    if (x := _walk(fd, r["name"], rel)) is not None:
-                        held.append(x)
+                for x in [*sp["roots"], *sp["names"]]:
+                    if (h := _walk(fd, x["name"], rel)) is not None:
+                        held.append(h)
                 opened += held
-                if held:   # pinned first: one moved away could be replaced by a folder of its own under that name
-                    fd = _bind(fd, ro=None)
+                if held:   # pinned first, whenever anything in it is bound: one moved away could be replaced by a
+                    fd = _bind(fd, ro=None)   # folder of its own under that name, with its own protected files
                     opened.append(fd)
                 _lock_place(fd, rel, sp, opened, mine)
             checks.append((rfd, route, mine))
@@ -482,6 +503,52 @@ def enter(sp: dict) -> list[str]:
                 pass
 
 
+def snapshot(sp: dict | None) -> dict[str, str | None]:
+    """What a service's binds hold, by identity ("<dev>:<inode>", None where nothing is there), taken before it starts
+    and again by render-services: a bind holds the file or folder it was made on, so one replaced from outside since
+    (renamed over, removed and made again, checked out by git), or a protected name made since where nothing was, is
+    writable in the running service's namespace until it restarts (render-services restarts it on a difference). The
+    top of the workspace only: a service's checkouts' folder is read-only whole (not sp["open"])."""
+    if not sp:
+        return {}
+    out: dict[str, str | None] = {}
+    for rel in [*(r["name"] for r in sp["roots"]), *(n["name"] for n in sp["names"])]:
+        path = os.path.join(sp["workspace"], rel)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            out[rel] = None
+            continue
+        # the inode number alone isn't enough: one removed and made again often gets the same number back; its birth
+        # time is new (statx; st_birthtime where the OS has it), and stays as it is while the file is written in place
+        born = getattr(st, "st_birthtime", None)
+        born = _birth_ns(path) if born is None else int(born * 1e9)
+        out[rel] = f"{st.st_dev}:{st.st_ino}:{born if born is not None else st.st_ctime_ns}"
+    return out
+
+
+STATX = {"x86_64": 332, "aarch64": 291}
+AT_SYMLINK_NOFOLLOW, STATX_BTIME = 0x100, 0x800
+
+
+def _birth_ns(path: str) -> int | None:
+    """statx's birth time of path (not following a link), None where the file system doesn't keep one (the caller then
+    uses the change time: a restart too many, never one too few)."""
+    import platform
+    nr = STATX.get(platform.machine())
+    if nr is None or not sys.platform.startswith("linux"):
+        return None
+    buf = ctypes.create_string_buffer(256)
+    if libc().syscall(nr, ctypes.c_int(-100), os.fsencode(path), ctypes.c_int(AT_SYMLINK_NOFOLLOW),
+                      ctypes.c_uint(STATX_BTIME), buf):   # AT_FDCWD
+        return None
+    mask, = struct.unpack_from("=I", buf, 0)
+    if not mask & STATX_BTIME:
+        return None
+    sec, nsec = struct.unpack_from("=qI", buf, 80)
+    return sec * 1_000_000_000 + nsec
+
+
 # ---------- whether this machine can (tried, never guessed) ----------
 
 def _child_probe() -> int:
@@ -496,7 +563,8 @@ def _child_probe() -> int:
         folder = os.path.join(top, "ws")
         os.makedirs(folder)
         os.chdir(folder)   # the one it started in may be under the tmpfs now
-        enter({"workspace": folder, "roots": [{"name": "locked", "writable": ["open"]}], "names": []})
+        enter({"workspace": folder, "roots": [{"name": "locked", "writable": ["open"]}], "names": [], "make": [],
+               "open": True})
         try:
             with open(os.path.join(folder, "locked", "f"), "w"):
                 pass
@@ -593,7 +661,8 @@ def python() -> str:
 def profile_text(py: str | None = None) -> str:
     """The profile: the platform's Python stays unconfined, as every other program of the user's, and may make user
     namespaces (what Ubuntu's own profiles grant browsers and container tools). Whatever that interpreter runs gains
-    that, the sandboxed processes too (which Landlock keeps from mounting anything in one)."""
+    that, and every venv made from the same CPython (a venv's python is a link to it); not a sandboxed process, whose
+    seccomp filter refuses a new user namespace."""
     py = py or python()
     if any(c in py for c in '"\n\\'):
         raise ValueError(f"the interpreter's path can't be written into a profile: {py!r}")

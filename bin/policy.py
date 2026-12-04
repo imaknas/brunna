@@ -24,6 +24,8 @@ policy(name, doc, index) → {
   protect:            what its sessions load settings, hooks and tools from ([{name, tree}] matched at any depth under
                       the workspace; the runtime's control port): written by nothing of the project's, only by the
                       platform. Empty (and doctor says so) when the runtime can't name them
+  protect_folders:    the protected names that are folders (the control port's control_folders): made empty where
+                      missing before Linux binds them read-only (landlock_mounts)
   protect_roots:      each runtime's own folder in the project with the entries in it that stay writable
                       ([{name, writable}], the control port's control_root): its services and jobs create or change
                       nothing else there (the macOS profile; sessions keep protect plus each entry present)
@@ -249,6 +251,21 @@ def protect_roots() -> list[dict]:
         got = fn() if callable(fn) else None
         if got and (x := {"name": got[0], "writable": list(got[1])}) not in out:
             out.append(x)
+    return out
+
+
+def protect_folders() -> list[str]:
+    """Each protected runtime's protected names that are folders (the control port's optional control_folders): where
+    none is there, Linux makes an empty one before binding it read-only."""
+    import runtime_ports
+    out = []
+    for name in runtime_ports.protected_runtimes():
+        try:
+            rt = runtime_ports.load(name, ports=("control",))
+        except runtime_ports.Unsupported:
+            continue
+        fn = getattr(rt, "control_folders", None)
+        out += [f for f in (fn() if callable(fn) else []) if f not in out]
     return out
 
 
@@ -728,6 +745,7 @@ def policy(name: str, doc: dict, index: dict) -> dict:
         "env": {**cache_env(d["workspace"], {**doc, "name": name}), **pre_commit_env(d["workspace"], doc)},
         "protect": protect(),
         "protect_roots": protect_roots(),
+        "protect_folders": protect_folders(),
         "other_projects": others + others_memory(name, doc, index),
         "deny_write": _uniq([hubconf.ROOT, hubconf.p("git_origin"), copies, *instance_dirs(),
                              *([hubconf.BUS_DIR] if outbox else []), *platform_python(),

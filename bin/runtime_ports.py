@@ -117,6 +117,9 @@ The current interfaces (the other layers get added one at a time, following the 
                                                          that stay writable (its worktrees): a sandboxed project's
                                                          services and jobs create or change nothing else in it (one
                                                          rule, docs/design/runtime-versions.md section 7)
+    control_folders() -> [name]  (optional)        protected names (control_paths) that are folders: where none is
+                                                   there, Linux makes an empty one before binding it read-only
+                                                   (landlock_mounts; a name that isn't there can't be bound)
   sessions (part of layer 1):
     alive(sid) -> bool, live_sessions() -> set[str] (raises SessionsUnknown when the lookup fails: never an empty set for
     "couldn't look"), context_size(sid) -> int | None (how many tokens resuming would

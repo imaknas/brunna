@@ -294,7 +294,7 @@ class MemorySync(Base):
         p = subprocess.run([sys.executable, str(BIN / "project_git.py"), "sync-memory", "proj"], cwd=self.tmp, env=env,
                            capture_output=True, text=True, timeout=120)
         leaked = self.marker.exists() and "secret" in self.marker.read_text()
-        if isolation.can_sandbox() is not None:   # refused: nothing ran at all
+        if isolation.projects_refused() is not None:   # refused: nothing ran at all
             self.assertFalse(leaked, p.stderr)
             return
         # sandboxed: the note reached the bare repo, and only the bundle path can have put it there (offline, the old

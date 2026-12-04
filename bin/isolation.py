@@ -84,10 +84,14 @@ GUARANTEES = {
     "unix-sockets-blocked": "unix-domain sockets can't be created (no D-Bus, no systemd user manager)",
     "signals-blocked": "the owner's other processes can't be signalled",
     "runtime-files-locked": "what its sessions load settings, hooks and tools from can't be written (policy protect)",
-    "runtime-folders-locked": "each runtime's own folder in the project (policy protect_roots, its writable entries "
-                              "aside) and in each checkout in those, and every protected name (policy protect) there "
-                              "when it starts, can't be written; a name made later where nothing was is "
-                              "runtime-files-locked's",
+    "runtime-folders-locked": "each runtime's own folder in the project (policy protect_roots: whole, checkouts included, "
+                              "for its services and scheduled jobs; its checkouts' folder writable for its capability "
+                              "runs and the platform's work as it, with each checkout holding a protected name pinned "
+                              "and bound the same) and every protected name (policy protect) there when it starts, the "
+                              "protected folders made first, can't be written. Not covered: a protected file made later "
+                              "where nothing was, deeper in the project, or replaced from outside while it runs (a "
+                              "running service is restarted at render-services' next pass, up to 15 minutes; a job or "
+                              "run keeps it until it ends): runtime-files-locked's",
     "git-dirs-fenced": "for a project whose git goes through the platform (policy git_fence), no git dir can be written "
                        "or made anywhere: no .git, no HEAD that isn't a folder (docs/design/git-broker.md)",
     "no-mounts": "nothing can be mounted, attached as a disk or unmounted: no file system it built or reached appears "
@@ -161,9 +165,11 @@ def _run(options: list[str], argv: list[str]) -> list[str]:
     return [py, "-I", "-B", script, *options, "--", *argv]
 
 
-def wrap(project: str, cwd, argv: list[str], port: int | None = None) -> list[str]:
-    """argv → the same command through bin/sandboxed-run."""
-    return _run(["--project", project, "--cwd", str(cwd), *(["--port", str(int(port))] if port else [])], argv)
+def wrap(project: str, cwd, argv: list[str], port: int | None = None, job: bool = False) -> list[str]:
+    """argv → the same command through bin/sandboxed-run. job: one of the project's own scheduled jobs (its checkouts'
+    folder read-only, as for its services; the platform's own work as the project may make and remove checkouts)."""
+    return _run(["--project", project, "--cwd", str(cwd), *(["--port", str(int(port))] if port else []),
+                 *(["--job"] if job else [])], argv)
 
 
 def wrap_service(project: str, cwd, svc: dict, words: list[str]) -> list[str]:
@@ -403,6 +409,59 @@ def unmet(pol: dict) -> str | None:
         return (f"its policy needs {', '.join(missing)}, which the {name} adapter can't give on this system"
                 + "".join(f": {w}" for w in whys))
     return None
+
+
+# ---------- what a running service's binds hold (Linux: landlock_mounts.snapshot) ----------
+# A bind holds the file or folder it was made on: one replaced from outside since (renamed over, removed and made
+# again, checked out by git), or a protected name made since where nothing was, is writable in a running service's
+# namespace. sandboxed-run records what its binds hold when a service starts; render-services compares it every run and
+# restarts a service whose record differs, is missing or is from an older LOCKS_V (one started before an upgrade).
+LOCKS_V = 1
+
+
+def lock_snapshot(pol: dict) -> dict | None:
+    """The adapter's snapshot of what a service's binds would hold (None: this adapter has none to compare; Seatbelt
+    denies by name, so nothing goes stale)."""
+    a = adapter()
+    fn = getattr(a[1], "lock_snapshot", None) if a else None
+    return fn(pol) if fn else None
+
+
+def lock_record(project: str, service: str) -> pathlib.Path:
+    return hubconf.STATE / "service-locks" / project / f"{service}.json"
+
+
+def record_locks(project: str, service: str, pol: dict) -> None:
+    """Written by sandboxed-run as the service starts, before its binds are made (a file replaced in between differs
+    from the record: a restart too many, never one too few). Raises OSError when it can't be written."""
+    snap = lock_snapshot(pol)
+    if snap is None:
+        return
+    path = lock_record(project, service)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    hubconf.write_atomic(path, json.dumps({"v": LOCKS_V, "snapshot": snap}, sort_keys=True) + "\n")
+
+
+def locks_stale(project: str, service: str, pol: dict) -> str | None:
+    """Why a running service's binds no longer hold what its sessions load (it is restarted), or None."""
+    snap = lock_snapshot(pol)
+    if snap is None:
+        return None
+    try:
+        rec = json.loads(lock_record(project, service).read_text())
+    except (OSError, ValueError):
+        return "it was started without a record of what its binds hold (before an upgrade, or the record is gone)"
+    if not isinstance(rec, dict) or rec.get("v") != LOCKS_V:
+        return "it was started by an older version of the platform"
+    old = rec.get("snapshot") or {}
+    moved = sorted(k for k in set(snap) | set(old) if snap.get(k) != old.get(k))
+    return f"what its sessions load changed since it started: {', '.join(moved)}" if moved else None
+
+
+def projects_refused() -> str | None:
+    """Why no sandboxed project's services, jobs or capability runs can run on this machine at all (it can't sandbox,
+    or every project's policy needs a guarantee it can't give: the protected files' binds), else None."""
+    return can_sandbox() or unmet({"protect": True, "protect_roots": True})
 
 
 def exec_service(pol: dict, dirs: list, port: int | None, argv: list[str], entry: Entry | None = None):

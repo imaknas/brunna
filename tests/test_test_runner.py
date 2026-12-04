@@ -24,7 +24,8 @@ import isolation  # noqa: E402
 _ADAPTER = isolation.adapter()
 # this test process inside some sandbox already (a session's): the wrap tests can't show anything here
 ALREADY_CONFINED = bool(_ADAPTER and getattr(_ADAPTER[1], "confined_now", lambda m=False: False)(True))
-SANDBOX_HERE = isolation.can_sandbox() is None and not ALREADY_CONFINED
+# (projects_refused: on Linux, also no user namespace for the protected files' binds)
+SANDBOX_HERE = isolation.projects_refused() is None and not ALREADY_CONFINED
 
 
 class Runner(unittest.TestCase):
@@ -186,6 +187,8 @@ class Runner(unittest.TestCase):
 
     def test_a_sandboxed_projects_run_keeps_it_in_its_own_folder(self):
         """Its sandbox can't reach the private folder, and the system's would let another project's process into this one's sandbox."""
+        if (why := isolation.projects_refused()):   # its tiers are refused before anything else is said
+            self.skipTest(why)
         r, tmp = self.tier_tmpdir(enforce={"sandbox": True})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(tmp.is_relative_to(names.resolve(self.ws, "product", ".{}") / "test"), tmp)
@@ -281,6 +284,8 @@ class Runner(unittest.TestCase):
 
     def test_an_unsandboxed_project_inside_a_sandboxed_ones_folders_is_refused_and_told_why(self):
         """Review 2 nit: said as what it is, not as a repo that isn't its own."""
+        if (why := isolation.projects_refused()):   # its tiers are refused before anything else is said
+            self.skipTest(why)
         inner = self.ws / "inner"
         self.git(self.ws, "init", "-q", "-b", "main", str(inner))
         (inner / "check.sh").write_text("true\n")

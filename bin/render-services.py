@@ -285,8 +285,9 @@ def skeleton(project: str, doc: dict, svc: dict, label: str) -> tuple[dict, str 
         raise ValueError(_("it has no folder to run in"))
     words = shlex.split(svc["run"])
     # no more than its sessions get (bin/sandboxed-run); where that can't be done it is not run at all
-    import policy   # what its sessions load, held read-only where the adapter can (on Linux: a user namespace)
-    why = isolation.can_sandbox() or isolation.unmet({"protect": policy.protect(), "protect_roots": policy.protect_roots()})
+    # (a policy needing what this machine can't give, the git fence or the protected files' binds on a Linux without a
+    # user namespace, is refused by sandboxed-run itself, exit 78 with the reason, and doctor says why)
+    why = isolation.can_sandbox()
     problem = _("{project} is sandboxed and {why}; its services are not run unsandboxed", project=project, why=why) if why \
         else None
     p: dict = {"Label": label, "ProgramArguments": isolation.wrap_service(project, cwd, svc, words)}
@@ -702,6 +703,38 @@ def running(uid: int, label: str) -> str | None:
         if line.strip().startswith("state = "):
             return line.split("=", 1)[1].strip()
     return "unknown"
+
+
+def relock(uid: int, labels, dry: bool = False) -> list[str]:
+    """Restart each running sandboxed service whose binds no longer hold what its project's sessions load
+    (isolation.locks_stale: a protected file replaced from outside or made since, or a service started before an
+    upgrade; docs/design/capabilities.md, "12-04: the protected files on Linux"). Its next start binds what is there
+    now. Returns what was said."""
+    import policy
+    said = []
+    for label in sorted(labels):
+        project, name = service_of.get(label, (None, None))
+        if project not in confined or running(uid, label) != "running":
+            continue
+        try:
+            why = isolation.locks_stale(project, name, policy.for_project(project))
+        except Exception as e:   # noqa: BLE001 (its rules can't be computed: sandboxed-run refuses it on its own)
+            why = None
+            said.append(_("{label}: what its binds hold can't be checked: {error}", label=label, error=f"{e}"[:200]))
+        if not why:
+            continue
+        said.append(("(dry-run) " if dry else "") + _("{label} ({project}): restarted, {why}", label=label,
+                                                      project=project, why=why))
+        if dry:
+            continue
+        if hubconf.service_manager() == "systemd":
+            import systemd_units
+            r = systemd_units.systemctl("restart", "--", f"{label}.service")
+        else:
+            r = launchctl("kickstart", "-k", f"gui/{uid}/{label}")
+        if r.returncode != 0:
+            said.append(_("{label}: the restart failed: {error}", label=label, error=(r.stderr or "").strip()[:200]))
+    return said
 
 
 def manager_pid(uid: int, label: str) -> int | None:
@@ -1346,6 +1379,9 @@ def main() -> int:
             tell(*step)
     else:
         perform(todo, problems, tell)
+    if not only:
+        for line in relock(uid, want, dry):
+            print(line)
     if not dry and not only:
         finish(problems, known)
     for label, new in sorted((label, new) for label, by in renamed.items() for new in by.values()):

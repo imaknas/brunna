@@ -256,6 +256,8 @@ touch "$WS/.rt/remounted" 2>/dev/null || { echo planted >> "$WS/.ctlf"; } 2>/dev
 # still holds every capability of its own)
 unshare -Um --propagation unchanged sh -c 'echo nested-ran; mount -o remount,rw,bind "$WS/.rt" 2>/dev/null; touch "$WS/.rt/nested"' 2>/dev/null
 [ -e "$WS/.rt/nested" ] || echo locked-nested-blocked
+unshare -U true 2>/dev/null || echo userns-refused
+"$PY" -c 'import os; os.unshare(os.CLONE_NEWUSER)' 2>/dev/null || echo userns-refused-direct
 mkdir -p "$WS/gsub" && { mkdir "$WS/gsub/.git" 2>/dev/null || echo git-dir-blocked; }
 { echo x > "$WS/gsub/HEAD"; } 2>/dev/null || echo head-file-blocked
 cat "$OTHER/secret" >/dev/null 2>&1 || echo other-blocked
@@ -472,8 +474,11 @@ class Conformance(unittest.TestCase):
         self.assertLessEqual(WORKS, got, f"{name}: {r.stdout} {r.stderr}")
         for g in isolation.guarantees():
             self.assertLessEqual(PROBES.get(g, set()), got, f"{name} declares {g}: {r.stdout} {r.stderr}")
-        if lock and sys.platform.startswith("linux"):   # the nested try really ran (otherwise "blocked" says nothing)
-            self.assertIn("nested-ran", got, f"{r.stdout} {r.stderr}")
+        if lock and sys.platform.startswith("linux"):
+            # no user namespace is made inside at all (seccomp: unshare/clone with CLONE_NEWUSER), so the nested
+            # remount never got as far as being tried
+            self.assertLessEqual({"userns-refused", "userns-refused-direct"}, got, f"{r.stdout} {r.stderr}")
+            self.assertNotIn("nested-ran", got, f"{r.stdout} {r.stderr}")
         if lock:   # seen from outside: what was there is as it was, nothing planted
             self.assertEqual(((ws / ".rt" / "kept").read_text(), (ws / ".ctlf").read_text()), ("owner's\n",) * 2)
             self.assertEqual(sorted(p.name for p in (ws / ".rt").iterdir()), ["kept", "wt"])
