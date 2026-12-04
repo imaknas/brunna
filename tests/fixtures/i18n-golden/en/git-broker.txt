@@ -255,6 +255,7 @@ submodules aren't served (the owner's decision)
 <url>: a scratch repo's remote is an https URL without credentials (the registry's own URL is the only other)
 <url>: write the scheme as https:// (git looks for a helper by the scheme as written)
 <host> isn't in <project>'s network list (the registry's network, which the owner sets)
+<project>'s session files can't be checked (<why>)
 the platform's <runtime> <version> failed <checks>: its sessions in a project switched on wouldn't be fenced
 <project>'s git drivers couldn't be read to compare with what the platform's git runs (<why>)
 <project>'s attributes select the <kind> driver <name>, which your git defines and the platform's git doesn't run<named>: an agent's staging or merge of those files would differ from yours
@@ -327,6 +328,7 @@ error: remote <name> already exists.
 <key>: only the URL the registry declares for <project>
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
+<runtime> can't render <project>'s fenced session files here (<why>): an older, unfenced one would stay in place
 info/exclude couldn't be written (<why>); nothing was changed
 land's merge isn't served (<why>); nothing was landed
 the message on stdin is over <n> bytes; nothing was run
