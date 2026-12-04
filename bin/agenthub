@@ -1567,6 +1567,10 @@ def cmd_init(argv: list[str], transport=None) -> int:
         for line in lines:
             print(line)
         status = 0 if ok else 1
+    # Linux: the one sudo command when AppArmor refuses the namespace a sandboxed project's processes need; said
+    # whether or not services are installed here
+    for line in [] if dry else userns_lines():
+        print(line)
     if "--no-launchd" in flags:
         print(_("--no-launchd: not installing the scheduler, not applying services"))
         if transport is None:
@@ -1584,8 +1588,6 @@ def cmd_init(argv: list[str], transport=None) -> int:
         upgrade.record_in_step()   # this checkout's commit is in step now (agenthub upgrade, doctor)
     if created and not dry:
         connect_existing(args, yes)
-    for line in [] if dry else userns_lines():
-        print(line)
     print(_("\nNext: brunna doctor shows what is missing; brunna connect <folder> connects existing projects, "
             "brunna onboard ~/workspace/<project> starts a new one"))
     if transport is None:   # a person's terminal, never the agent's JSON
@@ -2136,9 +2138,10 @@ def doctor_control(add, why_no_sandbox, installed) -> None:
                       "one, and merge-branch refuses a merge that would change one, before anything moves",
                       folders=", ".join(folders)))
     elif adapter == "landlock":
-        add("info", _("on Linux, Landlock enforces none of what sandboxed projects' sessions load settings, hooks and tools "
-                      "from: their own services and jobs can write those files (the platform removes hooks it didn't "
-                      "write from the settings it renders)"))
+        add("info", _("on Linux, sandboxed projects' own services, jobs and capability runs get {folders} and every "
+                      "protected file already there bound read-only in a namespace of their own; one made later where "
+                      "nothing was, or deeper in the project, they can still write (the platform removes hooks it "
+                      "didn't write from the settings it renders)", folders=", ".join(folders) or "-"))
     sandboxed = [(n, hubconf.path((d.get("paths") or {}).get("workspace"))) for n, d in sorted(hubconf.projects().items())
                  if (d.get("enforce") or {}).get("sandbox") is True]
     doctor_tracked_controls(add, sandboxed, [c["name"] for c in policy.protect() if c["tree"]])

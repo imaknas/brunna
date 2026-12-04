@@ -422,7 +422,12 @@ def enter(sp: dict) -> list[str]:
         # reaches the same files, and Landlock's rule on the workspace's folder holds there too
         for route in [ws_path, *_routes(ws_path)]:
             # opened again: a descriptor from before reaches the old namespace's mounts, which can't be cloned from here
-            rfd = os.open(route, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                rfd = os.open(route, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+            except OSError:
+                if route == ws_path:
+                    raise
+                continue   # another place it can't get to (a folder above it it can't enter): not a way to it
             opened.append(rfd)
             got = os.fstat(rfd)
             if (got.st_dev, got.st_ino) != (want.st_dev, want.st_ino):

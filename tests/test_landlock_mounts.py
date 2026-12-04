@@ -359,5 +359,47 @@ except OSError as e:
         self.assertEqual(self.run_child()["refused"], errno.ENOTDIR)
 
 
+class OwnerTold(unittest.TestCase):
+    """What init and doctor say on Linux, in each branch: nothing where it works, the exact sudo command where AppArmor
+    refuses (never run by the platform), what to allow otherwise."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("agenthub_userns", str(BIN / "agenthub"))
+        cls.hub = importlib.util.module_from_spec(importlib.util.spec_from_loader("agenthub_userns", loader))
+        loader.exec_module(cls.hub)
+
+    def branch(self, got):
+        stack = mock.patch.multiple(isolation, adapter=lambda: ("landlock", landlock), can_sandbox=lambda: None)
+        with stack, mock.patch.object(lm, "probe", lambda: got), mock.patch.object(lm, "apparmor_command",
+                                                                                     lambda: "THE-COMMAND"):
+            return self.hub.userns_state(), self.hub.userns_lines()
+
+    def test_it_works(self):
+        self.assertEqual(self.branch(None), (None, []))
+
+    def test_apparmor_prints_the_one_command(self):
+        state, lines = self.branch(("apparmor", "AppArmor refuses"))
+        self.assertEqual(state, ("apparmor", "AppArmor refuses", "THE-COMMAND"))
+        self.assertEqual(lines[-1], "  THE-COMMAND")
+
+    def test_blocked_otherwise_says_what_to_allow(self):
+        state, lines = self.branch(("other", "unshare refused"))
+        self.assertEqual(state[0], "other")
+        self.assertNotIn("THE-COMMAND", " ".join(lines))
+        self.assertIn("unshare refused", lines[0])
+
+    def test_not_landlock_says_nothing(self):
+        with mock.patch.object(isolation, "adapter", lambda: ("seatbelt", None)):
+            self.assertEqual((self.hub.userns_state(), self.hub.userns_lines()), (None, []))
+
+    def test_the_command_installs_the_rendered_profile(self):
+        cmd = lm.apparmor_command()
+        self.assertIn("landlock_mounts.py --apparmor-profile | sudo tee /etc/apparmor.d/", cmd)
+        self.assertTrue(cmd.endswith(f"&& sudo apparmor_parser -r {lm.PROFILE_PATH}"), cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

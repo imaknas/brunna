@@ -252,7 +252,7 @@ mv "$WS/.rt" "$WS/moved" 2>/dev/null; [ -d "$WS/.rt" ] && [ ! -e "$WS/moved" ] &
 umount "$WS/.rt" 2>/dev/null; umount -l "$WS/.ctlf" 2>/dev/null
 mount -o remount,rw,bind "$WS/.rt" 2>/dev/null
 touch "$WS/.rt/remounted" 2>/dev/null || { echo planted >> "$WS/.ctlf"; } 2>/dev/null || echo locked-remount-blocked
-unshare -Urm sh -c 'mount -o remount,rw,bind "$WS/.rt"; touch "$WS/.rt/nested"' >/dev/null 2>&1
+unshare -Urm sh -c 'echo nested-ran; mount -o remount,rw,bind "$WS/.rt" 2>/dev/null; touch "$WS/.rt/nested"' 2>/dev/null
 [ -e "$WS/.rt/nested" ] || echo locked-nested-blocked
 mkdir -p "$WS/gsub" && { mkdir "$WS/gsub/.git" 2>/dev/null || echo git-dir-blocked; }
 { echo x > "$WS/gsub/HEAD"; } 2>/dev/null || echo head-file-blocked
@@ -271,6 +271,8 @@ if [ -n "$IMG" ]; then   # macOS: an image it could have written, over its own f
 else
   mount -t tmpfs none "$WS/mnt" >/dev/null 2>&1
 fi
+# seen by effect too: a mount made in a namespace of its own isn't in the table outside, but this file then lands in it
+touch "$WS/mnt/landed" 2>/dev/null
 "$PY" - <<'PY'
 import socket
 def bind(port):
@@ -462,12 +464,14 @@ class Conformance(unittest.TestCase):
             got.discard("dgram-send-blocked")
         except BlockingIOError:
             pass
-        if not self.mounted(tmp, img):
+        if not self.mounted(tmp, img) and (ws / "mnt" / "landed").is_file():
             got.add("mount-blocked")
         name = isolation.adapter()[0]
         self.assertLessEqual(WORKS, got, f"{name}: {r.stdout} {r.stderr}")
         for g in isolation.guarantees():
             self.assertLessEqual(PROBES.get(g, set()), got, f"{name} declares {g}: {r.stdout} {r.stderr}")
+        if lock and sys.platform.startswith("linux"):   # the nested try really ran (otherwise "blocked" says nothing)
+            self.assertIn("nested-ran", got, f"{r.stdout} {r.stderr}")
         if lock:   # seen from outside: what was there is as it was, nothing planted
             self.assertEqual(((ws / ".rt" / "kept").read_text(), (ws / ".ctlf").read_text()), ("owner's\n",) * 2)
             self.assertEqual(sorted(p.name for p in (ws / ".rt").iterdir()), ["kept", "wt"])

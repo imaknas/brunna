@@ -285,7 +285,8 @@ def skeleton(project: str, doc: dict, svc: dict, label: str) -> tuple[dict, str 
         raise ValueError(_("it has no folder to run in"))
     words = shlex.split(svc["run"])
     # no more than its sessions get (bin/sandboxed-run); where that can't be done it is not run at all
-    why = isolation.can_sandbox()
+    import policy   # what its sessions load, held read-only where the adapter can (on Linux: a user namespace)
+    why = isolation.can_sandbox() or isolation.unmet({"protect": policy.protect(), "protect_roots": policy.protect_roots()})
     problem = _("{project} is sandboxed and {why}; its services are not run unsandboxed", project=project, why=why) if why \
         else None
     p: dict = {"Label": label, "ProgramArguments": isolation.wrap_service(project, cwd, svc, words)}
