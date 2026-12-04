@@ -117,7 +117,7 @@ def check(root: pathlib.Path) -> list[str]:
     errs += [_("{settings}: {error}", settings=hub.name, error=e) for e in ph_wire.config_errors(cfg)]
 
     import registry
-    index = registry.refresh()
+    index = registry.refresh(computed=True)   # this code's validation, shown only
     if "llm" in cfg:
         import completion
         import runtime_ports

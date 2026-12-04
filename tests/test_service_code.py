@@ -160,7 +160,9 @@ class OldCodeDoesNotWriteTheIndex(unittest.TestCase):
 
     def test_superseded_code_leaves_the_index_alone(self):
         got, index, err = self.run_as("stale")
-        self.assertNotIn("proj", got["returned"], "the old process gets its own view")
+        # the old process gets the index as published, never one it computed and didn't publish (its callers decide
+        # from what refresh returns)
+        self.assertIn("proj", got["returned"])
         self.assertIn("proj", index["projects"], "the index the new code wrote is left as it was")
         self.assertNotIn("proj", index["errors"])
         self.assertEqual(err.count("the live index is left to the new code"), 1, err)

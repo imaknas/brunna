@@ -133,11 +133,33 @@ class FromAWorktreeNothingLiveIsRebuilt(unittest.TestCase):
             saved = registry.CACHE
             registry.CACHE = pathlib.Path(d) / "registry"
             try:
-                index = registry.refresh()
+                with self.assertRaises(registry.NoIndex):   # none published: nothing it computed is handed out instead
+                    registry.refresh()
+                index = registry.refresh(computed=True)     # registry.py check: this code's validation, shown only
             finally:
                 registry.CACHE = saved
             self.assertIn("projects", index)
             self.assertFalse((pathlib.Path(d) / "registry").exists())
+
+    def test_refresh_returns_the_published_index(self):
+        """What a worktree's refresh returns is the main checkout's published index (built by its current code from the
+        live registry): the callers that decide from it (render-project-settings --report, the policy dump) see what
+        the platform runs on, never a view this half-edited copy computed."""
+        import json
+        import registry
+        with tempfile.TemporaryDirectory() as d:
+            saved = registry.CACHE
+            registry.CACHE = pathlib.Path(d) / "registry"
+            registry.CACHE.mkdir()
+            pub = {"v": 1, "format": registry.INDEX_FORMAT, "projects": {"only-published": {"name": "only-published"}},
+                   "modules": {}, "errors": {}, "refused": {}}
+            (registry.CACHE / "index.json").write_text(json.dumps(pub))
+            try:
+                index = registry.refresh()
+            finally:
+                registry.CACHE = saved
+            self.assertEqual(index, pub)
+            self.assertEqual(sorted(p.name for p in pathlib.Path(d, "registry").iterdir()), ["index.json"])
 
     def test_scheduler_refuses(self):
         import scheduler

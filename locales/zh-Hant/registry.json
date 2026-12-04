@@ -264,5 +264,10 @@
  "enforce can only be {{sandbox: true|false, capabilities: [{cap}], work: true|false, git: platform, git_ci: true|false, git_push: {{…}}, git_drivers: [{name}]}}": "enforce 只能是 {{sandbox: true|false, capabilities: [{cap}], work: true|false, git: platform, git_ci: true|false, git_push: {{…}}, git_drivers: [{name}]}}",
  "name": "名稱",
  "enforce.git_drivers must be a list of driver names": "enforce.git_drivers 必須是 driver 名稱的清單",
- "enforce.git_drivers needs enforce.git: platform": "enforce.git_drivers 需要 enforce.git: platform"
+ "enforce.git_drivers needs enforce.git: platform": "enforce.git_drivers 需要 enforce.git: platform",
+ "no registry index is published to read ({path}: {error}){why}": "沒有已發布的 registry index 可以讀({path}:{error}){why}",
+ "the checkout moved on while this process validated": "這個 process 檢查的期間,checkout 已經往前走了",
+ "this process doesn't publish it (a linked worktree, or code the checkout moved on from)": "這個 process 不發布 index(它是 linked worktree,或者跑的是 checkout 已經往前走了的舊程式)",
+ "the registry's refresh lock wasn't free within {s} seconds ({path}); nothing published, the published index is used": "registry 的 refresh 鎖在 {s} 秒內都沒空出來({path}),所以這次什麼都沒發布,改用已發布的 index",
+ "not an index": "不是 index"
 }

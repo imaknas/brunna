@@ -205,8 +205,10 @@ Usage: registry.py [check [name...]]   validate and refresh the cache, print the
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime
+import fcntl
 import functools
 import json
 import math
@@ -217,6 +219,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import event_jobs  # noqa: E402
@@ -1685,12 +1689,117 @@ def superseded() -> bool:
     return True
 
 
-def refresh(only: list[str] | None = None, rebuild: bool = False) -> dict:
-    """Validate the whole registry, refresh the cache and index.json, return the index. From a linked worktree of the
-    hub that found the live state through the main checkout (hubconf.worktree_lookup), or in a process whose code the
-    checkout has moved on from (superseded, docs/design/service-code.md D2), it validates and returns the index but
-    writes nothing: the live index is built only by the main checkout's current code."""
+class NoIndex(RuntimeError):
+    """A process that doesn't publish the index (refresh) found none published to return."""
+
+
+LOCK_WAIT_S = 120   # a refresh takes well under a second; one held this long is stuck, and nothing is published past it
+_lock_depth = threading.local()
+
+
+def lock_path() -> pathlib.Path:
+    """The refresh's lock: in STATE, which every sandbox is denied whole (a file a sandboxed reader could open would let
+    it hold every refresh back), never beside the index in CACHE."""
+    return hubconf.STATE / "registry-refresh.lock"
+
+
+@contextlib.contextmanager
+def refresh_lock(exclusive: bool, wait_s: float | None = None):
+    """Yields whether the registry's one refresh lock is held: exclusive for a refresh that publishes (read the caches,
+    compute, write them and index.json: one at a time), shared for reading what was published. Held again in the same
+    thread (a refresh reached from within one), it is already held. False when it can't be opened or isn't free within
+    wait_s: the caller then publishes nothing."""
+    if getattr(_lock_depth, "n", 0):
+        _lock_depth.n += 1
+        try:
+            yield True
+        finally:
+            _lock_depth.n -= 1
+        return
+    try:
+        lp = lock_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(lp, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        yield False
+        return
+    try:
+        deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
+        while True:
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
+        _lock_depth.n = 1
+        try:
+            yield True
+        finally:
+            _lock_depth.n = 0
+    finally:
+        os.close(fd)   # closing it lets the lock go
+
+
+def published(why: str | None = None) -> dict:
+    """The index as published (CACHE/index.json), for a process that doesn't publish: never what it computed itself.
+    Raises NoIndex when there is none that can be read (why: what this process is, for the message)."""
+    try:
+        index = json.loads((CACHE / "index.json").read_text())
+    except (OSError, ValueError) as e:
+        index, err = None, e
+    else:
+        err = None
+    if not isinstance(index, dict) or not isinstance(index.get("projects"), dict):
+        raise NoIndex(_("no registry index is published to read ({path}: {error}){why}", path=CACHE / "index.json",
+                        error=err or _("not an index"), why=f"; {why}" if why else ""))
+    index.setdefault("modules", {})
+    index.setdefault("errors", {})
+    index.setdefault("refused", {})
+    return index
+
+
+def _write_if_changed(path: pathlib.Path, text: str) -> None:
+    """path's content, written whole (hubconf.write_atomic) only when it isn't already that: refresh runs on every model
+    call and tick, and most of the time nothing in an entry changed."""
+    try:
+        if path.read_text() == text:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
+    hubconf.write_atomic(path, text)
+
+
+def refresh(only: list[str] | None = None, rebuild: bool = False, computed: bool = False) -> dict:
+    """Validate the whole registry, refresh the cache and index.json, return the index as published. One refresh at a
+    time (refresh_lock, exclusive): two at once wrote over each other's files, and an older computation could land
+    after a newer one. From a linked worktree of the hub that found the live state through the main checkout
+    (hubconf.worktree_lookup), or in a process whose code the checkout has moved on from (superseded,
+    docs/design/service-code.md D2), nothing is written: the live index is built only by the main checkout's current
+    code, and such a process gets the published index (read under the lock, shared), never one it computed and didn't
+    publish, since its callers decide from what it returns. Raises NoIndex when there is none published to return.
+    computed: only for a caller that shows this code's validation and decides nothing from it (registry.py check, config
+    check): what it computed is returned even when it isn't published."""
     live = not hubconf.worktree_lookup() and not superseded()
+    if not live and not computed:
+        with refresh_lock(exclusive=False, wait_s=10):   # not free: an atomic file is read whole anyway
+            return published(_("this process doesn't publish it (a linked worktree, or code the checkout moved on "
+                               "from)"))
+    with refresh_lock(exclusive=live) as held:
+        if live and not held:
+            print("registry: " + _("the registry's refresh lock wasn't free within {s} seconds ({path}); nothing "
+                                   "published, the published index is used", s=LOCK_WAIT_S, path=lock_path()),
+                  file=sys.stderr)
+            if not computed:
+                return published()
+            live = False
+        return _refresh(live, rebuild, computed)
+
+
+def _refresh(live: bool, rebuild: bool, computed: bool) -> dict:
+    """refresh() with the lock held when live."""
     if live:
         if CACHE == hubconf.REGISTRY_INDEX.parent:   # the live cache: the one in .state moved over once (11-08)
             hubconf.moved_from_state(CACHE)
@@ -1757,7 +1866,7 @@ def refresh(only: list[str] | None = None, rebuild: bool = False) -> dict:
         if stem in read:
             projects[stem] = read[stem]
             if live and not superseded():
-                (CACHE / f"{stem}.json").write_text(written(read[stem]))
+                _write_if_changed(CACHE / f"{stem}.json", written(read[stem]))
         elif stem in last:   # keep using the last valid version (upgraded too: it may predate v2)
             projects[stem] = last[stem]
     # projects whose registry file was deleted: drop the cache too (deleting the entry = removing the project)
@@ -1784,10 +1893,10 @@ def refresh(only: list[str] | None = None, rebuild: bool = False) -> dict:
              "declares the tools it needs (an agent job without one loads the project's saved permissions)", job=j)
         for j in unconfined_sandboxed(index)}
     if live and not superseded():   # asked again: a merge may have landed while this one validated
-        tmp = CACHE / "index.json.tmp"
-        tmp.write_text(json.dumps(index, ensure_ascii=False, indent=1, default=str))
-        tmp.replace(CACHE / "index.json")
-    return index
+        hubconf.write_atomic(CACHE / "index.json", json.dumps(index, ensure_ascii=False, indent=1, default=str))
+        (CACHE / "index.json.tmp").unlink(missing_ok=True)   # the one name every writer shared before the lock
+        return index
+    return index if computed else published(_("the checkout moved on while this process validated"))
 
 
 def every_minutes(s: str) -> int:
@@ -2346,7 +2455,7 @@ def main() -> int:
         return secrets_report(refresh())
     rebuild = "--rebuild" in args
     args = [x for x in args if x != "--rebuild"]
-    index = refresh(rebuild=rebuild)
+    index = refresh(rebuild=rebuild, computed=True)   # what this code makes of the registry, shown only
     names = args or sorted(set(index["projects"]) | set(index["errors"]))
     bad = 0
     for n in names:
