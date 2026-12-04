@@ -5356,18 +5356,22 @@ capability runner, the service proxy, the status page) is restarted, since each 
 **As built (12-04).** As written above; where the code settles something the section leaves open:
 - **The record** is `bin/switch_state.py` (standard library only, so `hubconf`'s roster fallback reads it too):
   `read()` is `None` only on `ENOENT`/`ENOTDIR`, and anything else (a torn file, `EPERM`, a link, a shape that isn't a
-  record) is `UNREADABLE`: present, fenced, with no folders. A missing `git-broker/` is "no records"; one that can't be
+  record) is `UNREADABLE`: present, fenced, with no folders published; the folders its project last had stay claimed
+  (`switch.held`, which no lookup reads), so an entry overlapping them is still published disabled. A missing `git-broker/` is "no records"; one that can't be
   listed raises, and refresh keeps the old index. The writes are the rebuild's `Switch.begin`/`Switch.finish` and
   `off`'s `Switch.off` (`bin/git_rebuild_write.py`), each inside `registry.switch_lock()` (exclusive, refused from a
   linked worktree or superseded code) with `registry.publish_switch()`, which resets `PUBLISHED` and returns the
-  index only when this call published it. A `begin` whose publish fails takes the record back (nothing is swapped
-  yet); a `finish` whose publish fails fails the command with the record standing.
+  index only when this call published it. A `begin` whose publish fails or raises takes the record back (nothing is
+  swapped yet), and re-checks under the lock that a record standing can be read; a `finish` whose publish fails fails
+  the command with the record standing.
 - **The overlay** is `registry.switch_overlay()`, run after the per-entry caches are written (they never hold an
   overlay: each doc is copied) and before `job_cycles` and the other index-wide computations. A recorded doc carries
   `switch: {state, at, workspace, runtime, yaml_present, yaml_enforce}`; `dirs()` takes the runtime folder from it.
   The doc that is validated is the overlaid one without `switch` (a YAML or a letter can't carry a `switch` key: it is
   an unknown field). The names with a record are held in a thread-local for the whole refresh, so their YAML and their
-  overlaid doc both validate without the exempt rules (`registry.exempt()`). A disabled entry is
+  overlaid doc both validate without the exempt rules (`registry.exempt()`); outside a refresh (`manifest.update`, a
+  single entry's check) the record itself is asked. A YAML that validates only because its record stands is never
+  cached as the last valid entry. A record with no runtime folder publishes no `runtime:` key. A disabled entry is
   `{v, name, enforce: {sandbox: true}, disabled: {overlaps}}`. The notices for a YAML that disagrees go into the
   index's `switched` (present only when non-empty): `registry.py check` prints them, doctor and the status page show
   them. "Paths differ" is an index error, so `registry.py check` and config check (which validates the config through
@@ -5389,12 +5393,16 @@ capability runner, the service proxy, the status page) is restarted, since each 
   recorded`), `project-rename.py` before GitHub (result `busy`, 409 in the lease runner's contract), `upgrade-idea.py --rename`; `connect.py`, `onboard-project.sh` (before
   its `mkdir`) and `create-idea-sandbox.py` through `switch_state.new_project_refusal()`. The backup excludes
   `<state>/git-broker/*/switch.json` in each spelling of `.state` that `backup.include` has, and `backup.py restore`
-  excludes `**/git-broker/*/switch.json` from what it restores (it deletes nothing on its target: a record standing
-  there is removed only by `off`).
-- **The landing step:** `INDEX_FORMAT` is 3. Once this is on main, every long-running service started from the
-  platform's code (the lease runner, the capability runner, the service proxy, the status page) is restarted, since
-  older code refuses an index of format 3. Before reverting past it, `git-broker off` each recorded project (none exists
-  until `FINISHED` lets a rebuild run).
+  excludes `**/git-broker/*/switch.json` from what it restores. restic refuses `--include` and `--exclude` together, so
+  a restore with `--include` passes no exclude and then removes the records it brought (only new ones, and never in a
+  target holding the live state: a record standing there is removed only by `off`). `rename-project.sh` run from a
+  newer checkout against a hub machine on older code finds no `switch_state.py` there and refuses ("can't be read"):
+  upgrade the hub machine first.
+- **The landing step:** `INDEX_FORMAT` is 3, written only when the index carries an overlay (a record stands); an index
+  without one is still written as format 2 (`PLAIN_FORMAT`), so processes running older code keep reading it until a
+  first project is rebuilt. Restart every long-running service started from the platform's code (the lease runner, the
+  capability runner, the service proxy, the status page) before the first rebuild, since older code refuses format 3.
+  Before reverting past this, `git-broker off` each recorded project (none exists until `FINISHED` lets a rebuild run).
 
 Build-review items, settled:
 - **The carry-on by-folder lookups go through `gitdirs.holder`:** `project_git.holding()` (all projects' workspaces,
@@ -5407,15 +5415,16 @@ Build-review items, settled:
   `hub-run.find_workspace`, `git_remote.project_of_folder` and `sandboxed_folder`, and `project_data._own_folders`
   (hub-run and git_remote's client run inside a sandbox, so they don't import the registry). `service_mail` names
   `<services_root>/<name>` only for installed services, never projects, so it stays.
-- **The volume UUID:** macOS `getattrlist(ATTR_VOL_UUID)` through `ctypes` (any path on the volume answers; about 20
-  µs), cached per `st_dev` for the process, so a refresh pays one call per device. A failed lookup isn't cached and
-  falls back to `dev<st_dev>`. On Linux the identity is `dev<st_dev>:<ino>`: the device number is stable for a fixed
+- **The volume UUID:** macOS `getattrlist(ATTR_VOL_UUID)` through `ctypes` (any path on the volume answers; about 25
+  µs), asked on every identity, never cached: the System and Data volumes of one APFS group share `st_dev` and have
+  different UUIDs, so a cache keyed by `st_dev` gave a Data folder the System volume's UUID. A failed lookup falls
+  back to `dev<st_dev>`. On Linux the identity is `dev<st_dev>:<ino>`: the device number is stable for a fixed
   disk, and the live stat and realpath comparisons cover the rest. The broker doesn't run there anyway.
 
 The live check before and after (no project has a record): `render-project-settings --report`, every project's policy,
 `isolation.sandboxed`, `git_platform` and `dirs`, the computed and the published index's projects, the roster fallback,
-`render-services --dry-run` and `registry.py check` are identical. The published index differs only in `format` (3)
-once the main checkout republishes; a `switch` field appears only for a recorded project.
+`render-services --dry-run` and `registry.py check` are identical, and so is the published index, `format` included
+(2 while no record stands); a `switch` field appears only for a recorded project.
 
 ### Switch state: when a project counts as rebuilt (12-04, r4)
 

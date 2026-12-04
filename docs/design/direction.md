@@ -148,9 +148,10 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      **Switch state built (12-04, broker-wide):** the rebuild's record (`switch.json`, `bin/switch_state.py`) is the
      authority, as the owner chose (git-broker.md, "Switch state: the rebuild's record is the authority", "As built");
      `git_broker.switch_state()` is the one "is it rebuilt?" accessor, and `brunna git-broker off` the one way to switch
-     a recorded project off. The registry index's format went to 3 with it: **landing restarts every long-running
-     service started from the platform's code** (the lease runner, the capability runner, the service proxy, the status
-     page), and going back past it needs `git-broker off` for each recorded project first (none exists yet).
+     a recorded project off. An index carrying a record's overlay is format 3 (one without stays 2): **before the first
+     rebuild, restart every long-running service started from the platform's code** (the lease runner, the capability
+     runner, the service proxy, the status page), and going back past it needs `git-broker off` for each recorded
+     project first (none exists yet).
    - **D9, the git config fence** (`git-config-fence.md`, planned 11-14 on measurements): nothing in a sandboxed
      project's sandbox writes git configuration; the platform writes what is needed, and "the fence holds" becomes
      Codex's confined condition.
