@@ -537,9 +537,10 @@ d = sys.argv[2]
 keep = os.open(d, os.O_RDONLY)
 os.set_inheritable(keep, True)
 os.dup2(keep, 9, inheritable=True)
+os.dup2(keep, 8, inheritable=True)   # handed on by name (sandboxed-run --keep-fd), as brunna test's relay
 landlock.read_roots = lambda deny, root=None: [pathlib.Path("/")]
 landlock.denied = lambda pol: []
-pol = {"workspace": None, "write": [], "read": [], "protect": [], "protect_roots": []}
+pol = {"workspace": None, "write": [], "read": [], "protect": [], "protect_roots": [], "keep_fds": [8]}
 landlock.exec_service(pol, [d], None, [sys.executable, "-I", "-c",
                       "import os; print(' '.join(sorted(os.listdir('/proc/self/fd'), key=int)))"])
 """
@@ -548,7 +549,15 @@ landlock.exec_service(pol, [d], None, [sys.executable, "-I", "-c",
         self.assertEqual(r.returncode, 0, r.stderr)
         fds = [int(x) for x in r.stdout.split()]
         self.assertNotIn(9, fds, r.stdout)
-        self.assertLessEqual(len([f for f in fds if f > 2]), 1, f"only listdir's own: {r.stdout}")
+        self.assertIn(8, fds, f"the one named is handed on: {r.stdout}")
+        self.assertLessEqual(len([f for f in fds if f > 2 and f != 8]), 1, f"only listdir's own: {r.stdout}")
+
+    def test_keep_fds_names_them_before_the_command(self):
+        argv = isolation.wrap("p", "/w", ["x", "--", "y"])
+        got = isolation.keep_fds(argv, (5, 7))
+        i = got.index("--")
+        self.assertEqual(got[i - 4:i], ["--keep-fd", "5", "--keep-fd", "7"])
+        self.assertEqual(got[i:], ["--", "x", "--", "y"])
 
 
 class OwnerTold(unittest.TestCase):

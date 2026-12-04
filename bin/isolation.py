@@ -184,6 +184,16 @@ def wrap_service(project: str, cwd, svc: dict, words: list[str]) -> list[str]:
                  *(["--port", str(int(port))] if port else []), "--digest", service_digest(svc)], words)
 
 
+def keep_fds(argv: list[str], fds) -> list[str]:
+    """argv (one wrap made) told to hand these descriptors on to the command: every other one above 2 is closed before
+    the exec (a descriptor the platform passes on purpose, as brunna test's relay pipes, is named; any other inherited
+    one could reach what the rules don't)."""
+    if "--" not in argv:   # not one wrap made: nothing closes them
+        return list(argv)
+    i = argv.index("--")
+    return [*argv[:i], *(x for fd in fds for x in ("--keep-fd", str(int(fd)))), *argv[i:]]
+
+
 def wrapped_project(argv: list[str]) -> str | None:
     """The project argv runs this hub's sandboxed-run for, when argv is one this platform writes: its options exactly as
     wrap_service has them now, or as a service's unit had them before (no -I -B, no service). None for anything else,

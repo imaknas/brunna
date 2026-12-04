@@ -529,8 +529,13 @@ def exec_service(pol: dict, dirs: list, port: int | None, argv: list[str], entry
                 os._exit(73)
             os.dup2(fd, 1)
             os.dup2(fd, 2)
-    # nothing but stdin, stdout and stderr reaches it: a descriptor opened outside could reach what its rules don't
-    os.closerange(3, _maxfd())
+    # nothing but stdin, stdout, stderr and what the caller hands on by name (sandboxed-run --keep-fd) reaches it: a
+    # descriptor opened outside could reach what its rules don't
+    keep = sorted({int(fd) for fd in pol.get("keep_fds") or [] if int(fd) > 2})
+    low = 3
+    for fd in [*keep, _maxfd()]:
+        os.closerange(low, fd)
+        low = fd + 1
     try:
         os.execvpe(argv[0], argv, env)
     except OSError as e:   # sandboxed fine, the command itself can't start: say that, like a shell would

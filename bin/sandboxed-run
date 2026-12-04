@@ -7,7 +7,7 @@ other projects, no platform state or bus; writes only to its own folders (its le
 repo's git dir: policy.py env).
 Design: docs/design/capabilities.md.
 
-  sandboxed-run --project <name> --cwd <dir> [--port <n>] [--job] -- <argv…>
+  sandboxed-run --project <name> --cwd <dir> [--port <n>] [--job] [--keep-fd <n>…] -- <argv…>
   sandboxed-run --project <name> --service <name> --cwd <dir> [--port <n>] --digest <sha256> -- <words…>
   sandboxed-run --installed <name> --phase run|setup [--commit <40 hex>] [--caller <project>] --cwd <dir> -- <argv…>
   sandboxed-run --installed <name> --phase import --import <id> --cwd <dir> -- <argv…>
@@ -161,6 +161,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--service")
     ap.add_argument("--digest")
     ap.add_argument("--job", action="store_true")
+    ap.add_argument("--keep-fd", type=int, action="append", default=[])
     ap.add_argument("--cwd", required=True)
     ap.add_argument("--port", type=int)
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
@@ -225,6 +226,7 @@ def main(argv: list[str]) -> int:
     # its checkouts' folder: read-only to its services and scheduled jobs; the platform's own work as the project
     # (project_git, git hooks, brunna test) makes and removes checkouts there
     pol["checkouts_open"] = svc is None and not a.job
+    pol["keep_fds"] = [fd for fd in a.keep_fd if fd > 2]   # handed on on purpose; every other one above 2 is closed
     if svc is not None:   # what its binds hold, for render-services to restart it when that changes
         try:
             isolation.record_locks(a.project, svc["name"], pol)

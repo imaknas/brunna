@@ -244,6 +244,8 @@ def run_wrapped(name: str, argv: list[str], env: dict, stdin: bytes | None = Non
         vr, vw = os.pipe()
         env = {**env, tiers.RELAY_VAR: f"{kr},{vw}"}
         pass_fds = (kr, vw)
+        import isolation   # named, or sandboxed-run closes them before the exec
+        argv = isolation.keep_fds(argv, pass_fds)
     stopped = False
     try:
         p = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE if stdin is not None else None,
