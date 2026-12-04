@@ -512,9 +512,11 @@ class GitThroughTheBroker(unittest.TestCase):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
         self.state = self.tmp / "state"
-        p = mock.patch("hubconf.STATE", self.state)
-        p.start()
-        self.addCleanup(p.stop)
+        # the messages are read in English here (each language's: tests/test_i18n_catalog.py)
+        for p in (mock.patch("hubconf.STATE", self.state),
+                  mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})):
+            p.start()
+            self.addCleanup(p.stop)
         import names
         self.settings = {"sandbox": {"filesystem": {"denyRead": []}, "network": {"allowUnixSockets": ["/s/session"]}},
                          "env": names.env_set({}, "GIT_SOCKET", "/s/session")}
