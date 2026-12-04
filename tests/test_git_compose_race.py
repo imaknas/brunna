@@ -26,6 +26,9 @@ from test_git_compose import Base  # noqa: E402
 
 RACE_ROUNDS = int(os.environ.get("GIT_BROKER_RACE_ROUNDS") or 2)
 RACE_SECONDS = float(os.environ.get("GIT_BROKER_RACE_SECONDS") or 0)   # and go on until this long has passed
+# a round whose operation ends before the attacker's first swap measures nothing (a loaded machine: the sandboxed
+# attacker starts after a fast clone or worktree add is already refused); such rounds don't count, up to this many
+UNRACED_ROUNDS = 20
 MARK = "racefile"
 FILES = 300
 # the project's process: swaps the tracked folder d (in the folder given) with a link to .git, until told to stop
@@ -118,7 +121,7 @@ class Race(Base):
         done = refused = swaps = 0
         t0 = time.monotonic()
         n = 0
-        while n < RACE_ROUNDS or time.monotonic() - t0 < RACE_SECONDS:
+        while n < RACE_ROUNDS or time.monotonic() - t0 < RACE_SECONDS or (swaps == 0 and n < UNRACED_ROUNDS):
             n += 1
             prepare()
             before = self.head()
