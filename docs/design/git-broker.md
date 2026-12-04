@@ -5192,9 +5192,10 @@ project's code runs sandboxed and git-fenced reads that decision through the rec
 - **Refresh refuses any other entry that overlaps a recorded folder** (B1). That is an entry whose workspace or
   runtime is, contains, or sits inside a recorded folder, or whose `allow_write` covers one. It is an error. **Such an
   entry is published as a minimal disabled doc** (r4 B-1): no services, no jobs, no session settings, **and no paths,
-  runtime or `allow_write`** (r5), so no by-folder lookup can land on it. Doctor says why. It is never published from a fallback (its last valid doc) whose own folders overlap. That covers an overlap
-  that predates the rebuild (a case-variant workspace, an `allow_write` that covered A), and one that came from the
-  disk changing under an unchanged YAML (B's folder replaced by a link to A's).
+  runtime or `allow_write`** (r5), so no by-folder lookup can land on it. Doctor says why. It is never published
+  from a fallback (its last valid doc) whose own folders overlap. That covers an overlap that predates the rebuild
+  (a case-variant workspace, an `allow_write` that covered A), and one that came from the disk changing under an
+  unchanged YAML (B's folder replaced by a link to A's).
 - **Overlap is decided by identity, not by path string** (r3):
   - "is" and "inside": walk the entry folder and its ancestors, comparing each with the recorded workspace and
     runtime folder;
