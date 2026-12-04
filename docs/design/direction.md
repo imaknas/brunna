@@ -195,7 +195,12 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      sessions get the git fence (`.git`, `HEAD` and their folds denied to the file tools, the `git-fence` canary gating
      `holds="git-platform"`), its platform folder at `<top>/.brunna/`, and run uv through the platform's runner (the
      `uv` capability, network only through the proxy's allowlist of the session's domains; the sessions never write
-     the uv root). Lacks: a `brunna test` tier run inside such a session still calls the real uv and fails; no stdin
+     the uv root). Its sessions now have the git wrapper first on PATH, `GIT_SOCKET` naming the broker's session socket and
+     that socket in `allowUnixSockets` (12-04; before, their `git` was the real one, every write refused). Lacks: every
+     git write through the wrapper in a Claude session is still refused, since Claude Code's sandbox sets
+     `GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_COUNT` and `GIT_SSH_COMMAND` in each Bash and `git_allow` refuses a forwarded
+     call carrying them (the `git-fence` canary's positive control fails on it; accepting them is a decision); a
+     `brunna test` tier run inside such a session still calls the real uv and fails; no stdin
      through the runner; `with-lock.sh`'s link check comes before its `mkdir`; the canary's uv job state lives in the
      project's folder; on Linux the uv capability has no proxy rendering (its runner refuses a switched-on project's
      jobs there); a not-checkable canary doesn't yet stop a switch-on. **Left before the owner switches a first project

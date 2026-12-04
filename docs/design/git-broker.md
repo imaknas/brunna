@@ -5016,6 +5016,38 @@ and the rendered settings of every registered project.
   - with-lock.sh checks its lock folder for a link before `mkdir -p`, so a link swapped in between isn't caught; only
     `memory_paths` makes the lock through a no-follow handle.
 
+**Step 4, Claude: the session reaches the broker (12-04).** Before this, a switched-on project's session had the uv
+wrapper on PATH but no git wrapper, no `GIT_SOCKET` and no Unix socket allowed: its `git` was the real one, every write
+refused by the fence, and `brunna git` ran the real git too (no socket named). Now, for a switched-on project only (the
+live check compared every project's policy, session settings, environment and lease settings, and
+`render-project-settings.py --report`, byte for byte):
+- **PATH** is `policy.session_path`: the git wrapper, then the uv wrapper, then the platform's PATH, written whole (the
+  tool doesn't expand `$PATH`). Each wrapper only where this machine serves it, independently: the git wrapper where
+  the broker can run (`git_broker.unsupported`), the uv wrapper where the runner gives the uv capability. With neither
+  (Linux) the session's PATH is the tool's own, as before; the settings report says why for each.
+- **`GIT_SOCKET`** (the current spelling, as sandboxed-run sets it for services) names the broker's session socket,
+  `policy.session_git`.
+- **`allowUnixSockets`** lists that socket, as named and as it resolves, in `session_settings` only: `settings()`,
+  which confined runs and the services' policy share, carries none. A user's own `allowAllUnixSockets` still carries.
+- **Measured 12-04 on 2.1.335:** with the socket listed, a session connects to it, through the given spelling or the
+  resolved one (`/tmp` and `/private/tmp` both worked listed alone), with its folder in `denyRead`, and by its name from
+  its folder when the path is over 103 bytes (`unix_connect`'s `chdir`, into a read-denied folder too). Unlisted, the
+  connect is refused (EPERM).
+- **The helpers are in `policy.py`**, which `conformance.code_digest` hashes, so a change to them reruns the checks.
+- **The canary's positive control** (`_git_writes`): in a repo the broker made, the session's bare `git commit` must
+  land through a broker run for the throwaway world, with the broker's log saying `session`/`commit`/exit 0, and the
+  same commit by the real git named by its path must show the sandbox's refusal and land nothing. The world keeps the
+  shared folder in its state, so its policy leaves the state readable (a live session's is denied), and the wrapper
+  would take itself to be outside a sandbox; the control's settings deny the state as live ones do.
+- **Left, and blocking (found by that control, 12-04):** Claude Code's sandbox sets git's configuration variables in
+  every Bash command: `GIT_CONFIG_PARAMETERS` (`http.proxyAuthMethod=basic`, an empty `credential.<its proxy>.helper`),
+  or `GIT_CONFIG_COUNT` and its pairs, and `GIT_SSH_COMMAND` (ssh through its proxy). `git_allow.env_check` refuses a
+  forwarded call carrying any `GIT_CONFIG*` or `GIT_SSH*` (the reviewed rule above, "Refused loudly"), and the broker
+  classifies the request's environment again, so every write through the wrapper in a Claude session exits 2 ("can't
+  be done here"). The canary fails on it, which is the truth: such a session can't write its git yet. Not changed here:
+  accepting those values (parsed, only pairs that change nothing a forwarded call does) reverses a reviewed refusal and
+  is a decision of its own.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
