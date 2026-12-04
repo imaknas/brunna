@@ -58,7 +58,8 @@ Limits (each from brunna.json git_broker.*):
     unproved_per_socket such connections per socket and unproved_total in all, the rest turned away with the reason;
   - at most concurrency calls per project at once, queue more waiting, the next refused with the reason;
   - out of descriptors, accept backs off; the service raises its open-file limit (raise_nofile);
-  - <state>/git-broker/log.jsonl (project, socket, subcommand, the path taken, exit code, duration, never an argument's
+  - <state>/git-broker/log.jsonl (project, socket, subcommand, the path taken, exit code, duration, the names of the
+    variables the caller's sandbox set that were dropped (git_allow.sandbox_set), never an argument's or a variable's
     value), moved to log.jsonl.1 past LOG_MAX.
 Until every sandboxed project's profiles deny the broker's folder (step 6, before the service is declared), any
 sandboxed project's process can connect to these sockets; the bounds above keep that from exhausting the service.
@@ -693,7 +694,7 @@ class Broker:
         try:
             deadline = t0 + setting("handshake_s", 10)
             try:
-                code, path, sub = self._serve(conn, project, kind, deadline, release)
+                code, path, sub = self._serve(conn, project, kind, deadline, release, rec)
                 rec.update(exit=code, path=path, sub=sub)
             except Answer as a:
                 rec["exit"] = a.code
@@ -726,7 +727,8 @@ class Broker:
             with log.open("a") as f:
                 f.write(json.dumps({"at": now(), **rec}, ensure_ascii=False) + "\n")
 
-    def _serve(self, conn, project: str, kind: str, deadline: float, release) -> tuple[int, str, str | None]:
+    def _serve(self, conn, project: str, kind: str, deadline: float, release,
+               rec: dict | None = None) -> tuple[int, str, str | None]:
         import policy
         projects = self.projects()
         doc = projects.get(project)
@@ -758,6 +760,8 @@ class Broker:
                 and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())):
             raise Answer(_("the request isn't well formed; nothing was run"))
         call = git_allow.classify(argv, env)
+        if call.dropped and rec is not None:   # what the caller's sandbox set, never passed on: named, never its value
+            rec["dropped"] = list(call.dropped)
         if call.kind == git_allow.REFUSED:
             raise _sub(Answer(git_allow.message(call)), call.sub)
         if call.kind == git_allow.IN_PLACE:

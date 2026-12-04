@@ -283,6 +283,30 @@ class EndToEnd(Fixture):
         self.assertTrue({x["path"] for x in self.log()} == {"p1"}, self.log())
         self.assertFalse((self.ws / ".git" / "index.lock").exists())
 
+    def test_a_sessions_own_sandbox_variables_are_dropped(self):
+        """What Claude Code's sandbox sets in every command (git_allow.sandbox_set, measured 12-04) doesn't refuse a
+        commit: the wrapper and the broker's own check agree, none of it reaches the broker's git, and the log names
+        what was dropped (never a value). A near miss sent straight to the broker is refused there all the same."""
+        from test_git_allow import SANDBOX_ENV
+        self.made()
+        env = {**SANDBOX_ENV, "GIT_CONFIG_VALUE_0": str(self.ws), "GIT_CONFIG_VALUE_1": f"{self.ws}/*"}
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "through", env=self.project_env(extra=env))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.owner_git("log", "-1", "--format=%s").stdout.strip(), "through")
+        last = self.log()[-1]
+        self.assertEqual((last["sub"], last["exit"]), ("commit", 0))
+        self.assertEqual(sorted(last["dropped"]), sorted(k for k in env if k != "GIT_EDITOR"))
+        self.assertNotIn("127.0.0.1", json.dumps(last), "names only")
+        before = self.head()
+        near = {**env, "GIT_CONFIG_PARAMETERS": env["GIT_CONFIG_PARAMETERS"] + " 'core.fsmonitor=x'"}
+        code, _out, err = self.client(["commit", "-q", "--allow-empty", "-m", "near"], env=near)
+        self.assertEqual(code, 2)
+        self.assertIn("GIT_CONFIG_PARAMETERS", err)
+        r = self.wrapped("commit", "-q", "--allow-empty", "-m", "near", env=self.project_env(extra=near))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("GIT_CONFIG_PARAMETERS", r.stderr.decode())
+        self.assertEqual(self.head(), before)
+
     def test_not_built_yet_and_refused_say_why_and_run_nothing(self):
         self.made()
         before = self.head()

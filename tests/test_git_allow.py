@@ -33,6 +33,98 @@ def tearDownModule():
     _en.stop()
 
 
+# What Claude Code 2.1.335's sandbox set in every Bash command (measured 12-04): its proxy's port changes per session, the
+# safe.directory pairs only when the session folder is a repo
+SANDBOX_PARAMS = "'http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:49562.helper='"
+SANDBOX_SSH = ("ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand=\"/bin/sh -c 'eval \\\"\\${SRT_SSH_PROXY_COMMAND"
+               ":?unset, but GIT_SSH_COMMAND needs it}\\\"' sh '%h' %p\"")
+SANDBOX_COUNT = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "/w/project",
+                 "GIT_CONFIG_KEY_1": "safe.directory", "GIT_CONFIG_VALUE_1": "/w/project/*"}
+SANDBOX_ENV = {"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS, "GIT_SSH_COMMAND": SANDBOX_SSH, "GIT_EDITOR": "true",
+               **SANDBOX_COUNT}
+
+
+class SandboxSet(unittest.TestCase):
+    """A session's own sandbox's git variables (git_allow.sandbox_set): exactly the measured values dropped, never passed
+    on; anything else in them refused as before."""
+
+    def test_the_measured_forms_are_dropped(self):
+        self.assertEqual(g.SANDBOX_SSH_COMMAND, SANDBOX_SSH)
+        for env in (SANDBOX_ENV, {"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS}, SANDBOX_COUNT,
+                    {"GIT_SSH_COMMAND": SANDBOX_SSH},
+                    {"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS.replace("127.0.0.1:49562", "localhost:8080")},
+                    # git's own form, 'key'='value', and one pair alone
+                    {"GIT_CONFIG_PARAMETERS": "'http.proxyauthmethod'='basic'"}):
+            with self.subTest(env=env):
+                c = kind("commit", "-q", "-m", "x", env={**env, "GIT_AUTHOR_NAME": "a"})
+                self.assertEqual(c.kind, g.P1, c.reason)
+                self.assertEqual(c.env, {"GIT_AUTHOR_NAME": "a"}, "none of them passed on")
+                self.assertEqual(set(c.dropped), set(env) - {"GIT_EDITOR"})
+        c = kind("commit", "-q", "-m", "x", env=SANDBOX_ENV)
+        self.assertEqual(c.dropped, ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_KEY_1",
+                                     "GIT_CONFIG_VALUE_0", "GIT_CONFIG_VALUE_1", "GIT_SSH_COMMAND"])
+
+    def test_each_near_miss_is_refused(self):
+        params = {
+            "an extra pair": SANDBOX_PARAMS + " 'core.fsmonitor=x'",
+            "another key": "'http.proxy=http://127.0.0.1:1'",
+            "a helper with a value": "'credential.http://127.0.0.1:49562.helper=!sh -c x'",
+            "another host": "'credential.http://example.com:49562.helper='",
+            "https": "'credential.https://127.0.0.1:49562.helper='",
+            "a path in the url": "'credential.http://127.0.0.1:49562/x.helper='",
+            "another auth method": "'http.proxyAuthMethod=anyauth'",
+            "an injected quote": "'http.proxyAuthMethod=basic' x'core.fsmonitor=x'",
+            "a quote left open": "'http.proxyAuthMethod=basic",
+            "text after a quote": "'http.proxyAuthMethod=basic'x",
+            "no quotes": "http.proxyAuthMethod=basic",
+            "a key with no value": "'http.proxyAuthMethod'",
+            "a quoted quote": "'http.proxyAuthMethod=basic'\\'' 'core.fsmonitor=x'",
+        }
+        for what, value in params.items():
+            with self.subTest(what):
+                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, "GIT_CONFIG_PARAMETERS": value})
+                self.assertEqual(c.kind, g.REFUSED, value)
+                self.assertIn("GIT_CONFIG_PARAMETERS", c.reason)
+        counts = {
+            "a count mismatch": {**SANDBOX_COUNT, "GIT_CONFIG_COUNT": "1"},
+            "a pair past the count": {**SANDBOX_COUNT, "GIT_CONFIG_KEY_2": "core.fsmonitor", "GIT_CONFIG_VALUE_2": "x"},
+            "a pair missing": {k: v for k, v in SANDBOX_COUNT.items() if k != "GIT_CONFIG_VALUE_1"},
+            "pairs with no count": {k: v for k, v in SANDBOX_COUNT.items() if k != "GIT_CONFIG_COUNT"},
+            "a count that isn't one": {**SANDBOX_COUNT, "GIT_CONFIG_COUNT": "02"},
+            "another key": {**SANDBOX_COUNT, "GIT_CONFIG_KEY_1": "core.hooksPath"},
+            "two folders": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_1": "/elsewhere/*"},
+            "everything safe": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "*", "GIT_CONFIG_VALUE_1": "*/*"},
+            "a relative folder": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "p", "GIT_CONFIG_VALUE_1": "p/*"},
+            "one safe.directory": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory",
+                                   "GIT_CONFIG_VALUE_0": "/w/project"},
+        }
+        for what, env in counts.items():
+            with self.subTest(what):
+                c = kind("commit", "-q", "-m", "x", env={"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS, **env})
+                self.assertEqual(c.kind, g.REFUSED, env)
+                self.assertIn("GIT_CONFIG_", c.reason)
+        for what, value in (("another command", "ssh -o ProxyCommand=x"), ("one more option", SANDBOX_SSH + " -v"),
+                            ("another proxy variable", SANDBOX_SSH.replace("SRT_SSH_PROXY_COMMAND", "X"))):
+            with self.subTest(what):
+                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, "GIT_SSH_COMMAND": value})
+                self.assertEqual(c.kind, g.REFUSED)
+                self.assertIn("GIT_SSH_COMMAND", c.reason)
+        for var in ("GIT_SSH", "GIT_SSH_VARIANT"):
+            with self.subTest(var):
+                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, var: SANDBOX_SSH})
+                self.assertEqual(c.kind, g.REFUSED)
+                self.assertIn(var, c.reason)
+
+    def test_the_parser(self):
+        self.assertEqual(g.config_parameters(SANDBOX_PARAMS), [("http.proxyAuthMethod", "basic"),
+                                                             ("credential.http://127.0.0.1:49562.helper", "")])
+        self.assertEqual(g.config_parameters("'a.b'='c d' 'e.f=g'"), [("a.b", "c d"), ("e.f", "g")])
+        self.assertEqual(g.config_parameters("'it'\\''s.x=y'"), [("it's.x", "y")])
+        self.assertEqual(g.config_parameters("'a.b'"), [("a.b", None)])
+        for bad in ("'a", "a", "'a'b", "'a'='b", "'a'=b"):
+            self.assertIsNone(g.config_parameters(bad), bad)
+
+
 class Classes(unittest.TestCase):
     def test_each_class(self):
         cases = {
