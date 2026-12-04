@@ -389,7 +389,7 @@ class Registry(unittest.TestCase):
                 mock.patch.object(registry, "CACHE", tmp / "cache"), \
                 mock.patch.object(registry.hubconf, "worktree_lookup", lambda: True), \
                 mock.patch.object(registry, "load_modules", lambda: ({}, {})):
-            index = registry.refresh()
+            index = registry.refresh(computed=True)   # the validation, as registry.py check shows it
         self.assertNotIn("(jobs)", index["errors"])
         self.assertEqual(list(index["refused"]), ["p/b"])
 
