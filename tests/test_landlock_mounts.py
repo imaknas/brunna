@@ -44,8 +44,7 @@ class Probe(unittest.TestCase):
             self.assertIsNone(lm.problem())
         argv = run.call_args.args[0]
         self.assertEqual(argv[:3], [sys.executable, "-I", "-B"], "tried with the platform's own Python, isolated")
-        self.assertEqual(argv[4], "--probe")
-        self.assertFalse(os.path.exists(argv[5]), "the probe's folder is removed afterwards")
+        self.assertEqual(argv[4:], ["--probe"], "no folder of anyone's: it tries on a tmpfs of its own")
 
     def test_apparmor_with_no_profile_names_the_command(self):
         with self.child(1, "fail: uid_map: Operation not permitted\n"), \

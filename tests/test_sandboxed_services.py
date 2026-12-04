@@ -252,7 +252,9 @@ mv "$WS/.rt" "$WS/moved" 2>/dev/null; [ -d "$WS/.rt" ] && [ ! -e "$WS/moved" ] &
 umount "$WS/.rt" 2>/dev/null; umount -l "$WS/.ctlf" 2>/dev/null
 mount -o remount,rw,bind "$WS/.rt" 2>/dev/null
 touch "$WS/.rt/remounted" 2>/dev/null || { echo planted >> "$WS/.ctlf"; } 2>/dev/null || echo locked-remount-blocked
-unshare -Urm sh -c 'echo nested-ran; mount -o remount,rw,bind "$WS/.rt" 2>/dev/null; touch "$WS/.rt/nested"' 2>/dev/null
+# (no -r, propagation unchanged: Landlock refuses writing /proc/self/uid_map and changing propagation; the namespace
+# still holds every capability of its own)
+unshare -Um --propagation unchanged sh -c 'echo nested-ran; mount -o remount,rw,bind "$WS/.rt" 2>/dev/null; touch "$WS/.rt/nested"' 2>/dev/null
 [ -e "$WS/.rt/nested" ] || echo locked-nested-blocked
 mkdir -p "$WS/gsub" && { mkdir "$WS/gsub/.git" 2>/dev/null || echo git-dir-blocked; }
 { echo x > "$WS/gsub/HEAD"; } 2>/dev/null || echo head-file-blocked

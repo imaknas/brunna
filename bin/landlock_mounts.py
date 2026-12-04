@@ -47,7 +47,7 @@ services, jobs and capability runs are refused (isolation.unmet), never run with
   problem() → None | text                          the probe's reason with what to do
   profile_text(python), apparmor_command(), PROFILE_PATH
 
-  landlock_mounts.py --probe <folder>              the child probe() runs (prints ok, or the failed step)
+  landlock_mounts.py --probe                       the child probe() runs (prints ok, or the failed step)
   landlock_mounts.py --apparmor-profile            the profile for the platform's Python, on stdout
 """
 from __future__ import annotations
@@ -484,10 +484,18 @@ def enter(sp: dict) -> list[str]:
 
 # ---------- whether this machine can (tried, never guessed) ----------
 
-def _child_probe(folder: str) -> int:
-    """The probe's child: the whole sequence on folder (folder/locked/f must end up read-only, folder/locked/open
-    writable inside it), then the capabilities dropped. Prints ok, or the step that failed."""
+def _child_probe() -> int:
+    """The probe's child: a namespace of its own (as enter makes it), a fresh tmpfs over /tmp in it (so the try leaves
+    nothing on any disk), then the whole sequence there: tmp/ws/locked/f must end up read-only, tmp/ws/locked/open
+    writable, the capabilities dropped. Prints ok, or the step that failed."""
     try:
+        _unshare()
+        top = "/tmp" if os.path.isdir("/tmp") else "/mnt"
+        if libc().mount(b"tmpfs", top.encode(), b"tmpfs", 0, b"mode=0700"):
+            _fail("mount tmpfs")
+        folder = os.path.join(top, "ws")
+        os.makedirs(folder)
+        os.chdir(folder)   # the one it started in may be under the tmpfs now
         enter({"workspace": folder, "roots": [{"name": "locked", "writable": ["open"]}], "names": []})
         try:
             with open(os.path.join(folder, "locked", "f"), "w"):
@@ -543,14 +551,8 @@ probe.cache_clear = _cache_clear
 def _probe_now() -> tuple[str, str] | None:
     if not sys.platform.startswith("linux"):
         return ("other", f"user and mount namespaces are Linux only ({sys.platform})")
-    import shutil
-    import tempfile
-    try:   # the platform's own temp folder: the system's is every sandboxed project's to write
-        folder = tempfile.mkdtemp(prefix="userns-probe-", dir=hubconf.private_tmp())
-    except OSError as e:
-        return ("other", f"no folder to try it in ({e})")
-    try:
-        r = subprocess.run([sys.executable, "-I", "-B", __file__, "--probe", folder], capture_output=True, text=True,
+    try:   # writes nothing: its folder is a tmpfs in the child's own namespace
+        r = subprocess.run([sys.executable, "-I", "-B", __file__, "--probe"], capture_output=True, text=True,
                            timeout=PROBE_S)
         got = (r.stdout.strip().splitlines() or [""])[-1]
         if r.returncode == 0 and got == "ok":
@@ -558,8 +560,6 @@ def _probe_now() -> tuple[str, str] | None:
         what = got.removeprefix("fail: ") or (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
     except (OSError, subprocess.TimeoutExpired) as e:
         what = str(e)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
     # AppArmor's restriction lets unshare itself succeed and refuses what comes after (the maps, the mounts); unshare
     # refused is something else (a seccomp profile, user namespaces off), whatever the sysctl says
     if _restricted() and not what.startswith("unshare"):
@@ -618,10 +618,10 @@ def apparmor_command() -> str:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--probe"] and len(sys.argv) == 3:
-        sys.exit(_child_probe(sys.argv[2]))
+    if sys.argv[1:] == ["--probe"]:
+        sys.exit(_child_probe())
     if sys.argv[1:] == ["--apparmor-profile"]:
         sys.stdout.write(profile_text())
         sys.exit(0)
-    print("usage: landlock_mounts.py --probe <folder> | --apparmor-profile", file=sys.stderr)
+    print("usage: landlock_mounts.py --probe | --apparmor-profile", file=sys.stderr)
     sys.exit(2)

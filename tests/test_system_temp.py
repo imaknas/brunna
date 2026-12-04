@@ -46,7 +46,11 @@ class SystemTempIsNoPlaceForIt(unittest.TestCase):
             "bin/git_hooks.py",
             # a project's own git hook runs with its TMPDIR in the project's own <workspace>/.brunna/hook/, never a temp
             # area every sandboxed project writes (git-broker.md, step 3 slice 2's review)
-            "bin/project-hook.py"}
+            "bin/project-hook.py",
+            # its probe mounts a fresh tmpfs over /tmp inside a mount namespace of its own child and tries the binds
+            # there: nothing is written to the system's temp folder (capabilities.md, "12-04: the protected files on
+            # Linux")
+            "bin/landlock_mounts.py"}
     USE = __import__("re").compile(r"tempfile[.](?:mkdtemp|TemporaryDirectory|NamedTemporaryFile|mkstemp|gettempdir|TemporaryFile)[(]"
                                    r"|[$][(]mktemp|[\"' ]/tmp[/\"' ]|/private/tmp|/var/folders|TMPDIR")
     MOVED = __import__("re").compile(r"dir=(?:hubconf[.])?(?:private_tmp[(][)]|STATE\b)")   # both denied to every sandbox
