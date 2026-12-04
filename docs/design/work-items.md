@@ -1,13 +1,13 @@
 # Work items: a plan cut into pieces that sessions take, kept by the platform
 
-> Design r3 (12-04), not built. Asked by the owner (12-04): with several sessions open in one project, work the owner
+> Design r4 (12-04), not built. Asked by the owner (12-04): with several sessions open in one project, work the owner
 > adds during a session isn't reliably recorded, and the sessions don't know how to split the work. Plans exist
 > (`plan.md`, `roadmap.md`), but they aren't cut into pieces anyone can take. The owner's decisions in that conversation:
 > a light list kept by the platform rather than a ticket system like Jira; sessions cut a plan into items themselves,
 > and **the owner doesn't review the cut** (reviewing the cut would slow the work): the owner reviews the design, not
 > the items. Also 12-04: the merge gate is not made heavier for this; items read what merges record (section 5).
 >
-> r3 after four blind reviews (section 10). One question is the owner's (section 6.2); until answered the design
+> r4 after four blind reviews and a narrow check (section 10). One question is the owner's (section 6.2); until answered the design
 > goes on with the default given there.
 
 ## 1. What is missing today
@@ -81,9 +81,13 @@ session already holds and need no item of their own.
 
 One new event type, `work`, with the operation in the payload (`add`, `edit`, `take`, `release`, `done`, `drop`).
 Every operation gets its own event id (the table's ids are unique and `publish` drops a repeat silently, so a take,
-release and take again must not reuse one). The id is picked by the command that issues the op and carried with it, the
-sandboxed op's file included, so the same op applied twice is recognised: inside the write's `BEGIN IMMEDIATE`, before
-the compare-and-set, an op whose id is already on the bus counts as applied, with no event and no refusal.
+release and take again must not reuse one). The op's id is picked by the command that issues it and carried with it,
+the sandboxed op's file included, in a shape of its own that no other writer uses (`o<MMDDhhmm>-<12 hex>`, refused
+otherwise), and stored namespaced as `work:<project>:<op id>`, as the outbox's `publish` op stores `outbox:<project>:…`:
+a project can't pre-write an id the platform will use for anything else. Inside the write's `BEGIN IMMEDIATE`, before
+the compare-and-set, an op whose namespaced id is already on the bus as this project's `work` event counts as applied,
+with no new event. A refusal is recorded under the same id (a `work` event with the refusal, which the fold ignores),
+so an op told refused can't be applied later from a file that wasn't removed.
 
 - **Who may write.** Only `brunna work` (CLI, MCP tool, the sandboxed op, section 7) and the librarian's write for
   `origin: notes`, which the platform writes with the project as source; the outbox op refuses `origin: notes`. The
@@ -180,7 +184,8 @@ How to cut (size, `area`, `after`, `plan`) is a rules topic read when needed, `b
 
 A new handler, `work`, in the neutral lifecycle layer (`bin/hub-event`). It is in `NOT_IN_FOLDER`: it runs no git and no
 script of the folder and reads its state from the bus. The only files of the folder it touches are a sandboxed
-session's pending `work` ops in the outbox, through `nofollow` and `take_file` exactly as dispatch does (section 7);
+session's own pending `work` ops in the outbox, read through `nofollow` and applied as section 7 says (not through
+`take_file` as it stands, which refuses and removes any file it can't apply);
 never the sandboxed view, which the project can write and which only the CLI inside the sandbox reads. It is in `worktree()`'s step list (linked worktrees, the parallel-session case, don't go through
 `HANDLERS`), in `GATED_OFF` and in `worktree()`'s own gated step lists, and checks the platform-run guard itself, as `mail_text` does. It honours `TELLS_ON` and
 `LETTERS_AS_NOTICE` (section 2.1).
@@ -320,13 +325,16 @@ A sandboxed project's sessions can't reach the bus. As with mail:
   applies this session's pending `work` files at its next hook:
   - it reads the outbox of the project's workspace (`hubconf.workspace(project_of(cwd))`, not the worktree's folder,
     whose `.git` is a file);
-  - `work` files carry a name prefix of their own, so the hook opens only those, at most 20 per hook;
+  - `work` files are named with a prefix of their own and a hash of the sending session, so the hook opens only this
+    session's files, at most 20 per hook, and other sessions' files can't fill that budget;
   - each file is read once, through `nofollow` (no links followed, a regular file only, as `hook_view` already does for
     the mail view), and `take()` is given the allowed ops (`work` only) and the hook's own session, checked on the bytes
-    it parsed: a file swapped between a listing and the read can't become a `send` or another session's op;
-  - the hook and dispatch's `take_outboxes` share a per-project outbox lock; the hook only tries it, and when it is held
-    leaves the files to dispatch and says the op is still queued. With the op ids of section 2.3, a file read by both
-    anyway is applied once;
+    it parsed: a file swapped between a listing and the read can't become a `send` or another session's op. A file
+    whose op or session doesn't match is left untouched for dispatch: no refusal, no removal;
+  - the hook and dispatch's `take_outboxes` share a per-project outbox lock kept beside `dispatch.lock` in the bus's
+    folder (never in the project's folder). Both only try it: the hook, when it is held, leaves the files to dispatch and
+    says the op is still queued; dispatch, when it is held, goes on to the next project, so no hook and no project can
+    stall another project's dispatch. With the op ids of section 2.3, a file read by both anyway is applied once;
   - after applying, the hook rewrites `work.json` (as `hook_view` rewrites the mail view), so a `release` or `done`
     right after a confirmed take is checked against the new state. It never reads the view as data.
 
@@ -336,8 +344,9 @@ A sandboxed project's sessions can't reach the bus. As with mail:
   does. The command itself says the op was queued and when it will be confirmed;
 - an op refused at apply (another session took the item first, a collision) is kept for the session that sent it and
   told by its own `work` handler (item 4 of 4.2), not through `outbox_refused`'s `info` letter, whose single delivered
-  flag would let any session's hook take it; the `work` op has its own refusal path. A gated session's ops are read past
-  and it is told nothing (section 3);
+  flag would let any session's hook take it; the `work` op has its own refusal path. An op with no session to keep the
+  refusal for (its session isn't confirmed, or the file doesn't parse) is refused through `outbox_refused` as any bad
+  outbox file is today. A gated session's ops are read past and it is told nothing (section 3);
 - in the same change, the two comments that say hooks read nothing a project can plant are brought up to date
   (`hub-event` above `AS_PROJECT`, and `bus-sender.md` on hooks reading and writing only the bus): reading the project's
   own outbox and view through `nofollow` is what the folder rule allows (projects-and-repos.md section 4).
@@ -433,6 +442,13 @@ applying; "another live session" defined directly instead of the mailbox's 5-min
 confirms its holder per call; merge windows end at the item's next event; "work left with no item" gets a commit count
 and the scan's in-use check, the main checkout excluded. The reviewer found no way for a sandboxed project to act as
 another project or outside its own sessions through the hook.
+
+**r3 → r4 (12-04), a narrow fifth check** of r3's fix. It found r3 closed the race, the swapped file, the misdirected
+refusals and the stale view, and two new blocking points, folded in: an op id a project picks must have its own shape
+and be stored namespaced (`work:<project>:…`), or a project could pre-write ids the platform uses for other events
+(2.3); and a hook must leave another session's file untouched rather than refuse and remove it, with the session in the
+file name (section 7). Should-fix, folded in: where the lock lives and that dispatch only tries it; refusals recorded
+under the op's id; where an op with no confirmable session is refused.
 
 Changed by the owner the same day: r0 had `merge-branch --work` close items and write an item for unplanned merges;
 the owner asked whether items need the merge at all, and section 5 now only reads what merges already record.
