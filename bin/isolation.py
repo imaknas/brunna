@@ -2,7 +2,9 @@
 bin/sandboxed-run, render-services and the scheduler's job list use. It picks the adapter for this machine; each
 adapter turns the neutral policy (policy.py) into its OS's mechanism:
   macOS   seatbelt.py   Seatbelt profile (seatbelt.service_profile), sandbox-exec
-  Linux   landlock.py   Landlock rules + a seccomp filter on the sandboxed-run process before it execs
+  Linux   landlock.py   Landlock rules + a seccomp filter on the sandboxed-run process before it execs, after it has
+                        entered a user and mount namespace of its own where what its sessions load settings and hooks
+                        from is bound read-only (landlock_mounts.py)
 Elsewhere, or when the adapter can't work on this machine (no sandbox-exec, a kernel without Landlock ABI 4), there is
 no fallback: can_sandbox() says why, render-services doesn't render the service, sandboxed-run exits 78 (fail closed;
 never unsandboxed). What each adapter enforces and can't: docs/design/capabilities.md.
@@ -16,6 +18,8 @@ The backend interface (what a module needs to be an adapter here):
                                               it, and no path of it is looked at or opened outside
   confined_now(marked) → bool                 optional: whether this process runs inside this adapter's kind of
                                               sandbox (marked: started through sandboxed-run); missing or unsure = no
+  guarantee_problem(g) → None | why           optional: why a guarantee it can give isn't given on this machine, and
+                                              what to do (unmet says it)
 An adapter that doesn't guarantee every one of REQUIRED, or names a guarantee not in GUARANTEES, is refused like one
 that can't work here. tests/test_sandboxed_services.py runs the same probe through every adapter on its own OS and
 checks each guarantee it declares (Conformance): a new backend is added by passing that, not by review alone.
@@ -80,13 +84,19 @@ GUARANTEES = {
     "unix-sockets-blocked": "unix-domain sockets can't be created (no D-Bus, no systemd user manager)",
     "signals-blocked": "the owner's other processes can't be signalled",
     "runtime-files-locked": "what its sessions load settings, hooks and tools from can't be written (policy protect)",
+    "runtime-folders-locked": "each runtime's own folder in the project (policy protect_roots, its writable entries "
+                              "aside) and in each checkout in those, and every protected name (policy protect) there "
+                              "when it starts, can't be written; a name made later where nothing was is "
+                              "runtime-files-locked's",
     "git-dirs-fenced": "for a project whose git goes through the platform (policy git_fence), no git dir can be written "
                        "or made anywhere: no .git, no HEAD that isn't a folder (docs/design/git-broker.md)",
     "no-mounts": "nothing can be mounted, attached as a disk or unmounted: no file system it built or reached appears "
                  "over a folder, where its write rules don't reach (docs/design/capabilities.md, \"11-15: no mounts\")",
 }
 # what a policy asks for that only some adapters can give: a policy carrying it is refused where the adapter lacks it
-NEEDS = {"git_fence": "git-dirs-fenced"}
+# (protect, protect_roots: on Linux the read-only binds, refused where a user namespace can't be made; capabilities.md,
+# "12-04: the protected files on Linux")
+NEEDS = {"git_fence": "git-dirs-fenced", "protect_roots": "runtime-folders-locked", "protect": "runtime-folders-locked"}
 # what a sandboxed service or job must never get past, whatever the backend
 # (no-mounts: a mount puts files over a folder past own-writes-only, so that guarantee means nothing without it)
 REQUIRED = ("own-writes-only", "isolated-reads", "declared-port-only", "no-mounts")
@@ -380,13 +390,18 @@ def run_as_project(project: str, doc: dict, argv: list[str], guard: str) -> tupl
 
 def unmet(pol: dict) -> str | None:
     """Why this machine's adapter can't apply this policy whole (it asks for a guarantee the adapter doesn't give: the
-    git fence on Linux, where Landlock can't deny a name inside a writable tree), else None. Such a policy is never
-    applied without it: the command isn't run (fail closed)."""
+    git fence on Linux, where Landlock can't deny a name inside a writable tree; the protected files on a Linux that
+    can't make a user namespace), else None, with the adapter's reason and what to do where it has one. Such a policy
+    is never applied without it: the command isn't run (fail closed)."""
     has = set(guarantees())
-    missing = [g for k, g in NEEDS.items() if pol.get(k) and g not in has]
+    missing = list(dict.fromkeys(g for k, g in NEEDS.items() if pol.get(k) and g not in has))
     if missing:
-        name = (adapter() or ("none",))[0]
-        return f"its policy needs {', '.join(missing)}, which the {name} adapter can't give on this system"
+        a = adapter()
+        name = (a or ("none",))[0]
+        fn = getattr(a[1], "guarantee_problem", None) if a else None
+        whys = [w for g in missing if fn and (w := fn(g))]
+        return (f"its policy needs {', '.join(missing)}, which the {name} adapter can't give on this system"
+                + "".join(f": {w}" for w in whys))
     return None
 
 

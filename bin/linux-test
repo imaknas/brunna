@@ -20,8 +20,20 @@ args=("$@"); [ ${#args[@]} -gt 0 ] || args=(discover -s tests)
 # LINUX_TEST_DOCKER_OPTS: more options for docker run, e.g. "--security-opt seccomp=unconfined" to run the
 # installed services' connect supervisor (Docker's default profile refuses what it needs: those tests then take the
 # no-network path)
+# LINUX_TEST_USERNS (default 1): a sandboxed project's services, jobs and capability runs need a user and mount namespace
+# of their own (bin/landlock_mounts.py), which neither Docker's defaults (its seccomp and AppArmor profiles) nor the
+# Ubuntu host underneath (kernel.apparmor_restrict_unprivileged_userns=1) give an ordinary user. The container is
+# started as root with CAP_SYS_ADMIN and no AppArmor profile, and the tests run as the ordinary user u with that one
+# capability ambient, which is what lets it make one there (on a host, the platform's AppArmor profile does). The
+# namespace clears every capability before what it runs starts. 0: the defaults, as on a host without the profile
+# (a sandboxed project's processes are then refused, and the tests that need them skip or say so).
+userns=(); wrap=(sh -c)
+if [ "${LINUX_TEST_USERNS:-1}" = 1 ]; then
+  userns=(--user root --cap-add SYS_ADMIN --security-opt apparmor=unconfined -e HOME=/home/u -e USER=u)
+  wrap=(setpriv --reuid=u --regid=u --init-groups --inh-caps=+sys_admin --ambient-caps=+sys_admin sh -c)
+fi
 # shellcheck disable=SC2086
-docker run --rm --init ${LINUX_TEST_DOCKER_OPTS:-} -v "$work/src:/src:ro" -e AGENT_HUB_PYTHON=/usr/local/bin/python3 \
-  -e GIT_AUTHOR_NAME=t -e GIT_AUTHOR_EMAIL=t@t -e GIT_COMMITTER_NAME=t -e GIT_COMMITTER_EMAIL=t@t agent-hub-linux-test sh -c '
+docker run --rm --init "${userns[@]}" ${LINUX_TEST_DOCKER_OPTS:-} -v "$work/src:/src:ro" -e AGENT_HUB_PYTHON=/usr/local/bin/python3 \
+  -e GIT_AUTHOR_NAME=t -e GIT_AUTHOR_EMAIL=t@t -e GIT_COMMITTER_NAME=t -e GIT_COMMITTER_EMAIL=t@t agent-hub-linux-test "${wrap[@]}" '
   cp -r /src /tmp/hub && cd /tmp/hub && git init -q -b main && git add -A && git commit -qm linux-test &&
   mkdir -m 700 "$HOME/tmp" && export TMPDIR="$HOME/tmp" && exec /usr/local/bin/python3 -m unittest "$@"' _ "${args[@]}"

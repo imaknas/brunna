@@ -1584,11 +1584,48 @@ def cmd_init(argv: list[str], transport=None) -> int:
         upgrade.record_in_step()   # this checkout's commit is in step now (agenthub upgrade, doctor)
     if created and not dry:
         connect_existing(args, yes)
+    for line in [] if dry else userns_lines():
+        print(line)
     print(_("\nNext: brunna doctor shows what is missing; brunna connect <folder> connects existing projects, "
             "brunna onboard ~/workspace/<project> starts a new one"))
     if transport is None:   # a person's terminal, never the agent's JSON
         services_hint()
     return status
+
+
+def userns_state() -> tuple[str, str, str] | None:
+    """Linux, where Landlock works: (kind, why, what to do) when a sandboxed project's services, jobs and capability
+    runs can't have what their sessions load bound read-only here, so they are refused (landlock_mounts.probe: tried,
+    never guessed; kind "apparmor" or "other"); None when they can, and anywhere else (docs/design/capabilities.md,
+    "12-04: the protected files on Linux"). The platform never runs sudo: the owner does, once."""
+    import isolation
+    a = isolation.adapter()
+    if not a or a[0] != "landlock" or isolation.can_sandbox():
+        return None
+    import landlock_mounts
+    got = landlock_mounts.probe()
+    if got is None:
+        return None
+    kind, why = got
+    fix = landlock_mounts.apparmor_command() if kind == "apparmor" else _(
+        "allow unprivileged user namespaces for your user (kernel.unprivileged_userns_clone, user.max_user_namespaces; "
+        "in a container, its seccomp and AppArmor profiles)")
+    return kind, why, fix
+
+
+def userns_lines() -> list[str]:
+    """What init says about it: the one command to run when AppArmor is what refuses (it needs sudo, so the owner runs
+    it), or why it can't be had; nothing where it works or doesn't apply."""
+    got = userns_state()
+    if got is None:
+        return []
+    kind, why, fix = got
+    if kind == "apparmor":
+        return [_("⚠️ AppArmor refuses the user namespace a sandboxed project's services, jobs and capability runs start "
+                  "in (where what its sessions load settings and hooks from is read-only); until brunna's profile is "
+                  "installed they are refused. Install it once (needs sudo):"), f"  {fix}"]
+    return [_("⚠️ a sandboxed project's services, jobs and capability runs are refused here: {why}; {fix}",
+              why=why, fix=fix)]
 
 
 def services_hint() -> None:
@@ -2332,6 +2369,11 @@ def cmd_doctor(argv: list[str]) -> int:
             + (_("; affects: {projects}", projects=", ".join(held)) if held else ""),
             _("what each system needs: docs/design/capabilities.md (macOS: sandbox-exec; Linux: kernel 6.7 or later "
               "with Landlock enabled)"))
+    if (lock := userns_state()):
+        add("bad" if held else "warn",
+            _("sandboxed projects' own services, jobs and capability runs: refused, what their sessions load settings "
+              "and hooks from can't be made read-only for them here ({reason})", reason=lock[1])
+            + (_("; affects: {projects}", projects=", ".join(held)) if held else ""), lock[2])
     if (left := hubconf.shared_leftovers()):
         add("bad", _("platform state still in .state after its move to {shared}: {paths}", shared=hubconf.shared(),
                      paths=", ".join(str(p) for p in left)),

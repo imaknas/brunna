@@ -27,6 +27,7 @@ import git_broker_fixture as fx  # noqa: E402
 import hubconf  # noqa: E402
 import isolation  # noqa: E402
 import landlock  # noqa: E402
+import landlock_mounts  # noqa: E402
 import pdf_renderer  # noqa: E402
 import policy  # noqa: E402
 import seatbelt  # noqa: E402
@@ -363,8 +364,9 @@ class LinuxJob(unittest.TestCase):
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(self.listener.close)
         self.network = False
-        pol = {"workspace": self.ws, "other_projects": [self.other], "credentials": [], "credential_files": [],
-               "deny_read": [], "platform_state": [], "read": [], "write": [], "git_fence": None}
+        self.pol = pol = {"workspace": self.ws, "other_projects": [self.other], "credentials": [],
+                          "credential_files": [], "deny_read": [], "platform_state": [], "read": [], "write": [],
+                          "git_fence": None}
 
         def spec(cap, project=None, pol=None):
             return {"adapters": ["landlock"], "why_not": "", "network": self.network,
@@ -379,9 +381,9 @@ class LinuxJob(unittest.TestCase):
             self.addCleanup(p.stop)
         self.runner = cr.Runner()
 
-    def run_job(self, job_id):
-        argv = [sys.executable, "-I", "-c", PROBE, str(self.ws), str(self.other), str(self.outside), str(self.capw),
-                str(self.listener.getsockname()[1])]
+    def run_job(self, job_id, argv=None):
+        argv = argv or [sys.executable, "-I", "-c", PROBE, str(self.ws), str(self.other), str(self.outside),
+                        str(self.capw), str(self.listener.getsockname()[1])]
         d = self.ws / ".hub-run" / "requests"
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{job_id}.json").write_text(json.dumps({"v": 1, "id": job_id, "cap": "probe", "argv": argv, "cwd": "."}))
@@ -425,16 +427,43 @@ class LinuxJob(unittest.TestCase):
                                "connect-ok", *(f"{x}-refused" for x in NETWORK)},
                          f"TCP out only: no bind, no listen, no unix-domain or UDP socket: {err}")
 
+    @unittest.skipUnless(landlock_mounts.probe() is None, "needs a user and mount namespace here")
+    def test_what_its_sessions_load_is_read_only_to_a_job(self):
+        """docs/design/capabilities.md, "12-04: the protected files on Linux": the job's plan carries the locks."""
+        self.pol.update(protect_roots=[{"name": ".rt", "writable": ["wt"]}], protect=[{"name": ".ctlf", "tree": True}])
+        (self.ws / ".ctlf").write_text("owner's")
+        code = ("import sys\n"
+                "for p in sys.argv[1:]:\n"
+                "    try:\n"
+                "        open(p, 'a').close(); print(p.rsplit('/', 2)[-2] + '/' + p.rsplit('/', 1)[-1] + ':ok')\n"
+                "    except OSError:\n"
+                "        print(p.rsplit('/', 2)[-2] + '/' + p.rsplit('/', 1)[-1] + ':refused')\n")
+        got, err = self.run_job("j3", [sys.executable, "-I", "-c", code, str(self.ws / ".rt" / "x"),
+                                       str(self.ws / ".ctlf"), str(self.ws / ".rt" / "wt" / "y"), str(self.ws / "z")])
+        self.assertEqual(got, {".rt/x:refused", "ws/.ctlf:refused", "wt/y:ok", "ws/z:ok"}, err)
+        self.assertEqual((self.ws / ".ctlf").read_text(), "owner's")
+
     def test_a_write_root_that_became_a_link_is_refused_when_applied(self):
         """A plan names writable folders as they resolved; one swapped for a link since is refused by landlock-exec."""
         import subprocess
         (self.tmp / "swapped").symlink_to(self.outside)
         plan = self.tmp / "p.plan.json"
-        plan.write_text(json.dumps({"v": 1, "cap": "probe", "network": False, "read": ["/"],
-                                    "write": [str(self.ws), str(self.tmp / "swapped")], "devices": [], "bind": []}))
+        plan.write_text(json.dumps({"v": landlock.PLAN_V, "cap": "probe", "network": False, "read": ["/"],
+                                    "write": [str(self.ws), str(self.tmp / "swapped")], "devices": [], "bind": [],
+                                    "locks": None}))
         r = subprocess.run([*isolation.cap_argv(plan, ["/bin/true"])], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 71, r.stderr)
         self.assertIn("link", r.stderr)
+
+    def test_a_plan_from_before_the_locks_is_refused(self):
+        """A plan of version 1 carries no locks: refused, never run with what the sessions load writable."""
+        import subprocess
+        plan = self.tmp / "p.plan.json"
+        plan.write_text(json.dumps({"v": 1, "cap": "probe", "network": False, "read": ["/"], "write": [str(self.ws)],
+                                    "devices": [], "bind": []}))
+        r = subprocess.run([*isolation.cap_argv(plan, ["/bin/true"])], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertIn("version", r.stderr)
 
 
 if __name__ == "__main__":

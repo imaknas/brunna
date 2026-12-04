@@ -1,8 +1,10 @@
 """The Linux backend for a sandboxed project's own services and command jobs (bin/sandboxed-run, through
 isolation.py): neutral policy (policy.py) → Landlock rules + a small seccomp filter, applied to the sandboxed-run
 process itself right before it execs the command (inherited by every child, can't be undone). Unprivileged, standard
-library only (ctypes); no bubblewrap, no user namespaces. Design and what was measured: docs/design/capabilities.md,
-"10-31 (Linux)".
+library only (ctypes); no bubblewrap. Before them, the process enters a user and mount namespace of its own where what
+its project's sessions load settings and hooks from is bound read-only (landlock_mounts.py; refused where that can't
+be made). Design and what was measured: docs/design/capabilities.md, "10-31 (Linux)" and "12-04: the protected files
+on Linux".
 
 Why Landlock and not the unit's own sandboxing or bubblewrap (measured 10-31, Ubuntu kernel 6.8 with
 kernel.apparmor_restrict_unprivileged_userns=1, the Ubuntu 24.04 default): unprivileged user namespaces are refused,
@@ -33,11 +35,18 @@ What it enforces:
            refused by Landlock itself, every ABI); a setuid helper (fusermount3, mount's `user` entries) gains nothing
            under no_new_privs; udisks, gvfs and systemd-mount are reached over D-Bus, a unix socket (refused); a mount
            in a user namespace of its own is seen only inside it (docs/design/capabilities.md, "11-15: no mounts")
-Can't enforce (the adapter's limits): policy.protect and protect_roots (what the project's sessions load settings and
-hooks from, and the runtime's own folder in the project, inside
-its own writable folder: Landlock can only allow, and a write right on a folder covers everything under it, so it
-doesn't declare runtime-files-locked; there the platform's renderer removes hooks it didn't write), the listening address (a service may bind 0.0.0.0:<its port>; macOS accepts
-only localhost), UDP binds, the network allowlist (policy.network), signals to the owner's other processes below ABI 6.
+  locked   policy.protect_roots and policy.protect (what the project's sessions load settings and hooks from), inside
+           its own writable folder: Landlock can only allow, and a write right on a folder covers everything under it,
+           so they are bound read-only in a mount namespace of the process's own (landlock_mounts.py): each runtime's
+           own folder in the workspace whole (made when missing; its writable entries read-write again) and in each
+           checkout in those, and each other protected name present at the workspace and in those checkouts
+           (runtime-folders-locked, declared only where landlock_mounts.probe() made one). A policy that has them is
+           refused where it can't be made (isolation.NEEDS), never run with them writable
+Can't enforce (the adapter's limits): a protected name made later where nothing was (outside the runtime folders), or
+deeper than the workspace and its checkouts (a bind needs something there; Seatbelt denies those by name, so this
+doesn't declare runtime-files-locked; there the platform's renderer removes hooks it didn't write), the listening
+address (a service may bind 0.0.0.0:<its port>; macOS accepts only localhost), UDP binds, the network allowlist
+(policy.network), signals to the owner's other processes below ABI 6.
 policy.git_fence (no .git or HEAD anywhere it may write: the same limit, a name inside a writable tree can't be denied),
 so it doesn't declare git-dirs-fenced, and a project whose git goes through the platform has its services and jobs
 refused here (isolation.unmet), never run unfenced (docs/design/git-broker.md, "Linux").
@@ -61,6 +70,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hubconf  # noqa: E402
+import landlock_mounts  # noqa: E402
 
 # syscalls (the same numbers on every architecture: added after the unified table)
 SYS_CREATE_RULESET, SYS_ADD_RULE, SYS_RESTRICT_SELF = 444, 445, 446
@@ -144,7 +154,14 @@ def guarantees() -> set[str]:
     """isolation.py's backend interface: what plan + the seccomp filter enforce on this kernel (capabilities.md,
     "What each OS enforces"); not the listening address, so not localhost-inbound-only."""
     return {"own-writes-only", "isolated-reads", "declared-port-only", "unix-sockets-blocked", "no-mounts",
-            *(["signals-blocked"] if abi() >= SIGNAL_ABI else [])}
+            *(["signals-blocked"] if abi() >= SIGNAL_ABI else []),
+            *(["runtime-folders-locked"] if landlock_mounts.probe() is None else [])}
+
+
+def guarantee_problem(g: str) -> str | None:
+    """isolation.py's backend interface (optional): why a guarantee this adapter can give isn't given on this machine,
+    with what to do."""
+    return landlock_mounts.problem() if g == "runtime-folders-locked" else None
 
 
 def egress_proxied() -> bool:
@@ -243,7 +260,7 @@ def plan(pol: dict, dirs: list, port: int | None = None) -> dict:
     write = [*own, *extra, *[pathlib.Path(t) for t in TMP]]
     readable = [pathlib.Path(os.path.realpath(r)) for r in pol.get("read") or []]   # the registry index (policy.read)
     return {"read": [*read_roots(denied(pol)), *readable], "write": write, "devices": [pathlib.Path(d) for d in DEVICES],
-            "bind": [int(port)] if port else []}
+            "bind": [int(port)] if port else [], "locks": landlock_mounts.spec(pol)}
 
 
 # ---------- the capability runner's jobs (docs/design/capabilities.md, "12-04: the runner on Linux") ----------
@@ -261,14 +278,14 @@ def cap_plan(pol: dict, spec: dict) -> dict:
     write = [ws, *[pathlib.Path(os.path.realpath(w)) for w in spec.get("write") or []], *[pathlib.Path(t) for t in TMP]]
     readable = [pathlib.Path(os.path.realpath(r)) for r in [*(pol.get("read") or []), *(spec.get("read") or [])]]
     return {"read": [*read_roots(denied(pol)), *readable], "write": write, "devices": [pathlib.Path(d) for d in DEVICES],
-            "bind": [], "network": bool(spec.get("network"))}
+            "bind": [], "network": bool(spec.get("network")), "locks": landlock_mounts.spec(pol)}
 
 
 def cap_render(pol: dict, cap: str, spec: dict) -> tuple[str, str]:
     """isolation.py's capability-job interface: the plan cap-runner writes and bin/landlock-exec applies."""
     import json
     p = cap_plan(pol, spec)
-    return ".plan.json", json.dumps({"v": 1, "cap": cap, **{k: [str(x) for x in v] if isinstance(v, list) and k != "bind"
+    return ".plan.json", json.dumps({"v": PLAN_V, "cap": cap, **{k: [str(x) for x in v] if isinstance(v, list) and k != "bind"
                                                              else v for k, v in p.items()}}, indent=1) + "\n"
 
 
@@ -278,13 +295,17 @@ def cap_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
     return [py, "-I", "-B", script, str(rendered), "--", *argv]
 
 
+PLAN_V = 2   # 2: with locks (a plan of 1, from before, carries none and is refused, never run without them)
+
+
 def load_plan(path) -> dict:
     """A plan cap_render wrote, back as restrict() takes it. Raises ValueError when it isn't one."""
     import json
     d = json.loads(pathlib.Path(path).read_text())
-    if not isinstance(d, dict) or d.get("v") != 1 or not isinstance(d.get("network"), bool):
-        raise ValueError("not a capability plan")
-    out = {"network": d["network"], "bind": []}
+    if not isinstance(d, dict) or d.get("v") != PLAN_V or not isinstance(d.get("network"), bool) or "locks" not in d:
+        raise ValueError("not a capability plan of this version")
+    out = {"network": d["network"], "bind": [],
+           "locks": None if d["locks"] is None else landlock_mounts.check_spec(d["locks"])}
     for k in ("read", "write", "devices"):
         if not (isinstance(d.get(k), list) and all(isinstance(x, str) and x.startswith("/") for x in d[k])):
             raise ValueError(f"the plan's {k} is not a list of absolute paths")
@@ -406,10 +427,14 @@ def restrict(p: dict, seccomp=None) -> None:
     """Apply a plan to this process (and everything it starts). Raises OSError when anything can't be applied: the
     caller refuses instead of running the command. p["connect"], when present, has Landlock handle TCP connect too,
     allowing only those ports (an installed service's port-only backstop, landlock_egress). seccomp: what installs the
-    process's one filter (default: the project services' _seccomp), after no_new_privs and before Landlock."""
+    process's one filter (default: the project services' _seccomp), after no_new_privs and before Landlock.
+    p["locks"], when set, is entered first (landlock_mounts.enter: the process's own namespace with what its sessions
+    load bound read-only); where that can't be made it raises, and nothing runs."""
     v = abi()
     if v < MIN_ABI:
         raise OSError(0, can_sandbox() or "no Landlock")
+    if p.get("locks"):
+        landlock_mounts.enter(p["locks"])
     fs = fs_handled(v)
     scoped = (SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL) if v >= SIGNAL_ABI else 0
     net = NET_BIND_TCP | (NET_CONNECT_TCP if "connect" in p else 0)
@@ -485,6 +510,9 @@ if __name__ == "__main__":  # landlock.py <project> [port]: print the plan (for 
     pl = plan(policy.for_project(sys.argv[1]), [x for x in (d["runtime"], d["workspace"]) if x],
               int(sys.argv[2]) if len(sys.argv) > 2 else None)
     for k, v in pl.items():
+        if not isinstance(v, list):
+            print(f"{k}: {v}")
+            continue
         print(f"{k}: {len(v)}")
         for x in v:
             print(f"  {x}")

@@ -14,8 +14,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
-NEUTRAL = ["policy.py", "seatbelt.py", "landlock.py", "isolation.py", "sandboxed-run", "cap-runner.py", "hub-run",
-           "appliers.py", "applier_scheduler.py", "config-check", "hub",
+NEUTRAL = ["policy.py", "seatbelt.py", "landlock.py", "landlock_mounts.py", "isolation.py", "sandboxed-run",
+           "cap-runner.py", "hub-run", "appliers.py", "applier_scheduler.py", "config-check", "hub",
            # the session reader and its callers: they read every tool's sessions through sessions_<tool>.py only
            "sessions.py", "weekly-reflect.py", "check-memory-gaps.py", "test-waiting-report.py",
            # the hooks' entry point and the settings applier: each runtime's syntax is its adapter's

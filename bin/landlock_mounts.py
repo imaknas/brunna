@@ -1,0 +1,520 @@
+#!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
+"""Linux: what a sandboxed project's sessions load settings, hooks and tools from, made read-only for its own services,
+jobs and capability runs (the landlock adapter's runtime-folders-locked; docs/design/capabilities.md, "12-04: the
+protected files on Linux"). Landlock only grants whole trees, so a file inside the writable workspace can't be carved
+out of it; instead the process enters a user and mount namespace of its own, where those paths are re-bound read-only,
+before Landlock and seccomp are applied (landlock.restrict). Only those paths: the rest of the workspace stays writable.
+Standard library only (ctypes); the new mount API (open_tree, mount_setattr, move_mount: Linux 5.12, below the 6.7 the
+port rules need), so every bind goes through a descriptor opened without following a link.
+
+What is bound, from the neutral policy (policy.protect_roots, policy.protect; the same names Seatbelt denies):
+  each runtime's own folder in the workspace   read-only whole, made first when missing (an empty folder, which git
+                                               doesn't see), its writable entries made when missing and re-opened
+                                               read-write inside it (its worktrees)
+  in each checkout in a writable entry          its own runtime folders, read-only, where present
+  each other protected name, at the workspace   read-only (a file, or a folder named whole); a folder named only as the
+  and in each of those checkouts                entry itself is pinned (bound onto itself: it can't be moved, removed or
+                                               replaced), where present
+Refused (OSError, nothing run): a link at any of those names or on the way to one (it would be followed to its target,
+and the name itself left free), a runtime folder that is a file, a protected file with another hard link (it would
+be written through that one), any step of the namespace or a bind that fails.
+Not covered (a bind needs something there when the process starts): a protected name that isn't there yet outside the
+runtime folders (a file at the top of the workspace, or anywhere deeper), one in a checkout made or renamed since it
+started, and a protected name deeper than the top of the workspace and its checkouts. macOS denies those by name
+(runtime-files-locked); here the platform's renderer reports what it didn't write (render-project-settings). Links
+inside a bound folder are left as they are, their targets as writable as before (as on macOS).
+
+The process maps only its own uid and gid (caps drop at exec as usual), and its ambient and bounding capabilities are
+cleared before the exec, so nothing it runs holds a capability in the namespace; Landlock then refuses every mount,
+unmount and remount from inside (landlock.py, "mounts"). The working folder is entered again once the binds are made
+(a working folder inside a bound one would still reach the old, writable view).
+
+Whether this machine can do it is tried, never guessed from the distribution (probe(): the whole sequence, on a
+throwaway folder, in a child process, once per process). Ubuntu 23.10 and later refuse it to unprivileged processes
+(kernel.apparmor_restrict_unprivileged_userns=1): an AppArmor profile for the platform's Python allows it, which the
+owner installs once with sudo (apparmor_command(); the platform never runs sudo). Without it, a sandboxed project's
+services, jobs and capability runs are refused (isolation.unmet), never run with these paths writable.
+
+  spec(pol) → {workspace, roots, names} | None     what a plan carries (None: nothing to bind)
+  check_spec(d) → spec                             a spec read back from a plan file (ValueError when it isn't one)
+  enter(spec)                                      this process into its namespace with the binds made (OSError)
+  probe() → None | (kind, why)                     kind: "apparmor" (the profile is what's missing) or "other"
+  problem() → None | text                          the probe's reason with what to do
+  profile_text(python), apparmor_command(), PROFILE_PATH
+
+  landlock_mounts.py --probe <folder>              the child probe() runs (prints ok, or the failed step)
+  landlock_mounts.py --apparmor-profile            the profile for the platform's Python, on stdout
+"""
+from __future__ import annotations
+
+import ctypes
+import errno
+import functools
+import os
+import pathlib
+import stat
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import hubconf  # noqa: E402
+
+CLONE_NEWUSER, CLONE_NEWNS = 0x10000000, 0x00020000
+MS_REC, MS_PRIVATE = 0x4000, 0x40000
+# the new mount API (the same numbers on every architecture: added after the unified table)
+SYS_OPEN_TREE, SYS_MOVE_MOUNT, SYS_MOUNT_SETATTR = 428, 429, 442
+OPEN_TREE_CLONE, AT_EMPTY_PATH, AT_RECURSIVE = 1, 0x1000, 0x8000
+MOVE_MOUNT_F_EMPTY_PATH, MOVE_MOUNT_T_EMPTY_PATH = 0x4, 0x40
+MOUNT_ATTR_RDONLY = 0x1
+PR_CAPBSET_DROP, PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL = 24, 47, 4
+ST_RDONLY = 1
+
+SYSCTL = pathlib.Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+APPARMOR_DIR = pathlib.Path("/etc/apparmor.d")
+PROBE_S = 20
+
+
+def profile_name() -> str:
+    import names
+    return f"{names.current('product')}-userns"
+
+
+PROFILE_PATH = APPARMOR_DIR / profile_name()
+
+_libc = None
+
+
+def libc():
+    global _libc
+    if _libc is None:
+        _libc = ctypes.CDLL(None, use_errno=True)
+        _libc.syscall.restype = ctypes.c_long
+    return _libc
+
+
+def _fail(what: str):
+    e = ctypes.get_errno()
+    raise OSError(e, f"{what}: {os.strerror(e)}")
+
+
+# ---------- the spec: what a plan carries ----------
+
+def spec(pol: dict) -> dict | None:
+    """The neutral names to bind for this policy's workspace: {workspace, roots: [{name, writable}], names: [{name,
+    tree}]}; None when there is no workspace or nothing is protected. Names under a runtime's own folder are left out
+    (the folder is bound whole)."""
+    ws = pol.get("workspace")
+    roots = [{"name": r["name"], "writable": list(r.get("writable") or [])} for r in pol.get("protect_roots") or []]
+    tops = {r["name"] for r in roots}
+    names = [{"name": c["name"], "tree": bool(c["tree"])} for c in pol.get("protect") or []
+             if pathlib.PurePosixPath(c["name"]).parts[0] not in tops]
+    if not ws or not (roots or names):
+        return None
+    return {"workspace": os.path.realpath(ws), "roots": roots, "names": names}
+
+
+def _plain(name) -> bool:
+    """A relative name of plain components (no ., .., empty or absolute part)."""
+    parts = str(name).split("/")
+    return isinstance(name, str) and bool(name) and all(p not in ("", ".", "..") for p in parts)
+
+
+def check_spec(d) -> dict:
+    """A spec as a plan file has it, checked (ValueError when it isn't one)."""
+    if not isinstance(d, dict) or not isinstance(d.get("workspace"), str) or not d["workspace"].startswith("/"):
+        raise ValueError("the plan's locks have no absolute workspace")
+    roots, names = d.get("roots"), d.get("names")
+    if not isinstance(roots, list) or not all(
+            isinstance(r, dict) and _plain(r.get("name")) and "/" not in r["name"]
+            and isinstance(r.get("writable"), list) and all(_plain(w) and "/" not in w for w in r["writable"])
+            for r in roots):
+        raise ValueError("the plan's locked folders are not a list of names")
+    if not isinstance(names, list) or not all(
+            isinstance(n, dict) and _plain(n.get("name")) and isinstance(n.get("tree"), bool) for n in names):
+        raise ValueError("the plan's locked names are not a list of names")
+    return {"workspace": d["workspace"], "roots": roots, "names": names}
+
+
+# ---------- walking without following a link ----------
+
+def _step(dirfd: int, name: str, path: str, make: bool = False) -> int | None:
+    """An O_PATH descriptor of the entry name in dirfd, never following a link (a link is refused: OSError ELOOP); None
+    when missing (made first, as a folder, when make)."""
+    flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(name, flags, dir_fd=dirfd)
+    except FileNotFoundError:
+        if not make:
+            return None
+        os.mkdir(name, dir_fd=dirfd)
+        fd = os.open(name, flags, dir_fd=dirfd)
+    if stat.S_ISLNK(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.ELOOP, f"{path} is a link: a protected name is never followed to what it points to; put "
+                                   "the real file or folder back")
+    return fd
+
+
+def _walk(dirfd: int, rel: str, base: str, make: bool = False) -> int | None:
+    """rel under dirfd one component at a time (_step); None when a component is missing."""
+    fd, here = os.dup(dirfd), base
+    try:
+        for part in rel.split("/"):
+            here = f"{here}/{part}"
+            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                return None
+            nfd = _step(fd, part, here, make)
+            os.close(fd)
+            fd = None
+            if nfd is None:
+                return None
+            fd = nfd
+        out, fd = fd, None
+        return out
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _hard_links(fd: int, path: str, skip: set[str] = frozenset()) -> None:
+    """A file with another hard link under a folder to be bound read-only is refused: it would be written through the
+    other one. skip: entries of the top folder not looked into (its writable ones)."""
+    st = os.fstat(fd)
+    if stat.S_ISREG(st.st_mode):
+        if st.st_nlink > 1:
+            raise OSError(errno.EMLINK, f"{path} has another hard link, through which it could be written; remove the "
+                                        "other link")
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        return
+    rfd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
+    try:
+        entries = os.listdir(rfd)
+    finally:
+        os.close(rfd)
+    for e in sorted(entries):
+        if e in skip:
+            continue
+        try:
+            cfd = os.open(e, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        except FileNotFoundError:
+            continue
+        try:
+            _hard_links(cfd, f"{path}/{e}")
+        finally:
+            os.close(cfd)
+
+
+# ---------- the namespace and the binds ----------
+
+def _unshare() -> None:
+    """A user and mount namespace of this process's own, mapping only its own uid and gid; mounts private."""
+    uid, gid = os.getuid(), os.getgid()
+    if libc().unshare(CLONE_NEWUSER | CLONE_NEWNS):
+        _fail("unshare")
+    for name, text in (("setgroups", "deny\n"), ("uid_map", f"{uid} {uid} 1\n"), ("gid_map", f"{gid} {gid} 1\n")):
+        fd = os.open(f"/proc/self/{name}", os.O_WRONLY | os.O_CLOEXEC)
+        try:
+            os.write(fd, text.encode())
+        except OSError as e:
+            raise OSError(e.errno, f"{name}: {e.strerror}") from None
+        finally:
+            os.close(fd)
+    if libc().mount(None, b"/", None, MS_REC | MS_PRIVATE, None):
+        _fail("mount private")
+
+
+def _clone(fd: int) -> int:
+    t = libc().syscall(SYS_OPEN_TREE, ctypes.c_int(fd), b"",
+                       ctypes.c_uint(OPEN_TREE_CLONE | os.O_CLOEXEC | AT_EMPTY_PATH | AT_RECURSIVE))
+    if t < 0:
+        _fail("open_tree")
+    return int(t)
+
+
+def _set_ro(tree: int, ro: bool) -> None:
+    attr = struct.pack("=QQQQ", MOUNT_ATTR_RDONLY if ro else 0, 0 if ro else MOUNT_ATTR_RDONLY, 0, 0)
+    buf = ctypes.create_string_buffer(attr, len(attr))
+    if libc().syscall(SYS_MOUNT_SETATTR, ctypes.c_int(tree), b"", ctypes.c_uint(AT_EMPTY_PATH | AT_RECURSIVE), buf,
+                      ctypes.c_size_t(len(attr))):
+        _fail("mount_setattr")
+
+
+def _attach(tree: int, target: int) -> None:
+    if libc().syscall(SYS_MOVE_MOUNT, ctypes.c_int(tree), b"", ctypes.c_int(target), b"",
+                      ctypes.c_uint(MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH)):
+        _fail("move_mount")
+
+
+def _bind(fd: int, ro: bool | None) -> int:
+    """fd's tree bound onto itself: read-only (ro True), read-write (False), as it is (None, a pin). Returns the new
+    mount's descriptor (its root, now attached)."""
+    t = _clone(fd)
+    try:
+        if ro is not None:
+            _set_ro(t, ro)
+        _attach(t, fd)
+    except BaseException:
+        os.close(t)
+        raise
+    return t
+
+
+def _checkouts(ws: int, roots: list[dict]) -> list[tuple[str, int]]:
+    """(relative path, O_PATH fd) of each folder in a runtime folder's writable entries: the checkouts its sessions
+    work in. A link there is not one (left as it is)."""
+    out = []
+    for r in roots:
+        for w in r["writable"]:
+            rel = f"{r['name']}/{w}"
+            fd = _walk(ws, rel, ".")
+            if fd is None:
+                continue
+            try:
+                if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                    continue
+                rfd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
+                try:
+                    entries = sorted(os.listdir(rfd))
+                finally:
+                    os.close(rfd)
+                for e in entries:
+                    try:
+                        cfd = os.open(e, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(os.fstat(cfd).st_mode):
+                        out.append((f"{rel}/{e}", cfd))
+                    else:
+                        os.close(cfd)
+            finally:
+                os.close(fd)
+    return out
+
+
+def _lock_place(place: int, rel: str, sp: dict, opened: list[int], locked: list[str]) -> None:
+    """The binds in one place (the workspace, rel "", or a checkout in it): its runtime folders read-only with their
+    writable entries back read-write inside, then its other protected names."""
+    def at(name: str) -> str:
+        return f"{rel}/{name}" if rel else name
+    for r in sp["roots"]:
+        fd = _walk(place, r["name"], rel or ".")
+        if fd is None:
+            continue   # a checkout's own runtime folder, not there
+        opened.append(fd)
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.ENOTDIR, f"{at(r['name'])} is not a folder")
+        _hard_links(fd, at(r["name"]), set(r["writable"]))
+        # the writable entries cloned as they are now (read-write), before the folder is bound over them
+        keep = []
+        for w in r["writable"]:
+            wfd = _walk(fd, w, at(r["name"]))
+            if wfd is None:
+                continue
+            opened.append(wfd)
+            if stat.S_ISDIR(os.fstat(wfd).st_mode):
+                keep.append((w, _clone(wfd)))
+                opened.append(keep[-1][1])
+        mnt = _bind(fd, ro=True)
+        opened.append(mnt)
+        locked.append(at(r["name"]))
+        for w, tree in keep:   # back read-write, inside the read-only folder
+            target = _walk(mnt, w, at(r["name"]))
+            if target is None:
+                raise OSError(errno.ENOENT, f"{at(r['name'])}/{w} went away while it was bound")
+            opened.append(target)
+            _set_ro(tree, False)
+            _attach(tree, target)
+    for n in sp["names"]:
+        fd = _walk(place, n["name"], rel or ".")
+        if fd is None:
+            continue   # not there: a bind can't hold a name that isn't (the module header)
+        opened.append(fd)
+        if stat.S_ISDIR(os.fstat(fd).st_mode) and not n["tree"]:
+            opened.append(_bind(fd, ro=None))   # the entry itself: pinned
+            continue
+        _hard_links(fd, at(n["name"]))
+        opened.append(_bind(fd, ro=True))
+        locked.append(at(n["name"]))
+
+
+def enter(sp: dict) -> list[str]:
+    """This process into its own user and mount namespace, with sp's paths bound (the module header). Returns what was
+    bound read-only (relative to the workspace), each checked read-only afterwards. Raises OSError at the first thing
+    that fails: the caller runs nothing."""
+    ws_path = sp["workspace"]
+    ws = os.open(ws_path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    opened: list[int] = [ws]
+    locked: list[str] = []
+    try:
+        # made before anything else, as the user: the runtime folders and their writable entries, so they are there
+        # to bind (an empty folder: git doesn't see it); never through a link
+        for r in sp["roots"]:
+            fd = _step(ws, r["name"], r["name"], make=True)
+            opened.append(fd)
+            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.ENOTDIR, f"{r['name']} in {ws_path} is not a folder")
+            for w in r["writable"]:
+                opened.append(_step(fd, w, f"{r['name']}/{w}", make=True))
+        _unshare()
+        # opened again: a descriptor from before reaches the old namespace's mounts, which can't be cloned from here
+        ws = os.open(ws_path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        opened.append(ws)
+        _lock_place(ws, "", sp, opened, locked)
+        # the checkouts only now, walked from the workspace through the binds just made (one opened before would bind
+        # under the read-only folder's old view, where nothing sees it)
+        for rel, fd in _checkouts(ws, sp["roots"]):
+            opened.append(fd)
+            _lock_place(fd, rel, sp, opened, locked)
+        # nothing it runs keeps a capability here
+        if libc().prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0):
+            _fail("clearing ambient capabilities")
+        last = int(pathlib.Path("/proc/sys/kernel/cap_last_cap").read_text())
+        for cap in range(last + 1):
+            if libc().prctl(PR_CAPBSET_DROP, cap, 0, 0, 0):
+                _fail(f"dropping capability {cap}")
+        for rel in locked:   # each one read-only, seen through a fresh walk from the workspace
+            fd = _walk(ws, rel, ".")
+            if fd is None:
+                raise OSError(errno.ENOENT, f"{rel} can't be found after it was bound")
+            try:
+                if not os.fstatvfs(fd).f_flag & ST_RDONLY:
+                    raise OSError(errno.EPERM, f"{rel} is still writable after it was bound")
+            finally:
+                os.close(fd)
+        try:   # the working folder through the new mounts (one inside a bound folder would reach the old view)
+            os.chdir(os.getcwd())
+        except OSError as e:
+            raise OSError(e.errno, f"the working folder can't be entered again ({e.strerror})") from None
+        return locked
+    finally:
+        for fd in opened:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+# ---------- whether this machine can (tried, never guessed) ----------
+
+def _child_probe(folder: str) -> int:
+    """The probe's child: the whole sequence on folder (folder/locked/f must end up read-only, folder/locked/open
+    writable inside it), then the capabilities dropped. Prints ok, or the step that failed."""
+    try:
+        enter({"workspace": folder, "roots": [{"name": "locked", "writable": ["open"]}], "names": []})
+        try:
+            with open(os.path.join(folder, "locked", "f"), "w"):
+                pass
+            print("fail: a file in the read-only folder could be written")
+            return 1
+        except OSError as e:
+            if e.errno != errno.EROFS:
+                print(f"fail: writing the read-only folder: {e.strerror}")
+                return 1
+        with open(os.path.join(folder, "locked", "open", "f"), "w"):
+            pass
+    except OSError as e:
+        print(f"fail: {e.strerror or e}")
+        return 1
+    print("ok")
+    return 0
+
+
+def _restricted() -> bool:
+    try:
+        return SYSCTL.read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+@functools.cache
+def probe() -> tuple[str, str] | None:
+    """None when this machine lets the platform's Python make the namespace and bind read-only (tried in a child: the
+    whole sequence); else (kind, why): kind "apparmor" when AppArmor's restriction on unprivileged user namespaces is
+    on (the profile is what's missing), "other" for anything else (a container's seccomp profile, user namespaces off
+    in the kernel or by sysctl). Once per process."""
+    if not sys.platform.startswith("linux"):
+        return ("other", f"user and mount namespaces are Linux only ({sys.platform})")
+    import shutil
+    import tempfile
+    try:   # the platform's own temp folder: the system's is every sandboxed project's to write
+        folder = tempfile.mkdtemp(prefix="userns-probe-", dir=hubconf.private_tmp())
+    except OSError as e:
+        return ("other", f"no folder to try it in ({e})")
+    try:
+        r = subprocess.run([sys.executable, "-I", "-B", __file__, "--probe", folder], capture_output=True, text=True,
+                           timeout=PROBE_S)
+        got = (r.stdout.strip().splitlines() or [""])[-1]
+        if r.returncode == 0 and got == "ok":
+            return None
+        what = got.removeprefix("fail: ") or (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
+    except (OSError, subprocess.TimeoutExpired) as e:
+        what = str(e)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    # AppArmor's restriction lets unshare itself succeed and refuses what comes after (the maps, the mounts); unshare
+    # refused is something else (a seccomp profile, user namespaces off), whatever the sysctl says
+    if _restricted() and not what.startswith("unshare"):
+        state = (f"{PROFILE_PATH} is there but doesn't let {python()} make one: install it again"
+                 if PROFILE_PATH.exists() else f"{PROFILE_PATH} isn't installed")
+        return ("apparmor", f"AppArmor refuses unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_"
+                            f"userns=1) and {state} ({what})")
+    return ("other", f"a user and mount namespace can't be made here ({what})")
+
+
+def problem() -> str | None:
+    """The probe's reason with what to do, for a refusal and for doctor; None when it works."""
+    got = probe()
+    if got is None:
+        return None
+    kind, why = got
+    if kind == "apparmor":
+        return f"{why}; install the platform's AppArmor profile once: {apparmor_command()}"
+    return (f"{why}; allow unprivileged user namespaces (kernel.unprivileged_userns_clone, user.max_user_namespaces, "
+            "or the container's seccomp and AppArmor profiles)")
+
+
+# ---------- the AppArmor profile (installed by the owner, once, with sudo) ----------
+
+def python() -> str:
+    """The interpreter AppArmor sees exec'd (links resolved): the platform's, which runs sandboxed-run and
+    landlock-exec."""
+    return os.path.realpath(sys.executable)
+
+
+def profile_text(py: str | None = None) -> str:
+    """The profile: the platform's Python stays unconfined, as every other program of the user's, and may make user
+    namespaces (what Ubuntu's own profiles grant browsers and container tools). Whatever that interpreter runs gains
+    that, the sandboxed processes too (which Landlock keeps from mounting anything in one)."""
+    py = py or python()
+    if any(c in py for c in '"\n\\'):
+        raise ValueError(f"the interpreter's path can't be written into a profile: {py!r}")
+    name = profile_name()
+    return (f"# {name}: lets the platform's Python ({py}) make the user and mount namespace a sandboxed project's\n"
+            "# services, jobs and capability runs start in, where what its sessions load settings and hooks from is\n"
+            f"# bound read-only. Written by {pathlib.Path(__file__).name} --apparmor-profile; installed by the owner.\n"
+            "abi <abi/4.0>,\n"
+            "include <tunables/global>\n\n"
+            f'profile {name} "{py}" flags=(unconfined) {{\n'
+            "  userns,\n\n"
+            f"  include if exists <local/{name}>\n"
+            "}\n")
+
+
+def apparmor_command() -> str:
+    """The one command the owner runs (sudo), printed by init and doctor; the platform never runs it."""
+    import shlex
+    me = hubconf.sh_py(pathlib.Path(__file__).resolve())
+    dest = shlex.quote(str(PROFILE_PATH))
+    return f"{me} --apparmor-profile | sudo tee {dest} >/dev/null && sudo apparmor_parser -r {dest}"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--probe"] and len(sys.argv) == 3:
+        sys.exit(_child_probe(sys.argv[2]))
+    if sys.argv[1:] == ["--apparmor-profile"]:
+        sys.stdout.write(profile_text())
+        sys.exit(0)
+    print("usage: landlock_mounts.py --probe <folder> | --apparmor-profile", file=sys.stderr)
+    sys.exit(2)

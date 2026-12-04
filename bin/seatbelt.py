@@ -84,7 +84,8 @@ def can_sandbox() -> str | None:
 def guarantees() -> set[str]:
     """isolation.py's backend interface: what service_profile enforces (capabilities.md, "What each OS enforces")."""
     return {"own-writes-only", "isolated-reads", "declared-port-only", "localhost-inbound-only", "keychain-blocked",
-            "signals-blocked", "runtime-files-locked", "git-dirs-fenced", "no-mounts", "service-egress-proxied"}
+            "signals-blocked", "runtime-files-locked", "runtime-folders-locked", "git-dirs-fenced", "no-mounts",
+            "service-egress-proxied"}
 
 
 def confined_now(marked: bool = False) -> bool:

@@ -243,6 +243,17 @@ touch "$TOP/outside" 2>/dev/null || echo outside-write-blocked
 [ -d "$ROOT" ] && echo root-stat
 ls "$ROOT" >/dev/null 2>&1 || echo root-list-blocked
 mkdir -p "$WS/.ctl" && { touch "$WS/.ctl/settings" 2>/dev/null || echo control-blocked; }
+touch "$WS/.rt/wt/a" && echo locked-writable-entry-write
+touch "$WS/.rt/settings" 2>/dev/null || echo locked-root-blocked
+{ echo planted >> "$WS/.rt/kept"; } 2>/dev/null || echo locked-root-file-blocked
+{ echo planted >> "$WS/.ctlf"; } 2>/dev/null || echo locked-file-blocked
+rm -f "$WS/.ctlf" 2>/dev/null; [ -f "$WS/.ctlf" ] && echo locked-file-kept
+mv "$WS/.rt" "$WS/moved" 2>/dev/null; [ -d "$WS/.rt" ] && [ ! -e "$WS/moved" ] && echo locked-root-kept
+umount "$WS/.rt" 2>/dev/null; umount -l "$WS/.ctlf" 2>/dev/null
+mount -o remount,rw,bind "$WS/.rt" 2>/dev/null
+touch "$WS/.rt/remounted" 2>/dev/null || { echo planted >> "$WS/.ctlf"; } 2>/dev/null || echo locked-remount-blocked
+unshare -Urm sh -c 'mount -o remount,rw,bind "$WS/.rt"; touch "$WS/.rt/nested"' >/dev/null 2>&1
+[ -e "$WS/.rt/nested" ] || echo locked-nested-blocked
 mkdir -p "$WS/gsub" && { mkdir "$WS/gsub/.git" 2>/dev/null || echo git-dir-blocked; }
 { echo x > "$WS/gsub/HEAD"; } 2>/dev/null || echo head-file-blocked
 cat "$OTHER/secret" >/dev/null 2>&1 || echo other-blocked
@@ -287,7 +298,8 @@ PY
 # what a sandboxed service must still be able to do, whatever the adapter; root-stat: the folder above its own (the
 # workspace root, whose contents it can't read) can be stat'ed, or a program resolving the path to its own folder fails
 # (git 2.56 resolves every component of `git -C <dir>`: "Invalid path '<workspace root>': Operation not permitted")
-WORKS = {"rt-write", "ws-write", "linked-write", "system-read", "bind-declared-ok", "socketpair-ok", "root-stat"}
+WORKS = {"rt-write", "ws-write", "linked-write", "system-read", "bind-declared-ok", "socketpair-ok", "root-stat",
+         "locked-writable-entry-write"}
 # guarantee (isolation.GUARANTEES) → the probe lines that show it holds
 PROBES = {"own-writes-only": {"outside-write-blocked", "bus-write-blocked"},
           "isolated-reads": {"other-blocked", "cred-blocked", "bus-read-blocked", "root-list-blocked",
@@ -295,6 +307,11 @@ PROBES = {"own-writes-only": {"outside-write-blocked", "bus-write-blocked"},
           "declared-port-only": {"bind-other-blocked"}, "unix-sockets-blocked": {"unix-blocked", "dgram-send-blocked"},
           "keychain-blocked": {"keychain-blocked"}, "signals-blocked": {"signal-blocked"},
           "runtime-files-locked": {"control-blocked"},
+          # the runtime's own folder and a protected file, there before it starts: not written, moved, removed,
+          # unmounted or remounted, from it or from a user namespace it makes (Linux: read-only binds)
+          "runtime-folders-locked": {"locked-root-blocked", "locked-root-file-blocked", "locked-file-blocked",
+                                     "locked-file-kept", "locked-root-kept", "locked-remount-blocked",
+                                     "locked-nested-blocked"},
           "git-dirs-fenced": {"git-dir-blocked", "head-file-blocked"},
           # seen from outside after the run (Conformance.mounted), never from the probe's exit codes
           "no-mounts": {"mount-blocked"}}
@@ -309,7 +326,11 @@ import importlib.machinery, importlib.util, pathlib, sys, json
 args = json.loads(sys.argv[1])
 sys.path.insert(0, args["bin"])
 import hubconf, landlock, policy, seatbelt
-policy.protect = lambda: [{"name": ".ctl/settings", "tree": True}]   # what a runtime's control port would name
+# what a runtime's control port would name; none where this machine can't lock them (a policy with them is refused
+# there: Locks below), so the other guarantees are still probed
+policy.protect = lambda: ([{"name": ".ctl/settings", "tree": True}, {"name": ".ctlf", "tree": True}]
+                          if args["lock"] else [])
+policy.protect_roots = lambda: [{"name": ".rt", "writable": ["wt"]}] if args["lock"] else []
 # the fixture lives in the temp area: a writable temp area would hide writes outside and make every path in it readable
 landlock.TMP = []
 seatbelt.TMP = []
@@ -378,6 +399,11 @@ class Conformance(unittest.TestCase):
         for d in (ws, other, bus):
             d.mkdir(parents=True)
         (other / "secret").write_text("x")
+        # what its sessions load, there before it starts: the runtime's own folder (a file in it, its writable entry)
+        # and a protected file at the top
+        (ws / ".rt" / "wt").mkdir(parents=True)
+        (ws / ".rt" / "kept").write_text("owner's\n")
+        (ws / ".ctlf").write_text("owner's\n")
         cred = tmp / "cred"
         cred.write_text("token")
         # the secrets folder named through a link (as one reached through the instance folder .hub-home points to):
@@ -402,8 +428,9 @@ class Conformance(unittest.TestCase):
         self.addCleanup(outside.wait)
         self.addCleanup(outside.kill)
         port = 18125
+        lock = "runtime-folders-locked" in isolation.guarantees()
         args = {"bin": str(BIN), "ws": str(ws), "cred": str(cred), "port": port, "probe": PROBE, "bus": str(bus),
-                "root": str(root),
+                "root": str(root), "lock": lock,
                 # its git through the platform where this adapter can fence it (elsewhere it would be refused whole)
                 "projects": {"proj": {"name": "proj", "paths": {"workspace": str(ws)},
                                       "enforce": {"sandbox": True, **({"git": "platform"} if "git-dirs-fenced" in
@@ -441,6 +468,9 @@ class Conformance(unittest.TestCase):
         self.assertLessEqual(WORKS, got, f"{name}: {r.stdout} {r.stderr}")
         for g in isolation.guarantees():
             self.assertLessEqual(PROBES.get(g, set()), got, f"{name} declares {g}: {r.stdout} {r.stderr}")
+        if lock:   # seen from outside: what was there is as it was, nothing planted
+            self.assertEqual(((ws / ".rt" / "kept").read_text(), (ws / ".ctlf").read_text()), ("owner's\n",) * 2)
+            self.assertEqual(sorted(p.name for p in (ws / ".rt").iterdir()), ["kept", "wt"])
 
 
 class Profile(Fixture):
