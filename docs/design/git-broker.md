@@ -298,8 +298,9 @@ Each adapter renders it:
   - **Refused loudly** (exit 2, "can't be done here (why); nothing was run"): a forwarded call carrying a variable that
     names a program or a file git would write (`GIT_EXTERNAL_DIFF`, `GIT_SSH*`, `GIT_ASKPASS`, `GIT_EXEC_PATH`,
     `GIT_TEMPLATE_DIR`, `GIT_CONFIG*`, `GIT_TRACE*` naming a file, `GIT_PROXY_COMMAND`). One exception (12-04): the
-    exact values a session's own sandbox sets in every command (`git_allow.sandbox_set`, step 4 below) are dropped,
-    never passed on, and named in the broker's log. The broker runs git in an environment of its own, so they change
+    exact values a session's own sandbox sets in every command, as its runtime's adapter declares them
+    (`runtime_ports.sandbox_git_env`, matched by `git_allow.sandbox_set`, step 4 below), are dropped, never passed on,
+    and named in the broker's log. The broker runs git in an environment of its own, so they change
     nothing it runs; any other value of those variables still refuses.
 - **When the broker is down**, writes say so and fail; reads still run in place.
 - It is small and starts fast. The prototype's Python start was a third of the overhead, so a compiled helper or a
@@ -5029,7 +5030,19 @@ live check compared every project's policy, session settings, environment and le
   the broker can run (`git_broker.unsupported`), the uv wrapper where the runner gives the uv capability. With neither
   (Linux) the session's PATH is the tool's own, as before; the settings report says why for each.
 - **`GIT_SOCKET`** (the current spelling, as sandboxed-run sets it for services) names the broker's session socket,
-  `policy.session_git`.
+  `policy.session_git`. A session is its sandbox (as in slice 5d), so everything that takes `GIT_SOCKET` to mean "the
+  broker does this" does so in a session too, by design:
+  - the git wrapper (`git_wrapper.main`), and `brunna git`;
+  - merge-branch, which then lands through the platform's `land` (`lands`; tested from a session's env in
+    `test_platform_folder.SessionGit`);
+  - the test runner's `exclude-add` (`test-runner.py`);
+  - `project-git-job.py` (`BROKER`, and its exclude op);
+  - `hubpaths.sh`'s `memory_ff`.
+
+  The session socket serves every one of the broker's own operations (`platform_op`), `land` included.
+- **Until step 6 declares the broker's service, nothing listens on the socket.** A switched-on project's session
+  writes and merge-branch then fail with "the platform's git broker can't be reached", and nothing is run: closed,
+  never the real git. No project is switched on.
 - **`allowUnixSockets`** lists that socket, as named and as it resolves, in `session_settings` only: `settings()`,
   which confined runs and the services' policy share, carries none. A user's own `allowAllUnixSockets` still carries.
 - **Measured 12-04 on 2.1.335:** with the socket listed, a session connects to it, through the given spelling or the
@@ -5053,18 +5066,29 @@ live check compared every project's policy, session settings, environment and le
 
   The coordinator decided 12-04: the refusal was a design detail. It exists because those variables would change what
   git does, and the broker never runs git in the caller's environment, so exactly these values are accepted and
-  dropped. `git_allow.sandbox_set`, which the wrapper and the broker's own check share:
-  - parses `GIT_CONFIG_PARAMETERS` strictly, in both of git's forms (`'k=v'` and `'k'='v'`, git's `'\''` escape),
-    and `GIT_CONFIG_COUNT` with its pairs strictly (a plain count, every pair present, none past it);
-  - accepts only `http.proxyAuthMethod=basic`, an empty `credential.<url>.helper` whose URL is
-    `http://127.0.0.1:<port>` or `http://localhost:<port>`, the two `safe.directory` values for one absolute folder,
-    and the measured `GIT_SSH_COMMAND` byte for byte;
-  - refuses anything else as before: another pair or key, a helper with a value, another host or scheme, broken
-    quoting, a count that doesn't match, one `safe.directory`, another ssh command. `GIT_SSH` and every other
-    `GIT_SSH*` stay refused.
+  dropped.
+  - **Declared by the adapter** (tool neutrality): `runtime_claude.sandbox_git_env()` gives a neutral table (the exact
+    ssh commands, the proxy URL patterns, the proxy auth methods, whether the session folder comes as
+    `safe.directory`), with the measurement beside it; `runtime_ports.sandbox_git_env()` collects the protected
+    runtimes' tables. `git_allow`, the wrapper and the broker name no tool's values (`test_runtime_boundary` holds
+    them neutral and refuses the sandbox's `SRT_*` names there).
+  - **`git_allow.sandbox_set`**, which the wrapper and the broker's own check share, matches only those tables:
+    - `GIT_CONFIG_PARAMETERS`, parsed strictly in both of git's forms (`'k=v'` and `'k'='v'`, git's `'\''` escape),
+      holding only the proxy pairs: `http.proxyAuthMethod=<a declared method>`, an empty `credential.<url>.helper`
+      whose URL a declared pattern matches whole;
+    - `GIT_CONFIG_COUNT` and its pairs, parsed strictly (a plain count, every pair present, none past it), holding
+      only the session folder: exactly `safe.directory=<folder>` and `safe.directory=<folder>/*`, the folder absolute,
+      not `/`, with no `*`, and holding the call's working folder (the wrapper's, and the request's at the broker);
+      never the proxy pairs;
+    - `GIT_SSH_COMMAND`, a declared command byte for byte.
+  - **Everything else refuses as before:** another pair or key, a helper with a value, another host or scheme,
+    broken quoting, a count that doesn't match, one `safe.directory`, a folder not holding the call, another ssh
+    command, and anything at all for a runtime that declares nothing. `GIT_SSH` and every other `GIT_SSH*` stay
+    refused.
 
   What it accepts is dropped (`Call.dropped`): never in the env the broker's git gets, and named, never valued, in
-  the broker's log (`dropped`). Tests: `test_git_allow.SandboxSet` (the measured forms, each near miss);
+  the broker's log (`dropped`), which the canary's control checks names every variable the tool's sandbox set. Tests:
+  `test_git_allow.SandboxSet` (the declared forms, each near miss, no declaration);
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
