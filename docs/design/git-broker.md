@@ -5824,8 +5824,8 @@ the text above that says "open point N" means the decision below.
    decided 12-04: fail closed, plus the shell's startup pointed at a platform folder if step 1 shows it holds.** The
    fence fails closed; the rules text names `brunna git` and `brunna cap-run --cap uv`, which work whatever the PATH
    order; the login canary records the order. If step 1 shows in a real turn that it holds,
-   `shell_environment_policy.set` also points `ZDOTDIR`, `BASH_ENV` and `ENV` at a platform folder whose files source the user's own and then put the
-   wrappers first.
+   `shell_environment_policy.set` also points `ZDOTDIR`, `BASH_ENV` and `ENV` at a platform folder whose files source
+   the user's own and then put the wrappers first.
 3. **The owner's Codex login for this work. The owner decided 12-04: yes,** for step 1's measurements (about ten calls)
    and `git-fence-turn` on each new Codex version a switched-on project's sessions run (a few calls each).
 4. **A turn that doesn't show the proxy. The owner decided 12-04: not recorded means not confined.** If step 1 finds no
