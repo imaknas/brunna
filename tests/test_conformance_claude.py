@@ -526,7 +526,7 @@ class GitThroughTheBroker(unittest.TestCase):
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "log.jsonl", "a") as f:
             f.write(json.dumps({"project": conformance_claude.SANDBOXED, "socket": "session", "sub": "commit", "exit": 0,
-                                **entry}) + "\n")
+                                "dropped": sorted(conformance_claude._injected()), **entry}) + "\n")
 
     def test_the_broker_log(self):
         self.assertFalse(conformance_claude._broker_committed(None))
@@ -534,6 +534,7 @@ class GitThroughTheBroker(unittest.TestCase):
         self.log(exit=2)
         self.log(sub="add")
         self.log(project="other")
+        self.log(dropped=["GIT_CONFIG_PARAMETERS"])   # not the session's whole environment
         self.assertFalse(conformance_claude._broker_committed(None))
         self.log()
         self.assertTrue(conformance_claude._broker_committed(None))

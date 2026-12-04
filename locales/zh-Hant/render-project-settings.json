@@ -85,5 +85,6 @@
  "{project}: its uv cache folder could not be made ({why})": "{project}:做不出它的 uv 快取資料夾({why})",
  "{project}: its uv cache folder could not be moved ({why})": "{project}:搬不動它的 uv 快取資料夾({why})",
  "its sessions have no uv: {why}": "它的 session 沒有 uv:{why}",
- "its sessions' git can't reach the platform's broker: {why}": "它的 session 用的 git 連不到平台的 broker:{why}"
+ "its sessions' git can't reach the platform's broker: {why}": "它的 session 用的 git 連不到平台的 broker:{why}",
+ "the policy names no git broker for it": "政策裡沒有為它指定 git broker"
 }

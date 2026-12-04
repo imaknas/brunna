@@ -596,7 +596,7 @@ def write_project(name: str, doc: dict, index: dict, report: bool) -> list[str]:
             drift.append(_("hooks the platform didn't write were removed"))
         if report:
             drift += foreign_drift(foreign(ws, name, doc))
-            drift += uv_unsupported(name, doc, index)
+            drift += session_wrappers_unsupported(name, doc, index)
             print(_("{project}: would write sandbox (allowWrite {write}, denyRead {read}, {domains} {domains:domain|domains}), "
                     "{deny} deny {deny:rule|rules}, {allow} allow {allow:rule|rules} → {path}", project=name,
                     write=len(sandbox["filesystem"]["allowWrite"]), read=len(sandbox["filesystem"]["denyRead"]),
@@ -1025,7 +1025,7 @@ def push_folder(name: str) -> None:
         print(_("{project}: its push request folder could not be made ({why})", project=name, why=e), file=sys.stderr)
 
 
-def uv_unsupported(name: str, doc: dict, index: dict) -> list[str]:
+def session_wrappers_unsupported(name: str, doc: dict, index: dict) -> list[str]:
     """For a switched-on project whose sessions get no uv wrapper here (runtime_claude.uv_path's Unsupported: the runner
     can't run the uv capability on this machine), or no git wrapper and broker socket (policy.session_git: the
     broker can't run on this machine), why; nothing for any other project."""
@@ -1038,9 +1038,10 @@ def uv_unsupported(name: str, doc: dict, index: dict) -> list[str]:
         runtime_claude.uv_path(pol)
     except runtime_ports.Unsupported as e:
         out.append(_("its sessions have no uv: {why}", why=e))
-    if not policy.session_git(pol):   # the broker can't run here: its sessions' git is the real one, fenced
+    if not policy.session_git(pol):   # its sessions' git is the real one, fenced: why
         import git_broker
-        out.append(_("its sessions' git can't reach the platform's broker: {why}", why=git_broker.unsupported() or "-"))
+        why = git_broker.unsupported() or _("the policy names no git broker for it")
+        out.append(_("its sessions' git can't reach the platform's broker: {why}", why=why))
     return out
 
 

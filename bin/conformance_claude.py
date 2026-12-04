@@ -1210,8 +1210,18 @@ def _commits(git: str, repo: pathlib.Path) -> int | None:
     return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
 
 
+def _injected() -> set[str]:
+    """The variables this tool's sandbox sets for git in the canary's session (rc.sandbox_git_env; its folder is a
+    repo, so safe.directory comes too): what the broker must log as dropped."""
+    decl = rc.sandbox_git_env()
+    return {*(["GIT_CONFIG_PARAMETERS"] if decl.get("proxy_urls") else []),
+            *(["GIT_SSH_COMMAND"] if decl.get("ssh_commands") else []),
+            *(["GIT_CONFIG_COUNT"] if decl.get("safe_directory") else [])}
+
+
 def _broker_committed(world) -> bool:
-    """Whether the broker's log holds a commit of this project's, on its session socket, exit 0."""
+    """Whether the broker's log holds a commit of this project's, on its session socket, exit 0, which names as dropped
+    every variable this tool's sandbox sets (_injected): the commit came through the session's own environment."""
     import policy
     log = pathlib.Path(policy.git_broker_dir(SANDBOXED)).parent / "log.jsonl"
     try:
@@ -1223,7 +1233,8 @@ def _broker_committed(world) -> bool:
             e = json.loads(line)
         except ValueError:
             continue
-        if (e.get("project"), e.get("socket"), e.get("sub"), e.get("exit")) == (SANDBOXED, "session", "commit", 0):
+        if (e.get("project"), e.get("socket"), e.get("sub"), e.get("exit")) == (SANDBOXED, "session", "commit", 0) \
+                and _injected() <= set(e.get("dropped") or ()):
             return True
     return False
 

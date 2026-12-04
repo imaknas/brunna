@@ -399,6 +399,16 @@ class SessionGit(Workspaces):
         self.assertNotIn(str(BIN / "uv-wrapper"), env["PATH"].split(":"))
         self.assertEqual(names.env("GIT_SOCKET", environ=env), self.sock())
 
+    def test_merge_branch_from_a_session_lands_through_the_broker(self):
+        """GIT_SOCKET in the session env switches merge-branch onto the platform's land (slice 5d: a session is its
+        sandbox), as it does test-runner's exclude-add, project-git-job and hubpaths.sh's memory_ff."""
+        mb = load(BIN / "merge-branch", "merge_branch_session")
+        on = rc.session_env(self.pol("on"))
+        self.assertTrue(mb.lands(self.docs["on"], "on", on, False))
+        self.assertFalse(mb.lands(self.docs["on"], "on", on, True), "a dry run never lands")
+        self.assertFalse(mb.lands(self.docs["off"], "off", rc.session_env(self.pol("off")), False))
+        self.assertFalse(mb.lands(self.docs["on"], "on", {}, False), "the owner's own terminal: no socket")
+
     def test_the_user_allowing_every_socket_keeps_the_list(self):
         with mock.patch.object(rc, "user_settings", lambda: {"sandbox": {"network": {"allowAllUnixSockets": True}}}):
             net = rc.session_settings(self.pol("on"))[0]["network"]
@@ -432,19 +442,19 @@ class UvWhereTheRunnerCant(Workspaces):
         idx = {"projects": self.docs}
         with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: "no runner here"), \
                 mock.patch.object(git_broker, "unsupported", lambda: None):
-            got = rps.uv_unsupported("on", self.docs["on"], idx)
+            got = rps.session_wrappers_unsupported("on", self.docs["on"], idx)
             self.assertEqual(len(got), 1)
             self.assertIn("no runner here", got[0])
-            self.assertEqual(rps.uv_unsupported("off", self.docs["off"], idx), [])
+            self.assertEqual(rps.session_wrappers_unsupported("off", self.docs["off"], idx), [])
         with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None), \
                 mock.patch.object(git_broker, "unsupported", lambda: None):
-            self.assertEqual(rps.uv_unsupported("on", self.docs["on"], idx), [])
+            self.assertEqual(rps.session_wrappers_unsupported("on", self.docs["on"], idx), [])
         with mock.patch.object(isolation, "cap_refusal", lambda cap, pol=None: None), \
                 mock.patch.object(git_broker, "unsupported", lambda: "no broker here"):
-            got = rps.uv_unsupported("on", self.docs["on"], idx)
+            got = rps.session_wrappers_unsupported("on", self.docs["on"], idx)
             self.assertEqual(len(got), 1)
             self.assertIn("no broker here", got[0])
-            self.assertEqual(rps.uv_unsupported("off", self.docs["off"], idx), [])
+            self.assertEqual(rps.session_wrappers_unsupported("off", self.docs["off"], idx), [])
 
     def test_a_bug_in_the_runners_check_is_not_hidden(self):
         import isolation

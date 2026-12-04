@@ -146,6 +146,14 @@ def project_of(cwd: pathlib.Path) -> tuple[str | None, pathlib.Path | None]:
     return (hubconf.hub_project(), main) if main == hubconf.ROOT.resolve() else (None, main)
 
 
+def lands(info: dict, proj: str, environ, dry_run: bool) -> bool:
+    """Whether the platform's land runs this merge: a project whose git goes through the platform, from a process that
+    has the broker's socket (its services' and jobs', and its sessions' since step 4: runtime session_env sets it), and
+    not a dry run (docs/design/git-broker.md, slice 5d)."""
+    import policy
+    return policy.git_platform({**info, "name": proj}) and bool(names.env("GIT_SOCKET", environ=environ)) and not dry_run
+
+
 def refuse(msg: str, *topics: str) -> None:
     """Stop with msg, ending with the topic of the project rules that says how it is done (default: merge)."""
     sys.exit(f"{msg}\n{prompts.rules_hint(*(topics or ('merge',)))}")
@@ -327,7 +335,7 @@ def main() -> int:
         # hit; the hub's own declaration is read from the tree under test; docs/design/test-waiting.md B4).
         # A project whose git goes through the platform, from its sandbox (the broker's socket is there): land runs
         # them itself, on this commit, and moves the default branch (docs/design/git-broker.md, slice 5d)
-        via_land = policy.git_platform({**info, "name": proj}) and bool(names.env("GIT_SOCKET")) and not a.dry_run
+        via_land = lands(info, proj, os.environ, a.dry_run)
         landing = (info.get("paths") or {}).get("branch")
         if via_land and landing and landing != base:   # land moves the registry's branch: the one rebased onto
             return fail("main", _("the registry's branch is {branch}, but this merge rebased onto {base}",
