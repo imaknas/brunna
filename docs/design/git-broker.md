@@ -5353,6 +5353,66 @@ capability runner, the service proxy, the status page) is restarted, since each 
 - **backups:** a backup leaves the record out;
 - **the accessor:** the grep test.
 
+**As built (12-04).** As written above; where the code settles something the section leaves open:
+- **The record** is `bin/switch_state.py` (standard library only, so `hubconf`'s roster fallback reads it too):
+  `read()` is `None` only on `ENOENT`/`ENOTDIR`, and anything else (a torn file, `EPERM`, a link, a shape that isn't a
+  record) is `UNREADABLE`: present, fenced, with no folders. A missing `git-broker/` is "no records"; one that can't be
+  listed raises, and refresh keeps the old index. The writes are the rebuild's `Switch.begin`/`Switch.finish` and
+  `off`'s `Switch.off` (`bin/git_rebuild_write.py`), each inside `registry.switch_lock()` (exclusive, refused from a
+  linked worktree or superseded code) with `registry.publish_switch()`, which resets `PUBLISHED` and returns the
+  index only when this call published it. A `begin` whose publish fails takes the record back (nothing is swapped
+  yet); a `finish` whose publish fails fails the command with the record standing.
+- **The overlay** is `registry.switch_overlay()`, run after the per-entry caches are written (they never hold an
+  overlay: each doc is copied) and before `job_cycles` and the other index-wide computations. A recorded doc carries
+  `switch: {state, at, workspace, runtime, yaml_present, yaml_enforce}`; `dirs()` takes the runtime folder from it.
+  The doc that is validated is the overlaid one without `switch` (a YAML or a letter can't carry a `switch` key: it is
+  an unknown field). The names with a record are held in a thread-local for the whole refresh, so their YAML and their
+  overlaid doc both validate without the exempt rules (`registry.exempt()`). A disabled entry is
+  `{v, name, enforce: {sandbox: true}, disabled: {overlaps}}`. The notices for a YAML that disagrees go into the
+  index's `switched` (present only when non-empty): `registry.py check` prints them, doctor and the status page show
+  them. "Paths differ" is an index error, so `registry.py check` and config check (which validates the config through
+  the same refresh) fail on it: a changed `services_root` changes the derived runtime folder and is refused that way.
+  `workspace_root` derives nothing a record pins (a workspace is written in its entry), so it needs no check of its
+  own.
+- **The rebuild:** `git_rebuild.own_entry()` reads the YAML's own enforce (the published doc when it has no overlay,
+  else `registry.yaml_entry()`); `switch_refusals()` and `overlapping()` are the preconditions; `command()` writes
+  `rebuilding` before the hold, then, after the hold (units rendered fenced) and `render-project-settings --only`, the
+  `rebuilt` record with the `.git` identity. A stop in between leaves `rebuilding` (fenced, not rebuilt), and the
+  command says so. `restore` refuses while a record stands; the undo messages name `git-broker off`.
+- **`brunna git-broker off <project>`** is `git_rebuild.py`'s third command (so `brunna git-broker` routes it as it
+  routes `rebuild`): an interactive yes at a terminal, `Switch.off`, then `render-services` and
+  `render-project-settings --only <project>` after the lock is released.
+- **The broker** serves a project only when `switch_state()` says `REBUILT`; `MISMATCH` has its own refusal.
+  `rebuilt()` is gone (`rebuilt_at()` for doctor), and a test keeps every other reader of `repos.json` out.
+- **Refusals:** `uninstall` (dry run too), `rename-project.sh` (asked on the hub machine through `switch_state.py
+  recorded`), `project-rename.py` before GitHub, `upgrade-idea.py --rename`; `connect.py`, `onboard-project.sh` (before
+  its `mkdir`) and `create-idea-sandbox.py` through `switch_state.new_project_refusal()`. The backup excludes
+  `<state>/git-broker/*/switch.json` in each spelling of `.state` that `backup.include` has, and `backup.py restore`
+  deletes any record it restored.
+- **The landing step:** `INDEX_FORMAT` is 3. Once this is on main, every long-running service started from the
+  platform's code (the lease runner, the capability runner, the service proxy, the status page) is restarted, since
+  older code refuses an index of format 3. Before reverting past it, `git-broker off` each recorded project (none exists
+  until `FINISHED` lets a rebuild run).
+
+Build-review items, settled:
+- **The carry-on by-folder lookups go through `gitdirs.holder`:** `project_git.holding()` (all projects' workspaces,
+  by identity) serves `op_lock` and `render-project-settings --worktree`, and `test-runner.claimant` (which
+  `same_project` asks) now walks `gitdirs.holder` over every sandboxed project's roots. `gitdirs.holder` takes
+  `prefer`, and `sandbox_of`, `holding`, `claimant` and `policy.project_at` all prefer a recorded project on a tie.
+  `policy.project_at` stays a string comparison in the policy's own use, since a miss there fails closed.
+- **The runtime folder's other derivations go through `registry.dirs()`:** `lease-runner.secret_paths`,
+  `hub-run.find_workspace`, `git_remote.project_of_folder` and `sandboxed_folder`, and `project_data._own_folders`.
+  `service_mail` names `<services_root>/<name>` only for installed services, never projects, so it stays.
+- **The volume UUID:** macOS `getattrlist(ATTR_VOL_UUID)` through `ctypes` (any path on the volume answers; about 20
+  µs), cached per `st_dev` for the process, so a refresh pays one call per device. A failed lookup isn't cached and
+  falls back to `dev<st_dev>`. On Linux the identity is `dev<st_dev>:<ino>`: the device number is stable for a fixed
+  disk, and the live stat and realpath comparisons cover the rest. The broker doesn't run there anyway.
+
+The live check before and after (no project has a record): `render-project-settings --report`, every project's policy,
+`isolation.sandboxed`, `git_platform` and `dirs`, the computed and the published index's projects, the roster fallback,
+`render-services --dry-run` and `registry.py check` are identical. The published index differs only in `format` (3)
+once the main checkout republishes; a `switch` field appears only for a recorded project.
+
 ### Switch state: when a project counts as rebuilt (12-04, r4)
 
 **Superseded** by the section above (the owner chose "the record is the authority", 12-04). Kept for the reasons the
