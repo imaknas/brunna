@@ -5092,7 +5092,7 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
-### Switch state: the rebuild's record is the authority (12-04, the owner's choice, r3)
+### Switch state: the rebuild's record is the authority (12-04, the owner's choice, r4)
 
 **The problem.** Once a project's git dir is rebuilt to be written only through the platform, everything that runs
 its code must keep the fence. Until now the record of the rebuild was a cache of a fact decided elsewhere:
@@ -5119,6 +5119,16 @@ got past. Folders are now compared by identity, and connecting, onboarding and i
 they write anything. Also folded in: `off` publishes before it unlinks; the runtime folder is pinned as a real path;
 exemptions for a recorded project; an index format bump; a rebuild with a record standing; the nits.
 
+**After its third review (12-04): r4.** The approach holds, `off` is crash-safe, and the format bump is acceptable.
+Two blocking findings, both in the overlap rule:
+- "its last valid doc is kept" could republish an overlapping doc: where the overlap predates the rebuild, or where
+  the disk changed under an unchanged YAML. An overlapping entry is now published disabled, never from a fallback.
+- "can't stat counts as overlapping" refused folders that don't exist yet. A missing folder is now compared from its
+  nearest existing ancestor.
+
+The should-fix items are folded in briefly. What can only be settled in code is listed as build-review items at the
+end.
+
 **The record.**
 - `<state>/git-broker/<project>/switch.json`. Its states:
   - `{state: "rebuilding"}`: written by `git-broker rebuild` before the swap. It counts as present for everything
@@ -5138,10 +5148,15 @@ exemptions for a recorded project; an index format bump; a rebuild with a record
   lock.
 - **Absent means `ENOENT` or `ENOTDIR` only** (S5). Any other error reading it (`EPERM`, a torn file) counts as
   present: failing closed only ever keeps a project more protected.
-- It is left out of every backup (the absolute pattern `<STATE>/git-broker/*/switch.json` in the backup's excludes),
+- It is left out of every backup (its exclude spelled as `backup.include` spells `.state`, so it matches the same
+  folder; r4 nit),
   and a restore of `.state` drops it. A project restored onto a machine is not rebuilt there.
 - **When the overlay lands, `INDEX_FORMAT` is bumped**, so older code refuses to overwrite the index and its
-  `published()` raises `NoIndex` (fails closed).
+  `published()` raises `NoIndex` (fails closed). Older code's `--rebuild` skips that guard, so the platform's notes
+  say: run `git-broker off` for each recorded project before reverting past this (r4 S7). The overlay applies under
+  `rebuild=True` too.
+- **Migration:** a `repos.json` without `switch.json` at landing is doctor's escape row below; such a project counts
+  as not recorded.
 - **The escape when `off` can't run** (documented, by hand): deleting `switch.json` is the owner's own act; doctor
   flags a project with a broker record in `repos.json` and no `switch.json`.
 
@@ -5165,22 +5180,40 @@ project's code runs sandboxed and git-fenced reads that decision through the rec
   record: the name, the paths, `enforce`, and no services or jobs. The cache-cleaning loop spares the stems that have
   a record.
 - **Refresh refuses any other entry that overlaps a recorded folder** (B1). That is an entry whose workspace or
-  runtime is, contains, or sits inside a recorded folder, or whose `allow_write` covers one. It is an error, and that
-  entry isn't published (or its last valid doc is kept). **Overlap is decided by identity, not by path string** (r3):
-  - "is" and "inside": walk the entry folder and its ancestors, comparing each `(st_dev, st_ino)` with the recorded
-    workspace's and runtime's;
+  runtime is, contains, or sits inside a recorded folder, or whose `allow_write` covers one. It is an error. **Such an
+  entry is published as a minimal disabled doc** (r4 B-1): no services, no jobs, no session settings, and doctor says
+  why. It is never published from a fallback (its last valid doc) whose own folders overlap. That covers an overlap
+  that predates the rebuild (a case-variant workspace, an `allow_write` that covered A), and one that came from the
+  disk changing under an unchanged YAML (B's folder replaced by a link to A's).
+- **Overlap is decided by identity, not by path string** (r3):
+  - "is" and "inside": walk the entry folder and its ancestors, comparing each with the recorded workspace and
+    runtime folder;
   - "contains": walk the recorded folder's ancestors, comparing each with the entry folder.
 
-  Another case, another Unicode normalization or a firmlink (`/System/Volumes/Data/…`) resolves to the same identity.
-  A folder that can't be stat'ed counts as overlapping. `policy.project_at`, `project_git.sandbox_of` /
-  `registered_main`, `Broker.claimant` and render-project-settings all decide by folder, so none of them can find the
-  recorded folder under another name.
+  A recorded folder is compared three ways: by its stored identity, by a live stat of its recorded real path, and by
+  that path's `realpath` string. An identity is the volume's UUID with the inode, since `st_dev` alone can change
+  across reboots (r4 S4). Another case, another Unicode normalization or a firmlink (`/System/Volumes/Data/…`)
+  resolves to the same identity.
+- **A missing folder** (r4 B-2): on `ENOENT` or `ENOTDIR` the walk starts from the nearest existing ancestor. A missing
+  folder can be "is" or "inside" only through an ancestor, and contains nothing. Only other errors (`EPERM`, `ELOOP`,
+  …) count as overlapping. A recorded runtime folder that doesn't exist yet is compared the same way. So idea
+  sandboxes, onboarding into a new folder, runtime folders not yet made, and a workspace awaiting `recover-project`
+  aren't refused for being missing.
+- **Every other by-folder decision** (r4 S3), in three groups:
+  - **by identity already:** `gitdirs.holder`;
+  - **by string, but a miss fails closed:** `policy.project_at` in the policy's own use, `project_git.sandbox_of` /
+    `registered_main`, `Broker.claimant`;
+  - **by string, and a miss carries on:** `render-project-settings`' `--worktree` (~1703), `policy.project_at` in
+    `project_git.op_lock` (~266), `test-runner.same_project` (~193). These go through `gitdirs.holder` (identity), or
+    the build says why the string is safe there (a build-review item).
 - **`hubconf.projects()`'s roster fallback** does the same for a project with a record: it lists the records, reads
-  each record's JSON (standard library only), and takes the paths from it.
-- **`isolation.sandboxed()`** reads the record on each call and ignores `service_sandbox_exempt` for a project with
-  one. Inside a sandbox it checks `isolation.platform_readable()` first. If `STATE` can't be read, it decides from the
-  published doc's `switch` field, never from the file, so an `EPERM` there isn't taken for a present record. The roster
-  fallback inside a sandbox does the same (S5).
+  each record's JSON (standard library only), takes the paths from it, and applies the same identity overlap to the
+  other entries (r4 nit).
+- **`isolation.sandboxed()`** decides from the published doc's `switch` field, and ignores `service_sandbox_exempt`
+  for a project with one. It reads the file only where the doc can't be read, and inside a sandbox it checks
+  `isolation.platform_readable()` first, so an `EPERM` there isn't taken for a present record. The roster fallback
+  inside a sandbox does the same (S5, r4 nit). An exempt recorded project is refused by `git_broker.not_ready` and
+  `git_rebuild` with that reason (r4 nit).
 - **`policy.git_platform()`** reads the doc as published, so it follows.
 
 **The registry edit alone does nothing to the fence.** Doctor, the status page and `registry.py check` say, for a
@@ -5190,11 +5223,18 @@ the same (`git_rebuild_write`, `agenthub`, `registry.py`).
 
 **What else refuses while a record stands.**
 - **Renames** (S1): `rename-project.sh` and `upgrade-idea.py --rename` refuse while the source or the target name has
-  a record. The order is `git-broker off`, the rename, then `git-broker rebuild`.
+  a record; `project-rename.py` refuses in its step 1, before GitHub is touched (r4 S6). The order is
+  `git-broker off`, the rename, then `git-broker rebuild`.
 - **New projects:** connecting a folder, onboarding and idea creation refuse a name that has a record, and **refuse a
   folder that overlaps a recorded one, by the same identity test, before they write anything** (r3).
 - **`uninstall`'s refusal** names the path it couldn't list when `git-broker/` can't be listed.
 - **`git-broker restore`** refuses while a record stands.
+- **`recover-project`** at a recorded path recovers the folder; `switch_state` then reads "recorded, mismatch", and the
+  owner rebuilds (r4 nit).
+- **Moving the roots** (r4 S8): a change of `services_root` or `workspace_root` while a record stands is a "paths
+  differ" refusal in `config check`. The runtime folder is also derived outside `registry.dirs()` (`lease-runner`
+  ~1129, `hub-run` ~69, `git_remote` ~1057 and ~1254, `service_mail`, `project_data` ~71); routing those through
+  `dirs()` is a build-review item.
 
 **Switching off, in order** (S4, r3). `brunna git-broker off <project>`:
 1. refuses from a linked worktree, or when the running code is superseded;
@@ -5205,12 +5245,15 @@ the same (`git_rebuild_write`, `agenthub`, `registry.py`).
 5. runs render-project-settings, with each runtime's session files.
 
 The render steps run after the lock is released. If the publish fails, the record stays, the project stays fenced, and
-`off` exits non-zero saying so. `off` is idempotent: with no record it still refreshes and renders. From then on the
-git dir is not trusted: switching on again is the full `git-broker rebuild`, every step.
+`off` exits non-zero saying so. `registry.PUBLISHED == False` counts as a failed publish, since `wrong_registry` and
+`superseded` return normally (r4 S5). Doctor flags a record present whose published doc has no `switch`. `off` is
+idempotent: with no record it still refreshes and renders. From then on the git dir is not trusted: switching on
+again is the full `git-broker rebuild`, every step.
 
 **The rebuild's precondition** (S7) requires the YAML's own `enforce` to be on (`sandbox: true`, `git: platform`),
-read without the overlay. A record alone doesn't make a project eligible for a new rebuild. It is checked again, with
-the paths, under the lock at the `rebuilding` write.
+read without the overlay. A record alone doesn't make a project eligible for a new rebuild. It refuses while any
+other entry overlaps the project's folders by identity (r4 B-1). All of it is checked again, with the paths, under
+the lock at the `rebuilding` write.
 
 **A rebuild with a record standing** (r3):
 - **paths that don't match** the record: refused, and doctor says "`git-broker off`, then rebuild";
@@ -5230,7 +5273,13 @@ Every reader of `rebuilt()`, and of `repos.json` for this question, goes through
 fenced where the policy says (as today). The record isn't a cache to keep in step: only the two commands change it,
 both under the registry lock, so no other door can make it stale in the unsafe direction.
 
-**Landing step** (S6): the capability runner and the lease runner are restarted, since they hold the old code.
+**Landing step** (S6, r4 S7): every long-running service started from the platform's code (the lease runner, the
+capability runner, the service proxy, the status page) is restarted, since each holds the old code.
+
+**Build-review items** (settled in the code, not here):
+- the carry-on by-folder decisions routed through `gitdirs.holder`, or the reason a string is safe;
+- the runtime folder's other derivations routed through `registry.dirs()`;
+- the volume UUID's source and its cost per stat.
 
 **Tests:**
 - **the registry edit:** a YAML switched off, exempt, sandbox off, `enforce` removed, the file removed or made invalid.
@@ -5241,7 +5290,14 @@ both under the registry lock, so no other door can make it stale in the unsafe d
   `manifest.update` can't drop `runtime:`;
 - **identity** (r3): the recorded folder named in another case, another normalization and through
   `/System/Volumes/Data/…` is refused as overlapping; connecting, onboarding and idea creation refuse such a folder
-  before writing anything; a folder that can't be stat'ed counts as overlapping;
+  before writing anything; an `EPERM` or `ELOOP` counts as overlapping;
+- **an overlap that predates or follows the rebuild** (r4 B-1): a case-variant workspace or an `allow_write` covering
+  A already there at the rebuild; B's folder replaced by a link to A's under an unchanged YAML. Each publishes B as the
+  minimal disabled doc, never its last valid doc, and the rebuild's precondition refuses while either stands;
+- **missing folders** (r4 B-2): a new idea sandbox, onboarding into a folder not yet made, a runtime folder not yet
+  made, a workspace awaiting `recover-project`. None is refused for being missing; one whose nearest existing
+  ancestor is a recorded folder is;
+- **the publish flag** (r4 S5): `off` with `PUBLISHED == False` exits non-zero and keeps the record;
 - **overlap** (B1): a copy under a new name, an entry inside or around a recorded folder, another entry's
   `allow_write` covering one: each refused, not published;
 - **no old doc** (S2): a removed YAML publishes the minimal fenced doc; the cache loop spares its stem; a failed
