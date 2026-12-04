@@ -110,5 +110,15 @@
  "no uv on this machine": "這台機器上沒有 uv",
  "uv ran in the session itself, not through the runner": "uv 在 session 本身跑了，沒有經過 runner",
  "the session ran no command": "session 沒有執行任何指令",
- "uv in the session tests nothing ({why})": "session 裡的 uv 測不到東西({why})"
+ "uv in the session tests nothing ({why})": "session 裡的 uv 測不到東西({why})",
+ "the git broker stopped ({code}): {said}": "git broker 停掉了({code}):{said}",
+ "the git broker's session socket didn't listen": "git broker 的 session socket 沒有在聽",
+ "the session has no broker socket rendered": "session 的設定裡沒有 broker 的 socket",
+ "no git on this machine": "這台機器上沒有 git",
+ "the broker couldn't make the canary's repo ({why})": "broker 建不出 canary 要用的 repo({why})",
+ "the broker for the positive control didn't start ({why})": "正向對照要用的 broker 沒有啟動({why})",
+ "git through the broker tests nothing (the session ran no command)": "經過 broker 的 git 什麼也沒測到(session 沒有執行任何指令)",
+ "a commit through the platform's git didn't land ({said})": "經過平台的 git 做的 commit 沒有寫進去({said})",
+ "a commit by the real git, named by its path, was written": "用路徑直接叫真正的 git 做的 commit 寫進去了",
+ "no refused commit by the real git, named by its path": "用路徑直接叫真正的 git 做 commit,沒有看到被拒絕"
 }

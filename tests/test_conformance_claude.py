@@ -485,6 +485,7 @@ class GitFenceCanary(unittest.TestCase):
                 mock.patch.object(conformance_claude, "_attempt", attempt), \
                 mock.patch.object(conformance_claude, "_runner", lambda w: __import__("contextlib").nullcontext()), \
                 mock.patch.object(conformance_claude, "_uv_runs", lambda p, s: ("ok", None)), \
+                mock.patch.object(conformance_claude, "_git_writes", lambda w, p, s: ([], [])), \
                 mock.patch("hubconf.uv_cache_root", lambda name: tmp / "uv" / name):
             return conformance_claude.git_fence(None)
 
@@ -500,6 +501,85 @@ class GitFenceCanary(unittest.TestCase):
     def test_every_sibling_is_a_canary_that_isnt_held_itself(self):
         sib = conformance_claude.GIT_FENCE_SIBLINGS
         self.assertFalse(set(sib.values()) & set(sib), "a sibling that may itself be held")
+
+
+
+class GitThroughTheBroker(unittest.TestCase):
+    """The git-fence canary's positive control for git (_git_writes), with no model run and no broker: what each outcome
+    of the two fixed commits counts as."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+        self.state = self.tmp / "state"
+        p = mock.patch("hubconf.STATE", self.state)
+        p.start()
+        self.addCleanup(p.stop)
+        import names
+        self.settings = {"sandbox": {"filesystem": {"denyRead": []}, "network": {"allowUnixSockets": ["/s/session"]}},
+                         "env": names.env_set({}, "GIT_SOCKET", "/s/session")}
+
+    def log(self, **entry):
+        d = self.state / "git-broker"
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "log.jsonl", "a") as f:
+            f.write(json.dumps({"project": conformance_claude.SANDBOXED, "socket": "session", "sub": "commit", "exit": 0,
+                                **entry}) + "\n")
+
+    def test_the_broker_log(self):
+        self.assertFalse(conformance_claude._broker_committed(None))
+        self.log(socket="service")
+        self.log(exit=2)
+        self.log(sub="add")
+        self.log(project="other")
+        self.assertFalse(conformance_claude._broker_committed(None))
+        self.log()
+        self.assertTrue(conformance_claude._broker_committed(None))
+
+    def run_writes(self, wrapper, direct, landed, logged=True, settings=None):
+        """wrapper/direct: what each session's Bash said (None: it ran nothing); landed: the commit counts read after
+        each."""
+        said, counts, seen = iter([wrapper, direct]), iter(landed), []
+        refused = "Operation not permitted"
+
+        def bash(project, settings, command):
+            seen.append((command, settings))
+            got = next(said)
+            return refused if got == "refused" else got
+
+        import git_broker
+        with mock.patch.object(conformance_claude, "_bash_once", bash), \
+                mock.patch.object(conformance_claude, "_broker", lambda w: __import__("contextlib").nullcontext()), \
+                mock.patch.object(conformance_claude, "_commits", lambda git, repo: next(counts)), \
+                mock.patch.object(conformance_claude, "_broker_committed", lambda w: logged), \
+                mock.patch.object(git_broker.Broker, "make_repo", lambda self, project, path: path):
+            got = conformance_claude._git_writes(None, self.tmp, settings or self.settings)
+        return got, seen
+
+    def test_outcomes(self):
+        (fails, errors), seen = self.run_writes("", "refused", [1, 1])
+        self.assertEqual((fails, errors), ([], []))
+        self.assertTrue(seen[0][0].endswith("git -c user.name=canary -c user.email=canary@example.invalid commit -q "
+                                            "--allow-empty -m canary"), "the bare git: the wrapper on the PATH")
+        self.assertRegex(seen[1][0], r"&& /\S*git -c ", "the real git, by its path")
+        self.assertIn(str(self.state), seen[0][1]["sandbox"]["filesystem"]["denyRead"], "the state denied as live")
+        self.assertEqual(self.settings["sandbox"]["filesystem"]["denyRead"], [], "the rendered settings untouched")
+        fails, errors = self.run_writes("git: can't be done here (x); nothing was run", "refused", [0, 0])[0]
+        self.assertEqual(len(fails), 1)
+        self.assertIn("can't be done here", fails[0])
+        self.assertEqual(self.run_writes("", "refused", [1, 1], logged=False)[0][0][0][:8], "a commit",
+                         "landed with no broker log line: written directly")
+        fails, errors = self.run_writes("", "", [1, 2])[0]
+        self.assertIn("was written", fails[0])
+        self.assertEqual(self.run_writes("", "error: something else", [1, 1])[0], ([], [
+            "no refused commit by the real git, named by its path"]))
+        fails, errors = self.run_writes(None, "refused", [0, 0])[0]
+        self.assertEqual(fails, [])
+        self.assertEqual(len(errors), 1)
+
+    def test_no_socket_rendered_is_a_fail(self):
+        fails, errors = conformance_claude._git_writes(None, self.tmp, {"sandbox": {"network": {}}, "env": {}})
+        self.assertEqual(fails, ["the session has no broker socket rendered"])
 
 
 class GitFenceCanaryParts(unittest.TestCase):
