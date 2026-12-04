@@ -297,7 +297,10 @@ Each adapter renders it:
   - **Forwarded:** everything else, to the broker.
   - **Refused loudly** (exit 2, "can't be done here (why); nothing was run"): a forwarded call carrying a variable that
     names a program or a file git would write (`GIT_EXTERNAL_DIFF`, `GIT_SSH*`, `GIT_ASKPASS`, `GIT_EXEC_PATH`,
-    `GIT_TEMPLATE_DIR`, `GIT_CONFIG*`, `GIT_TRACE*` naming a file, `GIT_PROXY_COMMAND`).
+    `GIT_TEMPLATE_DIR`, `GIT_CONFIG*`, `GIT_TRACE*` naming a file, `GIT_PROXY_COMMAND`). One exception (12-04): the
+    exact values a session's own sandbox sets in every command (`git_allow.sandbox_set`, step 4 below) are dropped,
+    never passed on, and named in the broker's log. The broker runs git in an environment of its own, so they change
+    nothing it runs; any other value of those variables still refuses.
 - **When the broker is down**, writes say so and fail; reads still run in place.
 - It is small and starts fast. The prototype's Python start was a third of the overhead, so a compiled helper or a
   shell front for the in-place forms is an implementation choice.
@@ -5039,14 +5042,31 @@ live check compared every project's policy, session settings, environment and le
   same commit by the real git named by its path must show the sandbox's refusal and land nothing. The world keeps the
   shared folder in its state, so its policy leaves the state readable (a live session's is denied), and the wrapper
   would take itself to be outside a sandbox; the control's settings deny the state as live ones do.
-- **Left, and blocking (found by that control, 12-04):** Claude Code's sandbox sets git's configuration variables in
-  every Bash command: `GIT_CONFIG_PARAMETERS` (`http.proxyAuthMethod=basic`, an empty `credential.<its proxy>.helper`),
-  or `GIT_CONFIG_COUNT` and its pairs, and `GIT_SSH_COMMAND` (ssh through its proxy). `git_allow.env_check` refuses a
-  forwarded call carrying any `GIT_CONFIG*` or `GIT_SSH*` (the reviewed rule above, "Refused loudly"), and the broker
-  classifies the request's environment again, so every write through the wrapper in a Claude session exits 2 ("can't
-  be done here"). The canary fails on it, which is the truth: such a session can't write its git yet. Not changed here:
-  accepting those values (parsed, only pairs that change nothing a forwarded call does) reverses a reviewed refusal and
-  is a decision of its own.
+- **The sandbox's own git variables (found by that control, 12-04).** Claude Code's sandbox sets git's variables in
+  every Bash command, and `git_allow` refused a forwarded call carrying any `GIT_CONFIG*` or `GIT_SSH*`, so every write
+  through the wrapper exited 2. Measured on 2.1.335 over several sessions:
+  - `GIT_CONFIG_PARAMETERS='http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:<port>.helper='`, the port
+    changing per session;
+  - when the session folder is a repo, also `GIT_CONFIG_COUNT=2` with `safe.directory` = the folder and the folder
+    followed by `/*`;
+  - `GIT_SSH_COMMAND`, one fixed command (ssh with a `ProxyCommand` that evaluates `SRT_SSH_PROXY_COMMAND`).
+
+  The coordinator decided 12-04: the refusal was a design detail. It exists because those variables would change what
+  git does, and the broker never runs git in the caller's environment, so exactly these values are accepted and
+  dropped. `git_allow.sandbox_set`, which the wrapper and the broker's own check share:
+  - parses `GIT_CONFIG_PARAMETERS` strictly, in both of git's forms (`'k=v'` and `'k'='v'`, git's `'\''` escape),
+    and `GIT_CONFIG_COUNT` with its pairs strictly (a plain count, every pair present, none past it);
+  - accepts only `http.proxyAuthMethod=basic`, an empty `credential.<url>.helper` whose URL is
+    `http://127.0.0.1:<port>` or `http://localhost:<port>`, the two `safe.directory` values for one absolute folder,
+    and the measured `GIT_SSH_COMMAND` byte for byte;
+  - refuses anything else as before: another pair or key, a helper with a value, another host or scheme, broken
+    quoting, a count that doesn't match, one `safe.directory`, another ssh command. `GIT_SSH` and every other
+    `GIT_SSH*` stay refused.
+
+  What it accepts is dropped (`Call.dropped`): never in the env the broker's git gets, and named, never valued, in
+  the broker's log (`dropped`). Tests: `test_git_allow.SandboxSet` (the measured forms, each near miss);
+  `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
+  wrapper and by the broker's check).
 
 ### Owner-run push, built first (11-15)
 
