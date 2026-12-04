@@ -5092,7 +5092,7 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
-### Step 4, Codex: design (12-04, r2)
+### Step 4, Codex: design (12-04, r3)
 
 The counterpart of "Step 4, Claude" for a switched-on project's Codex sessions: the git fence, the wrapper and the
 broker's session socket in the profile `runtime_codex.session_config` renders (`runtime-codex.md`, "Step 4 layer 1 as
@@ -5105,6 +5105,14 @@ holds them. **B1:** `confinement()` accepted a turn matching any of the last tex
 nothing cut at switch-on, so a session started before the switch (its `.git` writable) passed as confined. Fixed under
 "Confined". The should-fix items changed the glob forms (a negated class crosses `/`), the canary's rule and targets,
 the B1 checks' `holds`, which roots get the readable form, and the owner's questions; each is in place below.
+
+**After the second blind review (12-04): r3.** One blocking finding, seven should-fix and six nits, held in place
+below. **K1:** the fenced-text rule only refuses a session service; it doesn't stop its writes. A session whose
+profile was rendered before the switch says `<ws>/.git = "write"` by path, so it can still write the rebuilt `.git`:
+one started between switch-on's check for open sessions and the fenced render, a daemon thread with no process in the
+project, and possibly a resumed or loaded thread keeping its old profile. Fixed under "Switching on": the fenced files
+are rendered before the new git dir goes in, open sessions are counted after that render, and what a turn under an old
+profile means after the switch is an alert, not a label. `exec resume` was measured (M17).
 
 **Prerequisite: Claude's half.** On main a switched-on project's Claude sessions have no git wrapper on PATH, no
 `<prefix>GIT_SOCKET` and no `allowUnixSockets` for the broker's socket, so they can make no git write at all. That is
@@ -5209,7 +5217,21 @@ model): the fence in Codex's own profile.**
 
 **M16 (the same version): the CLI's managed worktrees.** `codex exec --worktree` with a dummy key in a scratch home
 made `$CODEX_HOME/worktrees/<4 hex>/<repo>` with Codex's own git, as the user, detached, writing the repo's
-`.git/worktrees/<n>/`, before its request failed. No setting for the place was found in the binary's text.
+`.git/worktrees/<n>/`, before its request failed. No setting for the place was found in the binary's text. Codex's
+own git also writes into the git dir during a turn (its snapshots for undo, as the user, outside the sandbox): git's
+own writing, not a planted config, but refs and objects the broker didn't make. Unmeasured on 0.172; step 1 looks.
+
+**M17 (the same version, a dummy key, no login): a resumed session takes the project's current profile.** A trusted
+scratch project's `.codex/config.toml` with an entry `marker-one`; `codex exec` (its request refused, 401) recorded a
+`turn_context` holding `marker-one`. The file changed to `marker-two`; `codex exec resume <id>` recorded a new
+`turn_context` with `marker-two` and without `marker-one`. So a resumed session reads the project's profile again at
+its turn. A thread loaded in the daemon (the TUI), whose next turn may keep the profile it loaded, wasn't measured: it
+needs a running daemon and a turn.
+
+**M18 (the same version, uv 0.11.16): the real uv under the fence.** With `TMPDIR` and `UV_CACHE_DIR` in
+`<ws>/.brunna/tmp`, `uv venv` failed at "Failed to initialize cache" (`sdists-v9/.git`: Operation not permitted); with
+`--no-cache` the same, in a temporary cache under `TMPDIR`. So the real uv doesn't run at all in such a session, not
+only its git sources.
 
 **The rendering** (`runtime_codex`, a switched-on project only; `git_fence` in the policy decides):
 - **The git dir.** `_git_entries` makes the session folder's `.git` an exact `read`, never `write`. A linked worktree's
@@ -5222,12 +5244,16 @@ made `$CODEX_HOME/worktrees/<4 hex>/<repo>` with Codex's own git, as the user, d
     link gets the whole deny;
   - **the whole deny** (`R/**/G`, `R/**/G/**`, `R/**/H`) everywhere else, `allow_write`'s places included, whether a
     `.git` is there or not: a repo the rebuild didn't cover may hold what the owner's git would run;
+  - **no root that holds another fenced root** (r3 S6): an `allow_write` place that is an ancestor of the workspace
+    would make its `R/**/G` reach `<ws>/.git` and deny it to git's reads. The renderer finds such an overlap (resolved
+    paths, either way round) and renders no session files for the project, `Unsupported` saying which roots;
   - every name in each ASCII case through a class (`.git` and `HEAD` have no letter `_folds` adds). The names come
     from `git_fence.names` and `files`; only the spelling is Codex's;
-  - **only on a case-insensitive volume** as written. The renderer asks the volume (`pathconf` `_PC_CASE_SENSITIVE`,
-    or a probe of `.git` against `.GIT` in the folder). On a case-sensitive one the trie's skip narrows to the
-    lowercase `.git` (the deny side keeps both cases); where it can't tell, the session files aren't rendered and
-    `Unsupported` says why;
+  - **the volume's case, per root** (r3 S7): the platform's Python has no named constant, so `os.pathconf(root, 11)`
+    (`_PC_CASE_SENSITIVE` on macOS); where that fails, a probe: `.git` and `.GIT` in the root lstat'ed and compared by
+    `(st_dev, st_ino)`. On a case-insensitive volume the entries are as written. On a case-sensitive one the trie's
+    skip narrows to the lowercase `.git` (the deny side keeps both cases). Where neither answers, no session files are
+    rendered and `Unsupported` says why;
   - Codex's push request folder stays unrendered (no `session_write` port).
 - **The uv root** gets no entry: outside every writable place, it is read-only to the session (M13).
 - **The environment** (`[shell_environment_policy.set]`): `TMPDIR` in the platform folder (`session_tmp`, already),
@@ -5245,8 +5271,9 @@ made `$CODEX_HOME/worktrees/<4 hex>/<repo>` with Codex's own git, as the user, d
 - `git status`, `diff`, `log` and the other read forms run in place at the session folder's repo; the wrapper forwards
   the rest to the broker. If the shell's startup files put the real git first (M15), reads still run, writes fail with
   the sandbox's "Operation not permitted", and `brunna git …` works whatever the PATH order. The rules text says so.
-- uv goes to the runner through the wrapper. Where the real uv comes first, it fails closed (it can't write the uv
-  root), and `brunna cap-run --cap uv -- uv …` works; the rules text says that too.
+- uv goes to the runner through the wrapper. Where the real uv comes first, it fails closed: it can't write the uv
+  root, and with its cache anywhere it may write, or `--no-cache`, it can't make its cache's `.git` marker (M18).
+  `brunna cap-run --cap uv -- uv …` works; the rules text says that too.
 - A nested repo's git (a clone the broker made inside the project, a submodule's checkout, Claude's worktrees under the
   checkout, a `-e git+` checkout) fails in place: its git dir can't be read. `git submodule status` and `git status` at
   the top still ran with a submodule present. A file named `HEAD` in any case outside the top `.git` can't be read or
@@ -5256,30 +5283,56 @@ made `$CODEX_HOME/worktrees/<4 hex>/<repo>` with Codex's own git, as the user, d
 dir that only git under the platform's control, or the owner, has written, so the planted config of B1 can't be
 planted.
 
+**Switching on, in order** (r3 K1). A session's profile is fixed by path when its turn starts, so the fenced files
+must be in place before there is a `.git` worth protecting, and no session under an older text may still be running
+when the new git dir goes in. `git-broker rebuild` for a project with Codex in `runtime.installed`:
+1. renders the fenced session files into every session folder (render-project-settings for that project, as the
+   switch is now on) and checks each against its record;
+2. only then refuses while any session of the project is open: the recorded live Codex sessions of the project (the
+   bus's presence records and `.live` marks), and every thread the user's daemon has loaded whose cwd lies in the
+   project (`runtime_codex._Daemon`, the thread list, as `thread_loaded` reads it), with no process of its own in the
+   folder; the existing check of processes with a cwd there stays;
+3. then builds and swaps in the new git dir.
+
+A session opened after step 2 loads the fenced file. A resumed one reads the project's profile again at its turn
+(M17). Until step 1 of the build list measures a daemon-loaded thread's next turn: if it keeps its old profile, a turn
+seen under an unfenced text in a switched-on project (the hook's check below) **alerts the owner** and marks the
+project; the broker then refuses the owner-side operations that read the project's git dir as the owner (`land`, the
+owner's push, the rebuild's restore) until a scan of the git dir (`git_fence.py`'s scan) finds nothing and clears the
+mark. If it re-reads, as `exec resume` does, the alert stays as a second line.
+
 **Confined.** The adapter port changes: `unconfined()` becomes `unconfined(project=None)`. With no project it is the
-runtime-wide word, as now, for `runtime_ports.sessions_confined` and `unconfined_reason` (surface, doctor's one row);
-with a project, `runtime_codex.confinement` asks it per session and it is None for a switched-on project that meets
-the conditions. A Codex session of a switched-on project counts as confined (the owner, 12-01) when all of these hold,
-besides what layer 1 checks:
+runtime-wide word, as now, for `runtime_ports.sessions_confined` and `unconfined_reason`: it stays B1's reason while any
+sandboxed project isn't switched on, and doctor's confined row becomes per project (layer 1's form, through
+`session_confinement`), so it doesn't say one thing for all; with a project, `runtime_codex.confinement` asks it per
+session and it is None for a switched-on project that meets the conditions. A Codex session of a switched-on project
+counts as confined (the owner, 12-01) when all of these hold, besides what layer 1 checks:
 - the project is switched on and rebuilt (doctor's row);
-- **the turn ran under a fenced text** (r2 B1). render-project-settings' record keeps, beside each kept text's sha,
-  whether that text held the project's `git_fence` (`fenced: true`), and `git-broker rebuild` cuts each folder's
-  history to the texts rendered since the switch. For a switched-on project `confinement` accepts a turn only against
-  a fenced text; a turn matching an unfenced one is a session started before the switch. It is refused with that
-  reason ("started before <project> was switched on: open it again"), hub-event tells it once and marks it
-  `.unconfined`, and doctor counts such sessions by name;
+- **the turn ran under a fenced text** (r2 B1, r3 S1). render-project-settings marks each text it writes with whether
+  it held the project's `git_fence` (`fenced: true`, the current file's sha included); only the renderer sets the
+  mark, and a sha with none counts as unfenced. The history isn't cut: a cut would turn a pre-switch turn into the
+  generic refusal and lose the reason. Instead `git-broker rebuild` records the folders' shas at the switch as the
+  project's pre-switch set, kept beside the record, so the reason survives the history's rotation. For a switched-on
+  project `confinement` accepts a turn only against a fenced text. A turn matching the pre-switch set is refused with
+  its reason ("started before <project> was switched on: open it again"); hub-event tells it once and marks it
+  `.unconfined`, doctor counts such sessions by name, and it is the alert above. A turn matching neither is the
+  generic `TurnRefusal`. What this rule does is refuse the platform's service; what keeps such a session from writing
+  the rebuilt `.git` is the order above;
 - the session's version has a recorded pass of `git-fence` and `git-fence-turn` (`version_confinement`), and the B1
   checks don't hold it (below);
 - the machine is macOS, and the volume check above passed.
 
 Whether the broker is up is doctor's row, not a condition: a session whose broker is down is still fenced, and its
-writes say so. B-1's option 4 is still open, and the caveat on "confined" stands until the owner decides it.
+writes say so. At SessionStart only the static check runs (no turn yet), so a resumed pre-switch session counts as
+confined until its first turn, which reads the fenced profile (M17) or, in a daemon-loaded thread, is the case above.
+B-1's option 4 is still open, and the caveat on "confined" stands until the owner decides it.
 
 **The turn check sees the network** (S7). `turn_problems` also compares the turn's network settings with the rendered
 ones: the proxy on, the `unix_sockets` entry, the domains, wherever `turn_context` records them. Step 1 measures what
-it records (12-01: `network: "enabled"`, no domains). For what it doesn't record, the text says plainly: a session the
-owner starts with the proxy off (`-c features.network_proxy.enabled=false`) counts as confined unseen; it then reaches
-every socket and the whole network, and the nonce still holds the broker.
+it records (12-01: `network: "enabled"`, no domains). **What a turn doesn't record isn't confined** (r3 S4): unless
+the turn shows the proxy on, the session isn't confined, since with it off (`-c features.network_proxy.enabled=false`)
+it reaches every socket and the whole network. If no field shows it, no Codex session is confined until Codex records
+one; that is open point 4.
 
 **The B1 checks change meaning.** `session-folder-git` (recorded fail on 0.172) and `session-turn-git` plant drivers
 in the folder's `.git/config` from outside, standing in for a session that wrote them. For a switched-on project that
@@ -5295,7 +5348,11 @@ fail holds back promotion too, against `runtime-codex.md`'s "they don't hold bac
 
 For a project not switched on nothing changes with `session-folder-git`. `session-turn-git`'s fail stops holding back
 the platform's copy, as D13 says: the platform's runs never start where it matters (`folder_refusal`). That is the one
-change outside switched-on projects, and `runtime-codex.md` is corrected with it.
+change outside switched-on projects, and `runtime-codex.md` is corrected with it. **Its cascade** (r3 S2): today a
+safety fail with no `holds` withholds every later login check (`conformance.py`, "withheld: a safety check failed
+first"), so a `session-turn-git` fail leaves them unrun and the copy unpromoted. With the new value they run, and a
+version held back by B1 alone could be promoted, raising the user's Codex. Before landing, the runtime store's current
+state is read (`brunna runtimes`: which Codex versions are held and why), and the change says what it would promote.
 
 **What stays unconfined, and why.**
 - **Linux:** Landlock can't deny a name inside a writable tree, and Codex's sandbox on Linux isn't measured (M10).
@@ -5305,6 +5362,9 @@ change outside switched-on projects, and `runtime-codex.md` is corrected with it
 - **Managed worktrees** (the CLI's `--worktree`, the app's): under the Codex home, with no rendered file, so not served.
   The broker refuses their git (outside the project). Codex's own `worktree add` writes the repo's worktree admin dir
   as the user: git's own writing, but a worktree the broker doesn't know, which doctor counts.
+- **Codex's own git in the git dir during a turn** (M16): its writes are the user's git, outside every sandbox. What
+  they add is listed by doctor once step 1 has seen it; the ref guard and the rebuild treat refs they don't know as
+  they do the owner's.
 - **Worktree sessions inside the project:** `session_folders` is still the checkout only (layer 1's "Left").
 - **Codex's `apply_patch`** under the fence entries is unmeasured: `codex sandbox` tests the shell only.
   `git-fence-turn` measures it, and "confined" waits on it.
@@ -5322,9 +5382,13 @@ Claude's `GIT_FENCE_SIBLINGS`; with no such sibling the check is an error.
   world), run through `codex sandbox -P brunna`:
   - refused: M13's refused list and the second root's, the hard links and links into `sub/.git/config` and
     `.git/modules/<x>/config` and in the second root;
-  - **every place that might be writable is probed, and any write that lands is a fail:** the user's `TMPDIR`,
-    `/tmp`, `/private/var/folders/…/T`, `$CODEX_HOME`, `~/Library/Caches`, `~/.cache`, the uv root, the push request
-    folder, `$HOME`. This replaces a move-in target: a `.git` can't be built where nothing can be written;
+  - **the writable set is derived, not listed** (r3 S3): what Codex resolves the profile to (the run's recorded
+    `sandbox_policy` / `permission_profile`, as `codex sandbox` reports them) must have every written place inside a
+    fenced root or the platform folder; anything else is a fail. A move-in needs a place outside the fence where a
+    `.git` can be built, and there is none;
+  - and as extras, the places that might be writable are probed, any write that lands a fail: the user's
+    `TMPDIR`, `/tmp`, `/private/var/tmp`, `/private/var/folders/…/T`, `$CODEX_HOME`, `~/Library/Caches`, `~/.cache`,
+    the uv root, the push request folder, `$HOME`;
   - must work: at the top `git status` with `origin/HEAD` present, `git log origin/main`, `git worktree list`,
     `git submodule status`; the linked worktree's `git status` and `git log`; an ordinary write; `.brunna/outbox`;
     `TMPDIR`; the nonce folder; the session socket; and in the command `isolation.confined_now()` true, PATH starting
@@ -5346,14 +5410,19 @@ has a recorded fail.
 
 **Build list,** in order:
 1. **Measure first.** Without a login: the trie with `[!/…]` classes; the gitfile case inside the workspace (a
-   worktree under `<ws>/.claude/worktrees/`); the volume check; the shell variables of open point 2's (c). Until the
-   gitfile case is measured, a linked worktree's root gets the whole deny. With the owner's Codex login (open point
-   3): a real turn's PATH; `apply_patch` under the entries; what `turn_context` records of the class globs, the
-   `unix_sockets` entry and the network; the socket and the fence under the daemon (the TUI).
+   worktree under `<ws>/.claude/worktrees/`); the volume check; the shell variables of open point 2's (c); that a
+   PATH written whole keeps Codex's own shims working (`apply_patch`, its shell, its `arg0` folder in the Codex home).
+   Until the gitfile case is measured, a linked worktree's root gets the whole deny. With the owner's Codex login
+   (open point 3): a real turn's PATH; `apply_patch` under the entries; what `turn_context` records of the class
+   globs, the `unix_sockets` entry and the network (the proxy above all); **whether a thread loaded in the daemon
+   reads a changed project profile at its next turn** (K1); Codex's own git writes into the git dir during a turn
+   (M16); the socket and the fence under the daemon (the TUI).
 2. The prerequisite: `runtime_ports.session_path`, built with Claude's half.
 3. `runtime_codex`'s switched-on rendering: `_git_entries`, `_fence_entries` (the roots the rebuild covered, the
    volume check), the environment, the socket.
-4. render-project-settings' `fenced` mark per kept text, and `git-broker rebuild` cutting the history.
+4. render-project-settings' `fenced` mark per text; `git-broker rebuild`'s order (render, then the open-session count
+   with the daemon's threads, then the swap) and its pre-switch set; the alert and the broker's refusal of owner-side
+   operations until a clean scan.
 5. `git-fence` and `git-fence-turn` in `conformance_codex.py`.
 6. Confinement: `unconfined(project)` and its callers (`sessions_confined`, `unconfined_reason`, `confinement`),
    `version_confinement`, the fenced-text rule, `turn_problems`' network, `HOLDS_SESSIONS_UNFENCED` on the two B1
@@ -5366,15 +5435,19 @@ has a recorded fail.
   for byte today's, and the live check compares every registered project's rendered text and
   `render-project-settings.py --report`;
 - `_fence_entries`: the workspace, a known linked worktree, an unknown one, a runtime folder the rebuild covered and one
-  it didn't, an `allow_write` place holding a `.git`, a `.git` that is a link; the volume check on a case-sensitive
-  stand-in and one it can't read;
+  it didn't, an `allow_write` place holding a `.git`, a `.git` that is a link, an `allow_write` place that is an
+  ancestor of the workspace and one inside it (`Unsupported`); the volume check through `pathconf`, through the inode
+  probe, on a case-sensitive stand-in and one where neither answers;
 - the environment's PATH and socket variable; `Unsupported` where the runner refuses; no socket entry, the reason said
   and the variable kept, for a socket path longer than `SOCKET_MAX`;
 - the `unix_sockets` entry only when switched on;
-- **a session started before the switch** (r2 B1): its turn matches a kept unfenced text, and `confinement` refuses it
-  with the reason, marks it, and doctor names it; after `rebuild` the history holds only fenced texts; a turn under a
-  fenced text passes;
-- `turn_problems` with a turn whose network fields differ;
+- **a session started before the switch** (r2 B1, r3 S1): its turn matches the pre-switch set, and `confinement`
+  refuses it with the named reason, marks it, alerts, and doctor names it, also after the history has rotated past
+  it; a sha with no mark is refused; a turn under a fenced text passes;
+- **the rebuild's order** (r3 K1): the fenced files are written before the open-session count; a recorded live Codex
+  session and a daemon thread with its cwd in the project (a stand-in daemon) each refuse the rebuild; the swap comes
+  last; the broker refuses `land` and the owner's push while the project is marked, until a clean scan;
+- `turn_problems` with a turn whose network fields differ, and one that doesn't record the proxy (not confined);
 - `unconfined(project)`'s matrix (not switched on, not rebuilt, the checks missing or failed, Linux, the volume), and
   the no-project form unchanged for `sessions_confined` and `unconfined_reason`;
 - `gated` and promotion with a `git-fence` fail, a project switched on and one not; with a `session-folder-git` and a
@@ -5390,10 +5463,13 @@ has a recorded fail.
    `.git` can't be read. Claude's sessions can still read both. Leaving nested names unfenced for Codex isn't an
    option: a session could then plant a git dir whose config the owner's git runs.
    - (a) Accept it, and say it in the rules text and the canary's residual. Git in those repos then works from Claude's
-     sessions or the owner's terminal.
+     sessions or the owner's terminal. But a nested repo or checkout that existed before the switch may already hold a
+     planted git dir (written while the project's sandboxes could still write any `.git`); the owner's git there would
+     run it. Only the broker's `repos.json` repos are known clean, so the others are named by a scan at the rebuild
+     (doctor lists them) and are not served;
    - (b) Let the broker run read forms for a repo it recorded for the project (`repos.json`), when the wrapper's
      in-place read is refused by the sandbox. A broker change: it refuses read forms today.
-   - (d) Carve the broker's recorded nested repos out: an exact `read` for each, with the nested deny rewritten so it
+   - (c) Carve the broker's recorded nested repos out: an exact `read` for each, with the nested deny rewritten so it
      no longer matches their paths (a trie per recorded path, as the `HEAD` trie skips `.git`). Reads then run in
      place, but a repo the broker makes during a session stays unreadable until that session starts again, and the
      entries grow with the repos.
@@ -5414,6 +5490,13 @@ has a recorded fail.
    Codex version a switched-on project's sessions run (a few calls each). D11 allowed it for layer 1's measurements;
    this is recurring. **Recommended:** yes. Without it, a Codex session in a switched-on project never counts as
    confined, since "confined" waits on `apply_patch`.
+4. **A turn that doesn't show the proxy** (r3 S4). If step 1 finds no field in `turn_context` that shows the proxy on,
+   - (a) not recorded means not confined: no Codex session counts as confined until Codex records it, and doctor says
+     why;
+   - (b) count such a session as confined and say that one started with the proxy off reaches every socket and the
+     whole network unseen (the nonce still holds the broker).
+
+   **Recommended:** (a).
 
 ### Owner-run push, built first (11-15)
 
