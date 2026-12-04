@@ -578,6 +578,11 @@ class Handlers(unittest.TestCase):
         want, _missing = prompts.agent_rules(["engineering", "conventional-commits"])
         self.assertTrue(text.startswith(want))
         self.assertTrue(text.endswith(runtime_codex.rules_note()))
+        on = {"enforce": {"sandbox": True, "git": "platform"}}
+        with mock.patch.object(hubconf, "projects", lambda: {"proj": on}):
+            text = self.he.rules(self.ev("session_start", wt), wt)
+        self.assertTrue(text.endswith(runtime_codex.rules_note(on)), "the project's entry reaches the runtime's lines")
+        self.assertIn("brunna git", text)
         self.he._RT = runtime_claude
         self.assertIsNone(self.he.rules(self.ev("session_start", wt), wt), "a runtime with a rules file gets none here")
 

@@ -145,6 +145,17 @@ class Rendering(Fenced):
         for k, v in {**self.readable(self.rt), **self.whole(aw)}.items():
             self.assertEqual(fs.get(k), v, k)
 
+    def test_a_place_in_the_workspace_is_fenced_for_a_worktree_outside_it(self):
+        subprocess.run(["git", "-C", str(self.ws), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        wt = self.tmp / "wt"
+        subprocess.run(["git", "-C", str(self.ws), "worktree", "add", "-q", str(wt)], check=True)
+        inside = self.ws / "data"
+        fs = self.fs(self.fpol(write=[str(inside)]), folder=wt)
+        self.assertEqual(fs[str(inside)], "write")
+        for k, v in self.whole(inside).items():
+            self.assertEqual(fs.get(k), v, k)
+
     def test_a_write_place_above_the_workspace_renders_nothing_and_one_inside_gets_no_entries(self):
         with self.assertRaises(runtime_ports.Unsupported) as e:
             rc.session_config(self.fpol(write=[str(self.tmp)]), self.ws)
@@ -182,19 +193,21 @@ class Rendering(Fenced):
 
 class Environment(Fenced):
     def test_path_socket_and_the_shells_startup(self):
-        c = tomllib.loads(rc.session_config(self.fpol(), self.ws))
+        pol = self.fpol()
+        pol["git_broker"]["session"] = f"/tmp/gb-{os.getpid()}/session"   # short: a test's temp folder may be too deep
+        c = tomllib.loads(rc.session_config(pol, self.ws))
         env = c["shell_environment_policy"]["set"]
         self.assertEqual(env["PATH"].split(":")[:2], [str(hubconf.ROOT / "bin" / "git-wrapper"),
                                                       str(hubconf.ROOT / "bin" / "uv-wrapper")])
         self.assertNotIn("$PATH", env["PATH"], "written whole: Codex doesn't expand it (M15)")
-        self.assertEqual(names.env("GIT_SOCKET", environ=env), str(self.gb / "session"))
+        self.assertEqual(names.env("GIT_SOCKET", environ=env), f"/tmp/gb-{os.getpid()}/session")
         shell = policy.session_shell()
         self.assertEqual((env["ZDOTDIR"], env["BASH_ENV"], env["ENV"]), (str(shell), str(shell / "env.sh"),
                                                                         str(shell / "env.sh")))
         for f in (".zshenv", ".zprofile", ".zshrc", ".zlogin", "front.zsh", "env.sh"):
             self.assertTrue((shell / f).is_file(), f)
         self.assertEqual(c["permissions"][rc.SESSION_PROFILE]["network"]["unix_sockets"],
-                         {os.path.realpath(self.gb / "session"): "allow"}, "only the session socket")
+                         {os.path.realpath(f"/tmp/gb-{os.getpid()}/session"): "allow"}, "only the session socket, resolved")
 
     def test_where_the_runner_cant_run_uv_nothing_is_rendered(self):
         def refuse(pol=None):
@@ -298,6 +311,10 @@ class Confinement(tc.World):
             ok, why = rc.confinement("proj", self.ws, self.ws, None, "0.172.0")
         self.assertFalse(ok)
         self.assertIn("network proxy", why)
+        def broken():
+            raise OSError("unreadable")
+        with mock.patch.object(hubconf, "projects", broken):
+            self.assertIn("can't be read", rc.proxy_unrecorded("proj"), "a registry that can't be read refuses, said")
         off = {"proj": {"enforce": {"sandbox": True}}}
         with mock.patch.object(hubconf, "projects", lambda: off):
             self.assertIsNone(rc.proxy_unrecorded("proj"), "the other checks decide for any other project")

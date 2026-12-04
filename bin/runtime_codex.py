@@ -617,8 +617,9 @@ def _inside(path: str, root: str) -> bool:
 
 def fence_entries(pol: dict, folder) -> dict[str, str]:
     """A switched-on project's git fence in a session's profile (policy git_fence; docs/design/git-broker.md, "Step 4,
-    Codex"), for each place the session writes: the folder, and each of the policy's write places outside it and outside
-    the workspace (one inside them is covered by theirs). The readable form for a root whose repo the broker made
+    Codex"), for each place the session writes: the folder, and each of the policy's write places outside it (one inside
+    it is covered by its entries; a linked worktree's session covers a place in the workspace as a root of its own).
+    The readable form for a root whose repo the broker made
     (_covered), the whole deny everywhere else. {} for a project that isn't switched on. Raises
     runtime_ports.Unsupported, and nothing is rendered for the project: on a system whose Codex sandbox isn't measured,
     for a write place that holds the workspace or the folder (its whole deny would reach the top .git and refuse git's
@@ -640,7 +641,7 @@ def fence_entries(pol: dict, folder) -> dict[str, str]:
                                               "the project's .git readable under it", place=w))
     own = _abs(fence["platform_dir"]) if fence.get("platform_dir") else None
     out: dict[str, str] = {}
-    for root in [f, *(w for w in writes if not _inside(w, f) and not _inside(w, ws))]:
+    for root in [f, *(w for w in writes if not _inside(w, f))]:
         sensitive = case_sensitive(root, own)   # asked of every root: one that can't be told renders nothing
         out.update(readable_fence(root, pol["git_fence"], sensitive) if _covered(pol, root, ws)
                    else whole_fence(root, pol["git_fence"]))
@@ -1137,7 +1138,14 @@ def proxy_unrecorded(project: str) -> str | None:
     whose git goes through the platform; None for any other project, whose sessions the other checks decide."""
     import hubconf
     import policy
-    if TURN_SHOWS_PROXY or not policy.git_platform((hubconf.projects() or {}).get(project)):
+    if TURN_SHOWS_PROXY:
+        return None
+    try:
+        doc = (hubconf.projects() or {}).get(project)
+    except Exception as e:   # noqa: BLE001 (can't be told: not confined, and said)
+        return _("whether {project}'s git goes through the platform can't be read ({why})", project=project,
+                 why=type(e).__name__)
+    if not policy.git_platform(doc):
         return None
     return _("Codex records no sign of its network proxy in a turn's settings, so a session that turned it off can't be "
              "told apart: {project}'s git goes through the platform, and its Codex sessions count as confined only once "
