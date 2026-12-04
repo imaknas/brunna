@@ -1115,41 +1115,73 @@ workspace.
 workspace and the same neutral names Seatbelt denies; a service's plan and a capability job's plan alike, the job's plan
 file now `"v": 2`, and one without `locks` is refused). Then, in order:
 
-1. As the user, before anything else: each runtime's own folder at the top of the workspace (`protect_roots`) and its
-   writable entries (the worktrees folder) are made when missing (empty folders, which git doesn't see), never through a
-   link.
+1. As the user, before anything else (`prepare`): each runtime's own folder at the top of the workspace
+   (`protect_roots`), its writable entries (the checkouts' folder) and the protected folders (`protect_folders`) are
+   made when missing (empty folders, which git doesn't see), never through a link.
 2. `unshare(CLONE_NEWUSER | CLONE_NEWNS)`, `setgroups` denied, only its own uid and gid mapped, mounts made private.
-3. Each runtime folder at the workspace: its writable entries cloned as they are (`open_tree`), the folder cloned and set
-   read-only (`mount_setattr`, recursive) and attached over itself (`move_mount`), the writable entries attached back
-   read-write inside it. Then the same, where present, in each checkout in a writable entry (walked from the workspace
-   after those binds, so the binds land in the view everything sees); a checkout holding a runtime folder is pinned
-   first (bound onto itself), so it can't be moved aside and replaced by a folder of its own under its name. Then each other protected name present at the
-   workspace and in those checkouts: a file, or a folder named whole, read-only; a folder named only as the entry itself,
-   pinned (bound onto itself as it is).
-4. Every path is opened one component at a time with `O_PATH | O_NOFOLLOW`, and the mount calls take those descriptors,
+3. The workspace itself pinned (bound onto itself), so it can't be moved aside and made again where the folder above it
+   is writable (an `allow_write` above it, a workspace in the temp area); everything below is bound inside the pin.
+4. Each runtime folder at the workspace: cloned and set read-only (`mount_setattr`, recursive) and attached over itself
+   (`move_mount`). Its writable entries stay read-only with it for a project's services and scheduled jobs; for a
+   capability run and the platform's own work as the project (spec `open`), they are cloned first and attached back
+   read-write inside it, and then each checkout there is walked from the workspace (so the binds land in the view
+   everything sees): pinned whenever anything in it is bound, its own runtime folders and protected names bound the
+   same. Then each other protected name present at the workspace: a file, or a folder named whole, read-only; a folder
+   named only as the entry itself, pinned.
+5. Every path is opened one component at a time with `O_PATH | O_NOFOLLOW`, and the mount calls take those descriptors,
    so nothing is followed. Refused (nothing run): a link at a protected name or on the way to one; a runtime folder that
-   is a file; a protected file with another hard link (it would be written through that one).
-   The same binds are made wherever else the namespace shows the workspace (`/proc/self/mountinfo`: another mount of
-   its file system whose root holds it, such as a bind of a parent or a btrfs top level mounted elsewhere), since
-   Landlock's rule on the workspace's folder follows its inode there; a mount showing only part of the workspace
-   elsewhere is refused.
-5. The ambient capabilities cleared and the bounding set dropped, so nothing it runs holds a capability in the
-   namespace (with only its own uid mapped they drop at exec anyway). Each read-only bind checked `ST_RDONLY` through a
-   fresh walk. The working folder entered again (one inside a bound folder would still reach the old, writable view).
-6. Landlock and seccomp as before. Landlock refuses every mount, unmount and remount from inside, a nested user
-   namespace's included.
+   is a file; a protected file with another hard link (it would be written through that one). These are also what
+   `render-services` alerts on every pass, each by name (`landlock_mounts.planted`): the platform changes none of them,
+   since such a link may be the owner's own and what it points to is the owner's to decide, so the project stays
+   refused until it is put right. The same binds are made wherever else the namespace shows the workspace
+   (`/proc/self/mountinfo`: another mount of its file system whose root holds it, such as a bind of a parent or a btrfs
+   top level mounted elsewhere), since Landlock's rule on the workspace's folder follows its inode there; a mount
+   showing only part of the workspace elsewhere is refused.
+6. The ambient capabilities cleared and the bounding set dropped, so nothing it runs holds a capability in the
+   namespace (with only its own uid mapped they drop at exec anyway). That is what keeps the new mount API off the
+   binds: `mount_setattr`, `open_tree` and `move_mount` give `EPERM` without `CAP_SYS_ADMIN`, which Landlock doesn't
+   handle; Landlock refuses `mount`, `umount` and `pivot_root` besides. Each read-only bind checked `ST_RDONLY` through
+   a fresh walk. The working folder entered again (one inside a bound folder would still reach the old, writable view).
+7. Landlock and seccomp as before; the seccomp filter also refuses a new user namespace (`unshare`/`clone` with
+   `CLONE_NEWUSER`, `clone3`), where the process would hold every capability again.
 
-Inside, a protected file gives `EROFS`; renaming or removing a bound folder or file gives `EBUSY`; moving something
-across a bind gives `EXDEV`, so no hard link to a bound file can be made from inside.
+Inside, a protected file gives `EROFS`; renaming or removing a bound folder or file, or the workspace, gives `EBUSY`;
+moving something across a bind gives `EXDEV`, so no hard link to a bound file can be made from inside.
 
-The guarantee is `runtime-folders-locked` (`isolation.GUARANTEES`). Landlock declares it only where
-`landlock_mounts.probe()` made a namespace (the whole sequence on a throwaway folder in the platform's private temp
-area, in a child; a yes kept for the process, a no tried again after 5 minutes, so the long-running capability runner
-sees a profile installed since); Seatbelt declares it outright (its denies cover more). A policy with `protect` or
-`protect_roots`, which every project has, needs it (`isolation.NEEDS`), so where it is missing `unmet` refuses the
-project's services and jobs (sandboxed-run, exit 78), its capability runs (`cap_refusal`), and the platform's own runs
-as the project (`as_project`, `brunna test`) with the reason and the fix. Installed services don't need it: they
-write no project's folder.
+**Nested runs.** A run started from inside one of the platform's own sandboxes (a service or job that calls `brunna
+test`, the commit gate's hook, the platform's git as the project) can't make a namespace (its filter refuses one). It
+takes the binds it inherits instead: `landlock_mounts.inherited()` (a user namespace of its own, `no_new_privs`, a
+seccomp filter) and `held(spec)`, which looks at the mounts themselves: the workspace pinned, each runtime and protected
+folder read-only and a mount of its own, the checkouts' folder read-only unless the run may write there, each protected
+name present read-only or pinned. Nothing inside a sandbox can make a mount, so this can't be claimed; a run for
+another project, or under binds that don't hold its own, is refused with the reason. Landlock and the filter stack on
+the outer ones as before.
+
+**Inside another tool's sandbox** (a coding agent's own: Claude Code's sandbox on Linux is bubblewrap): no namespace of
+the platform's can be made there. Measured in the container: under `bwrap --unshare-user`, the nested namespace is
+refused by the AppArmor restriction (the process has no capability in the machine's namespace); on Ubuntu, bubblewrap's
+`unpriv_bwrap` profile also takes every capability from what it runs, and a profile of the platform's isn't applied
+there. So `brunna test` and the tests `merge-branch` runs, started from a sandboxed project's session inside its
+agent's sandbox on Linux, are refused, saying so (probe kind `nested`): run them outside that sandbox, from the owner's
+terminal or as the agent's command run outside its sandbox (the owner approves it). On macOS this doesn't arise
+(Seatbelt profiles nest as they did).
+
+**A new user namespace refused inside** (step 7) means tools that sandbox themselves with one run in a project's
+services, jobs and capability runs only with their own sandbox off: Chromium and puppeteer (`--no-sandbox`), Electron,
+podman, bubblewrap. Their own sandbox would add nothing here (the process is in the platform's already); a page to
+print goes through the platform's `pdf` capability where it is offered. Letting one be made again, relying on the
+mounts copied into it being locked (read-only can't be cleared from a less privileged namespace) and on Landlock
+holding there, would need its own probe of every mount call in a nested namespace; not built.
+
+The guarantee is `runtime-folders-locked` (`isolation.GUARANTEES`). Landlock declares it where `landlock_mounts.probe()`
+made a namespace, or where the process is nested in one of the platform's sandboxes (`inherited`; `enter` then checks
+`held` and refuses otherwise); the probe is a child that makes its namespace, mounts a fresh tmpfs over `/tmp` inside
+it and tries the whole sequence there, writing nothing to any disk; a yes kept for the process, a no tried again after
+5 minutes, so the long-running capability runner sees a profile installed since. Seatbelt declares it outright (its
+denies cover more). A policy with `protect` or `protect_roots`, which every project has, needs it (`isolation.NEEDS`),
+so where it is missing `unmet` refuses the project's services and jobs (sandboxed-run, exit 78), its capability runs
+(`cap_refusal`), and the platform's own runs as the project (`as_project`, `brunna test`) with the reason and the fix.
+Installed services don't need it: they write no project's folder.
 
 Not covered, and said so (Seatbelt denies these by name; `runtime-files-locked` stays undeclared on Linux):
 
@@ -1160,7 +1192,10 @@ Not covered, and said so (Seatbelt denies these by name; `runtime-files-locked` 
 - a protected file or folder **replaced from outside while the process runs** (renamed over, removed and made again,
   checked out by git, a runtime folder emptied and removed by git and made again): the bind holds the old one, and the
   new one is writable inside. A service is restarted for it: `sandboxed-run` records what its binds hold when it starts
-  (`isolation.record_locks`: device, inode and birth time of each protected name, or that it isn't there), and
+  (`isolation.record_locks`, taken once its folders are made, as the binds will find them: device, inode, the mount
+  it is reached through and the birth time of each protected name, or that it isn't there; never the change time,
+  which a folder's changes with every entry made in it; a file on a file system without birth times by its content's
+  hash, a folder there by its inode alone, so one removed and made again with the same inode number goes unseen), and
   `render-services` restarts a running sandboxed service whose record differs, is missing or is from an older
   `isolation.LOCKS_V` (one started before an upgrade: restarted once). Between the change and render-services' next
   pass (up to 15 minutes) the service can write it; a scheduled job or capability run keeps it until it ends. Measured

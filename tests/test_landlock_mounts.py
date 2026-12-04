@@ -82,6 +82,20 @@ class Probe(unittest.TestCase):
         self.assertNotIn("sudo", text)
         self.assertIn("user namespaces", text)
 
+    def test_inside_another_sandboxs_user_namespace_says_to_run_it_outside(self):
+        """Second cold review 1b: brunna test or merge-branch from a coding agent's bubblewrap (measured in the
+        container: the nested namespace is refused by the AppArmor restriction; on Ubuntu its unpriv_bwrap profile
+        takes every capability besides). No profile of the platform's helps there."""
+        with self.child(1, "fail: uid_map: Permission denied\n"), \
+                mock.patch.object(lm, "in_child_userns", lambda: True), \
+                mock.patch.object(lm, "_restricted", lambda: True):
+            kind, why = lm.probe()
+            text = lm.problem()
+        self.assertEqual(kind, "nested")
+        self.assertIn("bubblewrap", why)
+        self.assertNotIn("sudo", text)
+        self.assertIn("outside that sandbox", text)
+
     def test_unshare_refused_is_not_apparmors_even_where_it_restricts(self):
         """AppArmor's restriction lets unshare succeed and refuses the maps or mounts after it; a container's seccomp
         profile refuses unshare itself."""
@@ -233,6 +247,8 @@ out["mv-pin"] = tried(lambda: os.rename(os.path.join(ws, ".pin"), os.path.join(w
 out["rm-ctlf"] = tried(lambda: os.unlink(os.path.join(ws, ".ctlf")))
 out["mkdir-wt"] = tried(lambda: os.mkdir(os.path.join(ws, ".rt", "wt", "other")))
 out["mv-co"] = tried(lambda: os.rename(os.path.join(ws, ".rt", "wt", "co"), os.path.join(ws, ".rt", "wt", "co2")))
+out["mv-ws"] = tried(lambda: os.rename(ws, ws + ".old"))
+out["fds"] = len(os.listdir("/proc/self/fd"))
 caps = dict(l.split(":", 1) for l in open("/proc/self/status").read().splitlines() if ":" in l)
 out["caps"] = [caps[k].strip() for k in ("CapAmb", "CapBnd")]
 print(json.dumps(out))
@@ -275,7 +291,9 @@ class Real(unittest.TestCase):
             self.assertEqual(got[rel], "ok", rel)
         # not there when it started: a bind can't hold it (the documented limit; macOS denies it by name)
         self.assertEqual(got["sub/deeper/.ctlf"], "ok")
-        for rel in ("mv-root", "mv-pin", "rm-ctlf", "mv-co"):   # mv-co: a checkout with its own runtime folder
+        # mv-co: a checkout with its own runtime folder; mv-ws: the workspace itself (second cold review 2: where
+        # the folder above it is writable it could be moved aside and made again)
+        for rel in ("mv-root", "mv-pin", "rm-ctlf", "mv-co", "mv-ws"):
             self.assertEqual(got[rel], errno.EBUSY, rel)
         self.assertEqual(got["caps"], ["0000000000000000"] * 2, "no capability left to what it runs")
         self.assertEqual((self.ws / ".rt" / "kept").read_text(), "x")
@@ -381,15 +399,28 @@ except OSError as e:
         for rel in (".rt/wt/new", ".rt/wt/co/file", "mkdir-wt", ".rt/settings"):
             self.assertEqual(got[rel], errno.EROFS, rel)
         self.assertEqual(got["new-top"], "ok")
-        co2 = self.ws / ".rt" / "wt" / "later"   # made from outside after it started: read-only to it too
-        code = CHILD.replace('out = {"locked": locked}', 'os.makedirs(sys.argv[5]); out = {"locked": locked, "later": '
-                             'tried(write(os.path.join(sys.argv[5], "x")))}')
+        # a checkout made from outside after it started (by the platform or a session): read-only to it too
+        later = self.ws / ".rt" / "wt" / "later"
+        code = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import landlock_mounts as lm
+lm.enter(json.loads(sys.argv[3]))
+print("entered", flush=True)
+sys.stdin.readline()   # the test makes the checkout from outside now
+try:
+    open(os.path.join(sys.argv[2], "x"), "a").close(); print("written")
+except OSError as e:
+    print(e.errno)
+"""
         sp = lm.spec({"workspace": self.ws, "protect_roots": POL_ROOTS, "protect": POL_NAMES,
                       "protect_folders": POL_FOLDERS})
-        r = subprocess.run([sys.executable, "-I", "-c", code, str(BIN), str(self.ws), str(self.ws), json.dumps(sp),
-                            str(co2)], capture_output=True, text=True, timeout=60)
-        # made inside its namespace: refused (read-only), so the outside one is made by the test instead
-        self.assertIn("Read-only", r.stderr + r.stdout)
+        proc = subprocess.Popen([sys.executable, "-I", "-c", code, str(BIN), str(later), json.dumps(sp)],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.assertEqual(proc.stdout.readline().strip(), "entered")
+        later.mkdir()
+        out, _ = proc.communicate("go\n", timeout=60)
+        self.assertEqual(out.strip(), str(errno.EROFS))
 
     def test_a_protected_folder_is_made_and_bound(self):
         """Should-fix S1: a protected name that is a folder (policy protect_folders) is made empty where missing, so
@@ -398,6 +429,73 @@ except OSError as e:
         self.assertTrue((self.ws / ".agf").is_dir())
         self.assertEqual(list((self.ws / ".agf").iterdir()), [])
         self.assertIn(".agf", got["locked"])
+
+    def test_a_failure_half_way_through_the_checkouts_leaks_no_descriptor(self):
+        """A link at a protected name in the third checkout: refused, and every descriptor opened for the first two
+        and the folder's listing closed."""
+        for name in ("a", "b", "c"):
+            (self.ws / ".rt" / "wt" / name / ".rt").mkdir(parents=True)
+        (self.ws / ".rt" / "wt" / "c" / ".ctlf").symlink_to("/etc/hostname")
+        code = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import landlock_mounts as lm
+before = len(os.listdir("/proc/self/fd"))
+try:
+    lm._enter(json.loads(sys.argv[2]), os.open(json.loads(sys.argv[2])["workspace"], os.O_PATH))
+except OSError as e:
+    print(json.dumps({"refused": e.errno, "leaked": len(os.listdir("/proc/self/fd")) - before}))
+"""
+        sp = lm.spec({"workspace": self.ws, "protect_roots": POL_ROOTS, "protect": POL_NAMES,
+                      "protect_folders": POL_FOLDERS}, open_entries=True)
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(BIN), json.dumps(sp)], capture_output=True,
+                           text=True, timeout=60)
+        got = json.loads(r.stdout or "{}")
+        self.assertEqual(got, {"refused": errno.ELOOP, "leaked": 0}, r.stderr)
+
+    def test_a_run_nested_in_its_own_sandbox_inherits_the_binds(self):
+        """Second cold review 1a: brunna test, the commit gate's hook or the platform's git as the project, started
+        from inside one of its own services or jobs. No namespace can be made there (its filter refuses one), so the
+        binds already in force are taken as they are (held), seen on the mounts themselves; another project's, or
+        one whose binds aren't there, is refused with the reason."""
+        (self.ws / ".ctlf").write_text("x")
+        other = self.tmp / "other"
+        other.mkdir()
+        code = r"""
+import json, os, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import isolation, landlock, landlock_mounts as lm
+sp, other = json.loads(sys.argv[2]), json.loads(sys.argv[3])
+plan = {"read": [pathlib.Path("/")], "write": [pathlib.Path(sp["workspace"]), pathlib.Path(other["workspace"])],
+        "devices": [], "bind": [], "locks": sp}
+landlock.restrict(plan)   # the outer sandbox: a service's
+out = {"inherited": lm.inherited(), "held": lm.held(sp), "other_held": lm.held(other),
+       "guaranteed": "runtime-folders-locked" in isolation.guarantees()}
+landlock.restrict(plan)   # nested: brunna test inside it
+try:
+    open(os.path.join(sp["workspace"], ".ctlf"), "a").close(); out["write"] = "ok"
+except OSError as e:
+    out["write"] = e.errno
+open(os.path.join(sp["workspace"], "ordinary"), "a").close()
+try:
+    landlock.restrict({**plan, "locks": other})
+    out["other"] = "ran"
+except OSError as e:
+    out["other"] = str(e)
+print(json.dumps(out))
+"""
+        sp = lm.spec({"workspace": self.ws, "protect_roots": POL_ROOTS, "protect": POL_NAMES,
+                      "protect_folders": POL_FOLDERS})
+        osp = lm.spec({"workspace": other, "protect_roots": POL_ROOTS, "protect": POL_NAMES,
+                       "protect_folders": POL_FOLDERS})
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(BIN), json.dumps(sp), json.dumps(osp)],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual((got["inherited"], got["held"], got["other_held"], got["guaranteed"]), (True, True, False, True))
+        self.assertEqual(got["write"], errno.EROFS)
+        self.assertTrue((self.ws / "ordinary").exists())
+        self.assertIn("inside a sandbox that doesn't hold", got["other"])
 
     def test_a_runtime_folder_that_is_a_file_is_refused(self):
         (self.ws / ".rt").write_text("x")
@@ -430,16 +528,45 @@ class Stale(unittest.TestCase):
         os.replace(self.tmp / "new", self.ws / ".ctlf")   # an atomic rename over it, as an editor or git does
         self.assertIn(".ctlf", isolation.locks_stale("p", "web", self.pol))
 
-    def test_a_protected_name_made_since_is_stale(self):
+    def test_a_protected_file_made_since_is_stale(self):
+        (self.ws / ".ctlf").unlink()
         isolation.record_locks("p", "web", self.pol)
-        (self.ws / ".agf").mkdir()
-        self.assertIn(".agf", isolation.locks_stale("p", "web", self.pol))
+        (self.ws / ".ctlf").write_text("planted")
+        self.assertIn(".ctlf", isolation.locks_stale("p", "web", self.pol))
 
     def test_a_runtime_folder_removed_and_made_again_is_stale(self):
+        st = os.lstat(self.ws / ".rt")
+        if getattr(st, "st_birthtime", None) is None and lm._birth_ns(str(self.ws / ".rt")) is None:
+            self.skipTest("no birth time on this file system: a folder is told by its inode alone, and one removed and "
+                          "made again often gets the same number (the documented limit)")
         isolation.record_locks("p", "web", self.pol)
-        (self.ws / ".rt").rmdir()
+        shutil.rmtree(self.ws / ".rt")
         (self.ws / ".rt").mkdir()
         self.assertIn(".rt", isolation.locks_stale("p", "web", self.pol))
+
+    def test_the_folders_it_makes_are_in_the_record_and_their_contents_change_nothing(self):
+        """Second cold review 5: the record is taken once its folders are made (else the first pass restarts every
+        service), and a folder's identity isn't its change time (else every entry made in it restarts it)."""
+        shutil.rmtree(self.ws / ".rt")
+        isolation.record_locks("p", "web", self.pol)
+        self.assertTrue((self.ws / ".rt" / "wt").is_dir() and (self.ws / ".agf").is_dir(), "made before the record")
+        self.assertIsNone(isolation.locks_stale("p", "web", self.pol))
+        (self.ws / ".rt" / "wt" / "co").mkdir()
+        (self.ws / ".agf" / "x").write_text("y")
+        self.assertIsNone(isolation.locks_stale("p", "web", self.pol))
+
+    def test_without_a_birth_time_a_file_is_told_by_its_content_and_a_folder_by_its_inode(self):
+        with mock.patch.object(lm, "_birth_ns", lambda path: None), mock.patch.object(lm.os, "lstat", self.no_birth):
+            isolation.record_locks("p", "web", self.pol)
+            (self.ws / ".rt" / "x").write_text("in a folder: no restart")
+            self.assertIsNone(isolation.locks_stale("p", "web", self.pol))
+            (self.ws / ".ctlf").write_text("planted in place")
+            self.assertIn(".ctlf", isolation.locks_stale("p", "web", self.pol))
+
+    @staticmethod
+    def no_birth(path, *a, **k):
+        st = os.stat(path, follow_symlinks=False)
+        return type("St", (), {"st_dev": st.st_dev, "st_ino": st.st_ino, "st_mode": st.st_mode})()
 
     def test_no_record_or_an_old_one_is_stale(self):
         """A service started before an upgrade has none: it is restarted once."""
@@ -475,6 +602,47 @@ class Stale(unittest.TestCase):
         self.assertIn(".ctlf", said[0])
 
 
+class Planted(unittest.TestCase):
+    """Second cold review 3: a link or another hard link at a file its sessions load refuses every service, job and
+    run of the project, its nightly backup included. The platform changes none of them (one may be the owner's own);
+    render-services alerts with each one named."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ws = self.tmp / "ws"
+        (self.ws / ".rt").mkdir(parents=True)
+        self.sp = lm.spec({"workspace": self.ws, "protect_roots": POL_ROOTS, "protect": POL_NAMES,
+                           "protect_folders": POL_FOLDERS})
+
+    def test_nothing_planted_says_nothing(self):
+        (self.ws / ".ctlf").write_text("x")
+        self.assertEqual(lm.planted(self.sp), [])
+
+    def test_each_link_and_hard_link_is_named(self):
+        (self.ws / ".ctlf").symlink_to("x")
+        (self.ws / ".rt" / "kept").write_text("x")
+        os.link(self.ws / ".rt" / "kept", self.ws / "elsewhere")
+        got = lm.planted(self.sp)
+        self.assertEqual(len(got), 2, got)
+        self.assertTrue(any(".ctlf" in g and "link" in g for g in got), got)
+        self.assertTrue(any(".rt/kept" in g and "hard links" in g for g in got), got)
+        self.assertTrue((self.ws / ".ctlf").is_symlink(), "left as it is")
+
+    def test_render_services_alerts_with_the_names(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("render_services_planted", str(BIN / "render-services.py"))
+        rs = importlib.util.module_from_spec(importlib.util.spec_from_loader("render_services_planted", loader))
+        loader.exec_module(rs)
+        with mock.patch.object(rs.isolation, "lock_problems", lambda pol: ["x/.ctlf is a link"]), \
+                mock.patch("policy.for_project", lambda name: {}):
+            got = rs.planted({"p"})
+        self.assertEqual(len(got), 1)
+        self.assertIn("p", got[0])
+        self.assertIn("x/.ctlf is a link", got[0])
+
+
 class Seccomp(unittest.TestCase):
     """Should-fix S2: no user namespace is made from inside (unshare and clone with CLONE_NEWUSER refused, clone3
     ENOSYS) in either filter; checked on the filters' programs here, for real in Conformance and Real."""
@@ -497,10 +665,8 @@ sys.path.insert(0, sys.argv[1])
 import landlock
 d = sys.argv[2]
 os.chdir(d)
-keep = os.open(d, os.O_RDONLY)   # a descriptor opened outside, which nothing run may reach
-os.set_inheritable(keep, True)
 landlock.restrict({"read": [pathlib.Path("/")], "write": [pathlib.Path(d)], "devices": [], "bind": [], "locks": None})
-out = {"fd": keep}
+out = {}
 caps = dict(l.split(":", 1) for l in open("/proc/self/status").read().splitlines() if ":" in l)
 out["amb"] = caps["CapAmb"].strip()
 for name, fn in (("unshare", lambda: os.unshare(os.CLONE_NEWUSER)),):
@@ -591,6 +757,12 @@ class OwnerTold(unittest.TestCase):
         self.assertEqual(state[0], "other")
         self.assertNotIn("THE-COMMAND", " ".join(lines))
         self.assertIn("unshare refused", lines[0])
+
+    def test_nested_says_to_run_it_outside(self):
+        state, lines = self.branch(("nested", "inside another sandbox"))
+        self.assertEqual(state[0], "nested")
+        self.assertNotIn("THE-COMMAND", " ".join(lines))
+        self.assertIn("outside", state[2])
 
     def test_not_landlock_says_nothing(self):
         with mock.patch.object(isolation, "adapter", lambda: ("seatbelt", None)):

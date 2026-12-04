@@ -705,6 +705,23 @@ def running(uid: int, label: str) -> str | None:
     return "unknown"
 
 
+def planted(projects) -> list[str]:
+    """Each sandboxed project's files that keep its sandbox from being made (isolation.lock_problems: a link or another
+    hard link at a file its sessions load, a runtime folder that is a file), named, as problems to alert on: until one
+    is put right every service, job and capability run of it, and the platform's work as it (its nightly backup
+    included), is refused. The platform changes none of them: such a link may be the owner's own."""
+    import policy
+    out = []
+    for project in sorted(projects):
+        try:
+            found = isolation.lock_problems(policy.for_project(project))
+        except Exception:   # noqa: BLE001 (its rules can't be computed: said where they are used)
+            continue
+        out += [_("{project}: its sandbox can't be made, so its services, jobs and runs are refused: {what}",
+                  project=project, what=what) for what in found]
+    return out
+
+
 def relock(uid: int, labels, dry: bool = False) -> list[str]:
     """Restart each running sandboxed service whose binds no longer hold what its project's sessions load
     (isolation.locks_stale: a protected file replaced from outside or made since, or a service started before an
@@ -1404,6 +1421,7 @@ def main() -> int:
                 problems.append(_("{label} ({project}): the keepalive service is not running (state = {state})", label=label,
                                   project=want[label][0], state=state))
         problems += old_code(index)
+        problems += planted(confined)
         alert.once("registry-ignored", sorted([*registry.ignored_before(index).values(), *dropped]),
                    _("No registry entry has a part that is ignored any more"))
         alert.once("render-services", problems, _("The background services are all back to normal (render-services)"))

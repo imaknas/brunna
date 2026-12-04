@@ -160,13 +160,24 @@ def guarantees() -> set[str]:
     "What each OS enforces"); not the listening address, so not localhost-inbound-only."""
     return {"own-writes-only", "isolated-reads", "declared-port-only", "unix-sockets-blocked", "no-mounts",
             *(["signals-blocked"] if abi() >= SIGNAL_ABI else []),
-            *(["runtime-folders-locked"] if landlock_mounts.probe() is None else [])}
+            # where a namespace can be made, or nested in one of the platform's sandboxes, which holds the binds
+            # already (landlock_mounts.enter then checks they are there, held, and refuses the run otherwise)
+            *(["runtime-folders-locked"] if landlock_mounts.inherited() or landlock_mounts.probe() is None else [])}
 
 
-def lock_snapshot(pol: dict) -> dict:
+def lock_snapshot(pol: dict, prepare: bool = False) -> dict:
     """isolation.py's backend interface (optional): what a service's binds would hold, by identity
-    (landlock_mounts.snapshot), recorded when it starts and compared by render-services."""
-    return landlock_mounts.snapshot(landlock_mounts.spec(pol))
+    (landlock_mounts.snapshot), recorded when it starts (prepare: its folders made first, as the binds will find
+    them) and compared by render-services (which makes nothing)."""
+    sp = landlock_mounts.spec(pol)
+    if prepare and sp and os.path.isdir(sp["workspace"]):
+        landlock_mounts.prepare(sp)
+    return landlock_mounts.snapshot(sp)
+
+
+def lock_problems(pol: dict) -> list[str]:
+    """isolation.py's backend interface (optional): what keeps the binds from being made (landlock_mounts.planted)."""
+    return landlock_mounts.planted(landlock_mounts.spec(pol))
 
 
 def guarantee_problem(g: str) -> str | None:

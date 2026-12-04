@@ -1610,6 +1610,8 @@ def userns_state() -> tuple[str, str, str] | None:
         return None
     kind, why = got
     fix = landlock_mounts.apparmor_command() if kind == "apparmor" else _(
+        "run it outside that sandbox: from your terminal, or as the agent's command run outside its sandbox") \
+        if kind == "nested" else _(
         "allow unprivileged user namespaces for your user (kernel.unprivileged_userns_clone, user.max_user_namespaces; "
         "in a container, its seccomp and AppArmor profiles)")
     return kind, why, fix

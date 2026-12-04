@@ -24,9 +24,13 @@ args=("$@"); [ ${#args[@]} -gt 0 ] || args=(discover -s tests)
 # of their own (bin/landlock_mounts.py), which neither Docker's defaults (its seccomp and AppArmor profiles) nor the
 # Ubuntu host underneath (kernel.apparmor_restrict_unprivileged_userns=1) give an ordinary user. The container is
 # started as root with CAP_SYS_ADMIN and no AppArmor profile, and the tests run as the ordinary user u with that one
-# capability ambient, which is what lets it make one there (on a host, the platform's AppArmor profile does). The
-# namespace clears every capability before what it runs starts. 0: the defaults, as on a host without the profile
-# (a sandboxed project's processes are then refused, and the tests that need them skip or say so).
+# capability ambient, which is what lets it make one there (on a host, the platform's AppArmor profile does). Why every
+# test gets it, not only those that make a namespace: the profile can't be loaded into the VM without changing its
+# system settings; past the restriction only CAP_SYS_ADMIN at the unshare lets an ordinary user make one; and a file
+# capability on the interpreter alone (narrower, as the profile is) makes it undumpable, so it can't write its own uid
+# map (measured). So the tests' own unsandboxed processes hold it in the container; a sandboxed one doesn't
+# (landlock.restrict clears the ambient set for every plan, the namespace drops the bounding set). 0: the defaults, as
+# on a host without the profile (a sandboxed project's processes are then refused, and the tests that need them skip).
 userns=(); wrap=(sh -c)
 if [ "${LINUX_TEST_USERNS:-1}" = 1 ]; then
   userns=(--user root --cap-add SYS_ADMIN --security-opt apparmor=unconfined -e HOME=/home/u -e USER=u)

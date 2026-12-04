@@ -91,7 +91,9 @@ GUARANTEES = {
                               "protected folders made first, can't be written. Not covered: a protected file made later "
                               "where nothing was, deeper in the project, or replaced from outside while it runs (a "
                               "running service is restarted at render-services' next pass, up to 15 minutes; a job or "
-                              "run keeps it until it ends): runtime-files-locked's",
+                              "run keeps it until it ends): runtime-files-locked's. On Linux no user namespace can be "
+                              "made inside, so tools that sandbox themselves with one (Chromium, puppeteer, Electron, "
+                              "podman, bubblewrap) run there only with their own sandbox off",
     "git-dirs-fenced": "for a project whose git goes through the platform (policy git_fence), no git dir can be written "
                        "or made anywhere: no .git, no HEAD that isn't a folder (docs/design/git-broker.md)",
     "no-mounts": "nothing can be mounted, attached as a disk or unmounted: no file system it built or reached appears "
@@ -429,12 +431,21 @@ def unmet(pol: dict) -> str | None:
 LOCKS_V = 1
 
 
-def lock_snapshot(pol: dict) -> dict | None:
+def lock_snapshot(pol: dict, prepare: bool = False) -> dict | None:
     """The adapter's snapshot of what a service's binds would hold (None: this adapter has none to compare; Seatbelt
-    denies by name, so nothing goes stale)."""
+    denies by name, so nothing goes stale). prepare: the folders the binds make, made first (as the service starts)."""
     a = adapter()
     fn = getattr(a[1], "lock_snapshot", None) if a else None
-    return fn(pol) if fn else None
+    return fn(pol, prepare) if fn else None
+
+
+def lock_problems(pol: dict) -> list[str]:
+    """What in the project's folder keeps its sandbox from being made (a link or another hard link at a file its
+    sessions load), each by name: every service, job and run of it is refused until it is put right. Empty where the
+    adapter has none to say."""
+    a = adapter()
+    fn = getattr(a[1], "lock_problems", None) if a else None
+    return fn(pol) if fn else []
 
 
 def lock_record(project: str, service: str) -> pathlib.Path:
@@ -444,7 +455,7 @@ def lock_record(project: str, service: str) -> pathlib.Path:
 def record_locks(project: str, service: str, pol: dict) -> None:
     """Written by sandboxed-run as the service starts, before its binds are made (a file replaced in between differs
     from the record: a restart too many, never one too few). Raises OSError when it can't be written."""
-    snap = lock_snapshot(pol)
+    snap = lock_snapshot(pol, prepare=True)
     if snap is None:
         return
     path = lock_record(project, service)
