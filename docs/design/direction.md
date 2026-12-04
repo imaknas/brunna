@@ -123,7 +123,7 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      Left: worktrees, the daemon (TUI) measurements, a turn field that shows the network (runtime-codex.md, "Step 4 layer
      1 as built (12-01)"). D9 still decides how B1 itself is closed.
      **The git fence for a switched-on project's Codex sessions designed 12-04** (git-broker.md, "Step 4, Codex:
-     design", r5 after four blind reviews, on measurements of 0.172 without a model): the top `.git` an exact `read`,
+     design", r6 after five blind reviews, on measurements of 0.172 without a model): the top `.git` an exact `read`,
      nested `.git` and `HEAD` names denied by character-class globs (a Codex `deny` also refuses reads, so nested repos
      can't be read in place), the broker's session socket listed under the proxy, the wrappers on PATH, only texts
      rendered with the fence accepted for a turn, the switch rendering the fence first and refusing while any Codex
