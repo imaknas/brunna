@@ -5729,8 +5729,8 @@ it does now.
      outside a project has only the tool's own protection; the platform advises). With detection that needs no hooks
      (built in any case, 5c): the platform scans every rollout in every Codex home it finds (as `unrecorded()` walks
      them), whatever the cwd, and a turn whose resolved entries (M19) give `write` over a switched-on project's git
-     dir, or leave its fence names writable, marks the project and alerts you. Doctor also flags a user config that trusts, or gives
-     `workspace-write` in, a folder above a switched-on workspace. The scan runs every 15 minutes (the scheduler's
+     dir, or leave its fence names writable, marks the project and alerts you. Doctor also flags a user config that
+     trusts, or gives `workspace-write` in, a folder above a switched-on workspace. The scan runs every 15 minutes (the scheduler's
      tick) and at each rebuild. Between scans a planted config may already have run in your git or Codex's own; and a
      session in `~` can write the rollouts the scan reads, so a turn it hides isn't seen. While a project is marked its
      Codex sessions aren't confined;
