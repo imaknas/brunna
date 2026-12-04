@@ -1797,6 +1797,9 @@ class PolicyEnv(unittest.TestCase):
         loader.exec_module(sr)
         tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+        # sandboxed-run changes into the project's folder: back to where the run was before the folder goes (cleanups
+        # run last first), or every later module in a one-process run has no working folder
+        self.addCleanup(os.chdir, os.getcwd())
         got = {}
         for name, enforce in (("on", {"sandbox": True, "git": "platform"}), ("off", {"sandbox": True})):
             (tmp / name).mkdir()
