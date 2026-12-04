@@ -460,7 +460,8 @@ def sandbox_set(env: dict, cwd: str | None = None, decl: list[dict] | None = Non
     - GIT_CONFIG_PARAMETERS, parsed strictly (config_parameters), holding only declared proxy pairs;
     - GIT_CONFIG_COUNT and its pairs, parsed strictly, holding only the session folder (_session_folder), for a
       runtime that declares it;
-    - GIT_SSH_COMMAND, a declared command byte for byte.
+    - GIT_SSH_COMMAND, a declared command byte for byte, or matched whole by a declared pattern (a command naming its
+      sandbox's per-run proxy port).
     Anything else in them refuses, as every unknown GIT_* variable does; GIT_SSH and the rest of GIT_SSH* always."""
     decl = tables() if decl is None else decl
     dropped: list[str] = []
@@ -478,7 +479,8 @@ def sandbox_set(env: dict, cwd: str | None = None, decl: list[dict] | None = Non
             return refuse("GIT_CONFIG_COUNT")
         dropped += ["GIT_CONFIG_COUNT", *sorted(k for k in env if k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")))]
     if (ssh := env.get("GIT_SSH_COMMAND")):
-        if not any(ssh in (d.get("ssh_commands") or ()) for d in decl):
+        if not any(ssh in (d.get("ssh_commands") or ()) or any(re.fullmatch(rx, ssh) for rx in d.get("ssh_command_patterns") or ())
+                   for d in decl):
             return refuse("GIT_SSH_COMMAND")
         dropped.append("GIT_SSH_COMMAND")
     return dropped, None

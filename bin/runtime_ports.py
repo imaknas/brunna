@@ -52,8 +52,10 @@ The current interfaces (the other layers get added one at a time, following the 
                                                          (policy.py credentials)
   sandbox_git_env() (optional)                           what its own sandbox sets for git in every command its
                                                          sessions run, as exact values: {"ssh_commands": [str],
-                                                         "proxy_urls": [regex], "proxy_auth": [str],
-                                                         "safe_directory": bool}; sandbox_git_env() here: every
+                                                         "ssh_command_patterns": [regex, matched whole: a value that
+                                                         carries a per-run port], "proxy_urls": [regex],
+                                                         "proxy_auth": [str], "safe_directory": bool};
+                                                         sandbox_git_env() here: every
                                                          protected runtime's, which git_allow.sandbox_set drops and
                                                          nothing else (docs/design/git-broker.md, step 4)
   tool_servers: which of the environment's tool servers a run would load (a judgment point declaring
@@ -161,8 +163,8 @@ The current interfaces (the other layers get added one at a time, following the 
                              mail); at the others its hooks record presence and tell nothing (hubbus.mail_text show="none")
     LETTERS_AS_NOTICE        its injected context outranks the user (a system or developer role): a hook shows letters as a
                              notice of ids and the `brunna inbox` pointer, never a letter's text
-    RULES_AT_START           it has no rules file: the platform's rules go into its session-start context (rules_note() ->
-                             str adds its own lines)
+    RULES_AT_START           it has no rules file: the platform's rules go into its session-start context
+                             (rules_note(doc) -> str adds its own lines; doc: the project's registry entry, {} outside one)
     PLATFORM_RUNS_FIRE_HOOKS a platform run can't skip the user's hooks: hub-event does nothing under HUB_LLM_POINT
     SESSION_STALE_S          one process runs many of its sessions (a daemon): the records are keyed by session, never drop
                              each other, and stop counting after this long without a hook (record_session stale_s)

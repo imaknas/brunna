@@ -487,6 +487,14 @@ def uv_wrapper(pol: dict | None = None) -> str:
     return str(hubconf.ROOT / "bin" / "uv-wrapper")
 
 
+def session_shell() -> pathlib.Path:
+    """The folder holding the shells' startup files a switched-on project's sessions may be pointed at (a runtime whose
+    tool shells run the user's startup files, which put a real git or uv first again: Codex's, docs/design/git-broker.md
+    "Step 4, Codex", the owner's decision 2): each sources the user's own, then puts the folders named git-wrapper and
+    uv-wrapper already on PATH first. In the hub, which no sandbox writes."""
+    return hubconf.ROOT / "bin" / "session-shell"
+
+
 def session_path(pol: dict) -> str | None:
     """A switched-on project's sessions' PATH, whole: the platform's `git` (session_git) first, then its `uv`
     (uv_wrapper), then the platform's PATH. Each wrapper only where this machine serves it, whatever the other does.

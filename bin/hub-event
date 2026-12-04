@@ -178,7 +178,7 @@ def rules(ev, ws):
     doc = (hubconf.projects().get(project) or {}) if project else {}
     body, _absent = prompts.agent_rules(prompts.listed_rules(_memdir(ws) / "RULES", doc))
     extra = getattr(_RT, "rules_note", None)
-    return body + ("\n\n" + extra() if callable(extra) else "")
+    return body + ("\n\n" + extra(doc) if callable(extra) else "")
 
 
 def nudge(ev, ws):

@@ -1398,6 +1398,12 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
         try:
             tracked = set(project_git.strs(project_git.data(name, ws, "tracked", ws, *{r for f in rt.session_folders(ws)
                                                                                        for r in rt.session_files(pol, f)})))
+        except runtime_ports.Unsupported as e:
+            # what it can't render for this project (a switched-on project's git fence: docs/design/git-broker.md, "Step
+            # 4, Codex"): nothing written, and what was written before is left as it is
+            drift.append(_("{runtime}: no session files for {project} ({why})", runtime=rname, project=name,
+                           why=line(e, 200)))
+            continue
         except (project_git.Unavailable, ValueError, OSError) as e:
             drift.append(_("{runtime}: whether its session files are tracked can't be told ({why}); nothing written",
                            runtime=rname, why=line(e, 200)))
@@ -1406,7 +1412,7 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
             key, done = str(folder), {}
             try:
                 files = rt.session_files(pol, folder)
-            except (ValueError, OSError) as e:
+            except (ValueError, OSError, runtime_ports.Unsupported) as e:
                 drift.append(_("{runtime}: no session files for {folder} ({why})", runtime=rname, folder=line(folder, 200), why=line(e, 200)))
                 continue
             for rel, text in files.items():

@@ -439,6 +439,29 @@ def rebuilt(project: str, state: pathlib.Path | None = None) -> str | None:
     return next((r.get("at") for r in recs if r.get("workspace")), None)
 
 
+def covered_git_dirs(broker_dir) -> set[tuple[int, int]]:
+    """(device, inode) of each .git the broker recorded for a project (its folder: policy.git_broker's dir) that is still
+    the one recorded (present): the repos it made or rebuilt, which a session's profile may keep readable (runtime
+    renderings, docs/design/git-broker.md "Step 4, Codex"). Empty when there is no record or it can't be read: then no
+    .git of the project counts as the broker's."""
+    if not broker_dir:
+        return set()
+    try:
+        recs = json.loads((pathlib.Path(broker_dir) / "repos.json").read_text()).get("repos") or []
+    except (OSError, ValueError, AttributeError):
+        return set()
+    out = set()
+    for r in recs if isinstance(recs, list) else []:
+        if isinstance(r, dict) and isinstance(r.get("dev"), int) and isinstance(r.get("ino"), int) and present(r):
+            try:
+                st = os.lstat(r.get("git") or "")
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (r["dev"], r["ino"]):
+                out.add((st.st_dev, st.st_ino))
+    return out
+
+
 class Broker:
     def __init__(self, state=None, shared=None, projects=None, policy_for=None, tmp=None):
         self.state = pathlib.Path(state or hubconf.STATE)
