@@ -407,6 +407,14 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 
 ### 5. Smaller items
 
+- **Work items** (`work-items.md`, 12-04, asked by the owner: sessions in one project don't know how to split a plan,
+  and work added in a session goes unrecorded). Design r2 after three blind reviews, not built: a list per project on
+  the bus that sessions cut from an approved plan and take (a take holds while its session is live), shown when
+  another session works in the same project; merges are read, the merge gate isn't made heavier; one list with
+  STATE.md's agent lines. The owner decided: light, not a ticket system; no review of the cut. Waiting on the owner:
+  whether a model may read the owner's messages to find added work left unfinished (section 6.2); the design builds the
+  weaker capture until then. Steps 0–6; the owner's go for step 0.
+
 - **A project's data outside its folder** (`project-data.md`, 11-26, asked by the owner through breezyvoice): built
   after one blind review of the design: registry `data:`, the backup taking it, `brunna/data` daily, the rules text.
   Left: knowing which project uses which shared download (a Hugging Face or Ollama model), so unused ones are offered
@@ -549,6 +557,7 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   - **D10**: whether r2's steps 3–5 are built now as hardening. Provisionally: steps 1–2 built 11-14, steps 3–5 wait for
     D9.
 - test-waiting B8 and A2.
+- Work items (`work-items.md` 6.2): whether a model may read the owner's messages in a session to find added work.
 - Positioning: no wording decision is recorded since the README was rewritten.
 - Principal Handoff: whether to send the drafted ACP RFD.
 - nono: whether to report its missing port restriction upstream.

@@ -1,13 +1,13 @@
 # Work items: a plan cut into pieces that sessions take, kept by the platform
 
-> Design r1 (12-04), not built. Asked by the owner (12-04): with several sessions open in one project, work the owner
+> Design r2 (12-04), not built. Asked by the owner (12-04): with several sessions open in one project, work the owner
 > adds during a session isn't reliably recorded, and the sessions don't know how to split the work. Plans exist
 > (`plan.md`, `roadmap.md`), but they aren't cut into pieces anyone can take. The owner's decisions in that conversation:
 > a light list kept by the platform rather than a ticket system like Jira; sessions cut a plan into items themselves,
 > and **the owner doesn't review the cut** (reviewing the cut would slow the work): the owner reviews the design, not
 > the items. Also 12-04: the merge gate is not made heavier for this; items read what merges record (section 5).
 >
-> r1 after two blind reviews of r0 (section 10). One question is the owner's (section 6.2); until answered the design
+> r2 after three blind reviews (section 10). One question is the owner's (section 6.2); until answered the design
 > goes on with the default given there.
 
 ## 1. What is missing today
@@ -45,13 +45,16 @@ An item that needs the owner raises an owner question or to-do the usual way.
 have to do. The librarian is given the project's open and recently done items as data and writes no `[agent]` line for
 work an item covers; agent-doable work it finds in the notes with no item becomes an item (`origin: notes`), written by
 the platform from the judgment point's answer, not a STATE.md line. STATE.md keeps the owner's to-dos and what is
-undecided. A project with no items keeps today's `[agent]` lines unchanged. (Section 9, step 5.)
+undecided. A project with no items keeps today's `[agent]` lines unchanged. The `[agent]` lines a project already has
+when its first item appears stay, and the librarian keeps closing them as today; only new agent work becomes items, so
+the old lines age out rather than being converted. `gen-todo`, which collects `[agent]` lines across projects into
+`todo.md`, also lists each project's open items, so agent work doesn't drop out of `todo.md`. (Section 9, step 5.)
 
 ### 2.1 An item
 
 | Field | What it holds |
 |---|---|
-| `id` | `w<MMDDhhmm>-<12 hex>`, picked by the command that adds it (as an outbox letter's id is, `outbox_id`), so a sandboxed `add` knows its id at once; a collision is refused at apply and the command retries with a new one |
+| `id` | `w<MMDDhhmm>-<12 hex>`, picked by the command that adds it (as an outbox letter's id is, `outbox_id`), so a sandboxed `add` knows its id at once; 48 random bits make a collision practically nil, and one is refused at apply like any other refused op (section 7) |
 | `title` | one line: what lands when it's done (the way a commit title says what changes) |
 | `done` | optional: how a session knows it is finished, when that isn't obvious from the title |
 | `area` | optional: the paths or globs it is expected to change |
@@ -81,8 +84,9 @@ Every operation gets its own event id (the table's ids are unique and `publish` 
 release and take again must not reuse one).
 
 - **Who may write.** Only `brunna work` (CLI, MCP tool, the sandboxed op, section 7) and the librarian's write for
-  `origin: notes`. The project is decided by the folder (`project_of`), never by what the call says. Events count only
-  when their source is the project. `work` is **not** added to `hubbus publish`'s choices, whose `--source` is free
+  `origin: notes`, which the platform writes with the project as source; the outbox op refuses `origin: notes`. The
+  project is decided by the folder (`project_of`), never by what the call says. Events count only when their source is
+  the project (any of its names, as `own_names` sees them for letters, so a renamed project keeps its items). `work` is **not** added to `hubbus publish`'s choices, whose `--source` is free
   (`tests/test_scheduler_events.py` excludes it as it does `message` and `record`), and event jobs can't trigger on it:
   `registry.py` rejects it as a trigger type. An unsandboxed process can already write any project's bus rows; this adds
   nothing to what it can do, and a sandboxed one writes only its own project's.
@@ -90,33 +94,42 @@ release and take again must not reuse one).
   (liveness) is done before the lock, then the item's current state is checked and the event written inside one
   `BEGIN IMMEDIATE`, as `take_file` does for outbox files. Only validated events are written, so the fold is simply "the
   latest event wins", and replaying it needs no liveness.
+- **If the bus is lost.** A corrupt bus is moved aside and a new one started (as for letters); items then vanish until
+  the nightly backup's copy is restored (`bin/backup.py restore`), which the status page's red state already prompts.
+  Items are longer-lived than most letters, so step 1 adds the restore of the bus to doctor's advice for that case.
 
 ## 3. Taking and letting go
 
 - `brunna work take <id>`: the item is now held by this session, with the branch its folder is on. A session may hold
   more than one.
-- **A take needs a holder the platform can judge.** The holder is `runtime_ports.current_session()` when the hooks saw
-  that session in this project (its presence row), or an MCP server's `mcp:` id while `mcp_process` finds that very
-  process. With neither (`runtime.default: none`, a person at a terminal, a session whose hooks never ran) `take` is
-  refused with the reason: unlike an ack, a take must be able to end. The same holds inside the sandbox (section 7).
-- **A take holds while its holder is live**, judged as an ack is (`Live`: one `ps`, not the records alone; `mcp_process`
-  for an MCP server). Where `Live` can't judge (a runtime with no sessions port, or the `ps` lookup failing, which counts
-  every session live) a take ends only at the session's end hook, by release, or by takeover.
+- **A take needs a holder the platform can judge.** The holder is the session's presence id (`Presence.sid`): the
+  runtime's session id when there is one, which is also what the platform's MCP server uses when its environment
+  carries it, so a session holds under one identity whether it calls the CLI or the MCP tool; an MCP server's `mcp:` id
+  only when no runtime session is known, and then only while `mcp_process` finds that very process and its presence row
+  names this project. With neither (`runtime.default: none`, a person at a terminal, a session whose hooks never ran)
+  `take` is refused with the reason: unlike an ack, a take must be able to end. The same holds inside the sandbox
+  (section 7).
+- **A take holds while its holder is live.** Checked in this order: a presence row marked ended (`via = 'ended'`, the
+  end hook) ends it, whatever `Live` would say; then `Live` (one `ps`, not the records alone), or `mcp_process` for an
+  `mcp:` holder. Where `Live` can't judge (a runtime with no sessions port, or the `ps` lookup failing, which counts every
+  session live) a take ends at the end hook, by release, or by takeover.
 - **When the holder ends**, the item is open again and keeps `last: {session, branch, ended}`. What the next taker is
   told depends on what happened under it (section 5): with merges linked, "merged as …: probably done, check before
-  redoing it"; with none, "branch … may hold work in progress: look at it first". Worktrees are cleaned after 14 days
-  idle, branches are kept. A session that comes back (a later hook clears its end) gets the item back only if nobody took
-  it meanwhile; that is intended.
+  redoing it"; with none, "branch … may hold work in progress: look at it first", or, for a take made in the main
+  checkout (branch `main`, which `merge-branch` never merges), "taken in the main checkout: look at its uncommitted
+  changes". Worktrees are cleaned after 14 days idle, branches are kept. A session that comes back (a later hook clears
+  its end) gets the item back only if nobody took it meanwhile; that is intended.
 - **Taking over.** An item held by a holder that has had no hook for `work.takeover_idle_hours` (default 24; a hub.v1
-  schema entry), or whose holder has no presence row left, can be taken with `take --over`. The old holder is told on its
-  next hook that the item moved and to whom.
+  schema entry), or by an `mcp:` holder whose presence row was pruned (runtime sessions' rows are never pruned), can be
+  taken with `take --over`. The old holder is told on its next hook that the item moved and to whom.
 - `brunna work release <id> --note "where it stands"`: open again, with the note shown to the next taker.
 - `brunna work done <id> [--note]`: by the holder, or by any session of the project: the owner may have told another
   session to finish it. A holder that didn't close it is told on its next hook.
 - `after`: `take` of an item whose `after` items aren't done says which are open, and takes it anyway. Lists put ready
   items (open, everything in `after` done) first.
 - **Gated sessions** (a sandboxed project's session on a runtime version that failed a safety check) neither take nor
-  are shown items: their `work` ops are read past, as their acks are.
+  are shown items: their `work` ops are read past, as their acks are, and nothing is told to them (they get no hooks'
+  text at all).
 - **Platform runs** (the headless mailbox handler, background forks, lease sessions, event and agent jobs) never take
   items and aren't shown them: the CLI refuses under `hubbus.platform_run()` or in a confined run, and the MCP tool is
   not in `HANDLER_TOOLS`.
@@ -126,15 +139,16 @@ release and take again must not reuse one).
 - `add` prints open items with the same `plan` anchor or an overlapping `area`, so a session about to cut a plan another
   session already cut sees it.
 - `take` prints items held by other live sessions whose `area` overlaps this one, and branches of live sessions that
-  change files in this item's `area` (the platform's last worktree scan, which the status page already computes from
-  the branches' real diffs).
+  change files in this item's `area`. The branches' real diffs come from the worktree scan the status page already runs
+  each tick (`worktrees.overview()`), which today is only rendered: step 1 keeps its result per project in the
+  platform's state, and copies the project's part into the sandboxed view (section 7).
 - The merge gate settles real conflicts; none of these refuses anything.
 
 ### 3.2 Ageing
 
 Ready items nobody touched for 14 days drop out of the session-start list into a count ("and 9 older ready items"),
-still in `brunna work list`. An item whose `plan` anchor is gone from the plan file on main is marked "its plan step is
-gone". Re-cutting a plan heading (adding items with that anchor) lists the heading's open items so the session drops the
+still in `brunna work list`. From step 3 (it needs that step's `project_git` op), an item whose `plan` anchor is gone
+from the plan file on main is marked "its plan step is gone". Re-cutting a plan heading (adding items with that anchor) lists the heading's open items so the session drops the
 ones it replaces.
 
 ## 4. How a session knows to cut and to take
@@ -153,48 +167,67 @@ The managed block every project's rules file gets (`templates/agent-instructions
   finished in this session is still added, untaken;
 - after merging, `brunna work done <id>` when the item is finished; stopping before it's finished,
   `brunna work release <id> --note`;
-- more work found while doing one: add items for it, don't do it silently inside the current one.
+- more work found while doing one: add items for it, don't do it silently inside the current one;
+- opening child sessions for parallel work: cut the items first, and put one item's id in each child's prompt for the
+  child to take.
 
 How to cut (size, `area`, `after`, `plan`) is a rules topic read when needed, `brunna rules work`
 (`templates/rules/topics/work.md`).
 
 ### 4.2 Shown when it matters
 
-A new handler, `work`, in the neutral lifecycle layer (`bin/hub-event`). It is in `NOT_IN_FOLDER` (it reads the bus and
-the sandboxed view, never the folder's git or scripts), in `worktree()`'s step list (linked worktrees, the parallel-session
-case, don't go through `HANDLERS`), in `GATED_OFF`, and checks the platform-run guard itself, as `mail_text` does. It
-honours `TELLS_ON` and `LETTERS_AS_NOTICE` (section 2.1).
+A new handler, `work`, in the neutral lifecycle layer (`bin/hub-event`). It is in `NOT_IN_FOLDER`: it runs no git and no
+script of the folder and reads its state from the bus. The only files of the folder it touches are a sandboxed
+session's pending `work` ops in the outbox, through `nofollow` and `take_file` exactly as dispatch does (section 7);
+never the sandboxed view, which the project can write and which only the CLI inside the sandbox reads. It is in `worktree()`'s step list (linked worktrees, the parallel-session case, don't go through
+`HANDLERS`), in `GATED_OFF`, and checks the platform-run guard itself, as `mail_text` does. It honours `TELLS_ON` and
+`LETTERS_AS_NOTICE` (section 2.1).
 
-1. **Session start**: what this session holds, in full; ready items; items held by other sessions (holder, idle time,
-   branch); waiting and aged items as counts. At most 12 lines, the rest as counts and `brunna work list`. **After
-   compaction** only the held items in full and the rest as counts. A project with no items gets nothing.
+What triggers the lines is **another live session in the project** (`active_sessions`: presence and `Live`), not whether
+anyone has used items yet: two sessions that never ran `brunna work` are exactly the case this is for.
+
+1. **Session start**, when another session of the project is live or the project has items: the other live sessions
+   (branch, idle time, the item each holds if any); what this session holds, in full; ready items; waiting and aged
+   items as counts. At most 12 lines, the rest as counts and `brunna work list`. With other sessions live and no items:
+   "N other sessions are working here (branches …): before starting, cut your work into items or take one
+   (`brunna work list`, `brunna rules work`)". **After compaction** only the held items in full and the rest as counts.
+   A project with one session and no items gets nothing.
 2. **After a commit-like command** (the A8 hook's test, `GIT_WRITE`: a command whose text is a commit or push), when
-   this session holds no item **and another live session of the project holds one**: one line, once per session, "this
-   session's work isn't under a work item while another session is working here: take one, or
-   `brunna work add --take`". In a project where only one session works, nothing.
-3. **After `brunna merge-branch` merged** (the same hook sees the command): when this session holds items, "you hold
-   w…: finished? `brunna work done w…`"; and when open items' `area` overlaps the merged files, "did this finish w…?".
+   this session holds no item and another session of the project is live: one line, once per session, "this session's
+   work isn't under a work item while another session is working here: take one, or `brunna work add --take`".
+3. **After a merge of this session's** (from the bus, not from the command: the first hook after a `session.report`
+   with `merged: true` naming this session, or this session's held items' branch): "you hold w…: finished?
+   `brunna work done w…`"; and when open items' `area` overlaps the merged files, "did this finish w…?". A merge
+   started in the background, or a sandboxed one whose report lands a minute later, is told when the report is there.
    `merge-branch` itself is not changed for this.
 4. **Told once**: an item this session held was taken over or closed by another session; an `after` it waited on is
-   done.
+   done; an op of its own was refused at apply (section 7).
+
+Telling "after compaction" from any other start needs the start's kind, which `HubEvent` doesn't carry today and Claude
+Code's `parse_event` drops: step 2 adds a neutral `HubEvent.source` (`startup`, `resume`, `compact`, or unknown) and maps
+it in each adapter that has it; with it unknown, every start gets the full list.
 
 **Plan approval.** A new neutral event, `plan_approved`, which an adapter declares in `EVENTS_MAPPED` when its tool has
 one: Claude Code's hook after the plan-mode exit tool. The handler's line is "cut the approved plan into work items
 before starting" (wording in the handler, never in the adapter). Codex has no such event; its sessions rely on the rules.
 In linked worktrees Claude Code's hooks are the user-level set, so this line reaches them only after the owner's
-`brunna upgrade` brings that set up to date (`user-settings --update`); doctor already says when it is behind.
+`brunna upgrade` brings that set up to date (`user-settings --update`); doctor already says when it is behind. To
+measure in step 3 before relying on it: whether Claude Code's hook after the plan-mode exit tool fires only when the
+plan is approved.
 
 **Plans changed outside plan mode.** At session start, for each plan file that items point at (`plan`), when the file
 changed on main after the newest item cut from it: "plan.md changed after its items were cut: look for steps with no
 item". Read through a `project_git` op (the platform runs no git in a project's repo itself).
 
 `brunna surface --json` (session-surface.v1) gains an optional `work` field (held ids, ready and taken counts) for display
-adapters; for a sandboxed session, whose surface answers `no_bus_access`, it is read from the view. Adding a field keeps v1.
+adapters, for served sessions only: a sandboxed session's surface stays `served: false, why_not: no_bus_access` with
+nothing else, as the contract says. Adding a field keeps v1.
 
 ### 4.3 MCP
 
 A `work` tool on the platform's MCP server (`list`, `show`, `add`, `take`, `release`, `done`, `drop`, `edit`), for
-agents that reach the platform only through MCP. Its holder is the server's `mcp:` id, judged by `mcp_process`.
+agents that reach the platform only through MCP. Its holder is the server's presence id (section 3): the runtime's
+session id when its environment carries one, the `mcp:` id otherwise.
 
 ## 5. What merges record, read by items
 
@@ -206,14 +239,20 @@ for its record, not for items:
 
 Everything else is **derived when read**, with no events written:
 
-- **Merges under an item**: the project's `session.report`s whose branch is the branch the item was taken on, after the
-  take (and, when both are known, by the holder). Shown with the item, and to whoever takes it next.
-- **Merges under no item**: the project's reports in the window that no item's branch claims. They are listed as
+Only `session.report`s with `merged: true` and a branch count (the lease runner publishes reports with no branch, which
+are handovers, not merges).
+
+- **Merges under an item**: the project's merge reports on the branch the item was taken on, inside the item's window:
+  from the take to its done, release or holder's end (a Desktop worktree branch lives for the whole session and merges
+  many times, so a later item on the same branch must not inherit earlier merges). When both are known, the report's
+  `session` must be the holder's. Shown with the item, and to whoever takes it next.
+- **Merges under no item**: the project's merge reports that no item's window claims. They are listed as
   "merged with no work item" in `brunna work list --done` and on the status page, so merged work nobody planned is
   visible beside the items without anyone writing an item for it.
 
 Because it is derived, a sandboxed project's merge needs nothing more: its reports arrive through the outbox as today,
-with their stored ids, and are read the same way. And another way of landing work (the background gate, a pull request
+with their stored ids, and are read the same way. Its report's `session` is the project's own claim, as everything in
+its outbox is; it can only misattribute its own merges among its own sessions. And another way of landing work (the background gate, a pull request
 path) feeds items as long as it writes the same report.
 
 Whether an item is finished stays the session's word (`brunna work done`): a merge may be part of an item.
@@ -228,8 +267,12 @@ Whether an item is finished stays the session's word (`brunna work done`): a mer
   a guarantee.
 - The librarian, nightly, turns agent-doable work it finds in the notes into items (section 2), so what a session wrote
   in its notes but not as an item still reaches the list.
+- **Work left with no item**, mechanical, no model and no message text: when a session ends and leaves a worktree branch
+  with commits not on main, or uncommitted changes, that no item's window claims, the next session start in the project
+  and the status page show "work left with no item: branch …, N commits, uncommitted changes". The data is the worktree
+  scan section 3.1 keeps. This catches added work that was started and abandoned, whatever the agent wrote.
 
-All three depend on the agent having written something.
+The first three depend on the agent having written something; the fourth catches only work that was started.
 
 ### 6.2 For the owner: may a model read the owner's messages to find added work?
 
@@ -253,13 +296,20 @@ A sandboxed project's sessions can't reach the bus. As with mail:
   that project, validated as the CLI's is (section 2.3);
 - **the holder in a sandboxed op is a claim inside the project**: `own_session` confirms only that the hooks saw that
   session there, so any process in the project's sandbox (its services and jobs included) can name one of its sessions.
-  That stays inside the project; a take whose session `own_session` doesn't confirm is refused, never applied with no
-  holder;
+  That stays inside the project. A runtime session id is confirmed with `own_session`; an `mcp:` id, which `own_session`
+  never confirms, with `mcp_process` and a presence row naming this project (the checks the presence op already makes).
+  A take whose holder isn't confirmed is refused, never applied with no holder;
 - a view, `.git/brunna/work.json`, written back by dispatch beside `inbox.json`, carrying the derived state (taken or
-  open, live or not, merges under each), since the sandbox can't judge liveness;
-- an op lands up to a minute later, so a sandboxed command says it was queued. An op refused at apply (another session
-  took the item in that minute, a collision, a gated session) is told to the session that sent it on its next hook, as a
-  refused outbox file is today.
+  open, live or not, merges under each, the project's part of the worktree scan), since the sandbox can't judge
+  liveness. Only the CLI inside the sandbox reads it;
+- **applied at the next hook, not only by dispatch.** Dispatch applies outbox files once a minute, which would let two
+  sessions take the first item of a fresh cut and both start. So the `work` handler, which runs outside the sandbox
+  after each tool, applies this session's pending `work` files at once, through the same hardened reader dispatch uses
+  (`take_file`), and says in the same hook whether the take held. Dispatch applies whatever is left. The command itself
+  says the op was queued and that the next tool's hook confirms it;
+- an op refused at apply (another session took the item first, a collision) is kept for the session that sent it and
+  told by its own `work` handler (item 4 of 4.2), not as an `info` letter: a notice's single delivered flag would let
+  any session's hook take it. A gated session's ops are read past and it is told nothing (section 3).
 
 ## 8. What the owner sees
 
@@ -271,21 +321,28 @@ A sandboxed project's sessions can't reach the bus. As with mail:
 
 ## 9. Steps, each standing on its own
 
-0. **Baseline**, before anything is built, from the bus and the session records for the last 4 weeks, per project:
-   days with two or more concurrent live sessions; pairs of merges from different branches within 24 hours that change
-   the same files; `[agent]` lines in STATE.md and how long they stay open. Kept in the design, section 1.
+0. **Baseline**, before anything is built, for the last 4 weeks, per project: days with two or more sessions working at
+   once (from the session records, `bin/sessions.py`: the bus's presence table keeps only each session's last hook);
+   pairs of merges from different branches within 24 hours that change the same files (the bus's `session.report`s);
+   `[agent]` lines in STATE.md and how long they stay open. Kept in the design, section 1.
 1. **The store.** The `work` event and its fold, the compare-and-set writes, ids, limits, `brunna work list|show|add|
-   edit|take|release|done|drop`, holders and liveness, takeover, ageing, the warnings of 3.1, the MCP tool, the sandboxed
-   op and view, the contract and registry changes, `session.report`'s `session` and the checked publish, and the derived
-   merge reads. Tests: a take refused with no judgeable holder; a take ending with its holder; takeover only past the
-   idle limit or with no presence; two takes racing (one wins, the other is told); a sandboxed op naming another
-   project's session refused; gated and platform runs read past or refused; `work` refused by `hubbus publish` and as a
-   trigger; the fold replayed equals the live state. Nothing tells sessions about it yet; it is usable by hand.
-2. **Shown and taught.** The `work` handler (session start, after compaction, after commit-like commands, after
-   `merge-branch`, told once) with `LETTERS_AS_NOTICE` and `TELLS_ON`, the rules paragraph and `rules work`,
-   `surface --json`'s field, the status page and glance.
-3. **Plans.** The `plan_approved` event and Claude Code's mapping, and the "plan changed after its items were cut" check
-   (a new `project_git` op).
+   edit|take|release|done|drop`, holders and liveness, takeover, ageing (without the plan check), the warnings of 3.1
+   with the worktree scan kept per project, the MCP tool, the sandboxed op and view, refused ops kept for their session,
+   the contract and registry changes, `session.report`'s `session` and the checked publish, the derived merge reads,
+   doctor's advice for a lost bus. Tests: a take refused with no judgeable holder; a take ending at the end hook even
+   where `Live` can't judge; takeover only past the idle limit or for a pruned `mcp:` holder; two takes racing (one wins,
+   the other is told); a sandboxed op naming another project's session refused, and an `mcp:` holder confirmed only by
+   its process and presence; gated and platform runs read past or refused; `work` refused by `hubbus publish` and as a
+   trigger; merges counted only inside an item's window; the fold replayed equals the live state. Nothing tells sessions
+   about it yet; it is usable by hand.
+2. **Shown and taught.** `HubEvent.source` in `runtime_ports` and the adapters; the `work` handler (triggered by another
+   live session; session start, after compaction, after commit-like commands, after a merge seen on the bus, told once,
+   applying a sandboxed session's pending ops) with `LETTERS_AS_NOTICE` and `TELLS_ON`; "work left with no item"
+   (6.1); the rules paragraph and `rules work`; `surface --json`'s field; the status page; glance; `gen-todo` listing
+   open items. To measure here: whether `/clear` or a resume changes a Claude Code session's id while its process runs,
+   which would end or orphan a take.
+3. **Plans.** The `plan_approved` event and Claude Code's mapping (after measuring that it fires only on approval), the
+   "plan changed after its items were cut" check and the "plan step is gone" mark (a new `project_git` op).
 4. **Notes per session.** The notes reminder counts per session: a note entry that names the session's item id or
    branch counts for that session, and `memory-nudge` in a linked worktree compares that worktree's branch commits with
    the entries naming it. The rules ask notes to name the item. A main-checkout session with no item keeps today's
@@ -322,6 +379,19 @@ and after-commit lines (4.2); the per-session notes reminder as its own step (st
 after compaction, held items only in full (4.2). Nits folded in where they change the text (new limits stated as new,
 `platform_run()`, liveness where `Live` can't judge, a resumed session getting its item back, what "after a commit"
 means, the surface's sandboxed case, the hub.v1 key).
+
+**r1 → r2 (12-04), a third blind review** against the code and the owner's problem. Blocking, folded in: the lines
+fired only once someone held an item, so two sessions that never used items (every project at rollout) were told
+nothing; they now fire on another live session in the project (4.2). Should-fix, folded in: the start's kind and a
+merge's outcome aren't in the hook event, so 4.2 gains `HubEvent.source` and reads merges from the bus; an ended
+presence row ends a take before `Live` is asked; one holder identity across the CLI and MCP, and `mcp:` holders
+confirmed without `own_session` in the sandbox; racing sandboxed takes applied by the next hook and refusals kept per
+session, not as notices; merges counted inside each item's window and only real merges; the worktree scan kept so
+`take` and the view can read it; `gen-todo` and the existing `[agent]` lines; the handler never reads the sandboxed view;
+the surface contract kept; "work left with no item" as a mechanical capture (6.1); child sessions in the rules. Nits
+folded in: id collisions, gated ops never told, the librarian's writes as the project, the plan check moved to step 3,
+the main checkout's take, `mcp:`-only pruning, a sandboxed report's `session` as a claim, a lost bus, renamed projects,
+the baseline's source, and two things to measure (the plan hook, session ids after `/clear`).
 
 Changed by the owner the same day: r0 had `merge-branch --work` close items and write an item for unplanned merges;
 the owner asked whether items need the merge at all, and section 5 now only reads what merges already record.
