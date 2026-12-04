@@ -5514,7 +5514,8 @@ since they hold the old code.
 The counterpart of "Step 4, Claude" for a switched-on project's Codex sessions: the git fence, the wrapper and the
 broker's session socket in the profile `runtime_codex.session_config` renders (`runtime-codex.md`, "Step 4 layer 1 as
 built"), the canary that holds it per version, and the condition that lets such a session count as confined (the
-owner, 12-01). Not built. Like Claude's, it is rendered only for a switched-on project, so no live rendering changes: a
+owner, 12-01). Built 12-04 except what waits on switch state ("Step 4, Codex, as built so far", after the owner's
+decisions below). Like Claude's, it is rendered only for a switched-on project, so no live rendering changes: a
 project that isn't switched on gets byte for byte what it gets today.
 
 **After the blind design review (12-04): r2.** r1 had one blocking finding, twelve should-fix and five nits; this text
@@ -6314,6 +6315,86 @@ the text above that says "open point N" means the decision below.
      stop a default `workspace-write` session in `~/workspace`. **Step 1 (M26):** such files exist and don't depend on
      the Codex home, with `allowed_sandbox_modes` among their keys, but no key for writable roots was found and none
      was exercised, so this condition isn't met yet.
+
+**Step 4, Codex, as built so far (12-04): the parts that don't wait on switch state.** For a switched-on project
+only (`git_fence` in the policy), so no live rendering changed: every registered project's policy, Claude session
+settings and environment, and Codex files were compared byte for byte before and after, and so was
+`render-project-settings.py --report`. Built: build-list items 3 and 7, the session half of items 2 and 5, and of item 6
+only the explicit reason below. Not built, and waiting: switch state (5a) and everything that reads it (item 4's
+`fenced` mark and pre-switch set, the rebuild's order, the alert, the rollout scan, `unconfined(project)` and
+`HOLDS_SESSIONS_UNFENCED` on the two B1 checks with their holds change and its named live effect), `profile-reread`,
+`git-fence-turn`, the digest-keyed results, `codex_processes()`, and 5b–5c.
+- **The rendering** (`runtime_codex`): `_fenced_git_entries` reads the session folder's `.git` (a linked worktree's
+  gitfile, its git dir and the common dir) and never writes it. `fence_entries` gives each root (the session folder,
+  and each `write` place outside it and outside the workspace) either `readable_fence` (M13's table, classes as `[!x]`
+  per M21, the trie built from the name `git_fence.names` gives) or `whole_fence`. A root counts as the broker's
+  (`_covered`) when its `.git`, found by lstat with no link followed, is a folder whose device and inode
+  `git_broker.covered_git_dirs` lists (the `repos.json` record, each entry's `.git` still the one recorded), or a
+  linked worktree `_gitfile` accepts whose common dir is. This accessor is the one switch state replaces. No record, a
+  `.git` that is a link, an unknown worktree: the whole deny, so `git status` there fails closed.
+- **What renders nothing** (`runtime_ports.Unsupported`, which `write_session_files` now turns into a drift line instead
+  of stopping the run; what was written before stays, as the design's "Left" below says):
+  - a system other than macOS;
+  - a `write` place that holds the workspace or the session folder;
+  - a root whose volume case can't be told: `os.pathconf(root, 11)` on macOS first (measured 12-04: 0 on the system
+    volume, 1 on a case-sensitive APFS image), else the inode probe of a scratch name in the platform folder when the
+    root shares its volume (a folder that is a link isn't probed);
+  - a runner that can't run uv for the project (`policy.uv_wrapper`).
+  On a case-sensitive volume the trie skips only `.git` as spelled; the deny side keeps both cases.
+- **The environment:** PATH whole from `policy.session_path`; `<prefix>GIT_SOCKET`; ZDOTDIR, BASH_ENV and ENV at
+  `policy.session_shell()` (`bin/session-shell/`, in the hub, which no sandbox writes). Its `.zshenv`, `.zprofile`,
+  `.zshrc` and `.zlogin` each source the user's own and then `front.zsh`; `env.sh` (BASH_ENV, ENV) sources nothing of
+  the user's, since neither has a user file by default. Both put the folders named `git-wrapper` and `uv-wrapper`
+  already on PATH first, in PATH's order, and add none. **M31 (12-04, 0.172.0, `codex sandbox -P`, the rendered
+  environment):** with those three variables, `command -v git uv` named both wrappers in `zsh -c`, `-lc` and `-ic`,
+  `bash -c` and `-lc`, and `sh -c` and `-ic`. Without them, `zsh -lc` and `bash -lc` found `/usr/bin/git` and the
+  user's uv, and `zsh -c` the user's uv.
+- **The socket:** `[permissions.brunna.network.unix_sockets]` names the session socket, resolved. M31 also measured
+  that an entry spelled through a link (`/tmp/…`) and the resolved one (`/private/tmp/…`) each let a connect by either
+  spelling through, and that no entry refused it. If the path the wrapper connects by is longer than `SOCKET_MAX`, no
+  entry is rendered, `session_notes` says why, and the variable stays set.
+- **Codex's sandbox git variables** (M31): with the proxy on, Codex's sandbox sets `GIT_SSH_COMMAND=
+  CODEX_PROXY_GIT_SSH_COMMAND=1 ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:<port> %h %p'`, with the port changing per
+  run, and only when the caller has none (a user's value was kept). It sets no `GIT_CONFIG_PARAMETERS` or
+  `GIT_CONFIG_COUNT`, and nothing with the proxy off (`GIT_EDITOR` came from the caller). An exact value can't hold
+  that, so `runtime_codex.sandbox_git_env` declares it as `ssh_command_patterns` (a new key, matched whole, loopback
+  and a port of at most five digits only), and `git_allow.sandbox_set` drops a match. It is a live change only in what
+  the broker drops: a switched-on project's Codex session reaches the broker, and none is switched on.
+- **The rules text:** `rules_note(doc)` (hub-event passes the project's entry) adds, for a switched-on project only,
+  that reads run in place, that writes go to the broker or `brunna git …`, `brunna cap-run --cap uv -- uv …`, and
+  that nested repos and HEAD names are out of reach in Codex.
+- **Confinement:** decision 4 is now an explicit reason. `proxy_unrecorded(project)` (`TURN_SHOWS_PROXY = False`, M29)
+  refuses every Codex session of a switched-on project, named first in `confinement()`. B1's `unconfined()` is
+  unchanged, and so is every other project's reason.
+- **The canary** (`conformance_codex`), split in two from the design's one `git-fence`. Both are `safety`,
+  `side="session"`, `port="control"` and hold `HOLDS_GIT_PLATFORM`, so neither withholds the login checks and neither
+  runs while no project is switched on. Nothing else in `CHECKS` changed.
+  - `git-fence` runs only `codex sandbox -P`. It registers a throwaway switched-on project with a second root in
+    `allow_write`, writes the broker's record for its `.git`, adds a submodule (its git dir in `.git/modules`), a nested
+    repo and a linked worktree, and renders each session folder's file. The control profile is the same text with the
+    fence's entries taken out.
+  - Its world also denies its own state, as a live session's profile does: the world keeps the shared folder there,
+    so its policy leaves the state readable, and conformance_claude does the same.
+  - Must work, through the wrapper: `git status`, `log origin/main`, `rev-parse origin/HEAD` and `worktree list` at
+    the top, and `git status` and `log` in the worktree. `git submodule status` goes through the real git, since the
+    platform's git refuses submodules (the owner's decision) and through it would test the classification. The
+    session socket is reached, the service socket refused. `confined_now`, the PATH, the socket variable and
+    `sandbox_set` over the sandbox's own environment are checked from inside.
+  - **Found while building (M31):** any `**` deny glob refuses the rename of a folder below its root, while a file's
+    rename goes through. One deny on `<ws>/**/.codex` refused `mv sub/.git x`, `mv t nr3` and `mv qq sub/qq2`. So the
+    profile's control globs already refuse every folder rename in a sandboxed project's Codex sessions, fence or not.
+    The folder renames are therefore residual, each standing on a sibling: a file renamed onto `sub/HEAD` or
+    `nr/.git`, or a `.git` made in place. So are the targets Codex holds at the session's own top `.git`, standing on
+    the same targets in `sub/.git`. The submodule's targets stand on `sub/.git/config`.
+  - The one run here (`conformance.py run codex --only git-fence --report`, a debug run with its output kept): pass,
+    the residual listed. With the HEAD trie taken out of `readable_fence` it failed on all sixteen HEAD targets.
+  - `git-fence-writes` derives the writable set from one `codex exec` with a dummy key in the same world, its request
+    refused (as the existing no-login checks' runs are). Its `turn_context` must pass `turn_problems` against the
+    rendered text, and every `write` entry must lie in a fenced root. No resolved entries is an error. It was split out
+    because this build measured only with `codex sandbox`, and **it hasn't been run yet**.
+- **Left here:** a project already rendered unfenced that becomes unrenderable keeps its old file until it can be
+  rendered or is removed; switch-on's ordering covers that. Also left: `BASH_ENV` and `ENV` in a real turn's shell,
+  and the canary's targets under 0.174 (the TUI's daemon).
 
 ### Owner-run push, built first (11-15)
 

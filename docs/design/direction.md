@@ -127,7 +127,16 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      nested `.git` and `HEAD` names denied by character-class globs (a Codex `deny` also refuses reads, so nested repos
      can't be read in place), the broker's session socket listed under the proxy, the wrappers on PATH, only texts
      rendered with the fence accepted for a turn, the switch rendering the fence first and refusing while any Codex
-     process runs, two canaries. Not built; waits on Claude's half (the session PATH). Measured 12-04 on 0.172 (M21–M30,
+     process runs, two canaries. **Built 12-04 except what reads switch state** (git-broker.md, "Step 4, Codex, as built
+     so far"): the fenced profile (the readable form only where the broker's record covers the repo, the whole deny
+     elsewhere, the volume's case per root), the platform's git and uv first on PATH, the broker's socket, ZDOTDIR,
+     BASH_ENV and ENV at `bin/session-shell/` (M31: the wrappers first in every zsh, bash and sh form tried), the
+     `GIT_SSH_COMMAND` Codex's sandbox sets declared by pattern, the rules text, the proxy named as the reason such a
+     session isn't confined, and the `git-fence` (passes on 0.172) and `git-fence-writes` (not run yet) canaries.
+     Left with switch state: the fenced mark and pre-switch set, the rebuild's order, the alert, the scan,
+     `unconfined(project)` and the B1 checks' holds; also `profile-reread`, `git-fence-turn`, digest-keyed results.
+     Found while building: any deny glob refuses a folder's rename below it, so Codex sessions in a sandboxed project
+     can't rename folders, fence or not. Measured 12-04 on 0.172 (M21–M30,
      four real turns with his login): the `[!/…]` class spelling broke the top `.git`, so the classes stay `[!x]`;
      `apply_patch` is refused under the fence and runs in Codex's sandbox, reached through code mode's `exec` tool; a
      Claude worktree loads no workspace file; a startup folder holds the wrappers first in zsh; no turn field shows the
@@ -223,7 +232,7 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      through the runner; `with-lock.sh`'s link check comes before its `mkdir`; the canary's uv job state lives in the
      project's folder; on Linux the uv capability has no proxy rendering (its runner refuses a switched-on project's
      jobs there); a not-checkable canary doesn't yet stop a switch-on. **Switching off and on again (12-04, the owner chose "record"):** `git_broker.rebuilt()` read a record that switching off never cleared, so a project switched off and on again counted as rebuilt; now the rebuild's record (`switch.json`) is the authority: while it exists every fencing decision (the published index, the roster fallback, `isolation.sandboxed()`) treats the project as switched on whatever the registry says, with the record's folders published and any entry overlapping them refused, only `brunna git-broker off` removes it (`uninstall` refuses while a record stands), doctor says so when the registry and the record disagree, and switching on again is the full rebuild (git-broker.md, "Switch state: the rebuild's record is the authority"). Designed, not built. **Found on main by those reviews, fixed (12-04) whatever the answer:** `registry.refresh()` is one at a time under a registry-wide lock in STATE (read, compute, write the caches, publish the index), every file written whole under a name of its own and a cache that didn't change left alone; a refresh that doesn't publish (a linked worktree, superseded code, the lock not free) returns the published index, never its own computation (`registry.py check` and config check alone show this code's validation, `computed=True`), and raises `NoIndex` when none is published; the roster fallback in `hubconf.projects()` carries enforce as the file says (`enforce.git` included, the registry checks the line reader agrees with YAML), keeps an unreadable file as a sandboxed entry and marks every one `_roster`, and no policy or sandbox is built from such an entry (`policy.RosterOnly`; sandboxed-run builds the index first and refuses a project it still hasn't; the rebuild and the git broker refuse); `hubconf.process_cwds()` is None when lsof fails or its listing hasn't the caller's own pid, and the rebuild, restore, a rename and the worktree cleanup refuse or keep on it; the rebuild's `hold()` renders each stopped service anew from the published index before starting it, a sandboxed project's service whose unit still isn't its skeleton stays stopped (said, alerted, the rebuild says what it rebuilt and fails), and the preconditions refuse a service that can't be rendered sandboxed. **Left before the owner switches a first project
-     on:** step 3's other slices, steps 4–6 (Codex's session rendering,
+     on:** step 3's other slices, steps 4–6 (Codex's session rendering's switch-state half,
      brunna's own git flows onto the broker, the service declared and a throwaway project switched on end to end), and
      `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Switching on is then the
      owner's: `enforce.git: platform` in the registry entry, then `brunna git-broker rebuild <project>` (refused while
