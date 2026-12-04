@@ -127,7 +127,10 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      nested `.git` and `HEAD` names denied by character-class globs (a Codex `deny` also refuses reads, so nested repos
      can't be read in place), the broker's session socket listed under the proxy, the wrappers on PATH, only texts
      rendered with the fence accepted for a turn, the switch rendering the fence first and refusing while any Codex
-     process runs, two canaries. Not built; waits on Claude's half (the session PATH); six owner points.
+     process runs, two canaries. Not built; waits on Claude's half (the session PATH). The owner decided its six points
+     12-04, each as recommended (nested repos accepted, broker reads later; fail closed on PATH, startup folder if it
+     holds; his Codex login used; a turn not showing the proxy not confined; every Codex closed for a rebuild; sessions
+     above a project outside the guarantee, with the scan and a managed requirements file if one exists); none open.
      **Lacks (broker-wide, Claude's half on main too):** switch state as positive evidence (git-broker.md, "Switch
      state: when a project counts as rebuilt"): today `rebuilt()` reads a record that switching off never clears, so a
      project switched off and on again counts as rebuilt and skips the switch steps. Lands before `FINISHED`, with

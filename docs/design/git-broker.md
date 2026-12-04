@@ -5636,7 +5636,7 @@ state is read (`brunna runtimes`: which Codex versions are held and why), and th
 - **A Codex session started above the workspace** (r5 K1: `~/workspace`, `~`, or any folder holding it, under any Codex
   home): it loads no rendered file, and Codex keeps read-only only the top `.git` of its own writable places, so it can
   write `<ws>/.git/config`. Outside every project, it has only Codex's own protection, as a Claude session opened in
-  `~/workspace` has (AGENTS.md). Open point 6; until the owner decides, it is a residual, said here and in doctor.
+  `~/workspace` has (AGENTS.md). Decided 12-04 (point 6 below): outside the guarantee, with the scan; said in doctor.
 - **A session in a subfolder of the workspace** (`<ws>/sub`, `<ws>/.claude/worktrees/x`): whether it loads the
   workspace's rendered file is measured in step 1 (N4); if it doesn't, those folders are rendered too or counted in the
   refusal for folders with no rendered file.
@@ -5808,85 +5808,53 @@ it does now.
   and no promotion, an error still holding it;
 - `test_conformance_cover` with the two checks.
 
-**Open points for the owner:**
+**The owner's decisions (12-04), each as recommended.** They replace the six open points, numbered as those were, and
+the text above that says "open point N" means the decision below.
 1. **Nested repos and `HEAD` names in Codex sessions.** Codex can say "read-only" only for an exact path, a `deny` is no
-   access, and an exact `read` loses to a `deny` glob on the same path (M13). So a nested repo's git can't run in
-   place: a clone the broker made inside the project, a submodule's checkout (`git -C sm …`; `git submodule status`
-   and `git status` at the top still ran), Claude's worktrees under the checkout. A file named `HEAD` outside the top
-   `.git` can't be read. Claude's sessions can still read both. Leaving nested names unfenced for Codex isn't an
-   option: a session could then plant a git dir whose config the owner's git runs.
-   - (a) Accept it, and say it in the rules text and the canary's residual. Git in those repos then works from Claude's
-     sessions or the owner's terminal. But a nested repo or checkout that existed before the switch may already hold a
-     planted git dir (written while the project's sandboxes could still write any `.git`); the owner's git there would
-     run it. Only the broker's `repos.json` repos are known clean, so the others are named by a scan at the rebuild
-     (doctor lists them) and are not served;
-   - (b) Let the broker run read forms for a repo it recorded for the project (`repos.json`), when the wrapper's
-     in-place read is refused by the sandbox. A broker change: it refuses read forms today.
-   - (c) Carve the broker's recorded nested repos out: an exact `read` for each, with the nested deny rewritten so it
-     no longer matches their paths (a trie per recorded path, as the `HEAD` trie skips `.git`). Reads then run in
-     place, but a repo the broker makes during a session stays unreadable until that session starts again, and the
-     entries grow with the repos.
-
-   **Recommended:** (a) now, (b) once a project needs it.
-2. **If a real turn's shell puts the real git and uv first** (M15 suggests it will on this machine). `brunna git` works
-   whatever the order.
-   - (a) Accept it: the fence fails closed, the rules text names `brunna git` and `brunna cap-run --cap uv`, and the
-     login canary records the order;
-   - (b) Also render `allow_login_shell = false`. That helps only where the user's `.zshenv` doesn't itself put another
-     git or uv first; here it puts `~/.local/bin` (uv) first;
-   - (c) Point the shell's startup at a platform folder in `shell_environment_policy.set` (`ZDOTDIR`, `BASH_ENV`,
-     `ENV`), whose files source the user's own and then put the wrappers first. Measured in step 1; it changes what
-     every tool shell of the session runs at startup.
-
-   **Recommended:** (a), plus (c) if step 1 shows it holds in a real turn, else (b) if that changes the order.
-3. **The owner's Codex login for this work:** step 1's measurements (about ten calls), and `git-fence-turn` on each new
-   Codex version a switched-on project's sessions run (a few calls each). D11 allowed it for layer 1's measurements;
-   this is recurring. **Recommended:** yes. Without it no project can be switched on while any Codex is installed
-   (r6 B2, S8): the switch needs a pass of `git-fence-turn`'s `apply_patch` targets for every installed version, unless
-   step 1 shows without a login that the patch runs under the session's profile.
-4. **A turn that doesn't show the proxy** (r3 S4). If step 1 finds no field in `turn_context` that shows the proxy on,
-   - (a) not recorded means not confined: no Codex session counts as confined until Codex records it, and doctor says
-     why;
-   - (b) count such a session as confined and say that one started with the proxy off reaches every socket and the
-     whole network unseen (the nonce still holds the broker).
-
-   **Recommended:** (a).
-5. **Closing Codex to switch a project on** (r4 X1). An operating step for you, at every rebuild run.
-   - (a) The switch rule: `git-broker rebuild` refuses while any Codex process of yours runs on the machine (CLI,
-     `exec`, the app, its daemon), or while the process table can't be read. You quit Codex, run the rebuild, and open
-     it again; nothing depends on telling one Codex session from another.
-   - (b) Per-session detection: the rebuild finds only the project's open sessions and lets the others run. Each way
-     of finding them had a leg that fails open (the third review): `lsof` failing reads as no users, a daemon that
-     doesn't answer reads as no threads, no call lists a daemon's threads, other Codex homes and stdio app-servers
-     aren't asked, presence needs your hooks, and `codex -C <ws>` from elsewhere has no cwd in the project.
-
-   The platform's own Codex runs aren't excepted: a running one refuses as any Codex process does, and one started
-   later is fenced by its own profile. **Recommended:** (a).
-6. **Codex sessions you open above a project** (r5 K1), in `~/workspace`, `~` or any folder holding a switched-on
-   project. They load none of the platform's files, so their own protection is all they have, and they can write that
-   project's `.git/config`: Codex keeps read-only only the top `.git` of the folders it may write.
-   - (a) Out of the guarantee, as a Claude session opened in `~/workspace` is (AGENTS.md: a session you open yourself
-     outside a project has only the tool's own protection; the platform advises). With detection that needs no hooks
-     (built in any case, 5c): the platform scans the rollouts in every Codex home it finds (as `unrecorded()` walks
-     them), whatever the cwd, only turns after the project's current switch state, with a cursor per file. A turn whose
-     resolved entries (M19) give `write` over a switched-on project's git dir, or leave its fence names writable,
-     marks the project and alerts you. Doctor also flags a user config that trusts, or gives `workspace-write` in, a
-     folder above a switched-on workspace. The scan runs every 15 minutes (the scheduler's tick) and at each rebuild.
-     **Its cost** (r8 S-3): since the scan runs whatever you answer, ordinary Codex use in `~/workspace` or `~` under
-     the default `workspace-write` marks every switched-on project below it, and `land` and the owner's push are
-     refused until a clean scan of its git dir. That clearing scan runs automatically, at the next tick after the
-     mark (recommended), rather than waiting for you. Between scans a planted config may already have run in your git
-     or Codex's own; and a session in `~` can write the rollouts the scan reads, so a turn it hides isn't seen. While a
-     project is marked its Codex sessions aren't confined;
-   - (b) Refuse switching on while any of your Codex configs would let a session there write the workspace, and hold
-     the project's sessions afterwards while one does. Its cost: Codex can't be used in `~/workspace` or `~` at all
-     (its default `workspace-write` there covers the project). It still can't see what a session is started with:
-     `-s danger-full-access`, `--add-dir` or `-c` on the command line;
-   - (c) If step 1 finds that a managed requirements file can forbid `danger-full-access` and writable roots over a
-     project whatever the Codex home, have it installed (by you, a system file). It narrows what (a) has to detect; it
-     doesn't stop a default `workspace-write` session in `~/workspace`.
-
-   **Recommended:** (a), with (c) if step 1 finds it.
+   access, and an exact `read` loses to a `deny` glob on the same path (M13). So a nested repo's git can't run in place
+   (a clone the broker made inside the project, a submodule's checkout, Claude's worktrees under the checkout; `git
+   submodule status` and `git status` at the top still run), and a file named `HEAD` outside the top `.git` can't be
+   read. **The owner decided 12-04: accept it now.** The rules text and the canary's residual say so; git in those
+   repos works from Claude's sessions or the owner's terminal. A nested repo or checkout that existed before the switch
+   may already hold a planted git dir, so only the broker's `repos.json` repos count as clean; the others are named by
+   a scan at the rebuild (doctor lists them) and aren't served. **Later, when a project needs it:** the broker runs
+   read forms for a repo it recorded, when the wrapper's in-place read is refused by the sandbox (a broker change: it
+   refuses read forms today).
+2. **When a real turn's shell puts the real git and uv first** (M15 suggests it will on this machine). **The owner
+   decided 12-04: fail closed, plus the shell's startup pointed at a platform folder if step 1 shows it holds.** The
+   fence fails closed; the rules text names `brunna git` and `brunna cap-run --cap uv`, which work whatever the PATH
+   order; the login canary records the order. If step 1 shows in a real turn that it holds,
+   `shell_environment_policy.set` also points `ZDOTDIR`, `BASH_ENV` and `ENV` at a platform folder whose files source the user's own and then put the
+   wrappers first.
+3. **The owner's Codex login for this work. The owner decided 12-04: yes,** for step 1's measurements (about ten calls)
+   and `git-fence-turn` on each new Codex version a switched-on project's sessions run (a few calls each).
+4. **A turn that doesn't show the proxy. The owner decided 12-04: not recorded means not confined.** If step 1 finds no
+   field in `turn_context` that shows the proxy on, no Codex session counts as confined until Codex records one, and
+   doctor says why.
+5. **Closing Codex to switch a project on. The owner decided 12-04: the switch rule.** `git-broker rebuild` refuses
+   while any Codex process of the owner's runs on the machine (CLI, `exec`, the app, its daemon), or while the process
+   table can't be read; the owner quits Codex for each rebuild run and opens it again afterwards. Per-session detection
+   isn't used: each way of finding the open sessions had a leg that fails open (the third review). The platform's own
+   Codex runs aren't excepted: a running one refuses as any Codex process does, and one started later is fenced by its
+   own profile.
+6. **Codex sessions opened above a project** (`~/workspace`, `~` or any folder holding a switched-on project). They load
+   none of the platform's files and can write that project's `.git/config`. **The owner decided 12-04: outside the
+   guarantee, with detection, plus a managed requirements file if step 1 finds one.**
+   - As a Claude session opened in `~/workspace` is (AGENTS.md: a session the owner opens outside a project has only
+     the tool's own protection; the platform advises).
+   - Detection needs no hooks (5c): the platform scans the rollouts in every Codex home it finds, whatever the cwd,
+     only turns after the project's current switch state, with a cursor per file. A turn whose resolved entries (M19)
+     give `write` over a switched-on project's git dir, or leave its fence names writable, marks the project and alerts
+     the owner. Doctor also flags a user config that trusts, or gives `workspace-write` in, a folder above a
+     switched-on workspace. The scan runs every 15 minutes (the scheduler's tick) and at each rebuild.
+   - Its cost: ordinary Codex use in `~/workspace` or `~` under the default `workspace-write` marks every switched-on
+     project below it, and `land` and the owner's push are refused until a clean scan of its git dir. The clearing
+     scan runs automatically at the next tick after the mark. Between scans a planted config may already have run; a
+     session in `~` can write the rollouts the scan reads. While a project is marked its Codex sessions aren't
+     confined.
+   - If step 1 finds that a managed requirements file can forbid `danger-full-access` and writable roots over a project
+     whatever the Codex home, the owner installs it (a system file). It narrows what the scan has to catch; it doesn't
+     stop a default `workspace-write` session in `~/workspace`.
 
 ### Owner-run push, built first (11-15)
 
