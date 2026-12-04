@@ -5143,8 +5143,8 @@ switching on again needs a full rebuild:
 **Every fencing decision reads the published index.**
 - **`service_sandbox_exempt`** (B1): today `isolation.sandboxed()` reads it live from `brunna.json`, through
   `hubconf.config()`'s per-process cache. Instead `refresh` writes each project's effective exempt status into its
-  index doc (`sandbox_exempt: true`), and `isolation.sandboxed()` reads only the doc. An exemption added to `brunna.json`
-  then takes effect only when refresh publishes it, after the clear.
+  index doc (`sandbox_exempt: true`), and `isolation.sandboxed()` reads only the doc. An exemption added to
+  `brunna.json` then takes effect only when refresh publishes it, after the clear.
 - **The roster fallback** (S5): when `hubconf.projects()` falls back to the roster (`index.json` missing or
   unreadable), its docs carry `"_roster": true` and lack `enforce.git`. `policy()` refuses a marked doc of a sandboxed
   project before anything else, so nothing is built from it, and its belt-and-braces check never clears on one. This
