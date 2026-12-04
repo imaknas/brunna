@@ -1,0 +1,5 @@
+{
+ "the switch records can't be listed ({why})": "開關紀錄列不出來({why})",
+ "{name} has a switch record (run brunna git-broker off {name} first)": "{name} 有開關紀錄(先跑 brunna git-broker off {name})",
+ "{path} is, holds or sits inside {other}'s folders, which have a switch record": "{path} 就是、包含或位在 {other} 的資料夾裡,而那邊有開關紀錄"
+}

@@ -1052,11 +1052,11 @@ def owner_text(project: str, branch: str, sha: str, cause: str, e) -> str:
 def project_of_folder(cwd: pathlib.Path) -> tuple[str, dict] | None:
     """The registered project whose workspace or runtime folder holds cwd, the nearest (hub-run's find_workspace), or the
     hub's own checkout."""
+    import registry
     real = cwd.resolve()
     best = None
-    services = hubconf.p("services_root")
-    for name, doc in hubconf.projects().items():
-        for f in (hubconf.workspace(name), services / name if services and doc.get("runtime") is not None else None):
+    for name, doc in hubconf.projects().items():   # the runtime folder as registry.dirs derives it (a switch record's)
+        for f in (hubconf.workspace(name), registry.dirs({**doc, "name": name})["runtime"]):
             if f and (real == f.resolve() or f.resolve() in real.parents) and (best is None or len(str(f)) > best[0]):
                 best = (len(str(f)), name, {**doc, "name": name})
     if best:
@@ -1250,12 +1250,12 @@ USAGE = ("usage: brunna push [<branch>] [--no-wait | --wait <seconds>]   (in a s
 def sandboxed_folder(cwd: pathlib.Path) -> str | None:
     """The sandboxed project whose folders (its workspace, the worktrees its sessions start in under it, its runtime
     folder) hold cwd, if any: there the first argument is a branch (a session's request), never a project."""
+    import registry
     real = cwd.resolve()
-    services = hubconf.p("services_root")
     for name, doc in hubconf.projects().items():
         if name == hubconf.hub_project() or not isolation.sandboxed({**doc, "name": name}):
             continue
-        for f in (hubconf.workspace(name), services / name if services and doc.get("runtime") is not None else None):
+        for f in (hubconf.workspace(name), registry.dirs({**doc, "name": name})["runtime"]):
             if f and (real == f.resolve() or f.resolve() in real.parents):
                 return name
     return None

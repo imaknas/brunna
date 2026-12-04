@@ -253,6 +253,16 @@ def project_at(d) -> tuple[str, dict] | None:
     return (doc["name"], doc) if doc else None
 
 
+def holding(folder) -> tuple[str, dict] | None:
+    """The registered project whose workspace holds this folder, by identity (gitdirs.holder: the nearest, as named, then
+    as it resolves; another case, Unicode form or firmlink of the folder is the same folder), a project with a switch
+    record winning a tie (docs/design/git-broker.md, "Switch state", r5). For the lookups where a miss carries on."""
+    docs = {name: {**doc, "name": name} for name, doc in hubconf.projects().items()}
+    roots = {name: ws for name, doc in docs.items() if (ws := hubconf.path((doc.get("paths") or {}).get("workspace")))}
+    name = gitdirs.holder(folder, roots, prefer={n for n, d in docs.items() if isinstance(d.get("switch"), dict)})
+    return (name, docs[name]) if name else None
+
+
 def op_lock(folder, git_dir=None) -> pathlib.Path:
     """The folder the platform's git work in this repo or worktree is serialized on (with-lock.sh, memory_paths.locked):
     <its git dir>/<REPO_LOCK>, or, for a project whose git goes through the platform (docs/design/git-broker.md, step 5,
@@ -263,7 +273,7 @@ def op_lock(folder, git_dir=None) -> pathlib.Path:
     gd = pathlib.Path(git_dir) if git_dir is not None else (found.git_dir if found else None)
     if gd is None:
         raise Unavailable(f"{folder} is in no repo")
-    at = project_at(folder)
+    at = holding(folder)   # by identity: the owner and the project take the same lock however the folder is named
     if at and policy.git_platform(at[1]):
         top = found.top if found is not None else (gitdirs.dirs(folder) or gitdirs.Dirs(pathlib.Path(folder), gd, gd)).top
         return policy.platform_dir(top, at[1]) / names.REPO_LOCK
@@ -284,7 +294,7 @@ def sandbox_of(cwd) -> tuple[str, dict] | None:
     docs = {name: {**doc, "name": name} for name, doc in hubconf.projects().items()}
     roots = {name: ws for name, doc in docs.items()
              if (ws := hubconf.path((doc.get("paths") or {}).get("workspace"))) and isolation.sandboxed(doc)}
-    name = gitdirs.holder(cwd, roots)
+    name = gitdirs.holder(cwd, roots, prefer={n for n, d in docs.items() if isinstance(d.get("switch"), dict)})
     return (name, docs[name]) if name else None
 
 

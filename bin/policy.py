@@ -316,14 +316,17 @@ def platform_dir(top, doc: dict | None, git_dir=None) -> pathlib.Path:
 
 def project_at(folder) -> dict | None:
     """The registry entry of the project whose workspace holds folder (the nearest; its worktrees under it included), by
-    path only, never git; None outside every project. Its name is in it."""
+    path only, never git; None outside every project. Its name is in it. On a tie the project with a switch record wins
+    (docs/design/git-broker.md, "Switch state", r5): an entry overlapping a recorded folder is published with no
+    paths, and two recorded ones overlapping are both fenced."""
     real = pathlib.Path(folder).resolve()
     best = None
     for name, doc in hubconf.projects().items():
         ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
         ws = ws.resolve() if ws else None
-        if ws and real.is_relative_to(ws) and (best is None or len(ws.parts) > len(best[1].parts)):
-            best = ({**doc, "name": name}, ws)
+        rank = (len(ws.parts), isinstance(doc.get("switch"), dict)) if ws else None
+        if ws and real.is_relative_to(ws) and (best is None or rank > best[1]):
+            best = ({**doc, "name": name}, rank)
     return best[0] if best else None
 
 

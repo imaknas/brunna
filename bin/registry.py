@@ -229,6 +229,7 @@ import names  # noqa: E402
 import project_data  # noqa: E402
 import i18n  # noqa: E402
 import isolation  # noqa: E402
+import switch_state  # noqa: E402
 import tiers  # noqa: E402
 
 import yaml  # noqa: E402
@@ -242,7 +243,8 @@ TOP = {"v", "name", "type", "purpose", "paths", "memory", "privacy", "runtime", 
 TOP_V2 = TOP | {"tests", "code", "inputs", "commit_gate"}
 # what the index's documents are: 2 = project v2 (v1 files upgraded as they are read). Readers that need v2 fields
 # (merge-branch) refuse an index of an older format; registry.refresh never overwrites a newer one
-INDEX_FORMAT = 2
+INDEX_FORMAT = 3   # 3: a project with a switch record is published overlaid (switch_overlay); older code must not
+#                   overwrite such an index, nor decide from it (git-broker.md, "Switch state", r3)
 MOMENTS = ("commit", "merge", "nightly", "deploy")
 TIER_KEYS = {"tier", "run", "when", "paths", "jobs"}
 ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
@@ -283,6 +285,8 @@ def dirs(doc: dict) -> dict[str, pathlib.Path | None]:
         return {"runtime": hubconf.ROOT, "workspace": hubconf.ROOT, "hub": hubconf.ROOT}
     ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
     rt = hubconf.p("services_root") / name if doc.get("runtime") is not None else None
+    if isinstance(sw := doc.get("switch"), dict):   # a recorded project: its runtime folder is the record's (switch_overlay)
+        rt = pathlib.Path(sw["runtime"]) if sw.get("runtime") else None
     return {"runtime": rt, "workspace": ws, "hub": hubconf.ROOT}
 
 
@@ -495,6 +499,15 @@ def capabilities() -> dict[str, dict]:
     return hubconf.capabilities()
 
 
+_recorded = threading.local()   # the names with a switch record, while switch_overlay validates their overlaid docs
+
+
+def exempt(name) -> bool:
+    """name is in service_sandbox_exempt, and isn't a project with a switch record: isolation.sandboxed ignores the
+    exemption for one (git-broker.md, "Switch state", S3), so its overlaid doc is validated without the exempt rules."""
+    return name in (hubconf.get("service_sandbox_exempt", []) or []) and name not in getattr(_recorded, "names", ())
+
+
 def validate_enforce(doc: dict) -> list[str]:
     enf = doc.get("enforce")
     if enf is None:
@@ -511,7 +524,7 @@ def validate_enforce(doc: dict) -> list[str]:
     if enf.get("git") and not enf.get("sandbox"):
         return [_("enforce.git needs enforce.sandbox: true")]
     # an exempt project's services and jobs get no sandbox at all, so nothing would render the fence
-    if enf.get("git") and doc.get("name") in (hubconf.get("service_sandbox_exempt", []) or []):
+    if enf.get("git") and exempt(doc.get("name")):
         return [_("enforce.git can't be on for a project in service_sandbox_exempt: its services and jobs run with no "
                   "sandbox")]
     # git_drivers: drivers of the owner's git this project uses, for the broker to run (git-broker.md step 3 slice 4;
@@ -592,7 +605,7 @@ def validate_git_push(doc: dict, enf: dict) -> list[str]:
         return [_("enforce.git_push needs enforce.sandbox: true (an unsandboxed project pushes with git as usual)")]
     if not origin_pushable((doc.get("paths") or {}).get("origin")):
         return [_("enforce.git_push needs a paths.origin brunna push contacts (a URL, host:path or an absolute path)")]
-    if doc.get("name") in (hubconf.get("service_sandbox_exempt", []) or []):
+    if exempt(doc.get("name")):
         return [_("enforce.git_push can't be on for a project in service_sandbox_exempt: its jobs, the push's bundler "
                   "included, run with no sandbox")]
     return []
@@ -1427,6 +1440,10 @@ def letter_errors(new: dict, cur: dict | None, sender: str, index: dict | None) 
     if index:
         held = {n: labels(n, d) for n, d in [*index["projects"].items(), *(index.get("modules") or {}).items()]}
         errs += label_clashes(sender, new, held, labels(sender, cur))
+    # a recorded project's runtime folder is pinned by its switch record (git-broker.md, "Switch state", S3)
+    if new.get("runtime") is None and cur.get("runtime") is not None and switch_state.present(sender):
+        errs.append(_("runtime can't be removed while the project's switch record stands (its runtime folder is "
+                      "pinned): the owner runs `brunna git-broker off {project}` first", project=sender))
     return errs
 
 
@@ -1811,6 +1828,212 @@ def _write_if_changed(path: pathlib.Path, text: str) -> None:
     hubconf.write_atomic(path, text)
 
 
+# ---------- the switch record (docs/design/git-broker.md, "Switch state: the rebuild's record is the authority", r5) ----------
+# While <state>/git-broker/<project>/switch.json exists (switch_state), the project is published switched on whatever its
+# YAML says, with the record's folders; any other entry overlapping a recorded folder is published disabled. Only the
+# rebuild writes a record and only `git-broker off` removes one, each under switch_lock and followed by a publish.
+
+SWITCH_OFF_HINT = "brunna git-broker off {project}"
+
+
+def still_on(project: str) -> str:
+    return _("still switched on: run `brunna git-broker off {project}` to switch it off", project=project)
+
+
+def recorded_folders(rec) -> list[tuple[str, str | None]]:
+    return switch_state.folders(rec)
+
+
+def entry_folders(doc: dict, stem: str) -> list:
+    """The folders an entry decides by: its workspace, runtime folder and allow_write."""
+    d = dirs({**doc, "name": stem})
+    return [x for x in (d.get("workspace"), d.get("runtime")) if x] + \
+        [hubconf.path(p) for p in doc.get("allow_write") or [] if isinstance(p, str)]
+
+
+def paths_differ(stem: str, doc: dict | None, rec: dict) -> list[str]:
+    """How an entry's folders differ from its record's (empty: they match). doc: the YAML as read, or None."""
+    if doc is None:
+        return []
+    out = []
+    ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
+    if not ws or not switch_state.same(ws, rec["workspace"], (rec.get("ids") or {}).get("workspace")):
+        out.append(_("its workspace is {path}, the record's is {recorded}", path=ws, recorded=rec["workspace"]))
+    want = rec.get("runtime")
+    has = doc.get("runtime") is not None
+    rt = hubconf.p("services_root") / stem if has else None
+    if want and not has:
+        out.append(_("it has no runtime: key, the record has the runtime folder {recorded}", recorded=want))
+    elif want and not switch_state.same(rt, want, (rec.get("ids") or {}).get("runtime")):
+        out.append(_("its runtime folder is {path}, the record's is {recorded}", path=rt, recorded=want))
+    elif not want and has:
+        out.append(_("it has a runtime folder ({path}), the record has none", path=rt))
+    return out
+
+
+def fenced(doc: dict, stem: str, rec, yaml_doc: dict | None, yaml_present: bool) -> dict:
+    """doc as published while the record stands: enforce on, the record's folders, and switch (a copy: the per-entry
+    cache never holds an overlay)."""
+    doc = copy.deepcopy(doc)
+    doc["name"] = stem
+    enf = dict(doc.get("enforce") or {})
+    enf.update(sandbox=True, git="platform")
+    doc["enforce"] = enf
+    sw = {"state": rec.get("state"), "yaml_present": yaml_present,
+          "yaml_enforce": copy.deepcopy((yaml_doc or {}).get("enforce")) if yaml_doc is not None else None}
+    if switch_state.valid(rec):
+        doc["paths"] = {**(doc.get("paths") or {}), "workspace": rec["workspace"]}
+        sw.update(at=rec.get("at"), workspace=rec["workspace"], runtime=rec.get("runtime"))
+    else:   # unreadable: no folders known, none published (a by-folder lookup can't land on it)
+        doc["paths"] = {k: v for k, v in (doc.get("paths") or {}).items() if k != "workspace"}
+        doc.pop("allow_write", None)
+        sw["runtime"] = None
+    doc["switch"] = sw
+    return doc
+
+
+def minimal_fenced(stem: str, rec) -> dict:
+    """A recorded project with no YAML and no earlier publish: the name, the paths, enforce; no services or jobs."""
+    return fenced({"v": 2, "name": stem}, stem, rec, None, False)
+
+
+def disabled(stem: str, others: list[str]) -> dict:
+    """An entry overlapping a recorded folder (r4 B-1, r5): no services, jobs or session settings, and no paths,
+    runtime or allow_write, so no by-folder lookup lands on it. Never its last valid doc."""
+    return {"v": 2, "name": stem, "enforce": {"sandbox": True}, "disabled": {"overlaps": sorted(others)}}
+
+
+def switch_overlay(projects: dict, read: dict, last: dict, old: dict, recs: dict, stems: set[str],
+                   errors: dict) -> dict[str, str]:
+    """projects (as validated) with every recorded project fenced and every overlapping entry disabled, in place.
+    Returns the notices for recorded projects whose YAML says otherwise (doctor, the status page, registry.py check)."""
+    notices: dict[str, str] = {}
+    if not recs:
+        return notices
+    oldp = old.get("projects") or {}
+    folders = {n: recorded_folders(r) for n, r in recs.items()}
+    for stem, rec in sorted(recs.items()):
+        yaml_doc = read.get(stem)
+        present = stem in stems
+        base = projects.get(stem)
+        if base is not None and platform_doc(base, stem):
+            errors.setdefault(stem, []).append(_("a switch record for the platform's own entry is ignored"))
+            continue
+        errs = []
+        if not switch_state.valid(rec):
+            errs.append(_("its switch record can't be read: it is published fenced, with no folders; run `brunna "
+                          "git-broker off {project}` to switch it off", project=stem))
+            src = oldp.get(stem) or base
+            projects[stem] = fenced(src, stem, rec, yaml_doc, present) if src else minimal_fenced(stem, rec)
+            errors.setdefault(stem, []).extend(errs)
+            continue
+        if (differ := paths_differ(stem, yaml_doc if yaml_doc is not None else base, rec)):
+            errs.append(_("its paths differ from the ones recorded when it was rebuilt ({what}); the recorded ones "
+                          "are kept. {still}", what="; ".join(differ), still=still_on(stem)))
+        if base is None:
+            src = oldp.get(stem)
+            doc = fenced(src, stem, rec, None, present) if src else minimal_fenced(stem, rec)
+        else:
+            doc = fenced(base, stem, rec, yaml_doc, present)
+            check = {k: v for k, v in doc.items() if k != "switch"}
+            if check.get("runtime") is None and rec.get("runtime"):
+                check["runtime"] = {}
+            if (verrs := validate(check, stem)):
+                errs.append(_("its entry with the switch on doesn't validate ({errors}); its last valid fenced doc is "
+                              "kept", errors="; ".join(map(str, verrs))[:500]))
+                src = oldp.get(stem)
+                doc = fenced(src, stem, rec, yaml_doc, present) if src else minimal_fenced(stem, rec)
+        projects[stem] = doc
+        if errs:
+            errors.setdefault(stem, []).extend(errs)
+        yenf = (yaml_doc or {}).get("enforce") or {}
+        if not present:
+            notices[stem] = _("{project}'s registry entry is gone, but its switch record stands: {still}",
+                              project=stem, still=still_on(stem))
+        elif yaml_doc is not None and not (yenf.get("sandbox") is True and yenf.get("git") == "platform"):
+            notices[stem] = _("{project}'s registry entry has enforce.git off, but its switch record stands: {still}",
+                              project=stem, still=still_on(stem))
+        elif stem in (hubconf.get("service_sandbox_exempt", []) or []):
+            notices[stem] = _("{project} is in service_sandbox_exempt, which doesn't apply while its switch record "
+                              "stands: take it out of service_sandbox_exempt, or run `brunna git-broker off "
+                              "{project}`", project=stem)
+        elif differ:
+            notices[stem] = _("{project}'s registry entry moved its folders, but its switch record stands: {still}",
+                              project=stem, still=still_on(stem))
+    # two recorded projects overlapping each other: both stay fenced (r5 N-2), the error is reported
+    for a in sorted(recs):
+        for b in sorted(recs):
+            if a < b and any(switch_state.overlap(p, folders[b]) for p, _i in folders[a]):
+                for x, y in ((a, b), (b, a)):
+                    errors.setdefault(x, []).append(_("its recorded folders overlap {other}'s, which also has a "
+                                                      "switch record", other=y))
+    # every other entry overlapping a recorded folder: published disabled (r4 B-1)
+    for stem in sorted(projects):
+        if stem in recs or platform_doc(projects[stem], stem):
+            continue
+        src = read.get(stem) or last.get(stem) or projects[stem]
+        try:
+            mine = entry_folders(src, stem)
+        except Exception:   # noqa: BLE001 (an entry whose folders can't be told is taken for overlapping)
+            mine = None
+        hit = sorted(n for n, fs in folders.items() if fs and (mine is None or any(switch_state.overlap(p, fs)
+                                                                                   for p in mine)))
+        if hit:
+            projects[stem] = disabled(stem, hit)
+            errors.setdefault(stem, []).append(
+                _("its folders (workspace, runtime folder or allow_write) are, hold or sit inside {others}'s, with a "
+                  "switch record: it is published disabled (no services, jobs or "
+                  "session settings) until they no longer overlap", others=", ".join(hit)))
+    return notices
+
+
+class SwitchRefused(RuntimeError):
+    """The switch record can't be changed now (said by the message)."""
+
+
+@contextlib.contextmanager
+def switch_lock():
+    """The registry's refresh lock, exclusive, for a change to a switch record and the publish that follows it. Raises
+    SwitchRefused from a linked worktree, from code the checkout moved on from, or when the lock isn't free."""
+    if hubconf.worktree_lookup():
+        raise SwitchRefused(_("{root} is a linked worktree of the hub; a switch record changes only from the main "
+                              "checkout ({main})", root=hubconf.ROOT, main=hubconf.MAIN))
+    if superseded():
+        raise SwitchRefused(_("this process runs code the checkout has moved on from; run the command again"))
+    with refresh_lock(exclusive=True) as held:
+        if not held:
+            raise SwitchRefused(held.why)
+        yield
+
+
+def publish_switch(without: set[str] | frozenset = frozenset()) -> dict | None:
+    """Inside switch_lock: the index computed and published (as if the records named in without were absent). The
+    index when it was published; None when it wasn't (wrong_registry, superseded, a listing that failed…)."""
+    global PUBLISHED
+    PUBLISHED = False
+    try:
+        index = _refresh(True, False, False, without=frozenset(without))
+    except NoIndex:
+        return None
+    return index if PUBLISHED else None
+
+
+def yaml_entry(stem: str) -> dict | None:
+    """The registry file's own entry, validated, with no overlay (None: missing or invalid): what the rebuild's
+    precondition reads (S7)."""
+    f = hubconf.registry_dir() / f"{stem}.yaml"
+    try:
+        doc = yaml.safe_load(f.read_text())
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return None
+    try:
+        if validate(doc, stem):
+            return None
+    except Exception:   # noqa: BLE001
+        return None
+    return normalise(tiers.upgrade(doc))
+
+
 PUBLISHED = False   # this process's refresh wrote index.json (registry.py check --rebuild says when it didn't; "generated"
 #                     has a resolution of a second, so comparing it can't tell a publish from one in the same second)
 
@@ -1840,8 +2063,15 @@ def refresh(only: list[str] | None = None, rebuild: bool = False, computed: bool
         return _refresh(live, rebuild, computed)
 
 
-def _refresh(live: bool, rebuild: bool, computed: bool) -> dict:
-    """refresh() with the lock held when live."""
+def _refresh(live: bool, rebuild: bool, computed: bool, without: frozenset = frozenset()) -> dict:
+    """refresh() with the lock held when live. without: switch records computed as if absent (git-broker off)."""
+    try:
+        return _refresh_index(live, rebuild, computed, without)
+    finally:
+        _recorded.names = ()
+
+
+def _refresh_index(live: bool, rebuild: bool, computed: bool, without: frozenset) -> dict:
     if live:
         if CACHE == hubconf.REGISTRY_INDEX.parent:   # the live cache: the one in .state moved over once (11-08)
             hubconf.moved_from_state(CACHE)
@@ -1865,6 +2095,17 @@ def _refresh(live: bool, rebuild: bool, computed: bool) -> dict:
         who = record_refusal(why, reg) if live else ""
         print(f"registry: {why}\n  {who}", file=sys.stderr)
         return {**old, "errors": {**(old.get("errors") or {}), "(registry)": [why, who]}}
+    # the switch records, listed under the lock before anything is written (S2): a listing that fails keeps the old index
+    try:
+        recs = {n: r for n, r in switch_state.listing(hubconf.STATE).items() if n not in without}
+        _recorded.names = set(recs)   # their entries validate without the exempt rules (exempt())
+    except OSError as e:
+        why = _("the switch records ({path}) can't be listed ({error}); the index isn't rebuilt",
+                path=hubconf.STATE / "git-broker", error=e.strerror or e)
+        print(f"registry: {why}", file=sys.stderr)
+        if live and not computed:
+            return published(why)
+        return {**old, "errors": {**(old.get("errors") or {}), "(registry)": [why]}}
     # The platform's own registry entry is read wherever registry_dir is, and always from the platform repo: a file
     # with the same name in the user's registry (e.g. an extra copy made during the move) isn't used, or the
     # platform's updates to its own entry would never take effect
@@ -1913,14 +2154,27 @@ def _refresh(live: bool, rebuild: bool, computed: bool) -> dict:
                 _write_if_changed(CACHE / f"{stem}.json", written(read[stem]))
         elif stem in last:   # keep using the last valid version (upgraded too: it may predate v2)
             projects[stem] = last[stem]
-    # projects whose registry file was deleted: drop the cache too (deleting the entry = removing the project)
+    # projects whose registry file was deleted: drop the cache too (deleting the entry = removing the project), but
+    # never a recorded one's (its last valid doc stands while the record does)
     for c in CACHE.glob("*.json") if live and not superseded() else []:
-        if c.name != "index.json" and c.stem not in {f.stem for f in files}:
+        if c.name != "index.json" and c.stem not in {f.stem for f in files} and c.stem not in recs:
             c.unlink()
+    for stem in recs:   # a recorded project whose file is gone: its last valid doc, as cached
+        if stem not in projects:
+            try:
+                last[stem] = readable(tiers.upgrade(json.loads((CACHE / f"{stem}.json").read_text())))
+                written(last[stem])
+                projects[stem] = last[stem]
+            except Exception:   # noqa: BLE001 (none: switch_overlay publishes the old doc or the minimal one)
+                pass
     errors.update(mod_errors)
+    # before every index-wide computation below (r5 N-1)
+    switched = switch_overlay(projects, read, last, old, recs, {f.stem for f in files}, errors)
     index = {"v": 1, "format": INDEX_FORMAT, "generated": datetime.datetime.now().isoformat(timespec="seconds"), "registry_dir": str(reg.resolve()),
              "projects": projects, "modules": modules, "errors": errors}
     index["refused"] = {}   # filled below; scheduler_jobs adds what it can't read
+    if switched:
+        index["switched"] = switched
     if (cycles := job_cycles(index)):
         errors["(jobs)"] = [_("after:/before: form a cycle, these jobs would wait for each other forever: {cycle}", cycle=c)
                             for c in cycles]
@@ -2524,6 +2778,10 @@ def main() -> int:
     # jobs that don't run although their entry is valid (listed, not counted as invalid)
     for job, why in sorted({**(index.get("refused") or {}), **rules_refused(index)}.items()):
         if not args or job.split("/", 1)[0] in names:
+            print(f"! {why}")
+    # a recorded project whose entry says otherwise: the edit alone switches nothing off (git-broker.md, "Switch state")
+    for n, why in sorted((index.get("switched") or {}).items()):
+        if not args or n in names:
             print(f"! {why}")
     return 1 if bad else 0
 

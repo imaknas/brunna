@@ -613,6 +613,9 @@ def main() -> None:
                                 more=_("; … ({n} in all)", n=len(errs)) if len(errs) > 4 else "")))
     for why in (reg_info.get("refused") or {}).values():   # a valid entry whose job alone doesn't run
         alerts.append(("notify", why))
+    # a project whose switch record stands while its entry says otherwise (docs/design/git-broker.md, "Switch state")
+    for why in (reg_info.get("switched") or {}).values():
+        alerts.append(("notify", why))
     try:   # skills waiting for the owner's review (bin/skills_sync.py remind; docs/design/skills-sync.md)
         import skills_sync
         for proj, row in skills_sync.pending_rows():

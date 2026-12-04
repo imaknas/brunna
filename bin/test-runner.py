@@ -173,16 +173,21 @@ def roots(doc: dict) -> list[pathlib.Path]:
 
 def claimant(path: pathlib.Path) -> tuple[str, dict] | None:
     """The sandboxed project whose folders hold this path (the deepest root when they nest), by path alone: never what
-    git in it says, since a sandboxed project writes its repo's pointers (commondir, a worktree's .git file)."""
-    real = pathlib.Path(os.path.realpath(path))
-    best = None
+    git in it says, since a sandboxed project writes its repo's pointers (commondir, a worktree's .git file).
+    By identity (gitdirs.holder: the nearest root, as named, then as it resolves; another case or Unicode form of a
+    root is the root), a project with a switch record winning a tie (docs/design/git-broker.md, "Switch state", r5)."""
+    import gitdirs
+    docs, keyed, prefer = {}, {}, set()
     for name, doc in hubconf.projects().items():
         if (doc.get("enforce") or {}).get("sandbox") is not True:
             continue
-        for r in roots({**doc, "name": name}):
-            if (real == r or r in real.parents) and (best is None or len(r.parts) > len(best[2].parts)):
-                best = (name, doc, r)
-    return (best[0], best[1]) if best else None
+        docs[name] = doc
+        for i, r in enumerate(roots({**doc, "name": name})):
+            keyed[(name, i)] = r
+            if isinstance(doc.get("switch"), dict):
+                prefer.add((name, i))
+    got = gitdirs.holder(path, keyed, prefer=prefer)
+    return (got[0], docs[got[0]]) if got else None
 
 
 def same_project(claimed, found: tuple[str, dict], top: pathlib.Path, common: pathlib.Path) -> tuple[str, dict]:

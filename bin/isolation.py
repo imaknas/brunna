@@ -133,7 +133,12 @@ def guarantees() -> list[str]:
 
 def sandboxed(doc: dict) -> bool:
     """The project's own services and command jobs run isolated (bin/sandboxed-run). hub.json's
-    service_sandbox_exempt holds projects back temporarily (owner's decision, until they're fixed)."""
+    service_sandbox_exempt holds projects back temporarily (owner's decision, until they're fixed). A project published
+    with a switch record (the doc's switch field, registry.switch_overlay) is sandboxed whatever the exemption says
+    (docs/design/git-broker.md, "Switch state"): decided from the doc, never by reading the record here, so a sandboxed
+    reader's denied read is never taken for a record."""
+    if isinstance(doc.get("switch"), dict):
+        return True
     enf = doc.get("enforce")
     return isinstance(enf, dict) and enf.get("sandbox") is True \
         and doc.get("name") not in (hubconf.get("service_sandbox_exempt", []) or [])

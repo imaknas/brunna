@@ -262,7 +262,7 @@ def all_jobs(log_errors: bool = False) -> tuple[list[dict], dict]:
         except Exception as e:
             by_rules = {"*": str(e)}
         info.update(renames=renames, skipped=skipped, errors={**index["errors"], **info["errors"]},
-                    refused={**(index.get("refused") or {}), **by_rules})
+                    refused={**(index.get("refused") or {}), **by_rules}, switched=index.get("switched") or {})
         # module jobs have old names too
         for d in [*index["projects"].values(), *(index.get("modules") or {}).values()]:
             for j in d.get("jobs") or []:

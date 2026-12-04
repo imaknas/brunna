@@ -40,10 +40,10 @@ Scheduled job b/nodetail has been failing since <TS> (see the log)
 [exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {'(registry)': ["RuntimeError('boom')"]}, 'broken': {'(registry)': {'group': '(registry)', 'why': 'RuntimeError'}}})]
 [<TS>] The project registry can't be read (RuntimeError('boom')); this tick runs only schedule.yaml
 === registry unreadable, with its last index
-[exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {'(registry)': ["RuntimeError('boom')"]}, 'broken': {'(registry)': {'group': '(registry)', 'why': 'RuntimeError'}}, 'refused': {}})]
+[exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {'(registry)': ["RuntimeError('boom')"]}, 'broken': {'(registry)': {'group': '(registry)', 'why': 'RuntimeError'}}, 'refused': {}, 'switched': {}})]
 [<TS>] The project registry can't be read (RuntimeError('boom')); this tick runs it as it was last read
 === fields that can't be used
-[exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {}, 'broken': {'a': {'group': '(schedule.yaml)', 'why': "time can't be used (a time is a quoted HH:MM, a date YYYY-MM-DD)"}, '(entry 2 of schedule.yaml)': {'group': '(schedule.yaml)', 'why': "it isn't a mapping"}, 'b': {'group': '(schedule.yaml)', 'why': "days_of_month can't be used (a list of days or months)"}, 'c': {'group': '(schedule.yaml)', 'why': 'it has no command'}, 'd': {'group': '(schedule.yaml)', 'why': "max_attempts_per_day can't be used (a number)"}, 'e': {'group': '(schedule.yaml)', 'why': "after can't be used (a list of job names)"}, '(entry 7 of schedule.yaml)': {'group': '(schedule.yaml)', 'why': 'it has no name'}}, 'refused': {}})]
+[exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {}, 'broken': {'a': {'group': '(schedule.yaml)', 'why': "time can't be used (a time is a quoted HH:MM, a date YYYY-MM-DD)"}, '(entry 2 of schedule.yaml)': {'group': '(schedule.yaml)', 'why': "it isn't a mapping"}, 'b': {'group': '(schedule.yaml)', 'why': "days_of_month can't be used (a list of days or months)"}, 'c': {'group': '(schedule.yaml)', 'why': 'it has no command'}, 'd': {'group': '(schedule.yaml)', 'why': "max_attempts_per_day can't be used (a number)"}, 'e': {'group': '(schedule.yaml)', 'why': "after can't be used (a list of job names)"}, '(entry 7 of schedule.yaml)': {'group': '(schedule.yaml)', 'why': 'it has no name'}}, 'refused': {}, 'switched': {}})]
 [<TS>] job 'a' isn't scheduled: time can't be used (a time is a quoted HH:MM, a date YYYY-MM-DD)
 [<TS>] job '(entry 2 of schedule.yaml)' isn't scheduled: it isn't a mapping
 [<TS>] job 'b' isn't scheduled: days_of_month can't be used (a list of days or months)
@@ -52,7 +52,7 @@ Scheduled job b/nodetail has been failing since <TS> (see the log)
 [<TS>] job 'e' isn't scheduled: after can't be used (a list of job names)
 [<TS>] job '(entry 7 of schedule.yaml)' isn't scheduled: it has no name
 === schedule.yaml isn't a list
-[exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {}, 'broken': {'(schedule.yaml)': {'group': '(schedule.yaml)', 'why': 'it must be a list under jobs:'}}, 'refused': {}})]
+[exit ([], {'alias': {}, 'renames': {}, 'skipped': [], 'errors': {}, 'broken': {'(schedule.yaml)': {'group': '(schedule.yaml)', 'why': 'it must be a list under jobs:'}}, 'refused': {}, 'switched': {}})]
 [<TS>] schedule.yaml can't be used, none of its jobs run (it must be a list under jobs:)
 === told
 ('scheduler-broken:old', [], 'Everything of old can be scheduled again')

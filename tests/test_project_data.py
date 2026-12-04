@@ -524,7 +524,7 @@ class Backup(Base):
                 mock.patch.object(backup, "CFG", {"include": [], "exclude": []}), \
                 mock.patch.object(backup, "owner_included", return_value=[]):
             self.assertEqual(backup.included(), [d.resolve()])
-            self.assertEqual(backup.excludes(), [f"{d.resolve()}/models"])
+            self.assertEqual([x for x in backup.excludes() if x not in backup.switch_excludes()], [f"{d.resolve()}/models"])
             self.assertTrue(backup.covers(d / "rec.wav"))
             self.assertFalse(backup.covers(d / "models" / "m.pt"))
 

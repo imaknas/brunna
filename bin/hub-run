@@ -64,11 +64,11 @@ def say(msg: str) -> None:
 
 def find_workspace() -> pathlib.Path | None:
     """The project folder this runs in: its workspace, or its runtime folder (a service's or job's cwd)."""
+    import registry
     cwd = pathlib.Path.cwd().resolve()
     best = None
-    services = hubconf.p("services_root")
-    for name, doc in hubconf.projects().items():
-        for ws in (hubconf.workspace(name), services / name if services and doc.get("runtime") is not None else None):
+    for name, doc in hubconf.projects().items():   # the runtime folder as registry.dirs derives it (a switch record's)
+        for ws in (hubconf.workspace(name), registry.dirs({**doc, "name": name})["runtime"]):
             if not ws:
                 continue
             ws = ws.resolve()

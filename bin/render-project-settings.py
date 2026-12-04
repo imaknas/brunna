@@ -1706,7 +1706,7 @@ def worktree(folder: str) -> int:
     had them since it was made; this covers one made any other way, and settings changed since."""
     import isolation
     import project_git
-    found = project_git.project_at(folder)
+    found = project_git.holding(folder)   # by identity: a miss here would write no settings (git-broker.md, "Switch state")
     if not found or not isolation.sandboxed(found[1]):
         return 0
     try:

@@ -1155,6 +1155,51 @@ def roster_projects() -> dict[str, dict]:
             continue
         enf = roster_enforce(text)
         out[f.stem] = {"name": f.stem, "paths": roster_paths(text), **({"enforce": enf} if enf else {}), "_roster": True}
+    return roster_switch(out)
+
+
+def roster_switch(out: dict[str, dict], state: pathlib.Path | None = None) -> dict[str, dict]:
+    """The roster with the switch records applied as registry.refresh applies them (docs/design/git-broker.md, "Switch
+    state", r4 nit): a recorded project fenced with the record's folders, an entry overlapping one disabled (no
+    paths). Inside a sandbox, where the platform's state can't be read (isolation.platform_readable), the records
+    aren't read: a denied read is never taken for a record. A records folder that can't be listed raises OSError."""
+    state = state or STATE
+    try:
+        os.lstat(state / "git-broker")
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.ENOTDIR):   # no records (switch_state.ABSENT)
+            return out
+        import isolation
+        if not isolation.platform_readable():
+            return out
+        raise
+    import isolation
+    import switch_state
+    if not isolation.platform_readable():
+        return out
+    recs = switch_state.listing(state)
+    if not recs:
+        return out
+    folders = {n: switch_state.folders(r) for n, r in recs.items()}
+    for name, rec in recs.items():
+        doc = dict(out.get(name) or {"name": name, "paths": {}, "_roster": True})
+        doc["enforce"] = {**(doc.get("enforce") or {}), "sandbox": True, "git": "platform"}
+        paths = {k: v for k, v in (doc.get("paths") or {}).items() if k != "workspace"}
+        if switch_state.valid(rec):
+            paths["workspace"] = rec["workspace"]
+        doc["paths"] = paths
+        doc["switch"] = {"state": rec.get("state"), "at": rec.get("at"), "runtime": rec.get("runtime"),
+                         "workspace": rec.get("workspace"), "yaml_present": name in out,
+                         "yaml_enforce": (out.get(name) or {}).get("enforce")}
+        out[name] = doc
+    for name, doc in list(out.items()):
+        if name in recs:
+            continue
+        ws = path((doc.get("paths") or {}).get("workspace"))
+        hit = sorted(n for n, fs in folders.items() if ws and fs and switch_state.overlap(ws, fs))
+        if hit:
+            out[name] = {"name": name, "paths": {}, "enforce": {"sandbox": True}, "disabled": {"overlaps": hit},
+                         "_roster": True}
     return out
 
 

@@ -22,7 +22,8 @@ project's to set, not the platform's to follow.
   holder(cwd, roots) → key | None
     Which of {key: folder} holds cwd: the nearest as cwd names it, then the nearest as it resolves. By the file, not the spelling
     (BOX/sub, another Unicode form, //, open/../box all name box), and a link on the way is no folder of the target's: a
-    box/sub swapped for a link to another root is still under box.
+    box/sub swapped for a link to another root is still under box. prefer: keys that win when two roots are the same
+    folder (a project with a switch record, docs/design/git-broker.md "Switch state", r5).
   head(found) → str | None
     The commit HEAD names: a detached HEAD's id, or the branch it names as a loose ref (in common) or in packed-refs; None
     for an unborn branch, a reftable repo or anything unreadable. What `rev-parse HEAD` says, for a repo the platform owns
@@ -134,14 +135,16 @@ def main_checkout(found: Dirs) -> pathlib.Path | None:
     return main if main == found.top or confirmed(found) else None
 
 
-def holder(cwd, roots: dict):
+def holder(cwd, roots: dict, prefer=()):
     ids = {}
     for key, root in roots.items():
         try:
             st = os.stat(root)
         except OSError:
             continue
-        ids.setdefault((st.st_dev, st.st_ino), key)
+        got = ids.get((st.st_dev, st.st_ino))
+        if got is None or (key in prefer and got not in prefer):   # an identity tie: a preferred key wins
+            ids[(st.st_dev, st.st_ino)] = key
     raw = pathlib.Path(cwd)
     try:
         walks = (raw, raw.resolve())
