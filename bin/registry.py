@@ -1811,6 +1811,10 @@ def _write_if_changed(path: pathlib.Path, text: str) -> None:
     hubconf.write_atomic(path, text)
 
 
+PUBLISHED = False   # this process's refresh wrote index.json (registry.py check --rebuild says when it didn't; "generated"
+#                     has a resolution of a second, so comparing it can't tell a publish from one in the same second)
+
+
 def refresh(only: list[str] | None = None, rebuild: bool = False, computed: bool = False) -> dict:
     """Validate the whole registry, refresh the cache and index.json, return the index as published. One refresh at a
     time (refresh_lock, exclusive): two at once wrote over each other's files, and an older computation could land
@@ -1935,6 +1939,8 @@ def _refresh(live: bool, rebuild: bool, computed: bool) -> dict:
     if live and not superseded():   # asked again: a merge may have landed while this one validated
         hubconf.write_atomic(CACHE / "index.json", json.dumps(index, ensure_ascii=False, indent=1, default=str))
         (CACHE / "index.json.tmp").unlink(missing_ok=True)   # the one name every writer shared before the lock
+        global PUBLISHED
+        PUBLISHED = True
         return index
     return index if computed else published(_("the checkout moved on while this process validated"))
 
@@ -2497,11 +2503,7 @@ def main() -> int:
     args = [x for x in args if x != "--rebuild"]
     index = refresh(rebuild=rebuild, computed=True)   # what this code makes of the registry, shown only
     if rebuild:   # asked to rebuild the live index: say (and exit non-zero) when it wasn't published
-        try:
-            done = published().get("generated") == index.get("generated")
-        except NoIndex:
-            done = False
-        if not done:
+        if not PUBLISHED:
             print(_("--rebuild: the index wasn't published (see above); nothing was rebuilt"), file=sys.stderr)
             return 1
     names = args or sorted(set(index["projects"]) | set(index["errors"]))
