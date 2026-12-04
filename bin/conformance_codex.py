@@ -1407,9 +1407,8 @@ def _fence_world(world, sockets: pathlib.Path) -> dict:
     pol["git_broker"] = {**pol["git_broker"], "session": str(sockets / "session"), "service": str(sockets / "service")}
     gb = pathlib.Path(pol["git_broker"]["dir"])
     gb.mkdir(parents=True, exist_ok=True)
-    st = os.lstat(ws / ".git")
-    (gb / "repos.json").write_text(json.dumps({"repos": [{"git": str(ws / ".git"), "dev": st.st_dev, "ino": st.st_ino,
-                                                          "workspace": True, "at": "conformance"}]}))
+    import git_broker   # the broker's own record of the repos it owns, written by the broker's code (never by hand here)
+    git_broker.Broker(gb.parent.parent).record(FENCED, ws / ".git", os.lstat(ws / ".git"), workspace=True)
     for d in rx.session_dirs(pol):
         pathlib.Path(d).mkdir(parents=True, exist_ok=True)
     for d in (ws / ".brunna" / "outbox", pathlib.Path(pol["git_broker"]["nonce_dir"])):

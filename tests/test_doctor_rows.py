@@ -198,6 +198,7 @@ class Doctor(unittest.TestCase):
         import git_broker
         import git_hooks
         import isolation
+        import registry
         import upgrade
         patches = [
             # the compiler's lookup is the machine's (other test classes borrow this method: Doctor's answer is theirs too)
@@ -209,6 +210,9 @@ class Doctor(unittest.TestCase):
                                          "AGENT_HUB_SECRETS": str(self.tmp / "secrets"), "HOME": str(self.tmp / "home")}),
             mock.patch.object(hubconf, "_cfg", self.cfg),
             mock.patch.object(hubconf, "STATE", self.tmp / "state"),
+            # the registry's published index is this test's own too (a refresh inside doctor publishes; one left in the
+            # run's shared cache by another test would read as another registry's)
+            mock.patch.object(registry, "CACHE", self.tmp / "state" / "shared" / "registry"),
             mock.patch.object(hubconf, "service_manager", lambda: None),
             mock.patch.object(hubconf, "projects", lambda: self.projects),
             mock.patch.object(subprocess, "run", self.run_),
