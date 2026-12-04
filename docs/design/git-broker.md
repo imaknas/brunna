@@ -5092,50 +5092,119 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
-### Switch state: when a project counts as rebuilt (12-04)
+### Switch state: when a project counts as rebuilt (12-04, r2)
 
 Broker-wide: Claude's half (on main) and Codex's alike. It replaces every "is this project rebuilt?" in the step 4
 sections below. It lands before `git_broker.FINISHED` flips, and before any Codex item.
 
+**After its blind review (12-04): r2.** Four blocking findings:
+- the evidence sat in `repos.json`, which three writers rewrite outside any lock (B1);
+- "generation" was undefined, and a whole-`.state` restore is consistent with itself while `.git` isn't (B2);
+- services, jobs, tests, the runner and agent runs build unfenced sandboxes while the project is off without any session
+  render, so a switch off and on between two renders cleared nothing (B3);
+- the evidence was written before the rebuild had finished (B4).
+
+r2 moves the evidence to a file of its own and defines an epoch. It clears the evidence at the one place every
+sandbox's policy comes from, and writes it last.
+
 **The problem.** `git_broker.rebuilt()` reads only the workspace's entry in `repos.json`, written once by the rebuild.
-Nothing clears it: a project switched off keeps it, its sessions load settings that let them write `.git`, and when it
-is switched on again the record makes it count as rebuilt, so none of the switch steps run (the Codex design's sixth
-and seventh reviews). An invalidation marker beside it (r7) is one more thing a reader can forget to read.
+Nothing clears it: a project switched off keeps it, its sandboxes are built without the fence, and when it is switched
+on again the record makes it count as rebuilt, so none of the switch steps run.
 
-**The state is positive evidence, held in one place.** `repos.json` gains one field, `fenced_since`: the generation
-and time of the fenced render the rebuild made, written by the rebuild in the same step as that render, under the
-render lock (render-project-settings' own lock, below). It is the only evidence that the project's sessions are
-fenced:
-- **Every render path that writes the project's session settings without the fence, or removes them, clears it
-  first**, in the same locked write, before the first unfenced byte reaches a file: the periodic `write_project` and
-  `write_session_files`, `--worktree`, `session_worktree`'s `render_worktree`, `--renamed`, `unapply` and
-  `remove_session_files`. Clearing is a rewrite of `repos.json` by rename (atomic); a renderer that can't clear it
-  writes nothing;
-- **the rebuild re-reads `policy.git_platform` under the lock** before it records `fenced_since`; switched off by
-  then, it records nothing;
-- **a restore of `.state`** can't bring back a valid state out of step: the record is one file, and restored state
-  carries `fenced_since` only together with the rendered files' records of the same generation; where they differ, the
-  record counts as invalid.
+**The evidence and its lock.**
+- **`<state>/git-broker/<project>/switch.json`**, its own file (B1). It holds `{epoch, fenced: {epoch, at}}` and is
+  written by exactly two things, both under the lock below, each by write-to-temp and rename:
+  - the clear, which bumps `epoch` and drops `fenced`;
+  - the rebuild's record, which sets `fenced`.
 
-**Validity is checked when it is read: switched on now (`policy.git_platform`) and `fenced_since` present and matching
-the render records' generation.** One accessor, `git_broker.switch_state(project) -> "off" | "not rebuilt" | "rebuilt"`,
-which every reader uses and none re-derives: the broker (`Broker.recorded`, `records`, `context()`), `land`,
-`git_rebuild`'s preconditions, the Codex renderer's "the broker's record lists it" (`_fence_entries`), `holding` and
-`gated`, doctor's row, the status page, `unconfined(project)`, and `brunna`'s own status line (`agenthub` reads
-`rebuilt()` today). `rebuilt()` becomes a wrapper over it for the time they move, then goes. A record that can't be read
-is "not rebuilt".
+  `repos.json` and its writers (`drop_record`, `record`, `drop_records`) never touch it.
+- **The lock** (S1): `<state>/git-broker/<project>/switch.lock`, an `flock` per project (exclusive for the clear and
+  the record, shared for nothing else: readers don't take it). Its takers are the chokepoint below, the rebuild, and
+  render-project-settings' session-file writes. A session start (the worktree hook, hub-event) waits up to 10 s for it,
+  then refuses the folder with the reason (S5).
+- **The epoch** (B2): a counter in `switch.json`, monotonic. Every clear bumps it; fenced renders never do. The rebuild
+  notes the epoch when it starts its fenced render, and records `fenced` only if `epoch` is still that value under the
+  lock. Anything unfenced built in between has bumped it, and the rebuild refuses ("the project's sandboxes were built
+  unfenced during the rebuild; run it again").
+
+**The clear happens at the chokepoint** (B3). Every sandbox of a project is built from `policy.policy(name, …)`. That
+covers:
+- `sandboxed-run`: services, command jobs, `brunna test`'s tiers through `isolation.run_as_project`, and the
+  `project_git` jobs;
+- the capability runner and `seatbelt` / `landlock` through `policy.for_project`;
+- `lease-runner`, `pdf_renderer` and render-project-settings;
+- `runtime_claude`'s settings and lease settings.
+
+So computing a project's policy while the project is off (`registry.refresh()`, S6) and `switch.json` holds `fenced`
+clears it, under the lock, before `policy()` returns. Nothing can build an unfenced profile for the project without
+first invalidating the evidence. A clear that fails raises, and the caller builds nothing. That is the guarantee. Two
+builders don't go through it, and the build either routes them through it or keeps them as said here:
+- `runtime_codex.platform_settings` / `profile_entries` (llm.py's Codex runs: points, agent jobs, forks). They build
+  their profile from narrower policy calls (`notes_dir`, `secret_paths`, `credentials`). Such a run never starts in a
+  project's folder (`folder_refusal`), and denies `**/.git*` under each place it writes. Routed through the chokepoint
+  in the build;
+- installed services' `service_policy`, which aren't projects. Not concerned.
+
+The render-path clears from r1 (render-project-settings' paths, `render_worktree`, `--renamed`, `unapply`) stay only as
+belt-and-braces, since they all compute the policy first and the chokepoint has already cleared. Their predicate (S2)
+is about the outcome: "this render leaves, or found, a session folder without the complete fence". That includes a drift
+write-back and a file skipped. The routine `remove_session_files` at the end of a fenced render doesn't clear (S3).
+
+**Written last** (B4). The rebuild records `fenced` only after every repo it rebuilds has been swapped in and recorded
+in `repos.json`, and after the post-swap render. A rebuild that stops anywhere before that, or rebuilds only some of a
+multi-repo project's repos, reads "not rebuilt". It may leave a `before-*` folder behind, as a crash does today; the
+next rebuild says so. The rebuild gains a render step for Claude's half too: today it renders nothing, and
+render-project-settings' next tick does. The post-swap render runs for every installed runtime's session settings.
+
+**Validity is checked when read.** One accessor, `git_broker.switch_state(project) -> (state, at)` (N1), where `state`
+is "off", "not rebuilt" or "rebuilt". It reads:
+- **switched on now**, through `registry.refresh()` (S6, the same source the rebuild re-reads under the lock);
+- **`fenced` present with the current `epoch`**;
+- **the workspace repo's identity**: the broker's workspace record in `repos.json` whose `dev`/`ino` match the current
+  `.git`, as `Broker.recorded` checks today (B2). A `.state` restored onto a machine where `.git` was rebuilt or
+  recovered (backup restore, `recover-project.sh`) then reads "not rebuilt". A `.state` restore also drops
+  `switch.json` explicitly (the backup restore's step for `git-broker/`).
+
+A file that can't be read is "not rebuilt"; a project that can't be found in the registry is "off". Every reader uses
+it and none re-derives it:
+- the broker: `Broker.recorded`, `records`, `context()`;
+- `land` and `git_rebuild`'s preconditions;
+- the Codex renderer's check that the broker's record lists a worktree (unbuilt);
+- `holding` and `gated` (`runtime_ports.py`);
+- doctor's row, the status page, `unconfined(project)` (unbuilt);
+- `agenthub`'s status line, which calls `rebuilt()` today.
+
+`rebuilt()` becomes a wrapper over it for the move, then goes. A grep test refuses any read of `repos.json` or
+`switch.json` outside `git_broker` (N2).
+
+**Renames and restores** (S4). `rename-project.sh` moves `git-broker/<old>/` to `<new>/` whole, the lock taken. A
+project it can't move gets "not rebuilt" (the folder dropped). `brunna git-broker restore` drops `switch.json` with the
+rest of the project's broker records.
 
 **The two rules it has to satisfy, checked:**
-- switched on and not yet rebuilt: `holding` holds the sessions (r6 S6 of the Codex design): "not rebuilt", since
-  `fenced_since` is absent;
-- switched off with a record that survived: "off", since `git_platform` is false at read time; and its first unfenced
-  render clears `fenced_since`, so switching on again reads "not rebuilt" and needs `git-broker rebuild` with every
-  step (r7 B-a).
+- switched on and not yet rebuilt: `holding` holds the sessions, because the state is "not rebuilt": no `fenced` yet;
+- switched off with evidence that survived: the state is "off", since the registry says so at read time. The first
+  policy computed while off (any sandbox, session or not) clears `fenced`, so switching on again reads "not rebuilt"
+  and needs `git-broker rebuild` with every step. Off and on again with no policy computed in between stays
+  "rebuilt": nothing unfenced was built, and the session files on disk are still the fenced ones.
 
-**Tests:** off → a loaded thread (a stand-in) and a Claude session's settings → on reads "not rebuilt" and the rebuild
-runs every step; each render path clears `fenced_since` before writing, and a renderer that can't clear writes
-nothing; the rebuild switched off under the lock records nothing; a restored `.state` whose records disagree reads
-invalid; every reader listed goes through `switch_state` (a grep test, as other single-accessor rules have).
+**Tests:**
+- **off and on again** (B3): off, then a command job or service start with no session render, then on → "not rebuilt";
+  the same with a stand-in loaded Codex thread and a Claude session's settings;
+- **the epoch** (B2): a policy computed off during a rebuild bumps the epoch, and the rebuild refuses to record;
+- **identity** (B2): a `switch.json` with a workspace record whose `dev`/`ino` don't match `.git` → "not rebuilt";
+  a restore drops `switch.json`;
+- **written last** (B4): a rebuild stopped after the swap and before the post-swap render, and one that rebuilt only
+  one of two repos → "not rebuilt";
+- **the lock** (S1, S5): a clear that can't take the lock within its wait refuses the build; a session start that can't
+  is refused;
+- **the predicate** (S2, S3): a drift write-back and a skipped file clear; a fenced render's routine
+  `remove_session_files` doesn't;
+- **renames and restores** (S4): `--renamed` moves the folder and keeps the state; `git-broker restore` drops it;
+- **one accessor** (N2): the grep test; every reader listed goes through `switch_state`;
+- **unbuilt readers** (N3) get their tests as they are built;
+- **a crash** (N4): one before `fenced` is recorded reads "not rebuilt" (fails closed) and leaves a `before-*` folder
+  the next rebuild names.
 
 ### Step 4, Codex: design (12-04, r8)
 
