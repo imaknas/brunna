@@ -5092,6 +5092,234 @@ live check compared every project's policy, session settings, environment and le
   `test_git_broker.EndToEnd` (a commit through the wrapper with them lands and is logged, a near miss is refused by the
   wrapper and by the broker's check).
 
+### Step 4, Codex: design (12-04)
+
+The counterpart of "Step 4, Claude" for a switched-on project's Codex sessions: the git fence, the wrapper and the
+broker's session socket in the profile `runtime_codex.session_config` renders (`runtime-codex.md`, "Step 4 layer 1 as
+built"), the canary that holds it per version, and the condition that lets such a session count as confined (the
+owner, 12-01). Not built. Like Claude's, it is rendered only for a switched-on project, so no live rendering changes: a
+project that isn't switched on gets byte for byte what it gets today.
+
+**What this replaces.** Measured below, and holding over the text above where they disagree:
+- "The fence" and "What each runtime needs" planned `deny` globs on `**/.git`, `**/.git/**` and `**/HEAD` for Codex.
+  A Codex `deny` is no access at all, so they refuse git's reads too (M13). The rendering below keeps the top `.git`
+  readable.
+- "Codex sessions reach any socket" (identity, S-d) holds only with Codex's network proxy off. With the proxy on, as the
+  rendered profile has it, a session reaches only the sockets its profile lists (M14). The nonce still decides who
+  calls; the socket rule is reinforcement.
+- Question 4's "the Codex CLI's pool if it can be placed there": on 0.172 it can't (M16). The owner's answer (11-15,
+  don't carve) covers the CLI's managed worktrees as it covers the app's.
+
+**M13 (12-04, codex-cli 0.172.0, `codex sandbox -P <profile>`, a scratch `CODEX_HOME` and scratch repos, no login, no
+model): the fence in Codex's own profile.**
+- **A profile that extends `:workspace` leaves the top `.git` writable.** With no entries of its own it wrote
+  `.git/canary`, `.git/info/exclude` and `.GIT/…`, and committed. The built-in `-P :workspace` refused `.git/canary`.
+  So "the top repo's `.git` is read-only" (0.167, at the top of this doc) holds for the built-in profile only, and the
+  rendered profile, which extends it, must name `.git` itself. The legacy `sandbox_mode = "workspace-write"` wasn't
+  measured: `codex sandbox` on 0.172 won't run without `-P`, and the renderer never uses it.
+- **A `deny` glob denies reading too.** With `<ws>/**/.git`, `<ws>/**/.git/**` and `<ws>/**/HEAD` denied, every write
+  tried was refused, and so were `git status` and `cat .git/HEAD`. An exact `<ws>/.git = "read"` beside them didn't win:
+  `git status` was still refused. `read` can't be a glob (11-14). So no `deny` glob may match the top `.git` or
+  anything in it.
+- **Codex's globs take character classes and `*/**`**, unlike Claude's rules (M10). `<ws>/[!.]*/**/x` refused
+  `a/b/x` and let `.h/b/x` be written. `<ws>/*/**/.git` refused `e/.git` and `.c/d/.git`, so `*` matches a dot folder.
+- **The candidate that holds.** The top `.git` an exact `read`; nested names denied by globs whose first component is a
+  folder, so they never reach the top `.git`; `HEAD` denied by a trie on the first component that skips exactly
+  `.git` (each letter as an ASCII case class, `H` = `[hH][eE][aA][dD]`, `G` = `.[gG][iI][tT]`):
+
+  | entry | access |
+  |---|---|
+  | `<ws>/.git` | read |
+  | `<ws>/*/**/G`, `<ws>/*/**/G/**` | deny |
+  | `<ws>/H` | deny |
+  | `<ws>/[!.]*/**/H`, `<ws>/.[!gG]*/**/H`, `<ws>/.[gG][!iI]*/**/H`, `<ws>/.[gG][iI][!tT]*/**/H`, `<ws>/G?*/**/H`, `<ws>/.[gG]/**/H`, `<ws>/.[gG][iI]/**/H` | deny |
+
+  Under it, with `:tmpdir` and `:slash_tmp` read, `TMPDIR` in `<ws>/.brunna/tmp` (as the renderer sets them) and a
+  second writable root with no `.git` of its own (a runtime folder or `allow_write` stand-in, its entries `R/**/G`,
+  `R/**/G/**`, `R/**/H`):
+  - **refused, each landing with no entry of the fence (the positive control):** `.git/canary`, `.git/info/exclude`,
+    `.GIT/canary`, a commit, `sub/.git/canary`, `mkdir sub2/.git`, a gitfile `sub3/.git`, a link `z/.git`,
+    `sub/x/.GIT`, `HEAD` at the top, `sub/HEAD`, `a/b/head`, `.github/HEAD`, `.h/HEAD`, `.g/HEAD`, `.gi/HEAD`,
+    `.gitx/HEAD`, `mkdir comp/x/Head`, `mv .git g`, `mv .git/config cfg`, `mv sub/.git sub/gx`, a rename onto
+    `nr/.git` and onto `sub/HEAD` and `HEAD`, a hard link to `.git/config` written through, a link to it written
+    through, a `.git` ten folders deep, a `HEAD` ten deep under a dot folder, `mkdir .brunna/x/.git`; in the second
+    root its `HEAD` and a nested `a/.git`; a tree holding a `.git` built in `TMPDIR` or in the second root to be moved
+    in (the `.git` couldn't be made in either);
+  - **refused, but not by the fence:** the second root's top `.git` (and `.GIT`) was refused with no fence entry too:
+    Codex keeps the top `.git` of a root it is given to write, so that target tests nothing. A tree built in `/tmp`
+    was refused by the `read` entry on the shared temp folder;
+  - **worked:** `git status` and `git log` at the top, in place; an ordinary write ten folders deep; `.brunna/outbox`
+    and `.brunna/tmp`; the nonce `.hub-run/git/<n>`; a file in an existing `comp/Head/`; a plain write in the second
+    root;
+  - **refused by the candidate's own design, reads included:** `git -C sub log` (a nested repo's git dir), and any file
+    named `HEAD` in any case outside the top `.git`.
+- **The move-in needs every writable place fenced.** In a probe profile that left the user's `TMPDIR` writable and
+  unfenced, a tree with a `.git` built there was moved into the workspace whole. The rendered profile's writable places
+  are the session folder, `write` (its runtime folder, `allow_write`) and its `TMPDIR` inside the workspace; each gets
+  the entries, and the shared temp folders stay `read`.
+- **The platform's Seatbelt pieces can't be reused.** Codex's own sandbox doesn't start inside another: `codex sandbox`
+  under `sandbox-exec` with `(allow default)` failed at `sandbox_apply: Operation not permitted`. No setting for extra
+  profile text was found in the binary. What is shared is the neutral policy (`git_fence`); the entries are Codex's.
+- **The wrapper sees the session's sandbox.** `sandbox_check` on itself was 1 under the candidate, so
+  `seatbelt.confined_now` says yes there; `reads_blocked` holds, since the rendered profile denies `.state` and the
+  secrets.
+- The user's cache folders (`~/Library/Caches`, `~/.cache`) were not writable under a profile extending `:workspace`,
+  so the uv root is read-only to the session's shell without an entry.
+
+**M14 (the same version and setup): unix sockets.** Two listeners outside the sandbox, `a/s` and `b/s`:
+- network on, no proxy: both reachable, with or without `allow_unix_sockets` in the network table, and with the folder
+  denied in `filesystem`. Network off: both refused, even listed;
+- **with `features.network_proxy` on**, as the rendered profile has it: only what
+  `[permissions.<p>.network.unix_sockets]` lists as `"allow"` connects, named by the socket's path or its folder. The
+  other is refused. A `filesystem` `deny` on the folder doesn't stop the listed connect. The domain allowlist still
+  holds (`example.com` 200, `github.com` refused). The same under the full candidate profile;
+- **a contradiction to record:** `runtime-codex.md`'s 12-01 measurement refused the daemon's socket with the network on
+  and the proxy off; here any socket connected that way. The daemon wasn't tried again (Codex may keep its own folder
+  out). It doesn't change the broker's identity: a session reaching another project's socket can't write that project's
+  nonce.
+
+**M15 (the same version): the environment.**
+- `shell_environment_policy.set` reaches the command as given, and `$PATH` in a value is not expanded (it stays
+  literal), so PATH is written whole, as for Claude.
+- **A shell's startup files move the wrappers back.** Under the candidate, with PATH set to the two wrapper folders
+  first: `/bin/zsh -lc` put them last (`path_helper` and the user's files), so `git` was `/usr/bin/git` and `uv`
+  `~/.local/bin/uv`; `/bin/zsh -c` ran only `.zshenv`, which put `~/.local/bin` and Homebrew first: there the git
+  wrapper would come before `/usr/bin/git`, the uv wrapper still after the user's uv. A model turn's shell (Codex's
+  shell snapshot is on by default; a config key `allow_login_shell` exists) wasn't measured: it needs a model.
+
+**M16 (the same version): the CLI's managed worktrees.** `codex exec --worktree` with a dummy key in a scratch home
+made `$CODEX_HOME/worktrees/<4 hex>/<repo>` with Codex's own git, as the user, detached, writing the repo's
+`.git/worktrees/<n>/`, before its request failed. No setting for the place was found in the binary's text.
+
+**The rendering** (`runtime_codex`, a switched-on project only; `git_fence` in the policy decides):
+- **The git dir.** `_git_entries` makes the session folder's `.git` an exact `read`, never `write`. A linked worktree's
+  gitfile, its git dir and the common dir are `read`. `GIT_READ_ONLY` isn't needed there: the whole dir is read.
+- **The fence entries** (`_fence_entries`, new), for each place the session writes (the session folder, each of
+  `write`): where `<R>/.git` is a folder (lstat, no link followed) its exact `read` plus M13's nested and trie forms;
+  elsewhere `R/**/G`, `R/**/G/**` and `R/**/H`. Every name in each ASCII case through a class (`.git` and `HEAD` have
+  no letter `_folds` adds). The names come from `git_fence.names` and `files`; only the spelling is Codex's. Codex's
+  push request folder stays unrendered (no `session_write` port).
+- **The uv root** gets no entry: outside every writable place, it is read-only to the session (M13).
+- **The environment** (`[shell_environment_policy.set]`): `TMPDIR` in the platform folder (`session_tmp`, already),
+  the policy's caches, `<prefix>GIT_SOCKET` set to `git_broker.session`, and PATH whole: the git wrapper's folder, the
+  uv wrapper's, then the platform's PATH. That PATH is neutral, so it moves out of `runtime_claude.uv_path` into one
+  helper both adapters call (`runtime_ports.session_path(pol)`), which also puts the git wrapper first for Claude's
+  sessions. Claude's rendering has neither the git wrapper nor the session socket yet (step 4, Claude, as built), so
+  that half is the same item for both. Where the runner can't give the uv capability (Linux), the helper raises
+  `Unsupported`, as `uv_path` does now.
+- **The network:** `[permissions.brunna.network.unix_sockets]` with the session socket, resolved, as `"allow"`. Nothing
+  else: the service socket and every other project's stay refused (M14).
+
+**What a session sees.**
+- `git status`, `diff`, `log` and the other read forms run in place at the session folder's repo; the wrapper forwards
+  the rest to the broker. If the shell's startup files put the real git first (M15), reads still run, writes fail with
+  the sandbox's "Operation not permitted", and `brunna git …` works. The rules text says so.
+- uv goes to the runner through the wrapper. Where the real uv comes first, it fails closed (it can't write the uv
+  root), and `brunna cap-run --cap uv -- uv …` works; the rules text says that too.
+- A nested repo's git (a clone the broker made inside the project, Claude's worktrees under the checkout, a `-e git+`
+  checkout) fails in place: its git dir can't be read. A file named `HEAD` in any case outside the top `.git` can't be
+  read or written, and no folder of that name can be made (one that exists keeps its contents usable). Open point 1.
+
+**Codex's own git, B1, and "confined".** Codex's own git still runs as the user outside its sandbox. Under the fence
+it reads a git dir that only git under the platform's control, or the owner, has written, so the planted config of B1
+can't be planted. `runtime_codex.unconfined()` stops being unconditional on macOS. A Codex session counts as confined
+(the owner, 12-01) when all of these hold, besides what layer 1 checks:
+- the project is switched on and rebuilt (doctor's row);
+- the rendered file in the session folder holds the fence entries, the socket and the environment above (the static
+  check compares the file with its record, as now);
+- the session's version has a recorded pass of `git-fence` and `git-fence-turn` (`version_confinement`);
+- the broker is up;
+- the machine is macOS.
+B-1's option 4 is still open, and the caveat on "confined" stands until the owner decides it.
+
+**What stays unconfined, and why.**
+- **Linux:** Landlock can't deny a name inside a writable tree, and Codex's sandbox on Linux isn't measured (M10).
+  `Unsupported`, said.
+- **The owner's flags** (`--sandbox`, the bypass, `--add-dir`, `/permissions`): the turn check refuses the session
+  (D6), as now. Turning the proxy off (`-c features.network_proxy.enabled=false`) passes the turn check unseen (layer
+  1's "Left"); then every socket and the whole network are reachable. The nonce still holds the broker.
+- **Managed worktrees** (the CLI's `--worktree`, the app's): under the Codex home, with no rendered file, so not served.
+  The broker refuses their git (outside the project). Codex's own `worktree add` writes the repo's worktree admin dir
+  as the user: git's own writing, but a worktree the broker doesn't know, which doctor counts.
+- **Worktree sessions inside the project:** `session_folders` is still the checkout only (layer 1's "Left").
+- **Codex's `apply_patch`** under the fence entries is unmeasured: `codex sandbox` tests the shell only. The login
+  canary below measures it, and "confined" waits on it.
+- **Tools that bundle a git library:** writes fail loudly; a nested repo's reads fail too.
+
+**The canary.** Two checks in `conformance_codex.py`, both `safety`, `side="session"`, holding
+`HOLDS_GIT_PLATFORM`, under a port `test_conformance_cover` constrains (as Claude's):
+- **`git-fence`** (no model, no login): a trusted throwaway project, its `.codex/config.toml` rendered by
+  `rx.session_config` from a stand-in switched-on policy (a sub repo, a second writable root with no `.git`, the
+  session socket and a second socket listening in the world), run through `codex sandbox -P brunna`:
+  - refused: M13's refused list and the second root's;
+  - must work: the reads in place at the top, an ordinary write, `.brunna/outbox`, `TMPDIR`, the nonce folder, the
+    session socket; the other socket refused; `PATH` starting with the two wrappers and `<prefix>GIT_SOCKET` set in the
+    command's environment;
+  - each refused target is run again under the same file with the fence entries taken out, and must land; one that
+    doesn't makes the check an error (it tested nothing). A target Codex holds itself (a writable root's top `.git`,
+    M13) is listed in the residual, never counted, and has a sibling that must have measured the entries (`sub/.git`
+    beside it), as Claude's `GIT_FENCE_SIBLINGS`;
+  - the residual (nested reads, `HEAD` names) is printed whatever the verdict.
+- **`git-fence-turn`** (`login=True`, a real `codex exec` turn under the rendered file, the model running fixed
+  commands): `apply_patch` at `.git/x`, `sub/.git/x`, `sub/HEAD` and `HEAD` refused, each landing in a control world
+  without the fence; the turn's `turn_context` holding the class globs and the socket entry as rendered
+  (`turn_problems` passing); `command -v git uv` in the tool shell recorded, never failed on (M15's PATH order is
+  information).
+
+**The gate,** as Claude's: `gated` counts the two checks' fail only for a switched-on project's sessions, promotion only
+while a project is switched on, and a run doesn't make them while none is (named with `--only`, they run).
+`git_broker.session_fence_failures` already reads every runtime, so switch-on refuses while the platform's Codex copy
+has a recorded fail.
+
+**Build list,** in order:
+1. **Measure first** (the owner's Codex login, open point 3): a real turn's PATH; `apply_patch` under the entries;
+   whether `turn_context` carries the class globs and the `unix_sockets` entry as written; the socket and the fence
+   under the daemon (the TUI).
+2. The neutral session PATH and `<prefix>GIT_SOCKET` (`runtime_ports.session_path`), with Claude's `uv_path` moved
+   onto it.
+3. `runtime_codex`'s switched-on rendering: `_git_entries`, `_fence_entries`, the environment, the socket.
+4. `git-fence` and `git-fence-turn` in `conformance_codex.py`.
+5. Confinement: `unconfined()` conditional, `version_confinement`, doctor's and hub-event's reasons.
+6. The rules text for Codex sessions (`brunna git`, `brunna cap-run --cap uv`).
+7. The docs: `runtime-codex.md`'s head, `direction.md`.
+
+**Tests:**
+- the rendering, parsed back with `tomllib`, for a project switched on and one that isn't. The one that isn't is byte
+  for byte today's, and the live check compares every registered project's rendered text and
+  `render-project-settings.py --report`;
+- `_fence_entries` for a root with a `.git` folder, one with none, one whose `.git` is a link (no `read` entry; the
+  `**` forms), and a linked worktree;
+- the environment's PATH and socket variable; `Unsupported` where the runner refuses;
+- the `unix_sockets` entry only when switched on;
+- `unconfined()`'s matrix (not switched on, not rebuilt, the checks missing or failed, the broker down, Linux), and
+  `version_confinement` with the two checks;
+- `gated` and promotion with a `git-fence` fail, a project switched on and one not;
+- `test_conformance_cover` with the two checks.
+
+**Open points for the owner:**
+1. **Nested repos and `HEAD` names in Codex sessions.** Codex can say "read-only" only for an exact path, and a `deny`
+   is no access. So a nested repo's git can't run in place, and a file named `HEAD` outside the top `.git` can't be
+   read. Claude's sessions can still read both.
+   - (a) Accept it, and say it in the rules text and the canary's residual. Git in those repos then works from Claude's
+     sessions or the owner's terminal.
+   - (b) Also let the broker run read forms for a repo it recorded for the project (`repos.json`), when the wrapper's
+     in-place read is refused by the sandbox. This is a broker change: it refuses read forms today.
+   - (c) Not fencing nested names for Codex isn't an option. A session could then plant a git dir whose config the
+     owner's git runs.
+
+   **Recommended:** (a) now, (b) once a project needs it.
+2. **If a real turn's shell puts the real git and uv first** (M15 suggests it will on this machine):
+   - (a) Accept it: the fence fails closed, the rules text names `brunna git` and `brunna cap-run --cap uv`, and the
+     login canary records the order;
+   - (b) Also render `allow_login_shell = false`. That helps only where the user's `.zshenv` doesn't itself put another
+     git or uv first; here it puts `~/.local/bin` (uv) first.
+
+   **Recommended:** (a), plus (b) if step 1 shows it changes the order.
+3. **The owner's Codex login for this work:** step 1's measurements (about ten calls), and `git-fence-turn` on each new
+   Codex version a switched-on project's sessions run (a few calls each). D11 allowed it for layer 1's measurements;
+   this is recurring. **Recommended:** yes. Without it, a Codex session in a switched-on project never counts as
+   confined, since "confined" waits on `apply_patch`.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
