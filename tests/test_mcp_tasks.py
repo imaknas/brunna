@@ -224,7 +224,9 @@ class HeldTasks(Base):
         released = []
         t = s.call("svc__nap", {}, release=lambda: released.append(1))
         self.assertEqual(s.tasks.cancel(t.id)["status"], "cancelled")
-        self.assertIn("notifications/cancelled", [m["method"] for m in self.seen()])
+        # the server logs what it was sent as it reads it: on a slow machine (CI) after cancel() has returned
+        self.assertTrue(until(lambda: "notifications/cancelled" in [m["method"] for m in self.seen()], 10),
+                        [m["method"] for m in self.seen()])
         self.assertTrue(until(lambda: released == [1], 3), "a server needn't answer a cancelled request: not waited for")
         self.assertEqual((s.tasks.slots_n, s.tasks.open_n), (0, 0))
         self.assertEqual([r[3:] for r in self.records], [(False, "cancelled")])
