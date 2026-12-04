@@ -25,7 +25,9 @@ NEUTRAL = ["policy.py", "seatbelt.py", "landlock.py", "isolation.py", "sandboxed
            "skills_sync.py",
            # the platform's credentials and its bridge to a remote server: a job's rules are read through the adapter
            # (credential_tools), never here (docs/design/platform-credentials.md C6)
-           "credentials.py", "credential_bridge.py"]
+           "credentials.py", "credential_bridge.py",
+           # the platform's git: what a tool's own sandbox sets for git is its adapter's declaration (sandbox_git_env)
+           "git_allow.py", "git_wrapper.py", "git_broker.py"]
 PATTERNS = [
     (re.compile(r"(?<![\w])\.claude\b"), "Claude's settings/credentials directory"),
     (re.compile(r"\b(Read|Edit|Write|MultiEdit|NotebookEdit|Bash|WebFetch|WebSearch|Glob|Grep)\("),
@@ -37,6 +39,8 @@ PATTERNS = [
     # its tool servers' names in rules and its flag for them (docs/design/confined-mail-tools.md, "What goes away")
     (re.compile(r"\bmcp__"), "Claude's tool server rule names"),
     (re.compile(r"--mcp-config\b"), "Claude's tool server flag"),
+    # its sandbox's own variables (the ssh proxy command it sets for git: runtime_claude.sandbox_git_env)
+    (re.compile(r"\bSRT_[A-Z_]+"), "Claude's sandbox runtime variables"),
 ]
 
 

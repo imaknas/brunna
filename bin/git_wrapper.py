@@ -63,7 +63,7 @@ def main(argv: list[str]) -> int:
         exec_real(argv)
     import git_allow
     env = git_allow.relevant_env(os.environ)
-    call = git_allow.classify(argv, env)
+    call = git_allow.classify(argv, env, os.getcwd())
     if call.kind == git_allow.IN_PLACE:
         exec_real(argv)
     if call.kind == git_allow.REFUSED:

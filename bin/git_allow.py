@@ -38,6 +38,7 @@ environment of its own and never the caller's, so a dropped variable changes not
 from __future__ import annotations
 
 import dataclasses
+import os
 import pathlib
 import re
 import sys
@@ -62,14 +63,8 @@ ENV_IGNORED = ("GIT_PAGER", "PAGER", "GIT_TERMINAL_PROMPT", "GIT_PROGRESS_DELAY"
                "GIT_NO_REPLACE_OBJECTS", "GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS", "GIT_ADVICE")
 TRACE_TO_STDERR = ("", "0", "1", "2", "true", "false")
 
-# What a coding agent's own sandbox sets in every command its sessions run, exactly (measured 12-04 on Claude Code
-# 2.1.335, docs/design/git-broker.md step 4): its HTTP proxy for git (the auth method, and an empty credential helper
-# for the proxy's URL, on 127.0.0.1 at a port that changes per session), the session folder as safe.directory (whole,
-# and /* below it) when that folder is a repo, and ssh through its proxy (a fixed command; the proxy is in another
-# variable). Only these values are dropped; any other pair, form or value of these variables refuses, as before.
-SANDBOX_PROXY_URL = re.compile(r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}")
-SANDBOX_SSH_COMMAND = ("ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand=\"/bin/sh -c 'eval "
-                       "\\\"\\${SRT_SSH_PROXY_COMMAND:?unset, but GIT_SSH_COMMAND needs it}\\\"' sh '%h' %p\"")
+# What a coding agent's own sandbox sets for git in every command its sessions run is declared by its adapter, as exact
+# values (runtime_ports.sandbox_git_env; docs/design/git-broker.md step 4); sandbox_set drops only those
 CONFIG_COUNT_MAX = 16
 ENV_FORCED = {"GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS": "true"}
 
@@ -406,13 +401,27 @@ def _config_key(key: str) -> tuple[str, str | None, str] | None:
     return section.lower(), (sub if dot else None), name.lower()
 
 
-def _proxy_pair(key: str, value: str | None) -> bool:
-    """A pair the sandbox's git proxy sets: http.proxyAuthMethod=basic, or an empty credential helper for its URL."""
+def tables() -> list[dict]:
+    """The protected runtimes' declarations of what their sandboxes set for git (runtime_ports.sandbox_git_env): the one
+    thing this module reads, the platform's settings, once per process."""
+    global _TABLES
+    if _TABLES is None:
+        import runtime_ports
+        _TABLES = runtime_ports.sandbox_git_env()
+    return _TABLES
+
+
+_TABLES: list[dict] | None = None
+
+
+def _proxy_pair(key: str, value: str | None, decl: list[dict]) -> bool:
+    """A pair a declared sandbox proxy sets: http.proxyAuthMethod=<a declared method>, or an empty credential helper
+    for a URL a declared pattern matches whole."""
     k = _config_key(key)
     if k == ("http", None, "proxyauthmethod"):
-        return value == "basic"
+        return any(value in (d.get("proxy_auth") or ()) for d in decl)
     return bool(k) and k[0] == "credential" and k[2] == "helper" and value == "" and k[1] is not None \
-        and SANDBOX_PROXY_URL.fullmatch(k[1]) is not None
+        and any(re.fullmatch(rx, k[1]) for d in decl for rx in d.get("proxy_urls") or ())
 
 
 def _config_count(env: dict) -> list[tuple[str, str]] | None:
@@ -431,43 +440,57 @@ def _config_count(env: dict) -> list[tuple[str, str]] | None:
     return [(env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"]) for i in range(n)]
 
 
-def sandbox_set(env: dict) -> tuple[list[str], str | None]:
-    """(the variables a caller's sandbox set that are dropped, why one of them refuses the call). Only the exact values
-    SANDBOX_PROXY_URL and SANDBOX_SSH_COMMAND describe are taken (see there); anything else in GIT_CONFIG_PARAMETERS,
-    GIT_CONFIG_COUNT and its pairs, or GIT_SSH_COMMAND refuses, as every unknown GIT_* variable does."""
+def _session_folder(pairs: list[tuple[str, str]], cwd: str | None) -> bool:
+    """Exactly the session folder as safe.directory, whole and below it: two pairs, safe.directory=<folder> and
+    safe.directory=<folder>/*, the folder absolute, not /, with no * in it, and holding the call's working folder (as
+    named, or as the folder resolves)."""
+    if len(pairs) != 2 or any(_config_key(k) != ("safe", None, "directory") for k, _v in pairs):
+        return False
+    folder, below = pairs[0][1], pairs[1][1]
+    if not folder.startswith("/") or folder.rstrip("/") == "" or "*" in folder or "\n" in folder \
+            or below != folder.rstrip("/") + "/*" or not cwd:
+        return False
+    here = os.path.normpath(cwd)
+    return any(here == f or here.startswith(f + "/") for f in {os.path.normpath(folder), os.path.realpath(folder)})
+
+
+def sandbox_set(env: dict, cwd: str | None = None, decl: list[dict] | None = None) -> tuple[list[str], str | None]:
+    """(the variables a caller's own sandbox set that are dropped, why one of them refuses the call), against the
+    declared tables (decl, tables() by default). Only their exact values are taken:
+    - GIT_CONFIG_PARAMETERS, parsed strictly (config_parameters), holding only declared proxy pairs;
+    - GIT_CONFIG_COUNT and its pairs, parsed strictly, holding only the session folder (_session_folder), for a
+      runtime that declares it;
+    - GIT_SSH_COMMAND, a declared command byte for byte.
+    Anything else in them refuses, as every unknown GIT_* variable does; GIT_SSH and the rest of GIT_SSH* always."""
+    decl = tables() if decl is None else decl
     dropped: list[str] = []
     refuse = lambda var: ([], _("{var} isn't passed through the platform's git", var=var))  # noqa: E731
     if (text := env.get("GIT_CONFIG_PARAMETERS")):
         pairs = config_parameters(text)
-        if not pairs or not all(_proxy_pair(k, v) for k, v in pairs):
+        if not pairs or not all(_proxy_pair(k, v, decl) for k, v in pairs):
             return refuse("GIT_CONFIG_PARAMETERS")
         dropped.append("GIT_CONFIG_PARAMETERS")
     pairs = _config_count(env)
     if pairs is None:
         return refuse("GIT_CONFIG_COUNT")
     if pairs:
-        safe = [v for k, v in pairs if _config_key(k) == ("safe", None, "directory")]
-        rest = [(k, v) for k, v in pairs if _config_key(k) != ("safe", None, "directory")]
-        # the session folder, whole and below it: exactly those two values, for one absolute path, or none
-        folder_ok = not safe or (len(safe) == 2 and safe[0].startswith("/") and "\n" not in safe[0]
-                                 and "*" not in safe[0] and safe[1] == safe[0].rstrip("/") + "/*")
-        if not folder_ok or not all(_proxy_pair(k, v) for k, v in rest):
+        if not any(d.get("safe_directory") for d in decl) or not _session_folder(pairs, cwd):
             return refuse("GIT_CONFIG_COUNT")
         dropped += ["GIT_CONFIG_COUNT", *sorted(k for k in env if k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")))]
     if (ssh := env.get("GIT_SSH_COMMAND")):
-        if ssh != SANDBOX_SSH_COMMAND:
+        if not any(ssh in (d.get("ssh_commands") or ()) for d in decl):
             return refuse("GIT_SSH_COMMAND")
         dropped.append("GIT_SSH_COMMAND")
     return dropped, None
 
 
-def env_check(env: dict) -> tuple[dict, bool, str | None, bool]:
-    """(passed on, the caller has an editor, why refused, selects a repo). GIT_INDEX_FILE as index_file() takes it is
-    neither passed on nor selecting: classify carries it apart. What the caller's sandbox set (sandbox_set) is dropped,
-    or refuses the call."""
-    passed, editor, why, selects = {}, False, None, False
+def env_check(env: dict, cwd: str | None = None) -> tuple[dict, bool, str | None, bool, list[str]]:
+    """(passed on, the caller has an editor, why refused, selects a repo, dropped). GIT_INDEX_FILE as index_file() takes
+    it is neither passed on nor selecting: classify carries it apart. What the caller's own sandbox set (sandbox_set,
+    for a call in cwd) is dropped, or refuses the call."""
+    passed, editor, selects = {}, False, False
     own_index = index_file(env) is not None
-    dropped, why = sandbox_set(env)
+    dropped, why = sandbox_set(env, cwd)
     for k, v in sorted(env.items()):
         if (k == "GIT_INDEX_FILE" and own_index) or k in dropped:
             continue
@@ -486,14 +509,15 @@ def env_check(env: dict) -> tuple[dict, bool, str | None, bool]:
                 why = _("{var} names a file git would write", var=k)
         elif why is None and v != "":
             why = _("{var} isn't passed through the platform's git", var=k)
-    return passed, editor, why, selects
+    return passed, editor, why, selects, dropped
 
 
-def classify(argv: list[str], env: dict) -> Call:
+def classify(argv: list[str], env: dict, cwd: str | None = None) -> Call:
+    """cwd: the call's working folder, which the session folder its sandbox names must hold (sandbox_set)."""
     cdirs, gopts, pairs, gselect, sub, args = split_globals(list(argv))
-    passed, editor, env_why, eselect = env_check(env)
+    passed, editor, env_why, eselect, dropped = env_check(env, cwd)
     base = {"sub": sub, "args": args, "cdirs": cdirs, "env": passed, "editor": editor, "index_file": index_file(env),
-            "dropped": sandbox_set(env)[0]}
+            "dropped": dropped}
     if gselect or eselect or sub is None:
         return Call(IN_PLACE, **base)
     head = _before_dashdash(args)

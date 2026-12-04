@@ -536,6 +536,22 @@ def uv_path(pol: dict | None = None) -> str:
     return policy.uv_wrapper(pol)
 
 
+# What Claude Code's own sandbox sets for git in every Bash command its sessions run (measured 12-04 on 2.1.335, over
+# several sessions): GIT_CONFIG_PARAMETERS='http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:<port>.helper='
+# (its HTTP proxy, the port changing per session); when the session folder is a repo, also GIT_CONFIG_COUNT=2 with
+# safe.directory = that folder and that folder followed by /*; and one fixed GIT_SSH_COMMAND, ssh through its proxy,
+# whose command is in SRT_SSH_PROXY_COMMAND. The platform's git drops exactly these (runtime_ports.sandbox_git_env,
+# git_allow.sandbox_set): the broker never runs git in the caller's environment
+SANDBOX_SSH_COMMAND = ("ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand=\"/bin/sh -c 'eval "
+                       "\\\"\\${SRT_SSH_PROXY_COMMAND:?unset, but GIT_SSH_COMMAND needs it}\\\"' sh '%h' %p\"")
+
+
+def sandbox_git_env() -> dict:
+    """runtime_ports' sandbox_git_env: what this tool's sandbox sets for git, as exact values (above)."""
+    return {"ssh_commands": [SANDBOX_SSH_COMMAND], "proxy_urls": [r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}"],
+            "proxy_auth": ["basic"], "safe_directory": True}
+
+
 # What a settings file's env could set that makes the shells of the session or of its hooks run something else, or tells
 # the platform's programs where they are: the user's own value (their settings), or what this platform runs under, else
 # empty, which each of them takes as not set (measured 11-25 on 2.1.331: the local file's value wins). PYTHONPATH and the

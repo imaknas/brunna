@@ -487,9 +487,9 @@ def uv_wrapper(pol: dict | None = None) -> str:
 def session_path(pol: dict) -> str | None:
     """A switched-on project's sessions' PATH, whole: the platform's `git` (session_git) first, then its `uv`
     (uv_wrapper), then the platform's PATH. Each wrapper only where this machine serves it, whatever the other does.
-    Whole, never put before the session's own PATH: a tool may not expand $PATH in a value it sets (Claude Code doesn't,
-    measured 12-04 on 2.1.335), and a shell startup file that puts a real git or uv first again fails closed (the fence
-    refuses their writes). None for any other project, and where neither wrapper is served (its PATH is then the
+    Whole, never put before the session's own PATH: a tool may not expand $PATH in a value it sets (its adapter says
+    which do), and a shell startup file that puts a real git or uv first again fails closed (the fence refuses their
+    writes). None for any other project, and where neither wrapper is served (its PATH is then the
     tool's own, as before)."""
     import runtime_ports
     if not pol.get("git_fence"):
@@ -499,7 +499,7 @@ def session_path(pol: dict) -> str | None:
         parts.append(git["wrapper_dir"])
     try:
         parts.append(uv_wrapper(pol))
-    except runtime_ports.Unsupported:   # said by the settings report (render-project-settings.uv_unsupported)
+    except runtime_ports.Unsupported:   # the settings report says why (render-project-settings)
         pass
     return ":".join([*parts, hubconf.LAUNCHD_PATH, "/usr/sbin", "/sbin"]) if parts else None
 

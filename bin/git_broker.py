@@ -759,7 +759,7 @@ class Broker:
         if not (isinstance(argv, list) and all(isinstance(a, str) for a in argv) and isinstance(cwd, str)
                 and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())):
             raise Answer(_("the request isn't well formed; nothing was run"))
-        call = git_allow.classify(argv, env)
+        call = git_allow.classify(argv, env, cwd)
         if call.dropped and rec is not None:   # what the caller's sandbox set, never passed on: named, never its value
             rec["dropped"] = list(call.dropped)
         if call.kind == git_allow.REFUSED:

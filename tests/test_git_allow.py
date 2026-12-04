@@ -13,8 +13,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "bin"))
 import git_allow as g  # noqa: E402
 
 
-def kind(*argv, env=None):
-    return g.classify(list(argv), env or {})
+def kind(*argv, env=None, cwd=None):
+    return g.classify(list(argv), env or {}, cwd)
 
 
 _en = None
@@ -33,8 +33,8 @@ def tearDownModule():
     _en.stop()
 
 
-# What Claude Code 2.1.335's sandbox set in every Bash command (measured 12-04): its proxy's port changes per session, the
-# safe.directory pairs only when the session folder is a repo
+# What a tool's own sandbox set in every command, as its adapter declares it (runtime_claude.sandbox_git_env, measured
+# there): its proxy's port changes per session, the safe.directory pairs only when the session folder is a repo
 SANDBOX_PARAMS = "'http.proxyAuthMethod=basic' 'credential.http://127.0.0.1:49562.helper='"
 SANDBOX_SSH = ("ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand=\"/bin/sh -c 'eval \\\"\\${SRT_SSH_PROXY_COMMAND"
                ":?unset, but GIT_SSH_COMMAND needs it}\\\"' sh '%h' %p\"")
@@ -44,23 +44,35 @@ SANDBOX_ENV = {"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS, "GIT_SSH_COMMAND": SANDB
                **SANDBOX_COUNT}
 
 
-class SandboxSet(unittest.TestCase):
-    """A session's own sandbox's git variables (git_allow.sandbox_set): exactly the measured values dropped, never passed
-    on; anything else in them refused as before."""
+CWD = "/w/project/sub"   # the call's working folder, inside the session folder SANDBOX_COUNT names
 
-    def test_the_measured_forms_are_dropped(self):
-        self.assertEqual(g.SANDBOX_SSH_COMMAND, SANDBOX_SSH)
+
+class SandboxSet(unittest.TestCase):
+    """A session's own sandbox's git variables (git_allow.sandbox_set): exactly the values its runtime's adapter declares
+    (runtime_ports.sandbox_git_env) dropped, never passed on; anything else in them refused as before."""
+
+    def setUp(self):
+        import runtime_claude
+        from unittest import mock
+        self.decl = [runtime_claude.sandbox_git_env()]
+        p = mock.patch.object(g, "tables", lambda: self.decl)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_declared_forms_are_dropped(self):
+        self.assertEqual(self.decl[0]["ssh_commands"], [SANDBOX_SSH])
         for env in (SANDBOX_ENV, {"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS}, SANDBOX_COUNT,
                     {"GIT_SSH_COMMAND": SANDBOX_SSH},
                     {"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS.replace("127.0.0.1:49562", "localhost:8080")},
                     # git's own form, 'key'='value', and one pair alone
                     {"GIT_CONFIG_PARAMETERS": "'http.proxyauthmethod'='basic'"}):
             with self.subTest(env=env):
-                c = kind("commit", "-q", "-m", "x", env={**env, "GIT_AUTHOR_NAME": "a"})
+                c = kind("commit", "-q", "-m", "x", env={**env, "GIT_AUTHOR_NAME": "a"}, cwd=CWD)
                 self.assertEqual(c.kind, g.P1, c.reason)
                 self.assertEqual(c.env, {"GIT_AUTHOR_NAME": "a"}, "none of them passed on")
                 self.assertEqual(set(c.dropped), set(env) - {"GIT_EDITOR"})
-        c = kind("commit", "-q", "-m", "x", env=SANDBOX_ENV)
+        self.assertEqual(kind("commit", "-q", "-m", "x", env=SANDBOX_ENV, cwd="/w/project").kind, g.P1, "the folder itself")
+        c = kind("commit", "-q", "-m", "x", env=SANDBOX_ENV, cwd=CWD)
         self.assertEqual(c.dropped, ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_KEY_1",
                                      "GIT_CONFIG_VALUE_0", "GIT_CONFIG_VALUE_1", "GIT_SSH_COMMAND"])
 
@@ -82,7 +94,7 @@ class SandboxSet(unittest.TestCase):
         }
         for what, value in params.items():
             with self.subTest(what):
-                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, "GIT_CONFIG_PARAMETERS": value})
+                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, "GIT_CONFIG_PARAMETERS": value}, cwd=CWD)
                 self.assertEqual(c.kind, g.REFUSED, value)
                 self.assertIn("GIT_CONFIG_PARAMETERS", c.reason)
         counts = {
@@ -97,23 +109,65 @@ class SandboxSet(unittest.TestCase):
             "a relative folder": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "p", "GIT_CONFIG_VALUE_1": "p/*"},
             "one safe.directory": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory",
                                    "GIT_CONFIG_VALUE_0": "/w/project"},
+            "the root": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "/", "GIT_CONFIG_VALUE_1": "/*"},
+            "a star": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "/*", "GIT_CONFIG_VALUE_1": "/*/*"},
+            "a folder not holding the call": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "/w/other",
+                                              "GIT_CONFIG_VALUE_1": "/w/other/*"},
+            "a folder that only starts the same": {**SANDBOX_COUNT, "GIT_CONFIG_VALUE_0": "/w/proj",
+                                                   "GIT_CONFIG_VALUE_1": "/w/proj/*"},
+            "proxy pairs in the count": {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "http.proxyAuthMethod",
+                                         "GIT_CONFIG_VALUE_0": "basic",
+                                         "GIT_CONFIG_KEY_1": "credential.http://127.0.0.1:1.helper",
+                                         "GIT_CONFIG_VALUE_1": ""},
+            "a proxy pair beside the folder": {"GIT_CONFIG_COUNT": "3", **{k: v for k, v in SANDBOX_COUNT.items()
+                                                                          if k != "GIT_CONFIG_COUNT"},
+                                               "GIT_CONFIG_KEY_2": "http.proxyAuthMethod",
+                                               "GIT_CONFIG_VALUE_2": "basic"},
         }
         for what, env in counts.items():
             with self.subTest(what):
-                c = kind("commit", "-q", "-m", "x", env={"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS, **env})
+                c = kind("commit", "-q", "-m", "x", env={"GIT_CONFIG_PARAMETERS": SANDBOX_PARAMS, **env}, cwd=CWD)
                 self.assertEqual(c.kind, g.REFUSED, env)
                 self.assertIn("GIT_CONFIG_", c.reason)
         for what, value in (("another command", "ssh -o ProxyCommand=x"), ("one more option", SANDBOX_SSH + " -v"),
                             ("another proxy variable", SANDBOX_SSH.replace("SRT_SSH_PROXY_COMMAND", "X"))):
             with self.subTest(what):
-                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, "GIT_SSH_COMMAND": value})
+                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, "GIT_SSH_COMMAND": value}, cwd=CWD)
                 self.assertEqual(c.kind, g.REFUSED)
                 self.assertIn("GIT_SSH_COMMAND", c.reason)
         for var in ("GIT_SSH", "GIT_SSH_VARIANT"):
             with self.subTest(var):
-                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, var: SANDBOX_SSH})
+                c = kind("commit", "-q", "-m", "x", env={**SANDBOX_ENV, var: SANDBOX_SSH}, cwd=CWD)
                 self.assertEqual(c.kind, g.REFUSED)
                 self.assertIn(var, c.reason)
+
+    def test_no_cwd_no_folder(self):
+        c = kind("commit", "-q", "-m", "x", env=SANDBOX_ENV)
+        self.assertEqual(c.kind, g.REFUSED, "the session folder is taken only when it holds the call")
+        self.assertIn("GIT_CONFIG_COUNT", c.reason)
+
+    def test_only_what_a_runtime_declares(self):
+        self.decl = []
+        for var, value in (("GIT_CONFIG_PARAMETERS", SANDBOX_PARAMS), ("GIT_SSH_COMMAND", SANDBOX_SSH)):
+            c = kind("commit", "-q", "-m", "x", env={var: value}, cwd=CWD)
+            self.assertEqual(c.kind, g.REFUSED, var)
+        c = kind("commit", "-q", "-m", "x", env=SANDBOX_COUNT, cwd=CWD)
+        self.assertEqual(c.kind, g.REFUSED)
+        self.decl = [{**self.declared(), "safe_directory": False}]
+        self.assertEqual(kind("commit", "-q", "-m", "x", env=SANDBOX_COUNT, cwd=CWD).kind, g.REFUSED)
+
+    @staticmethod
+    def declared():
+        import runtime_claude
+        return runtime_claude.sandbox_git_env()
+
+    def test_the_installed_runtimes_declare_it(self):
+        import runtime_ports
+        from unittest import mock
+        with mock.patch.object(runtime_ports, "protected_runtimes", lambda: ["claude", "none"]):
+            self.assertEqual(runtime_ports.sandbox_git_env(), [self.declared()])
+        with mock.patch.object(runtime_ports, "protected_runtimes", lambda: ["none"]):
+            self.assertEqual(runtime_ports.sandbox_git_env(), [])
 
     def test_the_parser(self):
         self.assertEqual(g.config_parameters(SANDBOX_PARAMS), [("http.proxyAuthMethod", "basic"),

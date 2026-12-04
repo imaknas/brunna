@@ -50,6 +50,12 @@ The current interfaces (the other layers get added one at a time, following the 
                                                          each time (its home can be configured); credential_paths()
                                                          here: every installed runtime's, unreadable in every sandbox
                                                          (policy.py credentials)
+  sandbox_git_env() (optional)                           what its own sandbox sets for git in every command its
+                                                         sessions run, as exact values: {"ssh_commands": [str],
+                                                         "proxy_urls": [regex], "proxy_auth": [str],
+                                                         "safe_directory": bool}; sandbox_git_env() here: every
+                                                         protected runtime's, which git_allow.sandbox_set drops and
+                                                         nothing else (docs/design/git-broker.md, step 4)
   tool_servers: which of the environment's tool servers a run would load (a judgment point declaring
   `tool_servers: allowed_only` denies every one its allow list doesn't name; policy.tool_server_denials)
     ambient_servers(task) -> list[str] | None            the servers this run would load from its environment (the
@@ -1050,6 +1056,19 @@ def credential_paths() -> tuple[list[str], list[str]]:
         dirs += [str(d) for d in decl.get("dirs") or () if str(d) not in dirs]
         files += [str(f) for f in decl.get("files") or () if str(f) not in files]
     return dirs, files
+
+
+def sandbox_git_env() -> list[dict]:
+    """What the protected runtimes' own sandboxes set for git in every command their sessions run (each one's optional
+    sandbox_git_env(): exact ssh commands, proxy URL patterns, proxy auth methods, whether the session folder comes as
+    safe.directory), asked now. A runtime that declares none adds nothing: whatever its sandbox sets refuses a
+    forwarded git call (git_allow.sandbox_set)."""
+    out: list[dict] = []
+    for name in protected_runtimes():
+        fn = getattr(_module(name), "sandbox_git_env", None)
+        if callable(fn) and (decl := fn()):
+            out.append(decl)
+    return out
 
 
 def agent_homes(but: str) -> list[str]:
