@@ -425,6 +425,15 @@ class VersionsAndSkips(Temp):
         self.assertEqual([t.id for t in sessions_claude.records(f, tally)], ["g1"])
         self.assertEqual(tally, {"2.1.330": [2, 0]}, "the ledger carries no turn and is not counted as skipped")
 
+    def test_the_request_route_is_passed_over(self):
+        f = self.tmp / "x.jsonl"
+        a = {**pin.human(pin.at(1, 9), "S", "g1", pin.ALPHA), "version": "2.1.337"}
+        route = {"type": "api-request-route", "provider": "anthropic", "credential": "login", "sessionId": "S"}   # 2.1.337
+        f.write_text("".join(json.dumps(x) + "\n" for x in (a, route, route)))
+        tally = {}
+        self.assertEqual([t.id for t in sessions_claude.records(f, tally)], ["g1"])
+        self.assertEqual(tally, {"2.1.337": [3, 0]}, "the request's route carries no turn and is not counted as skipped")
+
     def test_codex_version_from_the_session_meta(self):
         codex_home(self.home)
         f = next((self.home / ".codex" / "sessions").rglob("*-c1.jsonl"))
