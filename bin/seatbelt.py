@@ -29,7 +29,7 @@ Capability fragments follow the base (later rules win); the gpu fragment is empt
 authorization.
 Both kinds carry the git fence (git_fence_rules) for a project whose git goes through the platform, and nothing of it
 for any other (docs/design/git-broker.md); for such a project the service profile also reaches, of the git broker's
-sockets, only its own service socket (broker_socket_rules). The git broker's own profiles (its "Step 2 build list",
+sockets, only its own service socket, and any other sandboxed project's none of them (broker_socket_rules). The git broker's own profiles (its "Step 2 build list",
 slice a), each applied by the broker from outside:
   git_writer_profile(pol, git_dirs, readable, git_paths)   P1: only the request's git dir written, minus the names git
                                                            runs or reads elsewhere; _isolation's denies and the
@@ -628,17 +628,24 @@ def _anycase(text: str) -> str:
 
 
 def broker_socket_rules(pol: dict) -> list[str]:
-    """For a project whose git goes through the platform (policy git_broker): no Unix socket in the broker's folder but
-    its own service socket (r2 S5, measured: an unrelated socket stays reachable; r1 S5: the whole broker folder, so
-    its own session socket too). Nothing at all for any other project."""
+    """No Unix socket in the git broker's folder (r1 S5: the whole folder, so a session socket too), but, for a project
+    whose git goes through the platform (policy git_broker), its own service socket (r2 S5, measured: an unrelated
+    socket stays reachable). A sandboxed project that isn't switched on reaches none of them (slice a's review S2,
+    git-broker.md step 6a)."""
     gb = pol.get("git_broker")
+    root = gb["root"] if gb else str(policy_broker_root())
+    deny = "(deny network-outbound (remote unix-socket " + " ".join(f"(subpath {q(s)})" for s in spellings(root)) + "))"
     if not gb:
-        return []
-    return ["; the platform's git broker: of the sockets in its folder only this project's own service socket",
-            "(deny network-outbound (remote unix-socket " + " ".join(f"(subpath {q(s)})" for s in spellings(gb["root"]))
-            + "))",
+        return ["; the platform's git broker: none of its sockets (the project's git doesn't go through it)", deny]
+    return ["; the platform's git broker: of the sockets in its folder only this project's own service socket", deny,
             "(allow network-outbound (remote unix-socket "
             + " ".join(f"(path-literal {q(s)})" for s in spellings(gb["service"])) + "))"]
+
+
+def policy_broker_root() -> pathlib.Path:
+    """The git broker's folder, where every project's sockets are (policy.git_broker_dir's parent)."""
+    import policy
+    return policy.git_broker_dir("-").parent
 
 
 def exec_guard(git_paths, whose: str = "git's own") -> list[str]:

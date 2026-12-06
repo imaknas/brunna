@@ -1,8 +1,8 @@
 """The git broker's profiles as text (docs/design/git-broker.md, "Step 2 build list", slice a), on any OS: P1 (the
 git-dir writer) carries _isolation whole and every deny by name, no temp area and no fence, its denied names, pins and
 the exec guard last, and is never built without the project's read rules; the init profile; P2 is the service profile
-plus the exec guard; the socket rule renders only for a switched-on project; and with nothing switched on, _isolation's
-and service_profile's output is step 1's (a golden built from the code before slice a, at fake paths), as is
+plus the exec guard; the socket rule allows only a switched-on project its own socket and denies every other the broker's folder (step
+6a); and with nothing switched on, _isolation's and service_profile's output is step 1's but for that deny (a golden built from the code before slice a, at fake paths), as is
 sandboxed-run's environment.
 
     bin/run-tests   (or brunna test)
@@ -32,6 +32,9 @@ GOLDEN = TESTS / "fixtures" / "git-broker-profiles-off.json"
 GIT = ["/fake/git/bin/git", "/fake/git/libexec/git-core/"]
 ON = {"sandbox": True, "git": "platform"}
 GD = pathlib.Path("/fake/workspace/proj/.git")
+# what step 6a adds to a service profile of a project that isn't switched on (git-broker.md step 6a)
+OFF_DENY = ["; the platform's git broker: none of its sockets (the project's git doesn't go through it)",
+            '(deny network-outbound (remote unix-socket (subpath "/fake/hub/.state/git-broker")))']
 
 
 def pol_on(**kw):
@@ -46,13 +49,20 @@ def lines(text: str) -> list[str]:
 
 class StepOneUnchanged(unittest.TestCase):
     def test_off_renders_as_step_one(self):
-        self.assertEqual(fx.off_renderings(), json.loads(GOLDEN.read_text()))
+        """Step one's renderings, but for the broker folder's socket deny every sandboxed project's service profile
+        carries since step 6a: those two lines and nothing else."""
+        got, golden = fx.off_renderings(), json.loads(GOLDEN.read_text())
+        self.assertEqual(got["_isolation"], golden["_isolation"])
+        for key in ("service_profile", "service_profile_port"):
+            self.assertIn("\n".join(OFF_DENY) + "\n", got[key])
+            self.assertEqual([x for x in got[key].splitlines() if x not in OFF_DENY], golden[key].splitlines())
 
-    def test_the_socket_rule_only_when_switched_on(self):
+    def test_the_socket_rule_switched_on_or_not(self):
         with fx.fixed_machine():
             off = seatbelt.service_profile(fx.fake_policy(), [pathlib.Path("/fake/workspace/proj")])
             on = seatbelt.service_profile(pol_on(), [pathlib.Path("/fake/workspace/proj")])
-        self.assertNotIn("unix-socket", off)
+        self.assertEqual([x for x in off.splitlines() if "unix-socket" in x], OFF_DENY[1:])
+        self.assertNotIn("(allow network-outbound (remote unix-socket", off)
         self.assertIn('(deny network-outbound (remote unix-socket (subpath "/fake/hub/.state/git-broker")))', on)
         self.assertIn('(allow network-outbound (remote unix-socket (path-literal '
                       '"/fake/hub/.state/git-broker/proj/service")))', on)
