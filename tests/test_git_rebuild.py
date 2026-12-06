@@ -94,6 +94,10 @@ class Base(Fixture):
         out = self.ws / ".git" / "brunna" / "outbox"
         out.mkdir(parents=True)
         (out / "m.json").write_text('{"x": 1}\n')
+        who = self.ws / ".git" / "brunna" / "who"
+        who.mkdir(parents=True)
+        (who / "w1.json").write_text('{"q": 1}\n')
+        (who / "w0.answer.json").write_text('{"a": 1}\n')
         (self.ws / ".git" / "info").mkdir(exist_ok=True)
         (self.ws / ".git" / "info" / "exclude").write_text("*.log\n")
 
@@ -140,7 +144,14 @@ class Survives(Base):
         self.assertEqual(self.state_of(self.tools / "x"), before_x)
         self.assertEqual(self.state_of(self.ws / ".agent-memory"), before_m)
         self.assertIn("S g", self.owner_git("ls-files", "-t", cwd=self.tools / "x").stdout)
-        self.assertEqual((self.ws / ".git" / "brunna" / "outbox" / "m.json").read_text(), '{"x": 1}\n')
+        # the letters and who's requests moved into the platform folder its sessions and dispatch now use (step 6e);
+        # who's answers aren't carried on; the kept dir keeps its own
+        self.assertEqual((self.ws / ".brunna" / "outbox" / "m.json").read_text(), '{"x": 1}\n')
+        self.assertEqual((self.ws / ".brunna" / "who" / "w1.json").read_text(), '{"q": 1}\n')
+        self.assertFalse((self.ws / ".brunna" / "who" / "w0.answer.json").exists())
+        self.assertFalse((self.ws / ".git" / "brunna" / "outbox" / "m.json").exists())
+        self.assertFalse((self.ws / ".git" / "brunna" / "who" / "w1.json").exists())
+        self.assertTrue((pathlib.Path(got["before"]) / "brunna" / "outbox" / "m.json").exists())
         # carried, and the project's own platform folder excluded from the start (git-broker.md step 5, slice 5c)
         self.assertEqual((self.ws / ".git" / "info" / "exclude").read_text(), "*.log\n/.brunna/\n/.agent-hub/\n")
         self.assertTrue(pathlib.Path(got["before"]).is_dir())
@@ -173,6 +184,16 @@ class Survives(Base):
         self.rebuild()
         self.assertEqual(self.owner_git("rev-parse", "HEAD", cwd=self.tools / "x").stdout.strip(), tip)
         self.assertEqual(self.owner_git("cat-file", "-t", tip).stdout.strip(), "commit")
+
+    def test_a_link_planted_at_the_platform_folder_keeps_the_letters_where_they_were(self):
+        self.old_repo()
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        os.symlink(elsewhere, self.ws / ".brunna")
+        (self.ws / ".gitignore").write_text(".hub-run/\n.tool/\n.agent-memory/\n.brunna\n")
+        self.rebuild()
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertTrue((self.ws / ".git" / "brunna" / "outbox" / "m.json").exists())
 
     def test_the_old_links_are_cut(self):
         self.old_repo()

@@ -6554,15 +6554,14 @@ review's two blocking findings and its eight should-fix items (listed after the 
     checked one nightly. Said in doctor's row for the project.
 - **6e, the old platform folder's letters**, after the swap (review B2). The rebuild's step 6 still copies the old git
   dir's platform folder into the new git dir as now (so before the swap nothing of the old repo changes, and a failed
-  rebuild leaves it as it was). Once the workspace's repo is swapped in, the files of the old platform folder's
-  `outbox/` and its `who/` **requests** (not answers) are moved from the kept `before-<time>` dir into the project's
-  platform folder (`policy.platform_dir(ws, doc)`), both old spellings (`names.all("repo_dir")`), through no-follow
-  descriptors on both sides (a link the project planted at `.brunna` or below is refused, the file left in the kept dir
-  and said); a file whose name is already there is left and said. The copies in the new git dir's platform folder
-  are then removed, so dispatch, which still reads both outboxes of a switched-on project, never sees one letter
-  twice. A letter taken by dispatch in between is gone from the kept dir already (it removes after reading), and one
-  read while the move runs is the same file in either place: dispatch reads under its own lock, which the move takes
-  too. `inbox.json` isn't carried (dispatch writes the new view in its next minute). The runtime folder's repo has a
+  rebuild leaves it as it was). Once the workspace's repo is swapped in, the files of the platform folder's
+  `outbox/` and its `who/` **requests** (not answers), as that copy carried them into the new git dir (both old
+  spellings, `names.all("repo_dir")`), are moved into the project's platform folder (`<ws>/.brunna/`) through no-follow
+  descriptors on both sides: a link the project planted at `.brunna` or below refuses the file, which stays where it
+  was (dispatch still reads that outbox) and is said; a file whose name is already there is left and said. The kept
+  `before-<time>` dir keeps its own copies untouched, so a restore puts back exactly the old repo. The move holds
+  dispatch's lock, so dispatch, which reads both outboxes of a switched-on project, never sees one letter in both
+  places (as built: `carry_letters`). `inbox.json` isn't carried (dispatch writes the new view in its next minute). The runtime folder's repo has a
   platform folder too, but nothing reads its outbox: not carried. The test runner's store and runs stay in the kept
   dir: a switched-on project's passes are read from the platform's own store (open point E).
 - **6f, end to end in a throwaway world.** A test (`tests/test_git_broker_service.py`) runs the service script itself

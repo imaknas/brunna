@@ -37,6 +37,8 @@ Per repo (as the slice lists it, with the readings below):
      both parents, after checking the .git there is still the folder the facts were read from and on the same volume,
      so .git is never missing. The old dir, now at the build path, moves to <state>/git-broker/<project>/before-<time>/.
   9. The record (repos.json, as make_repo records), and the rebuild in rebuilds.json (each repo's kept dir).
+ 10. The workspace's repo: the outbox letters and who/ requests step 6 carried into the new git dir moved into the
+     project's platform folder, <ws>/.brunna/, under dispatch's lock (carry_letters; git-broker.md step 6e).
 Reflogs aren't carried (refs/stash's entries are, as entries). Anything that fails before the swap removes the build
 folder and leaves the old repo as it was.
 
@@ -433,6 +435,46 @@ class Rebuild:
         finally:
             os.close(ofd)
 
+    def carry_letters(self) -> None:
+        """After the workspace's swap (docs/design/git-broker.md step 6e): the letters of the old platform folder's
+        outbox and its who/ requests (not answers), as copy_files carried them into the new git dir, moved into the
+        project's platform folder (<ws>/.brunna/), where its sessions and dispatch now look; the kept dir keeps its own.
+        Both sides through no-follow descriptors (a link the project planted refuses the file, which stays where it was
+        and is said); a name already there is left and said. Under dispatch's lock, so it never reads one letter in both
+        places."""
+        import fcntl
+        import nofollow
+        new_git, to = self.root / ".git", f".{names.current('product')}"
+        wanted = {"outbox": lambda n: True, "who": lambda n: n.endswith(".json") and not n.endswith(".answer.json")}
+        hubconf.BUS_DIR.mkdir(parents=True, exist_ok=True)
+        with open(hubconf.BUS_DIR / "dispatch.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for name in names.all("repo_dir"):
+                for sub, keep in wanted.items():
+                    rel = f"{name}/{sub}"
+                    try:
+                        found = nofollow.entries(new_git, rel) or []
+                    except OSError as e:
+                        self.say(_("{path} not looked in for letters: {why}", path=new_git / rel, why=e))
+                        continue
+                    for n in sorted(found):
+                        if n.startswith(".") or not keep(n):
+                            continue
+                        src, dst = f"{rel}/{n}", f"{to}/{sub}/{n}"
+                        try:
+                            if nofollow.lstat(self.root, dst) is not None:
+                                self.say(_("{path} not moved: {dest} is there already", path=new_git / src,
+                                           dest=self.root / dst))
+                                continue
+                            data = nofollow.read(new_git, src, FILE_CAP, single=True)
+                            if data is None:
+                                continue
+                            nofollow.replace(self.root, dst, data)
+                            nofollow.remove(new_git, src)
+                        except OSError as e:
+                            self.say(_("{path} not moved to {dest}: {why}", path=new_git / src, dest=self.root / dst,
+                                       why=e))
+
     def copy_tree(self, sfd: int, dfd: int, where: pathlib.Path, top: bool = False, depth: int = 0) -> None:
         if depth > COPY_DEPTH:
             self.say(_("{path} not carried: folders nested over {n} deep", path=where, n=COPY_DEPTH))
@@ -587,6 +629,8 @@ class Rebuild:
         except (OSError, ValueError) as e:
             raise Refused(_("{path} was rebuilt, but it couldn't be recorded ({why}); the old one is kept in {kept}",
                             path=self.old, why=e, kept=kept)) from None
+        if self.workspace:
+            self.carry_letters()
         for w in rep.worktrees:
             if w.gone:
                 self.say(_("the worktree {wt} is gone: its admin dir wasn't carried", wt=w.path))
