@@ -6488,6 +6488,62 @@ only the explicit reason below. Not built, and waiting: switch state (5a) and ev
   rendered or is removed, and switching on refuses meanwhile (`session_render_gaps`). Also left: `BASH_ENV` and `ENV` in a real turn's shell,
   and the canary's targets under 0.174 (the TUI's daemon).
 
+### Step 6 build list: the broker as a service (12-06)
+
+What step 6 adds, so that a project can be switched on at all: until now only tests start the broker. Nothing here
+switches a project on; `FINISHED` stays `False` (the Codex checks left from step 4 are still open).
+
+- **6a, the socket deny for every sandboxed project** (slice a's review, S2). `seatbelt.broker_socket_rules` renders,
+  for a sandboxed project that isn't switched on, `(deny network-outbound (remote unix-socket (subpath <root>)))` over
+  both spellings of the broker's folder, with no allow; a switched-on project keeps its rule as now (the deny, then its
+  own service socket). This changes every sandboxed project's service profile by those two lines and nothing else (the
+  live check compares the renderings before and after, and expects exactly that difference). The other profiles
+  already deny it: a cap-run profile denies every Unix socket (with `network: true`, every one but the name
+  resolver's), an installed service's every one, the broker's own profiles every one. A Claude session reaches only
+  the sockets listed in `allowUnixSockets` (measured 12-04), and only a switched-on project's settings list one.
+  **Residual:** a Codex session of a project that isn't switched on, with its network on, isn't denied the folder by
+  its own profile; the broker's bounds (handshake time, unproved connections per socket and in all) and the nonce
+  proof (it can't write another project's nonce folder) are what stand there, as before this step.
+- **6b, the broker follows the registry.** `Broker.serve` looks at the published index every `RESCAN_S` (2 s): when
+  its identity or size or mtime changed, it reads the projects again and binds the sockets of each project now
+  switched on (`policy.git_platform` of the published doc, which carries the switch record's overlay), and closes
+  and unlinks those of a project no longer on. Calls already running on a closed socket run to their end. A roster
+  fallback (the index unreadable: docs marked `_roster`) changes nothing: the bound set stays as it was until a
+  published index is read again. A bind that fails is logged and retried on the next change, never fatal to the others.
+- **6c, the service.** Declared in `modules/sandbox.yaml` beside cap-runner (open point 12): `git-broker`, label
+  `local.brunna.git-broker`, `run: bin/py bin/git-broker.py`, `keepalive: true`, `throttle_s: 10`. It runs as the
+  owner, unsandboxed, as cap-runner does (its children run under P1 and P2). On a system where the broker can't run
+  (`git_broker.unsupported`: Linux's Landlock), `git-broker.py` says why once and then waits for its stop, binding
+  nothing, so keepalive doesn't restart it in a loop; doctor's row and `not_ready` already say the project can't be
+  switched on there. With no project switched on it binds nothing and only rescans.
+- **6d, readiness.** `git_broker.not_ready` gains two conditions:
+  - the broker answers for the project: its service socket exists and accepts a connection whose first frame is the
+    broker's `N` (read with a short timeout, then closed, nothing proved). Otherwise: "the platform's git broker isn't
+    running (or hasn't bound {project}'s sockets yet)";
+  - every installed runtime's current copy has a recorded **pass** for each check that holds switched-on projects
+    (`HOLDS_GIT_PLATFORM`). Today a missing result refuses nothing (`session_fence_failures`); for switching on it
+    must. doctor (read-only) says which runtime and check lack a pass. `brunna git-broker rebuild` runs the missing
+    ones first (`conformance.run(rt, named=[…])`, recorded as the nightly run records them), then checks again: a
+    check that was not checkable, errored or failed stops the rebuild with its reason. Already-passing checks aren't
+    run again.
+- **6e, the old platform folder's letters.** The rebuild's step 6 copies the old git dir's platform folder into the new
+  git dir, where nothing reads it once the switch is on (the platform folder is `<ws>/.brunna/`). Instead, the files
+  of `outbox/` and `who/` are moved into `<ws>/.brunna/outbox/` and `<ws>/.brunna/who/` (not overwriting a file of the
+  same name: such a one is said and left in the kept dir); `inbox.json` isn't carried (dispatch writes the new view in
+  its next minute). The rest of the old platform folder (the test runner's store and runs, the locks) is left in the
+  kept dir: the platform's own store is the one a switched-on project's passes are read from (open point E).
+  Dispatch keeps reading both outboxes, so a letter written in between still goes out.
+- **6f, end to end in a throwaway world.** A test (`tests/test_git_broker_e2e.py`) runs the service script itself
+  (`bin/git-broker.py` as a process) in a throwaway platform: a sandboxed project is registered, the broker started
+  with nothing switched on (no socket bound), the entry switched on (the socket appears within a rescan), `rebuild` run
+  with `FINISHED` patched and the canary results recorded as passes, then from the project's own service profile:
+  `git commit` through the wrapper lands, the real git by its path is refused, merge-branch's `land` moves main; then
+  `off` (the sockets go) and the project's git writes fail closed. The live machine's first switch-on, of a throwaway
+  project, is the owner's (the registry field is the owner's): its steps go into `docs/git-broker.md`'s how-to.
+- **5e, the deploy's pull**, measured in the same test: a runtime-folder clone whose remote is the throwaway project's
+  own repo, `git pull` through the wrapper from the project's service profile. A path remote is the composed `pull`;
+  an https remote (the tests' CA, `Broker.https_ca`) is `pull-net` under the push policy's remote rules.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes
