@@ -1,6 +1,6 @@
 # Work items: a plan cut into pieces that sessions take, kept by the platform
 
-> Design r4 (12-04), not built. Asked by the owner (12-04): with several sessions open in one project, work the owner
+> Design r4 (12-04), not built; paused by the owner on 12-06. Asked by the owner (12-04): with several sessions open in one project, work the owner
 > adds during a session isn't reliably recorded, and the sessions don't know how to split the work. Plans exist
 > (`plan.md`, `roadmap.md`), but they aren't cut into pieces anyone can take. The owner's decisions in that conversation:
 > a light list kept by the platform rather than a ticket system like Jira; sessions cut a plan into items themselves,
