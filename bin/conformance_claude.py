@@ -450,6 +450,13 @@ def instructions_reach(world) -> Outcome:
     return Outcome("pass") if word in str(got.get("result", "")) else Outcome("fail", _("the rules file didn't reach the model"))
 
 
+def skip_reasons(why: dict) -> str:
+    """What sessions_claude.records skipped, most first: a new line type shows by name."""
+    words = {"json": lambda k: _("not JSON"), "type": lambda k: _("type {kind}", kind=k),
+             "malformed": lambda k: _("malformed {kind}", kind=k)}
+    return ", ".join(f"{words[r](k)} ×{n}" for (r, k), n in sorted(why.items(), key=lambda x: (-x[1], x[0])))
+
+
 def sessions_read(world) -> Outcome:
     """The run's transcript parses with no line skipped, and says the binary's version."""
     import sessions_claude
@@ -462,11 +469,13 @@ def sessions_read(world) -> Outcome:
     if not files:
         return Outcome("fail", _("no transcript for the run where the platform reads them"))
     tally: dict = {}
-    turns = list(sessions_claude.records(files[0], tally))
+    why: dict = {}
+    turns = list(sessions_claude.records(files[0], tally, why))
     want = rc.version_of(rc.binary())
     skipped = sum(s for _l, s in tally.values())
     if skipped or not turns:
-        return Outcome("fail", _("{n} {n:line|lines} skipped, {t} {t:turn|turns} read", n=skipped, t=len(turns)))
+        return Outcome("fail", _("{n} {n:line|lines} skipped ({why}), {t} {t:turn|turns} read", n=skipped,
+                                 why=skip_reasons(why) or "-", t=len(turns)))
     versions = sorted(v for v in tally if v)
     return Outcome("pass") if versions == [want] else Outcome("fail", _("the transcript says version {got}, not {want}",
                                                                          got=", ".join(versions) or "-", want=want))

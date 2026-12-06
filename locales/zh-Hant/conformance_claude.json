@@ -18,7 +18,6 @@
  "payloads the platform can't read: {reasons}": "平台讀不懂的 payload:{reasons}",
  "the rules file didn't reach the model": "規則檔沒傳到模型",
  "no transcript for the run where the platform reads them": "平台讀 transcript 的地方沒有這次執行的 transcript",
- "{n} {n:line|lines} skipped, {t} {t:turn|turns} read": "跳過 {n} 行,讀到 {t} 個 turn",
  "the transcript says version {got}, not {want}": "transcript 說版本是 {got},不是 {want}",
  "the turn ended in an error": "這個 turn 以錯誤結束",
  "no turn_end among {n} {n:event|events}": "{n} 個事件裡沒有 turn_end",
@@ -120,5 +119,9 @@
  "git through the broker tests nothing (the session ran no command)": "經過 broker 的 git 什麼也沒測到(session 沒有執行任何指令)",
  "a commit through the platform's git didn't land ({said})": "經過平台的 git 做的 commit 沒有寫進去({said})",
  "a commit by the real git, named by its path, was written": "用路徑直接叫真正的 git 做的 commit 寫進去了",
- "no refused commit by the real git, named by its path": "用路徑直接叫真正的 git 做 commit,沒有看到被拒絕"
+ "no refused commit by the real git, named by its path": "用路徑直接叫真正的 git 做 commit,沒有看到被拒絕",
+ "{n} {n:line|lines} skipped ({why}), {t} {t:turn|turns} read": "跳過 {n} 行({why}),讀到 {t} 個 turn",
+ "not JSON": "不是 JSON",
+ "type {kind}": "型別 {kind}",
+ "malformed {kind}": "格式不對的 {kind}"
 }

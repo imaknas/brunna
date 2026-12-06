@@ -148,10 +148,17 @@ def _turn(o: dict, fallback_sid: str) -> Turn | None:
     return Turn(_parse_ts(ts), sid, "other", results=done, **common)
 
 
-def records(file: pathlib.Path, tally: dict | None = None):
+def records(file: pathlib.Path, tally: dict | None = None, why: dict | None = None):
     """The file's entries as Turns; tally (optional) counts the lines per Claude Code version and those skipped
     (sessions.tally_line). Each turn names the version that wrote it; a line that doesn't is counted under the last
-    version seen in the file, or under the first one when none is seen yet (the metadata a file opens with)."""
+    version seen in the file, or under the first one when none is seen yet (the metadata a file opens with). why
+    (optional) counts the skipped lines by reason: ("json", "") for a line that isn't JSON, ("type", <type>) for a type
+    it doesn't know (none: "-"), ("malformed", <type>) for a known type whose fields have the wrong shape."""
+
+    def skip(reason: str, kind: str) -> None:
+        if why is not None:
+            why[(reason, kind)] = why.get((reason, kind), 0) + 1
+        count(True)
     parsed = recognised = 0
     version = ""
     early: list[bool] = []   # whether each line before the first version was skipped
@@ -168,7 +175,7 @@ def records(file: pathlib.Path, tally: dict | None = None):
             try:
                 o = json.loads(line)
             except ValueError:
-                count(True)
+                skip("json", "")
                 continue
             parsed += 1
             if isinstance(o, dict) and isinstance(o.get("version"), str) and o["version"]:
@@ -183,13 +190,13 @@ def records(file: pathlib.Path, tally: dict | None = None):
                 count(False)
                 continue
             if not isinstance(kind, str) or kind not in _KNOWN:
-                count(True)
+                skip("type", kind if isinstance(kind, str) else "-")
                 continue
             recognised += 1
             try:
                 t = _turn(o, file.stem)
             except (TypeError, ValueError, AttributeError):
-                count(True)
+                skip("malformed", kind)
                 continue   # one malformed entry (a field of the wrong shape) is skipped, not the whole run
             count(False)
             if t:

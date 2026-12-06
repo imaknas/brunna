@@ -425,6 +425,18 @@ class VersionsAndSkips(Temp):
         self.assertEqual([t.id for t in sessions_claude.records(f, tally)], ["g1"])
         self.assertEqual(tally, {"2.1.330": [2, 0]}, "the ledger carries no turn and is not counted as skipped")
 
+    def test_why_names_what_was_skipped(self):
+        f = self.tmp / "x.jsonl"
+        a = {**pin.human(pin.at(1, 9), "S", "g1", pin.ALPHA), "version": "2.1.400"}
+        bad = {**pin.human(pin.at(1, 10), "S", "g2", pin.ALPHA), "message": 5}   # a known type, fields of the wrong shape
+        lines = [json.dumps(a), "not json", json.dumps({"type": "brand-new"}), json.dumps({"type": "brand-new"}),
+                 json.dumps({"no": "type"}), json.dumps(bad), json.dumps({"type": "api-request"})]
+        f.write_text("".join(x + "\n" for x in lines))
+        why = {}
+        list(sessions_claude.records(f, {}, why))
+        self.assertEqual(why, {("json", ""): 1, ("type", "brand-new"): 2, ("type", "-"): 1, ("malformed", "user"): 1},
+                         "a type passed over on purpose is no reason")
+
     def test_the_request_route_is_passed_over(self):
         f = self.tmp / "x.jsonl"
         a = {**pin.human(pin.at(1, 9), "S", "g1", pin.ALPHA), "version": "2.1.337"}

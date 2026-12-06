@@ -696,5 +696,14 @@ class GitFenceCanaryParts(unittest.TestCase):
         self.assertTrue(src.is_dir() and not dst.exists(), "put back")
 
 
+
+
+class SkipReasons(unittest.TestCase):
+    def test_most_first_and_a_new_type_by_name(self):
+        with mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en"}):
+            got = conformance_claude.skip_reasons({("json", ""): 1, ("type", "api-request-route"): 2})
+        self.assertEqual(got, "type api-request-route ×2, not JSON ×1")
+
+
 if __name__ == "__main__":
     unittest.main()
