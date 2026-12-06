@@ -6532,8 +6532,8 @@ review's two blocking findings and its eight should-fix items (listed after the 
   the new code. Calls made in the restart's few seconds fail closed ("can't be reached"): said, not hidden.
 - **6d, readiness.** `git_broker.not_ready` gains two conditions:
   - the broker answers for the project: both its sockets exist and each accepts a connection whose first frame is the
-    broker's `N`. The probe then closes at once; the broker logs a connection closed before its proof as `probe`, not
-    `broken`. Otherwise: "the platform's git broker isn't running, or hasn't bound {project}'s sockets yet", and, when
+    broker's `N`. The probe then closes at once; the broker doesn't log a connection closed before it sent anything
+    (nothing ran, and `rebuild --check`, which probes, writes nothing). Otherwise: "the platform's git broker isn't running, or hasn't bound {project}'s sockets yet", and, when
     the registry file has the switch on and the published index doesn't, "run `brunna config apply`";
   - every runtime the project's sessions may use (`runtime_ports.installed()`, and `runtime.default`) has a current
     copy, and that copy's recorded result has a **pass** for each check that holds switched-on projects
@@ -6589,7 +6589,7 @@ race). Should-fix: S1, `off` leaves the registry's switch on, so the sockets sta
 installed runtimes and the default, a missing copy refusing, the user's own versions a residual; S4, every failed
 start waits and retries; S5, one broker per state (a lock), each socket's identity watched, the selector changed in
 the serve thread, stale sockets said; S7, no CA seam, https stays in process; S8, the roster at start. Nits taken: the
-probe of both sockets, closed at once and logged as a probe; `config apply` named; the runtime folder's platform
+probe of both sockets, closed at once and not logged; `config apply` named; the runtime folder's platform
 folder said; only who/ requests moved; Linux re-checked on each retry.
 
 ### Owner-run push, built first (11-15)

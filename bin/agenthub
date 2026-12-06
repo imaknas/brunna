@@ -2087,7 +2087,7 @@ def doctor_git_platform(add) -> None:
                 off or _("switch enforce.git off until the broker is finished (docs/design/git-broker.md)"))
     if on:   # drivers of the owner's git a switched-on project's attributes select, which the broker doesn't run
         import git_broker
-        for why in git_broker.session_fence_failures():   # what switching on refuses too (git_broker.not_ready)
+        for why in git_broker.fence_check_gaps():   # what switching on refuses too (git_broker.not_ready)
             add("bad", why, _("docs/design/git-broker.md, \"Step 4\""))
         docs = hubconf.projects()
         for project in on:

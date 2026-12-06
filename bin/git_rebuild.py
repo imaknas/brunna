@@ -6,6 +6,7 @@ session command.
   brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
   brunna git-broker restore <project> --at <time>
   brunna git-broker off <project>
+  brunna git-broker checks [<runtime>]…    the fence checks switching on needs a pass of (checks_command; step 6d)
 
 The owner's two steps (open point 7): enforce.git: platform set by hand in the registry, then `rebuild`. In between the
 broker answers "switched on, not rebuilt" and git writes fail loudly. The rebuild writes the project's switch record
@@ -709,7 +710,57 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
 def usage() -> str:
     return _("usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n"
              "       brunna git-broker restore <project> --at <time>\n"
-             "       brunna git-broker off <project>")
+             "       brunna git-broker off <project>\n"
+             "       brunna git-broker checks [<runtime>]…")
+
+
+def checks_command(runtimes: list[str]) -> int:
+    """`brunna git-broker checks [<runtime>]…` (docs/design/git-broker.md step 6d): for each runtime (by default every
+    one sessions may use), the checks that hold switched-on projects and lack a recorded pass on the platform's current
+    copy are run and added to that version's result (conformance.merge); what passes already isn't run again. The
+    owner runs it before the rebuild, which only reads: a check may run long and make billed model runs."""
+    import conformance
+    import runtime_ports
+    import runtime_store
+    names = runtimes or list(dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]))
+    code = 0
+    for rt in names:
+        if rt not in runtime_ports.RUNTIMES:
+            print(_("{runtime}: no such runtime", runtime=rt), file=sys.stderr)
+            code = 2
+            continue
+        if not conformance.git_platform_checks(rt):
+            print(_("{runtime}: no check holds a switched-on project's sessions", runtime=rt))
+            continue
+        version, gaps = conformance.fence_gaps(rt)
+        if version is None:
+            print(_("{runtime}: the platform has no checked copy (the nightly update-runtimes makes one)", runtime=rt),
+                  file=sys.stderr)
+            code = 1
+            continue
+        if not gaps:
+            print(_("{runtime} {version}: every check that holds switched-on projects has passed", runtime=rt,
+                    version=version))
+            continue
+        print(_("{runtime} {version}: running {checks} (this may take long, and makes model runs)", runtime=rt,
+                version=version, checks=", ".join(sorted(gaps))), flush=True)
+        try:
+            cur = runtime_store.current(rt)
+            doc = conformance.run(rt, str(cur.exe), only=sorted(gaps), named=sorted(gaps))
+            if doc["version"] != version:
+                raise RuntimeError(_("the current copy changed while the checks ran ({old} → {new}): not recorded",
+                                     old=version, new=doc["version"]))
+            conformance.merge(doc)
+        except (RuntimeError, OSError, runtime_ports.Unsupported) as e:
+            print(f"git-broker: {rt}: {e}", file=sys.stderr)
+            code = 1
+            continue
+        for n in sorted(gaps):
+            c = doc["checks"].get(n) or {}
+            print(f"  {c.get('state', '?'):<13} {n}" + (f": {c['reason']}" if c.get("reason") else ""))
+            if c.get("state") != "pass":
+                code = 1
+    return code
 
 
 def parse(argv: list[str]) -> tuple[str, str, dict] | None:
@@ -753,6 +804,15 @@ def main(argv: list[str]) -> int:
     if argv in (["-h"], ["--help"]):
         print(usage())
         return 0
+    if argv[:1] == ["checks"]:
+        if any(a.startswith("-") for a in argv[1:]):
+            print(usage(), file=sys.stderr)
+            return 2
+        if hubconf.worktree_lookup():   # recorded only from the main checkout, as conformance records
+            print(_("git-broker: {root} is a linked worktree of the hub; checks are recorded only from the main "
+                    "checkout ({main})", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+            return 1
+        return checks_command(argv[1:])
     got = parse(argv)
     if got is None:
         print(usage(), file=sys.stderr)

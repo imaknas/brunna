@@ -65,8 +65,8 @@ Every sandboxed project's service profile denies the broker's folder but, for a 
 (step 6a); the bounds above stand where a sandbox doesn't deny it (a Codex session with its network on).
 The service (step 6b): one serving broker per platform state (an exclusive lock, LOCK_NAME, in its folder); every
 RESCAN_S it reads the projects again and binds or unbinds each project's sockets as the published index says (sync),
-binding again a socket whose file is gone or replaced. A connection closed before it sends anything is logged as a
-probe (not_ready's).
+binding again a socket whose file is gone or replaced. A connection closed before it sends anything (not_ready's probe)
+isn't logged: nothing ran, and `rebuild --check`, which probes, writes nothing.
 Every index the broker checks also refuses a gitlink (no submodules, the owner's decision); overlap() also refuses a
 project whose recorded repo another sandboxed project's folders hold, or whose workspace is in the shared temp area.
 macOS only: on an adapter without git-dirs-fenced (Linux's Landlock) it refuses to start, and answers nothing.
@@ -364,8 +364,9 @@ def not_ready(project: str, doc: dict) -> list[str]:
         out.append(_("safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository "
                      "explicit): no project's git fence holds without it"))
     out += driver_gaps(project, doc)
-    out += session_fence_failures()
+    out += fence_check_gaps()
     out += session_render_gaps(project, doc)
+    out += broker_gaps(project)
     if not FINISHED:
         out.append(_("the platform's git broker isn't finished: {project}'s sessions aren't fenced yet (step 4), and "
                      "the platform's own git work for it doesn't go through the broker (steps 3 and 5)",
@@ -404,28 +405,58 @@ def session_render_gaps(project: str, doc: dict) -> list[str]:
     return out
 
 
-def session_fence_failures() -> list[str]:
-    """Why a switched-on project's sessions wouldn't be fenced: the platform's checked copy of a runtime (the version its
-    runs use, and the one the user's own copy is raised to) failed a check that holds only switched-on projects
-    (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence, docs/design/git-broker.md step 4). A copy with no recorded
-    result, or one whose check didn't run to a fail, refuses nothing here: the per-version gate holds its sessions once a
-    fail is recorded. Only reads."""
+def fence_check_gaps() -> list[str]:
+    """Why a switched-on project's sessions can't be counted fenced (docs/design/git-broker.md step 6d): for each runtime
+    its sessions may use (runtime.installed and runtime.default) with checks that hold only switched-on projects
+    (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence), the platform's checked copy must have a recorded pass of
+    each. No copy, no result, an error or not-checkable refuses as a fail does: the owner runs them first with
+    `brunna git-broker checks`. Only reads."""
     import conformance
     import runtime_ports
-    import runtime_store
     out = []
-    for rt in runtime_ports.RUNTIMES:
-        try:
-            cur = runtime_store.current(rt)
-            got = json.loads(conformance.results_file(rt, cur.version).read_text()) if cur else None
-        except (OSError, ValueError, RuntimeError, runtime_ports.Unsupported):
+    for rt in dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]):
+        version, gaps = conformance.fence_gaps(rt)
+        if not gaps:
             continue
-        checks = (got or {}).get("checks") or {}
-        failed = sorted(n for n, c in checks.items() if isinstance(c, dict) and c.get("state") == "fail"
-                        and c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM)
-        if failed:
-            out.append(_("the platform's {runtime} {version} failed {checks}: its sessions in a project switched on "
-                         "wouldn't be fenced", runtime=rt, version=cur.version, checks=", ".join(failed)))
+        if version is None:
+            out.append(_("the platform has no checked copy of {runtime}: its sessions in a project switched on can't be "
+                         "checked to be fenced", runtime=rt))
+        else:
+            out.append(_("the platform's {runtime} {version} has no pass recorded for {checks}: run `brunna git-broker "
+                         "checks {runtime}` first", runtime=rt, version=version,
+                         checks=", ".join(f"{n} ({s})" for n, s in sorted(gaps.items()))))
+    return out
+
+
+def broker_gaps(project: str, state: pathlib.Path | None = None, timeout: float = 3.0) -> list[str]:
+    """Whether the broker's service answers for the project (step 6d): each of its two sockets accepts a connection whose
+    first frame is the broker's N (or its refusal, said); the probe then closes, and the broker logs nothing for it."""
+    import policy
+    d = policy.git_broker_dir(project, state)
+    out = []
+    for kind in ("service", "session"):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.settimeout(timeout)
+            unix_connect(s, d / kind)
+            got = recv(s, time.monotonic() + timeout, HANDSHAKE_FRAME_MAX)
+        except (OSError, ValueError):
+            got = None
+        finally:
+            s.close()
+        if got and got[0] == b"N":
+            continue
+        if got and got[0] == b"E":
+            out.append(_("the platform's git broker refuses {project}'s {kind} socket: {why}", project=project,
+                         kind=kind, why=got[1].decode(errors="replace").strip()))
+            continue
+        hint = ""
+        published = hubconf.projects().get(project)
+        if not policy.git_platform(published if isinstance(published, dict) else None):
+            hint = " " + _("(the published registry doesn't have the switch on yet: run `brunna config apply`)")
+        out.append(_("the platform's git broker isn't running, or hasn't bound {project}'s sockets yet", project=project)
+                   + hint)
+        break
     return out
 
 
@@ -916,7 +947,8 @@ class Broker:
         finally:
             release()
             rec["ms"] = int((time.monotonic() - t0) * 1000)
-            self.log(rec)
+            if rec.get("path") != "probe":   # nothing ran; and rebuild --check, which probes, writes nothing
+                self.log(rec)
             try:
                 conn.close()
             except OSError:

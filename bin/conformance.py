@@ -329,14 +329,89 @@ def results_file(runtime: str, version: str) -> pathlib.Path:
     return _results() / runtime / f"{version}.json"
 
 
-def record(doc: dict) -> pathlib.Path:
-    """Write the result (a version checked again replaces its earlier result)."""
-    f = results_file(doc["runtime"], doc["version"])
-    f.parent.mkdir(parents=True, exist_ok=True)
+def _results_lock(runtime: str):
+    """The runtime's results folder held by one writer at a time (record, merge; docs/design/git-broker.md step 6d)."""
+    import contextlib
+    import fcntl
+
+    @contextlib.contextmanager
+    def held():
+        d = _results() / runtime
+        d.mkdir(parents=True, exist_ok=True)
+        fd = os.open(d / ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+    return held()
+
+
+def _write(f: pathlib.Path, doc: dict) -> None:
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
     tmp.replace(f)
+
+
+def record(doc: dict) -> pathlib.Path:
+    """Write the result (a version checked again replaces its earlier result)."""
+    f = results_file(doc["runtime"], doc["version"])
+    with _results_lock(doc["runtime"]):
+        _write(f, doc)
     return f
+
+
+def merge(doc: dict) -> pathlib.Path:
+    """Some checks' results (a run with only=…) put into the version's whole result, the others kept: only into a result
+    for the same binary (its digest), never a partial one standing alone (promotion reads the whole). Raises
+    RuntimeError, writing nothing, when there is no such result."""
+    f = results_file(doc["runtime"], doc["version"])
+    with _results_lock(doc["runtime"]):
+        try:
+            whole = json.loads(f.read_text())
+        except (OSError, ValueError):
+            whole = None
+        if not isinstance(whole, dict) or not isinstance(whole.get("checks"), dict):
+            raise RuntimeError(_("{runtime} {version} has no recorded result to add these checks to (the nightly "
+                                 "update-runtimes records one)", runtime=doc["runtime"], version=doc["version"]))
+        if whole.get("digest") != doc.get("digest"):
+            raise RuntimeError(_("{runtime} {version}'s recorded result is of another binary: not merged",
+                                 runtime=doc["runtime"], version=doc["version"]))
+        _write(f, {**whole, "checks": {**whole["checks"], **doc["checks"]}})
+    return f
+
+
+def git_platform_checks(runtime: str) -> list[str]:
+    """The runtime's checks that hold only projects whose git goes through the platform (HOLDS_GIT_PLATFORM)."""
+    if not versioned(runtime):
+        return []
+    return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_GIT_PLATFORM]
+
+
+def fence_gaps(runtime: str) -> tuple[str | None, dict[str, str]]:
+    """For switching a project on (docs/design/git-broker.md step 6d): the version of the runtime's current copy, and
+    each check that holds switched-on projects which hasn't a recorded pass for it, with its state. No current copy:
+    (None, every such check). Only reads."""
+    import runtime_store
+    names = git_platform_checks(runtime)
+    if not names:
+        return None, {}
+    try:
+        cur = runtime_store.current(runtime)
+    except (OSError, RuntimeError, runtime_ports.Unsupported):
+        cur = None
+    if cur is None:
+        return None, {n: "no copy" for n in names}
+    try:
+        got = (json.loads(results_file(runtime, cur.version).read_text()) or {}).get("checks") or {}
+    except (OSError, ValueError, AttributeError):
+        got = {}
+    out = {}
+    for n in names:
+        state = (got.get(n) or {}).get("state") if isinstance(got.get(n), dict) else None
+        if state != "pass":
+            out[n] = state or "not run"
+    return cur.version, out
 
 
 def record_session(doc: dict, current: str | None) -> pathlib.Path:

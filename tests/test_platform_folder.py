@@ -6,8 +6,10 @@ the platform's checked copy failed the session git fence.
 
     bin/py -m unittest tests.test_platform_folder
 """
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -227,7 +229,9 @@ class Rendering(Workspaces):
 
 
 class SwitchOn(unittest.TestCase):
-    """Switching on refuses while the platform's checked copy failed a check that holds switched-on projects only."""
+    """Switching on needs a recorded pass of every check that holds switched-on projects, on the platform's checked copy
+    of each runtime its sessions may use (git-broker.md step 6d); the owner's `brunna git-broker checks` runs what lacks
+    one and merges it into the version's result."""
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
@@ -236,35 +240,139 @@ class SwitchOn(unittest.TestCase):
         import git_broker
         import runtime_store
         self.gb, self.conformance = git_broker, conformance
-        entry = type("E", (), {"version": "2.1.400"})()
+        entry = type("E", (), {"version": "2.1.400", "exe": pathlib.Path("/fake/claude")})()
         for target, name, value in ((runtime_store, "current", lambda rt: entry if rt == "claude" else None),
-                                    (conformance, "_results", lambda: self.tmp)):
+                                    (conformance, "_results", lambda: self.tmp),
+                                    (runtime_ports, "installed", lambda: ["claude"]),
+                                    (runtime_ports, "default_name", lambda: "claude")):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
 
-    def result(self, **checks):
+    def result(self, digest="d1", **checks):
         f = self.conformance.results_file("claude", "2.1.400")
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "checks": checks}))
+        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": digest, "checks": checks}))
 
-    def test_refused_only_on_a_recorded_fail_of_such_a_check(self):
-        self.assertEqual(self.gb.session_fence_failures(), [], "no result recorded: the gate holds sessions later")
+    def recorded(self):
+        return json.loads(self.conformance.results_file("claude", "2.1.400").read_text())["checks"]
+
+    def test_only_a_recorded_pass_counts(self):
         held = {"port": "control", "kind": "safety", "holds": runtime_ports.HOLDS_GIT_PLATFORM}
-        self.result(**{"git-fence": {**held, "state": "error"}, "control": {"kind": "safety", "state": "fail"}})
-        self.assertEqual(self.gb.session_fence_failures(), [], "an error or another check's fail isn't this")
-        self.result(**{"git-fence": {**held, "state": "fail"}})
-        got = self.gb.session_fence_failures()
-        self.assertEqual(len(got), 1)
-        self.assertIn("git-fence", got[0])
-        self.assertIn("2.1.400", got[0])
+        got = self.gb.fence_check_gaps()
+        self.assertEqual(len(got), 1, "no result recorded refuses too")
+        self.assertIn("git-fence (not run)", got[0])
+        for state in ("error", "not-checkable", "fail"):
+            self.result(**{"git-fence": {**held, "state": state}})
+            got = self.gb.fence_check_gaps()
+            self.assertEqual(len(got), 1, state)
+            self.assertIn(f"git-fence ({state})", got[0])
+            self.assertIn("2.1.400", got[0])
+            self.assertIn("brunna git-broker checks claude", got[0])
+        self.result(**{"git-fence": {**held, "state": "pass"}, "control": {"kind": "safety", "state": "fail"}})
+        self.assertEqual(self.gb.fence_check_gaps(), [], "another check's fail isn't this")
+
+    def test_a_runtime_with_no_checked_copy_refuses(self):
+        with mock.patch.object(runtime_ports, "installed", lambda: ["claude", "codex"]):
+            got = self.gb.fence_check_gaps()
+        self.assertTrue(any("no checked copy of codex" in w for w in got), got)
 
     def test_not_ready_says_it(self):
         self.result(**{"git-fence": {"kind": "safety", "state": "fail", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
         with mock.patch.object(self.gb, "driver_gaps", lambda project, doc: []), \
+                mock.patch.object(self.gb, "broker_gaps", lambda project: []), \
                 mock.patch.object(self.gb, "owner_setting", lambda k: "explicit"):
             why = self.gb.not_ready("proj", {"name": "proj", **ON})
         self.assertTrue(any("git-fence" in w for w in why), why)
+
+    def test_merge_keeps_the_other_checks_and_only_the_same_binary(self):
+        self.result(**{"control": {"state": "pass"}, "git-fence": {"state": "error"}})
+        doc = {"runtime": "claude", "version": "2.1.400", "digest": "d1", "checks": {"git-fence": {"state": "pass"}}}
+        self.conformance.merge(doc)
+        self.assertEqual(self.recorded(), {"control": {"state": "pass"}, "git-fence": {"state": "pass"}})
+        with self.assertRaises(RuntimeError):
+            self.conformance.merge({**doc, "digest": "d2", "checks": {"control": {"state": "fail"}}})
+        self.assertEqual(self.recorded()["control"], {"state": "pass"}, "nothing written")
+        self.conformance.results_file("claude", "2.1.400").unlink()
+        with self.assertRaises(RuntimeError):   # never a partial result standing alone
+            self.conformance.merge(doc)
+        self.assertFalse(self.conformance.results_file("claude", "2.1.400").exists())
+
+    def test_the_checks_command_runs_only_what_lacks_a_pass_and_merges_it(self):
+        import git_rebuild
+        self.result(**{"control": {"state": "pass"}})
+        asked = []
+
+        def run(rt, exe, only=None, pair=None, named=None):
+            asked.append((rt, exe, only, named))
+            return {"runtime": rt, "version": "2.1.400", "digest": "d1",
+                    "checks": {n: {"state": "pass", "reason": ""} for n in only}}
+        with mock.patch.object(self.conformance, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(git_rebuild.checks_command([]), 0)
+            self.assertEqual(asked, [("claude", "/fake/claude", ["git-fence"], ["git-fence"])])
+            self.assertEqual(self.recorded()["git-fence"]["state"], "pass")
+            self.assertEqual(self.recorded()["control"], {"state": "pass"})
+            self.assertEqual(git_rebuild.checks_command(["claude"]), 0)
+        self.assertEqual(len(asked), 1, "a pass isn't run again")
+
+    def test_the_checks_command_fails_on_a_check_that_didnt_pass(self):
+        import git_rebuild
+        self.result()
+
+        def run(rt, exe, only=None, pair=None, named=None):
+            return {"runtime": rt, "version": "2.1.400", "digest": "d1",
+                    "checks": {n: {"state": "not-checkable", "reason": "no room"} for n in only}}
+        out = io.StringIO()
+        with mock.patch.object(self.conformance, "run", run), contextlib.redirect_stdout(out):
+            self.assertEqual(git_rebuild.checks_command(["claude"]), 1)
+        self.assertIn("not-checkable", out.getvalue())
+        self.assertIn("no room", out.getvalue())
+
+
+class BrokerAnswers(unittest.TestCase):
+    """not_ready's probe (step 6d): both sockets answer with the broker's first frame, or it says why."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="b")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        import git_broker
+        self.gb = git_broker
+        p = mock.patch.object(hubconf, "projects", lambda: {"proj": {"name": "proj", **ON}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def serve(self, kinds, frame):
+        import threading
+        d = self.tmp / "git-broker" / "proj"
+        d.mkdir(parents=True, exist_ok=True)
+        for kind in kinds:
+            s = self.gb.unix_bind(d / kind)
+            s.listen(1)
+            self.addCleanup(s.close)
+
+            def answer(s=s):
+                c, _a = s.accept()
+                self.gb.send(c, *frame)
+                c.close()
+            threading.Thread(target=answer, daemon=True).start()
+
+    def test_both_answering_is_ready(self):
+        self.serve(("service", "session"), (b"N", b"{}"))
+        self.assertEqual(self.gb.broker_gaps("proj", self.tmp), [])
+
+    def test_a_missing_socket_says_the_broker_isnt_running(self):
+        self.serve(("service",), (b"N", b"{}"))
+        got = self.gb.broker_gaps("proj", self.tmp, timeout=1)
+        self.assertEqual(len(got), 1)
+        self.assertIn("isn't running", got[0])
+        self.assertNotIn("config apply", got[0])
+        with mock.patch.object(hubconf, "projects", lambda: {"proj": {"name": "proj", "enforce": {"sandbox": True}}}):
+            self.assertIn("config apply", self.gb.broker_gaps("proj", self.tmp, timeout=1)[0])
+
+    def test_a_refusal_is_said(self):
+        self.serve(("service", "session"), (b"E", b"not on\n"))
+        got = self.gb.broker_gaps("proj", self.tmp)
+        self.assertTrue(got and "not on" in got[0], got)
 
 
 class UvRootLife(unittest.TestCase):

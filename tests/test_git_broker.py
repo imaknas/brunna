@@ -1226,13 +1226,15 @@ class FollowsTheRegistry(Fixture):
         self.assertEqual(os.lstat(self.sock("pa")).st_ino, before)
         self.assertEqual(b.listeners, {})
 
-    def test_a_probe_is_logged_as_one(self):
+    def test_a_probe_isnt_logged(self):
+        log = self.state / "git-broker" / "log.jsonl"
+        before = log.read_text() if log.exists() else ""
         c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         git_broker.unix_connect(c, self.sock("pa"))
         self.assertEqual(git_broker.recv(c, time.monotonic() + 5)[0], b"N")
         c.close()
-        log = self.state / "git-broker" / "log.jsonl"
-        self.wait(lambda: log.exists() and '"probe"' in log.read_text(), "logged as a probe")
+        time.sleep(0.3)
+        self.assertEqual(log.read_text() if log.exists() else "", before)
 
     def test_stale_sockets_of_projects_not_on_are_removed_at_start(self):
         self.stop.set()
