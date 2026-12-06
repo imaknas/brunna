@@ -13,6 +13,8 @@ work="${AGENT_HUB_LINUX_TEST_DIR:-${BRUNNA_LINUX_TEST_DIR:-$HOME/.cache/agent-hu
 rm -rf "$work/src" && mkdir -p "$work/src"
 (cd "$hub" && git ls-files -z --cached --others --exclude-standard | xargs -0 -I{} sh -c '[ -e "$1" ] && echo "$1"' _ {}) \
   | (cd "$hub" && COPYFILE_DISABLE=1 tar -cf - -T -) | tar -xf - -C "$work/src"   # no macOS ._ files
+# the Docker VM on a Mac (Colima) runs only when needed: started here, stopped when idle (the container-vm module)
+docker info >/dev/null 2>&1 || "$hub/bin/py" "$hub/bin/container-vm.py" ensure
 docker build -q -t agent-hub-linux-test -f "$hub/tests/linux/Dockerfile" "$hub/tests/linux" >/dev/null
 args=("$@"); [ ${#args[@]} -gt 0 ] || args=(discover -s tests)
 # the tests' temp folder outside the system's, as an install's are (in its private temp area): every sandbox may read

@@ -1,0 +1,11 @@
+# The Docker VM on a Mac (Colima) stopped when no container has run in it for 30 minutes; bin/linux-test starts it
+# again when it needs it (bin/container-vm.py). Off unless brunna.json modules.container-vm. Colima's own start at
+# login is the owner's to turn off.
+v: 1
+name: container-vm
+type: module
+description: "Every 15 minutes: stops Colima when no container has run in it for 30 minutes"
+jobs:
+- name: idle-stop
+  every: 15m
+  run: bin/py bin/container-vm.py idle-stop

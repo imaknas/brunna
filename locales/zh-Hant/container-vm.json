@@ -1,0 +1,13 @@
+{
+ "docker isn't answering and there is no Colima to start; start docker first": "docker 沒有回應，也沒有可以啟動的 Colima;請先啟動 docker",
+ "starting Colima for docker…": "為 docker 啟動 Colima…",
+ "Colima didn't start: {error}": "Colima 沒有啟動:{error}",
+ "no Colima running; nothing to stop": "沒有在跑的 Colima,不用停",
+ "docker isn't answering; Colima left as it is": "docker 沒有回應,Colima 維持原狀",
+ "containers running; Colima stays": "有 container 在跑,Colima 留著",
+ "Colima idle; it stops if still idle in {minutes} minutes": "Colima 閒置中;{minutes} 分鐘後還閒置就停掉",
+ "Colima idle since {since}": "Colima 從 {since} 起閒置",
+ "colima stop failed: {error}": "colima stop 失敗:{error}",
+ "stopped Colima, idle since {since}": "停掉了 Colima(從 {since} 起閒置)",
+ "usage: container-vm.py ensure|idle-stop": "用法:container-vm.py ensure|idle-stop"
+}
