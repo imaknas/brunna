@@ -14,3 +14,11 @@ services:
   run: bin/py bin/cap-runner.py
   keepalive: true
   throttle_s: 10
+# bin/git-broker.py: the platform's git broker, the one way a switched-on project's sandboxes write its git dirs
+# (docs/design/git-broker.md, step 6; open point 12). With no project switched on it binds nothing; where it can't run
+# (Linux's Landlock) it says why and waits, never exiting in a loop
+- name: git-broker
+  label: local.brunna.git-broker
+  run: bin/py bin/git-broker.py
+  keepalive: true
+  throttle_s: 10

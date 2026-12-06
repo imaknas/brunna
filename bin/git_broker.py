@@ -61,13 +61,18 @@ Limits (each from brunna.json git_broker.*):
   - <state>/git-broker/log.jsonl (project, socket, subcommand, the path taken, exit code, duration, the names of the
     variables the caller's sandbox set that were dropped (git_allow.sandbox_set), never an argument's or a variable's
     value), moved to log.jsonl.1 past LOG_MAX.
-Until every sandboxed project's profiles deny the broker's folder (step 6, before the service is declared), any
-sandboxed project's process can connect to these sockets; the bounds above keep that from exhausting the service.
+Every sandboxed project's service profile denies the broker's folder but, for a switched-on one, its own service socket
+(step 6a); the bounds above stand where a sandbox doesn't deny it (a Codex session with its network on).
+The service (step 6b): one serving broker per platform state (an exclusive lock, LOCK_NAME, in its folder); every
+RESCAN_S it reads the projects again and binds or unbinds each project's sockets as the published index says (sync),
+binding again a socket whose file is gone or replaced. A connection closed before it sends anything is logged as a
+probe (not_ready's).
 Every index the broker checks also refuses a gitlink (no submodules, the owner's decision); overlap() also refuses a
 project whose recorded repo another sandboxed project's folders hold, or whose workspace is in the shared temp area.
 macOS only: on an adapter without git-dirs-fenced (Linux's Landlock) it refuses to start, and answers nothing.
 
-  Broker(state, shared, projects, policy_for, tmp)   .start() binds; .serve(stop) accepts until stop is set
+  Broker(state, shared, projects, policy_for, tmp)   .start() locks and binds; .serve(stop) accepts and follows the
+                                                      registry until stop is set
   make_repo(project, path) → Path                     (Broker method) a repo made for the project, recorded (and the
                                                       records of scratch repos gone since dropped)
   switch_state(project, doc, state) → str             OFF, NOT_REBUILT, MISMATCH or REBUILT: the one accessor for "is
@@ -118,6 +123,9 @@ MESSAGE_FILE = "COMMIT_EDITMSG"
 SELF_CHECK_REF = "refs/heads/kept-by-the-self-check"   # the ref guard's list where no project is concerned
 STDIN_CAP = 64 << 20       # what a composed call reads from stdin (a patch, update-index lines), read whole first
 LOG_MAX = 4 << 20          # log.jsonl beyond this moves to log.jsonl.1 (one kept)
+RESCAN_S = 2.0             # how often the service reads the projects again, and looks at its bound sockets (step 6b)
+RETRY_S = 60.0             # how often a service that couldn't start tries again (step 6c)
+LOCK_NAME = "broker.lock"  # in the broker's folder: one serving broker per platform state (step 6b)
 STOP_GRACE_S = 2           # at a timeout: SIGTERM to the group, then this long before SIGKILL
 HANDSHAKE_FRAME_MAX = 1 << 20
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -192,10 +200,14 @@ def _at(folder: str, act) -> None:
 def unix_bind(path) -> socket.socket:
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     p = str(path)
-    if len(os.fsencode(p)) <= SOCKET_MAX:
-        s.bind(p)
-    else:
-        _at(os.path.dirname(p), lambda: s.bind(os.path.basename(p)))
+    try:
+        if len(os.fsencode(p)) <= SOCKET_MAX:
+            s.bind(p)
+        else:
+            _at(os.path.dirname(p), lambda: s.bind(os.path.basename(p)))
+    except BaseException:
+        s.close()
+        raise
     return s
 
 
@@ -559,18 +571,98 @@ class Broker:
         self.removing: set[str] = set()                    # worktree git dirs scratch-remove is removing
         self.running: dict[str, int] = {}                  # every call running, per worktree git dir (commits too)
         self.window_done = threading.Condition(self.lock)
+        self.bound: dict[str, dict[str, tuple[socket.socket, tuple[int, int]]]] = {}   # project → kind → (socket, id)
+        self.lock_fd: int | None = None                    # the serving broker's lock (hold_lock)
+        self.selector = None                               # serve's, while it runs: bind and unbind keep it current
+        self.synced = False                                # a published index has been read once (sync)
 
     # ---------- start ----------
 
     def start(self) -> None:
         if (why := unsupported()):
             raise Answer(_("git through the platform isn't supported on this system ({why}); nothing was run", why=why))
+        self.hold_lock()
         self.git, self.git_paths = git_programs()
         self.prepare()
         self.self_check()
-        for name, doc in sorted(self.projects().items()):
-            if self._switched_on(name, doc):
+        self.sync(first=True)
+
+    def hold_lock(self) -> None:
+        """One serving broker per platform state (step 6b): a second one would take the first one's sockets."""
+        import fcntl
+        self.root.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.root / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            try:
+                holder = os.pread(fd, 32, 0).decode(errors="replace").strip() or "?"
+            finally:
+                os.close(fd)
+            raise Answer(_("another git broker is serving this platform (process {pid}); this one waits",
+                           pid=holder)) from None
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
+        self.lock_fd = fd
+
+    def sync(self, first: bool = False) -> None:
+        """The sockets bound as the published index says now (step 6b): each project switched on has its two, bound
+        again where one is gone or another file stands in its place; a project no longer on has none. A roster
+        fallback (the index unreadable) changes nothing once an index was read; at the first start its docs are bound
+        as switched on (harmless: _serve refuses a roster doc). At the first start, the sockets of projects not on are
+        removed (left by a broker that stopped while they were switched off)."""
+        try:
+            docs = self.projects()
+        except Exception as e:   # noqa: BLE001 (logged; the bound set stays)
+            self.log({"project": None, "socket": None, "sub": None, "path": "rescan", "exit": NOT_RUN,
+                      "error": type(e).__name__})
+            return
+        roster = any(isinstance(d, dict) and d.get("_roster") for d in docs.values())
+        if roster and self.synced:
+            return
+        self.synced = self.synced or not roster
+        want = {n for n, d in docs.items() if self._switched_on(n, d)}
+        for name in sorted(set(self.bound) - want):
+            self.unbind(name)
+        for name in sorted(want):
+            if name in self.bound and all(self._still(name, k, i) for k, (_s, i) in self.bound[name].items()):
+                continue
+            self.unbind(name)
+            try:
                 self.bind(name)
+            except OSError as e:   # retried at the next rescan; never fatal to the other projects
+                self.unbind(name)
+                self.log({"project": name, "socket": None, "sub": None, "path": "bind", "exit": NOT_RUN,
+                          "error": type(e).__name__})
+        if first:
+            for d in (self.root.iterdir() if self.root.is_dir() else ()):
+                if d.name in want or not d.is_dir() or d.is_symlink():
+                    continue
+                for kind in ("session", "service"):
+                    with contextlib.suppress(OSError):
+                        if stat.S_ISSOCK(os.lstat(d / kind).st_mode):
+                            os.unlink(d / kind)
+
+    def _still(self, project: str, kind: str, ident: tuple[int, int]) -> bool:
+        try:
+            st = os.lstat(self.root / project / kind)
+        except OSError:
+            return False
+        return stat.S_ISSOCK(st.st_mode) and (st.st_dev, st.st_ino) == ident
+
+    def unbind(self, project: str) -> None:
+        """A project's sockets closed and their files removed (only while they are still the ones it bound)."""
+        for kind, (s, ident) in (self.bound.pop(project, None) or {}).items():
+            if self.selector is not None:
+                with contextlib.suppress(KeyError, ValueError):
+                    self.selector.unregister(s)
+            self.listeners.pop(s, None)
+            p = self.root / project / kind
+            with contextlib.suppress(OSError):
+                st = os.lstat(p)
+                if (st.st_dev, st.st_ino) == ident:
+                    os.unlink(p)
+            s.close()
 
     def self_check(self) -> None:
         """The platform's hooks must be seen to run (M2: a hook the exec guard refuses is skipped silently, which would
@@ -704,22 +796,40 @@ class Broker:
             p = d / kind
             if len(os.fsencode(kind)) > SOCKET_MAX:
                 raise OSError(errno.ENAMETOOLONG, f"the broker's socket name is over {SOCKET_MAX} bytes: {p}")
-            try:
-                if stat.S_ISSOCK(os.lstat(p).st_mode):
+            try:   # its own folder (0700, in the platform's state): whatever isn't a folder there is replaced
+                if not stat.S_ISDIR(os.lstat(p).st_mode):
                     p.unlink()
             except FileNotFoundError:
                 pass
             s = unix_bind(p)
             s.listen(16)
+            st = os.lstat(p)
             self.listeners[s] = (project, kind)
+            self.bound.setdefault(project, {})[kind] = (s, (st.st_dev, st.st_ino))
+            if self.selector is not None:
+                self.selector.register(s, selectors.EVENT_READ)
 
-    def serve(self, stop: threading.Event) -> None:
+    def serve(self, stop: threading.Event, watch=None) -> None:
+        """Accept until stop is set. watch (code_watch.Watch, the service's): once the platform's code has moved on,
+        return at the first rescan with no call running, for the service manager to start the new code
+        (docs/design/service-code.md D3)."""
         sel = selectors.DefaultSelector()
         for s in self.listeners:
             sel.register(s, selectors.EVENT_READ)
+        self.selector = sel
+        rescan = time.monotonic() + RESCAN_S
         try:
             while not stop.is_set():
+                if time.monotonic() >= rescan:   # the registry followed, in this thread (step 6b)
+                    self.sync()
+                    rescan = time.monotonic() + RESCAN_S
+                    if watch is not None and watch.stale():
+                        if not any(t.is_alive() for t in self.threads):
+                            return
+                        watch.draining(_("calls running"))
                 for key, _ev in sel.select(timeout=0.2):
+                    if key.fileobj not in self.listeners:
+                        continue
                     try:
                         conn = self._accept(key.fileobj)
                     except OSError as e:
@@ -735,6 +845,7 @@ class Broker:
                     t.start()
                     self.threads = [x for x in self.threads if x.is_alive()] + [t]
         finally:
+            self.selector = None
             sel.close()
 
     def _accept(self, listener: socket.socket) -> socket.socket:
@@ -771,6 +882,10 @@ class Broker:
         for s in self.listeners:
             s.close()
         self.listeners.clear()
+        self.bound.clear()
+        if self.lock_fd is not None:
+            os.close(self.lock_fd)
+            self.lock_fd = None
 
     # ---------- one connection ----------
 
@@ -839,7 +954,9 @@ class Broker:
         nonce = secrets.token_hex(16)
         send(conn, b"N", json.dumps({"nonce": nonce, "dir": gb["nonce_dir"]}).encode())
         got = recv(conn, deadline, HANDSHAKE_FRAME_MAX)
-        if not got or got[0] != b"P":
+        if got is None:   # closed at once: a readiness probe (not_ready), or a caller gone
+            return NOT_RUN, "probe", None
+        if got[0] != b"P":
             raise Answer(_("no proof of the project came first; nothing was run"))
         ws = pathlib.Path(registry_ws(doc))
         if not self.proved(ws, nonce):
@@ -2522,6 +2639,11 @@ def _feed(proc, data: bytes) -> None:
             proc.stdin.close()
         except OSError:
             pass
+
+
+def serving_text() -> str:
+    """What the service says once it serves after a start that couldn't (bin/git-broker.py)."""
+    return _("the platform's git broker is serving")
 
 
 def raise_nofile(target: int = 8192) -> int:

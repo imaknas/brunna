@@ -147,7 +147,7 @@ overdue: list[str] = []   # the last _desired()'s labels changed although busy, 
 # Hard-coded like WAIT_FOR_IDLE: a registry field would be read by the running code during the merge that adds it.
 # tests/test_service_code.py fails when a keepalive service of the platform's is missing here
 FOLLOWS_CODE = {"lease-runner": "lease-runner", "cap-runner": "cap-runner", "status-page": "status-page",
-                "service-proxy": "service-proxy"}
+                "service-proxy": "service-proxy", "git-broker": "git-broker"}
 OLD_CODE = hubconf.STATE / "render-services-old-code.json"   # label → when it was first seen on old code
 
 

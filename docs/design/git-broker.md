@@ -6505,8 +6505,8 @@ review's two blocking findings and its eight should-fix items (listed after the 
   **Residual:** a Codex session of a project that isn't switched on, with its network on, isn't denied the folder by
   its own profile; the broker's bounds (handshake time, unproved connections per socket and in all) and the nonce
   proof (it can't write another project's nonce folder) are what stand there, as before this step.
-- **6b, the broker follows the registry.** The serve loop looks at the published index every `RESCAN_S` (2 s): when
-  its identity, size or mtime changed, it reads the projects again and binds the sockets of each project now switched
+- **6b, the broker follows the registry.** The serve loop reads the projects again every `RESCAN_S` (2 s; one small
+  JSON file, so no change detection is worth its races) and binds the sockets of each project now switched
   on (`policy.git_platform` of the published doc, which carries the switch record's overlay), and closes and unlinks
   those of a project no longer on. The serve thread does it itself, registering and unregistering the listeners in its
   selector. It also compares each bound socket's identity (`lstat` device and inode) with the one it bound, and binds
@@ -6526,7 +6526,10 @@ review's two blocking findings and its eight should-fix items (listed after the 
   fails, or while another broker holds the lock, `git-broker.py` says why once, binds nothing, and tries the start
   again every `RETRY_S` (60 s), saying so again only when the reason changes; so keepalive never restarts it in a
   loop, and a kernel or git that changes is noticed. doctor's row and `not_ready` say the project can't be switched on
-  meanwhile. With no project switched on it binds nothing and only rescans.
+  meanwhile. With no project switched on it binds nothing and only rescans. **It follows the platform's code** as the
+  other keepalive services do (`code_watch`, `render-services.FOLLOWS_CODE`; docs/design/service-code.md D3–D5): once
+  the checkout's commit has moved on it exits at the first rescan with no call running, and the service manager starts
+  the new code. Calls made in the restart's few seconds fail closed ("can't be reached"): said, not hidden.
 - **6d, readiness.** `git_broker.not_ready` gains two conditions:
   - the broker answers for the project: both its sockets exist and each accepts a connection whose first frame is the
     broker's `N`. The probe then closes at once; the broker logs a connection closed before its proof as `probe`, not

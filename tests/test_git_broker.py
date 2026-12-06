@@ -7,13 +7,18 @@ sandbox doesn't fence git dirs (Linux's Landlock); the broker's refusal there is
 
     bin/run-tests   (or brunna test)
 """
+import contextlib
 import errno
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import pathlib
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1154,6 +1159,156 @@ class Bounds(Fixture):
         code, _o, err = self.client(["commit", "-q", "--allow-empty", "-m", "x"])
         self.assertEqual(code, 0, err)
         self.assertEqual(self.broker.backoffs, 3)
+
+
+class FollowsTheRegistry(Fixture):
+    """The service (git-broker.md step 6b): it binds and unbinds as the projects say, binds again a socket whose file is
+    gone or replaced, keeps its set on a roster fallback, serves alone, and logs a probe as one."""
+
+    def setUp(self):
+        p = mock.patch.object(git_broker, "RESCAN_S", 0.05)
+        p.start()
+        self.addCleanup(p.stop)
+        super().setUp()
+
+    def sock(self, name, kind="service"):
+        return self.state / "git-broker" / name / kind
+
+    def wait(self, cond, what):
+        for _i in range(200):
+            if cond():
+                return
+            time.sleep(0.02)
+        self.fail(what)
+
+    def is_sock(self, p):
+        try:
+            return stat.S_ISSOCK(os.lstat(p).st_mode)
+        except OSError:
+            return False
+
+    def test_switched_on_and_off_while_serving(self):
+        self.assertTrue(self.is_sock(self.sock("pa")))
+        self.assertFalse(self.sock("pb").exists())
+        self.docs["pb"] = {**self.docs["pb"], "enforce": dict(self.on)}
+        self.wait(lambda: self.is_sock(self.sock("pb")) and self.is_sock(self.sock("pb", "session")), "pb bound")
+        self.docs["pa"] = {**self.docs["pa"], "enforce": {"sandbox": True}}
+        self.wait(lambda: not self.sock("pa").exists() and not self.sock("pa", "session").exists(), "pa unbound")
+        self.assertTrue(self.is_sock(self.sock("pc")))   # the others untouched
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(c.close)
+        git_broker.unix_connect(c, self.sock("pb"))
+        self.assertEqual(git_broker.recv(c, time.monotonic() + 5)[0], b"N")   # served
+
+    def test_a_socket_gone_or_replaced_is_bound_again(self):
+        old = os.lstat(self.sock("pa")).st_ino
+        os.unlink(self.sock("pa"))
+        self.wait(lambda: self.is_sock(self.sock("pa")), "bound again")
+        self.assertNotEqual(os.lstat(self.sock("pa")).st_ino, old)
+        os.unlink(self.sock("pc", "session"))
+        self.sock("pc", "session").write_text("x")
+        self.wait(lambda: self.is_sock(self.sock("pc", "session")), "a file in its place replaced")
+
+    def test_a_roster_fallback_keeps_the_bound_set(self):
+        self.docs.clear()
+        self.docs.update({"pa": {"name": "pa", "_roster": True}})
+        time.sleep(0.3)
+        self.assertTrue(self.is_sock(self.sock("pa")) and self.is_sock(self.sock("pc")))
+
+    def test_one_broker_per_state(self):
+        before = os.lstat(self.sock("pa")).st_ino
+        b = git_broker.Broker(self.state, self.shared, projects=lambda: self.docs, policy_for=self.pol,
+                              tmp=lambda: self.priv)
+        self.addCleanup(b.close)
+        with self.assertRaises(git_broker.Answer) as e:
+            b.start()
+        self.assertIn(f"process {os.getpid()}", str(e.exception))
+        self.assertEqual(os.lstat(self.sock("pa")).st_ino, before)
+        self.assertEqual(b.listeners, {})
+
+    def test_a_probe_is_logged_as_one(self):
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        git_broker.unix_connect(c, self.sock("pa"))
+        self.assertEqual(git_broker.recv(c, time.monotonic() + 5)[0], b"N")
+        c.close()
+        log = self.state / "git-broker" / "log.jsonl"
+        self.wait(lambda: log.exists() and '"probe"' in log.read_text(), "logged as a probe")
+
+    def test_stale_sockets_of_projects_not_on_are_removed_at_start(self):
+        self.stop.set()
+        time.sleep(0.5)   # serve's loop ends (it may sync once more) before the broker closes
+        self.broker.close()
+        stale = self.sock("pb")
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        git_broker.unix_bind(stale).close()
+        self.assertTrue(self.is_sock(stale))
+        b = git_broker.Broker(self.state, self.shared, projects=lambda: self.docs, policy_for=self.pol,
+                              tmp=lambda: self.priv)
+        self.addCleanup(b.close)
+        b.start()
+        self.assertFalse(stale.exists())
+        self.assertTrue(self.is_sock(self.sock("pa")))
+
+
+class ServiceLoop(unittest.TestCase):
+    """bin/git-broker.py (step 6c): a start that can't serve doesn't exit; it says why once, tries again, and says so
+    again only when the reason changes."""
+
+    def test_a_failed_start_waits_and_tries_again(self):
+        loader = importlib.machinery.SourceFileLoader("git_broker_service", str(BIN / "git-broker.py"))
+        spec = importlib.util.spec_from_loader("git_broker_service", loader)
+        svc = importlib.util.module_from_spec(spec)
+        loader.exec_module(svc)
+        reasons = ["no fence here", "no fence here", "another broker"]
+        served = []
+
+        class FakeBroker:
+            def start(self):
+                if reasons:
+                    raise git_broker.Answer(reasons.pop(0))
+
+            def serve(self, stop, watch=None):
+                served.append(1)
+                stop.set()
+
+            def close(self):
+                pass
+        err = io.StringIO()
+        watch = mock.Mock()
+        watch.stale.return_value = False
+        with mock.patch.object(git_broker, "Broker", FakeBroker), mock.patch.object(git_broker, "RETRY_S", 0.01), \
+                mock.patch.object(svc.code_watch, "Watch", lambda name: watch), \
+                mock.patch.object(svc.code_watch, "preload", lambda names: None), \
+                mock.patch.object(git_broker, "raise_nofile", lambda: 0), \
+                mock.patch.object(svc.signal, "signal", lambda *a: None), \
+                mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"}), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(svc.main([]), 0)
+        self.assertEqual(served, [1])
+        lines = err.getvalue().splitlines()
+        self.assertEqual(lines[:2], ["no fence here", "another broker"])
+        self.assertEqual(len(lines), 3)   # then: serving
+
+    def test_it_exits_for_new_code_once_no_call_runs(self):
+        """serve returns at a rescan once the code moved on and no call runs; while one runs, it says it is draining."""
+        b = git_broker.Broker(pathlib.Path("/nonexistent/s"), pathlib.Path("/nonexistent/sh"), projects=dict)
+        b.sync = lambda first=False: None
+        busy = threading.Event()
+        b.threads = [threading.Thread(target=busy.wait, daemon=True)]
+        b.threads[0].start()
+        watch = mock.Mock()
+        watch.stale.return_value = True
+        stop = threading.Event()
+        with mock.patch.object(git_broker, "RESCAN_S", 0.01):
+            th = threading.Thread(target=b.serve, args=(stop, watch), daemon=True)
+            th.start()
+            time.sleep(0.3)
+            self.assertTrue(th.is_alive())
+            watch.draining.assert_called()
+            busy.set()
+            th.join(5)
+        self.assertFalse(th.is_alive())
+        self.assertFalse(stop.is_set())
 
 
 class Unsupported(unittest.TestCase):
