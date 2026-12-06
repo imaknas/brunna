@@ -158,6 +158,27 @@ the repo can move the tag, since GitHub's release create has no compare-and-swap
 release directly can do that; a tag ruleset on the repo that restricts updating and deleting tags closes it.
 
 
+## Switching a sandboxed project's git onto the platform (not finished yet)
+
+The git broker lets a sandboxed project's sessions, services and jobs write its git only through the platform. **It
+isn't finished:** until it is, `rebuild` refuses every project and doctor says why. Once it is, switching a project on
+takes these steps, all yours, in your own terminal, from the hub's main checkout:
+
+1. Set `enforce: {git: platform}` in the project's registry entry (a field only you set), then `brunna config apply`.
+   From here its git writes fail loudly ("switched on, not rebuilt") until step 4.
+2. `brunna git-broker checks`: runs the fence checks the platform's copy of each coding agent needs a pass of and
+   doesn't have one yet. They can take long, and they make model runs.
+3. `brunna git-broker rebuild <project> --check`: what the rebuild would do and anything that stops it (open sessions
+   and programs in its folders, worktrees the platform doesn't know, the broker service not answering…). It writes
+   nothing.
+4. `brunna git-broker rebuild <project>`: its repos rebuilt into ones the platform's git owns, the old ones kept.
+5. `brunna doctor`: its row says when it was rebuilt.
+
+To switch it off: `brunna git-broker off <project>` (asks for a typed yes), then take `git: platform` out of its entry.
+While the rebuild's record stands, editing the registry alone doesn't switch it off. Try it first on a throwaway
+project. Design: docs/design/git-broker.md.
+
+
 ## Services
 
 ```bash

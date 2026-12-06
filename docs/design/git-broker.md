@@ -6564,20 +6564,22 @@ review's two blocking findings and its eight should-fix items (listed after the 
   places (as built: `carry_letters`). `inbox.json` isn't carried (dispatch writes the new view in its next minute). The runtime folder's repo has a
   platform folder too, but nothing reads its outbox: not carried. The test runner's store and runs stay in the kept
   dir: a switched-on project's passes are read from the platform's own store (open point E).
-- **6f, end to end in a throwaway world.** A test (`tests/test_git_broker_service.py`) runs the service script itself
-  (`bin/git-broker.py` as a process) in a throwaway platform: a sandboxed project is registered, the broker started
-  with nothing switched on (no socket bound), the entry switched on and the index published (both sockets appear
-  within a rescan), a second broker started (it waits, the sockets unchanged), `rebuild` run with `FINISHED` patched
-  and the canary results recorded as passes, then from the project's own service profile: `git commit` through the
-  wrapper lands, the real git by its path is refused; `off` (the record goes; the registry still has the switch on, so
-  the project is "switched on, not rebuilt": its sockets stay and its writes fail loudly); the entry's switch taken
-  out and published (the sockets go, and a write fails closed with "can't be reached"). The live machine's first
-  switch-on, of a throwaway project, is the owner's (the registry field is the owner's): its steps go into the
-  owner's how-to (`docs/commands.md`, `brunna git-broker`).
-- **5e, the deploy's pull**, in the same test: a runtime-folder clone whose remote is a path (the throwaway project's
-  own repo), `git pull` through the wrapper from the project's service profile, served as the composed `pull`. The
-  https remote (`pull-net` under the push policy's remote rules) stays covered in process by slice d's tests: the
-  service has no seam for a test CA, and gets none.
+- **6f, end to end, as built.** `tests/test_git_broker_service.py` runs `bin/git-broker.py` as a process of its own
+  (signals, its retry loop and its lock as the service manager sees them), with its projects read from a file the test
+  edits in place of the published index: nothing switched on binds nothing; switched on, both sockets appear within a
+  rescan and answer with the broker's `N`; a second broker of the same state waits, says why once and leaves the first
+  one's sockets alone; switched off, the sockets go; SIGTERM ends it with 0. The registry's own part (the published
+  index, the switch record's overlay), the rebuild, and the commits and refusals through the wrapper stay covered in
+  process (`FollowsTheRegistry`, `Survives`, the slices' tests): a second process reading the run's shared `.state`
+  would reach other tests' files. The live machine's first switch-on, of a throwaway project, is the owner's (the
+  registry field is the owner's); its steps are in `docs/commands.md`, `brunna git-broker`.
+- **5e, the deploy's pull, as measured.** A runtime folder's clone has the registry's own URL as `origin`, with its
+  branch's tracking (`branch.<name>.remote` and `.merge`, which the rebuild carries: the config op takes both). Its bare
+  `git pull` is then `pull-net` under the push policy's remote rules, which slice d's `PullClone` runs through the
+  wrapper: `pull --no-rebase` (a merge), `pull --rebase` and `pull --ff-only origin main`, with tracking. A clone the
+  broker makes from a path gets no `origin` (the config op takes only the registry's URL), so a bare pull there says
+  "no tracking information, name the remote and the branch" and runs nothing (measured 12-06): a deploy pulls from its
+  registry URL, never from a path.
 
 **r2, from the blind review (12-06).** Blocking: B1, `named` doesn't narrow a run and `record()` replaces a version's
 whole result, so 6d's run was wrong twice: now `only`, merged under the store's lock, by the owner's own command,
