@@ -6,6 +6,7 @@ $ agenthub modules
   claude       Claude Code 的登入檢查、headless token 到期提醒
   codex        你的 Codex 對話會收到平台的信和筆記提醒;brunna llm setup 可以讓 brunna 自己的判斷(每晚的筆記、每週回顧)用你的 Codex 登入跑;信箱交辦和 agent job 要另一個 agent
   consolidate  每晚把超過 14 天的 memory 日期檔整理進 reference/(在 librarian 之前)(要有 LLM:brunna llm setup)
+  container-vm 每 15 分鐘:Colima 裡 30 分鐘沒有 container 在跑就停掉
   mirror       每晚更新 mirror-list.txt 裡每個 repo 的 --mirror clone
   owner        內建的 owner 端:新的待辦、問題通知(結案、回答用 brunna owner)
 ✓ reflect      每週一產生上一週的跨專案回顧(reflect/)(要有 LLM:brunna llm setup)
@@ -19,7 +20,7 @@ $ agenthub modules enable no-such-module
 [exit 1]
 --- stdout
 --- stderr
-hub modules:沒有模組 no-such-module(modules/ 底下有:assistant, backup, claude, codex, consolidate, mirror, owner, reflect, sandbox, testcontainers)
+hub modules:沒有模組 no-such-module(modules/ 底下有:assistant, backup, claude, codex, consolidate, container-vm, mirror, owner, reflect, sandbox, testcontainers)
 
 $ agenthub modules enable mirror
 [exit 0]

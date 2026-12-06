@@ -6,6 +6,7 @@ $ agenthub modules
   claude       Claude Code login check, headless token expiry reminders
   codex        your Codex chats get letters and notes reminders from the platform; brunna llm setup can have brunna's own decisions (nightly notes, weekly review) made with your Codex login; mailbox requests and agent jobs need another agent
   consolidate  Nightly: folds memory date files older than 14 days into reference/ (before the librarian) (needs an LLM: brunna llm setup)
+  container-vm Every 15 minutes: stops Colima when no container has run in it for 30 minutes
   mirror       Nightly: updates the --mirror clone of every repo in mirror-list.txt
   owner        Built-in owner side: notices of new to-dos and questions (close and answer with brunna owner)
 ✓ reflect      Every Monday: the previous week's cross-project review (reflect/) (needs an LLM: brunna llm setup)
@@ -19,7 +20,7 @@ $ agenthub modules enable no-such-module
 [exit 1]
 --- stdout
 --- stderr
-brunna modules: no module no-such-module (modules/ has: assistant, backup, claude, codex, consolidate, mirror, owner, reflect, sandbox, testcontainers)
+brunna modules: no module no-such-module (modules/ has: assistant, backup, claude, codex, consolidate, container-vm, mirror, owner, reflect, sandbox, testcontainers)
 
 $ agenthub modules enable mirror
 [exit 0]
