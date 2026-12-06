@@ -455,5 +455,6 @@
  "{project} has a switch record, but the published index doesn't show it (an older publish, or one that failed): it isn't fenced where the index is read": "{project} 有開關紀錄,但發布的 index 沒有顯示(是較舊的發布,或發布失敗了):讀 index 的地方因此不會隔離它",
  "{project} is published disabled: its folders are, hold or sit inside {others}'s, with a switch record": "{project} 以停用狀態發布:它的資料夾就是、包含或位在 {others} 的資料夾裡,而那邊有開關紀錄",
  "{project}'s switch record doesn't match its workspace now (its folders or its repo changed): it stays fenced and its git isn't served": "{project} 的開關紀錄和它現在的 workspace 對不上(資料夾或 repo 變了):它仍然隔離著,git 也不會替它服務",
- "brunna git-broker off {project}": "brunna git-broker off {project}"
+ "brunna git-broker off {project}": "brunna git-broker off {project}",
+ "docs/design/git-broker.md, \"Step 6\"": "docs/design/git-broker.md 的 \"Step 6\""
 }

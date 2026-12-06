@@ -1209,6 +1209,15 @@ class FollowsTheRegistry(Fixture):
         self.sock("pc", "session").write_text("x")
         self.wait(lambda: self.is_sock(self.sock("pc", "session")), "a file in its place replaced")
 
+    def test_a_bind_that_keeps_failing_is_logged_once(self):
+        log = self.state / "git-broker" / "log.jsonl"
+        self.docs["pb"] = {**self.docs["pb"], "enforce": dict(self.on)}
+        (self.state / "git-broker" / "pb" / "session").mkdir(parents=True)   # a folder where a socket goes
+        time.sleep(0.6)
+        binds = [x for x in log.read_text().splitlines() if '"bind"' in x and '"pb"' in x]
+        self.assertEqual(len(binds), 1, binds)
+        self.assertFalse(self.is_sock(self.sock("pb")), "neither of its sockets is left bound")
+
     def test_a_roster_fallback_keeps_the_bound_set(self):
         self.docs.clear()
         self.docs.update({"pa": {"name": "pa", "_roster": True}})
@@ -1261,13 +1270,14 @@ class ServiceLoop(unittest.TestCase):
         spec = importlib.util.spec_from_loader("git_broker_service", loader)
         svc = importlib.util.module_from_spec(spec)
         loader.exec_module(svc)
-        reasons = ["no fence here", "no fence here", "another broker"]
+        reasons = [git_broker.Answer("no fence here"), git_broker.Answer("no fence here"), OSError("disk gone"),
+                   git_broker.Answer("another broker")]
         served = []
 
         class FakeBroker:
             def start(self):
                 if reasons:
-                    raise git_broker.Answer(reasons.pop(0))
+                    raise reasons.pop(0)
 
             def serve(self, stop, watch=None):
                 served.append(1)
@@ -1288,8 +1298,8 @@ class ServiceLoop(unittest.TestCase):
             self.assertEqual(svc.main([]), 0)
         self.assertEqual(served, [1])
         lines = err.getvalue().splitlines()
-        self.assertEqual(lines[:2], ["no fence here", "another broker"])
-        self.assertEqual(len(lines), 3)   # then: serving
+        self.assertEqual(lines[:3], ["no fence here", "OSError: disk gone", "another broker"])
+        self.assertEqual(len(lines), 4)   # then: serving
 
     def test_it_exits_for_new_code_once_no_call_runs(self):
         """serve returns at a rescan once the code moved on and no call runs; while one runs, it says it is draining."""

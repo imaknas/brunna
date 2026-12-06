@@ -240,6 +240,7 @@ git <sub> <action> 不在允許清單裡
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
 git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store、drop 和 apply --index、從 index checkout 路徑、apply 到 worktree、reset --hard HEAD);什麼都沒執行
+平台的 git broker 開始服務了
 <project> 的服務和 job 在這台沒有圍起來(<why>)
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
 平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
@@ -257,7 +258,11 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
 <project> 在 service_sandbox_exempt 裡,但開關紀錄還在時這個豁免不算數:先把它從 service_sandbox_exempt 拿掉
 沒辦法檢查 <project> 的 session 設定檔(<why>)
-平台的 <runtime> <version> 沒通過 <checks>:已開啟的專案,它的 session 會沒有圍欄
+找不到可以拿來檢查的 <runtime>,所以沒辦法確認它在開啟的專案裡的 session 有圍欄
+<runtime> <version> 在 <checks> 還沒有記錄到通過：先跑 `brunna git-broker checks <runtime>`
+平台的 git broker 拒絕了 <project> 的 <kind> socket:<why>
+(發布出去的登錄裡開關還沒打開：先跑 `brunna config apply`)
+平台的 git broker 沒在跑，或是還沒替 <project> 綁好 socket
 讀不到 <project> 的 git driver,沒辦法跟平台的 git 會執行的比對(<why>)
 <project> 的 attributes 選了 <kind> driver <name>,你的 git 有定義它，但平台的 git 不會執行<named>:agent 對這些檔案的 stage 或 merge 會跟你的不一樣
 這個系統不支援經由平台的 git(<why>);什麼都沒執行
@@ -303,6 +308,7 @@ scratch-remove 要給 repo 的資料夾;什麼都沒移除
 這樣只能移除 pre-commit 框架的 hook repo(<home>/<repo>);什麼都沒移除
 <path> 不是平台替 <project> 建的暫用 repo(工作區本身的 repo 從不移除);什麼都沒移除
 git init 失敗:<why>
+已經有另一個 git broker 在服務這個平台(process <pid>),所以這個先等著
 經由平台的 git 無法啟動:它的 hook 在這裡跑不起來(檢查用 commit 的 hook 與結果:<seen>)
 經由平台的 git 無法啟動：它的 ref guard 在這裡守不住(拒絕 <refused>,land <landed>)
 經由平台的 git 無法啟動:無法檢查它的 hook(<why>)
@@ -345,6 +351,7 @@ fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一
 <path> 裡面還有另一個 repo 或 worktree(<inside>):不會跟著它一起移除;什麼都沒移除
 設定寫不進去:<why>
 (enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)
+還有呼叫在跑
 <ref> 已經在 <commit>
 <ref> 已 land 到 <commit>
 git:<why>;commit <oid> 已撤回,<ref> 回到原來的位置
@@ -569,6 +576,7 @@ git:這個程序無法證明自己是 broker 在這個 socket 上服務的專案
 用法:brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…
       brunna git-broker restore <project> --at <time>
       brunna git-broker off <project>
+      brunna git-broker checks [<runtime>]…
 <project> 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台
 <project> 的登錄檔讀不成有效的登記:先修好,再跑重建
 <other> 的資料夾(workspace、runtime 資料夾或 allow_write)就是、包含或位在 <project> 的資料夾裡:先改 <other> 的登記讓它們不重疊,再跑重建
@@ -582,6 +590,7 @@ registry 的 index 讀不到,因此 <project> 的登記不完整:先跑 registry
 <project> 的資料夾裡超過 <cap> 個項目:找名叫 HEAD 的檔案沒有找完
 --accept <path>:檢查沒有列出這一項
 --accept-detached <path>:檢查沒有列出這個 worktree
+<runtime> <version>:正在跑 <checks>(可能會跑很久，而且會呼叫模型)
 <path>:帶過去 <n> 個 linked worktree,<d> 個留著斷開
 git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在主 checkout(<main>)跑;--check 在這裡可以用
 <project> 沒有重建;什麼都沒改:
@@ -601,6 +610,11 @@ git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在�
 <project> 的開關紀錄和它的登記是不同的資料夾(<what>):先跑 brunna git-broker off <project>,再跑重建
 <project> 的資料夾裡有程式在跑(<who>):先關掉它的 session、停掉在那裡跑的東西
 <path> 叫做 HEAD(圍欄拒絕的 git dir 形狀):刪掉它,或用 --accept <path> 接受
+<runtime>:沒有這個 runtime
+<runtime>:沒有哪項檢查是管開啟專案的 session 的
+<runtime>:找不到可以拿來檢查的版本(平台自己的工作用到的 runtime 看平台檢查過的那份，其他的看你自己的)
+<runtime> <version>:管開啟專案的檢查都已經通過了
+git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<main>)記錄
 <project> 現在不能重建:
 <project> 可以重建(各分支的 tree 在重建時檢查):
 <name> 是連結
@@ -610,6 +624,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在�
 <path>:有個 admin dir 的名字含控制字元
 <path> 跟平台的狀態不在同一個磁碟區:交換沒辦法一次 rename 完成
 沒辦法拿平台的狀態跟 <path> 比對(<why>)
+檢查跑的時候版本換了(<old> → <new>),所以沒有記錄
 split index
 sparse index
 <path> 不是重建能不跟著連結打開的資料夾
@@ -667,6 +682,7 @@ render-services:<why>
 <path> 沒辦法重建(<why>)
 舊的 config 讀不了(<why>)
 <path>:index 裡有平台不處理的 <entry>
+舊 outbox 裡的信沒有搬(<why>):dispatch 還是會從原來的地方把它們拿走
 worktree <wt> 不在它的 admin dir 說的地方
 <wt>/.git 不是 gitfile
 重建的時候 <path> 被換掉了;什麼都沒交換
@@ -693,4 +709,7 @@ worktree <wt> 留著斷開:檔案還在,git 在那裡會說不是 repository;把
 <path>/<name> 不是資料夾:沒帶過去
 <path> 沒帶過去(讀的時候變了)
 <path> 沒帶過去:它不是一般檔案也不是資料夾
+沒有在 <path> 裡找信:<why>
+<path> 沒有搬：<dest> 已經有了
+<path> 沒有搬到 <dest>:<why>
 <path> 沒帶過去:<why>

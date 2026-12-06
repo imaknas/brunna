@@ -50,9 +50,9 @@
  "usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n       brunna git-broker restore <project> --at <time>\n       brunna git-broker off <project>\n       brunna git-broker checks [<runtime>]…": "用法:brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n      brunna git-broker restore <project> --at <time>\n      brunna git-broker off <project>\n      brunna git-broker checks [<runtime>]…",
  "{runtime}: no such runtime": "{runtime}:沒有這個 runtime",
  "{runtime}: no check holds a switched-on project's sessions": "{runtime}:沒有哪項檢查是管開啟專案的 session 的",
- "{runtime}: the platform has no checked copy (the nightly update-runtimes makes one)": "{runtime}:平台還沒有檢查過的版本(每晚的 update-runtimes 會做一份)",
  "{runtime} {version}: every check that holds switched-on projects has passed": "{runtime} {version}:管開啟專案的檢查都已經通過了",
  "{runtime} {version}: running {checks} (this may take long, and makes model runs)": "{runtime} {version}:正在跑 {checks}(可能會跑很久，而且會呼叫模型)",
  "git-broker: {root} is a linked worktree of the hub; checks are recorded only from the main checkout ({main})": "git-broker:{root} 是 hub 的 linked worktree;檢查結果只從主 checkout({main})記錄",
- "the current copy changed while the checks ran ({old} → {new}): not recorded": "檢查跑的時候目前的版本換了({old} → {new}),所以沒有記錄"
+ "{runtime}: no copy of it can be found to check (the platform's checked copy for a runtime its own work uses, else your own)": "{runtime}:找不到可以拿來檢查的版本(平台自己的工作用到的 runtime 看平台檢查過的那份，其他的看你自己的)",
+ "the copy changed while the checks ran ({old} → {new}): not recorded": "檢查跑的時候版本換了({old} → {new}),所以沒有記錄"
 }

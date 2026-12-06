@@ -446,8 +446,14 @@ class Rebuild:
         import nofollow
         new_git, to = self.root / ".git", f".{names.current('product')}"
         wanted = {"outbox": lambda n: True, "who": lambda n: n.endswith(".json") and not n.endswith(".answer.json")}
-        hubconf.BUS_DIR.mkdir(parents=True, exist_ok=True)
-        with open(hubconf.BUS_DIR / "dispatch.lock", "a") as lock:
+        try:
+            hubconf.BUS_DIR.mkdir(parents=True, exist_ok=True)
+            lock = open(hubconf.BUS_DIR / "dispatch.lock", "a")
+        except OSError as e:   # the rebuild is done: said, the letters left where dispatch still reads them
+            self.say(_("the old outbox's letters weren't moved ({why}): dispatch still takes them where they are",
+                       why=e))
+            return
+        with lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             for name in names.all("repo_dir"):
                 for sub, keep in wanted.items():

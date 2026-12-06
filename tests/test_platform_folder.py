@@ -229,9 +229,10 @@ class Rendering(Workspaces):
 
 
 class SwitchOn(unittest.TestCase):
-    """Switching on needs a recorded pass of every check that holds switched-on projects, on the platform's checked copy
-    of each runtime its sessions may use (git-broker.md step 6d); the owner's `brunna git-broker checks` runs what lacks
-    one and merges it into the version's result."""
+    """Switching on needs, for each runtime its sessions may use, a recorded pass of every check that holds switched-on
+    projects, made on the platform's code as it is now, on the copy its sessions are counted by: the platform's checked
+    copy for a runtime its own work uses, the user's own for one only installed (git-broker.md step 6d). The owner's
+    `brunna git-broker checks` runs what lacks one and merges it into that version's result."""
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
@@ -241,23 +242,36 @@ class SwitchOn(unittest.TestCase):
         import runtime_store
         self.gb, self.conformance = git_broker, conformance
         entry = type("E", (), {"version": "2.1.400", "exe": pathlib.Path("/fake/claude")})()
+        self.user_codex = None
         for target, name, value in ((runtime_store, "current", lambda rt: entry if rt == "claude" else None),
                                     (conformance, "_results", lambda: self.tmp),
+                                    (hubconf, "STATE", self.tmp / "state"),
+                                    (conformance, "code_digest", lambda rt: "code1"),
                                     (runtime_ports, "installed", lambda: ["claude"]),
-                                    (runtime_ports, "default_name", lambda: "claude")):
+                                    (runtime_ports, "platform_work", lambda: ["claude"]),
+                                    (runtime_ports, "default_name", lambda: "claude"),
+                                    (runtime_codex, "user_copy", lambda: self.user_codex),
+                                    (runtime_codex, "version_of", lambda exe, env=None: "0.180.0")):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})
+        p.start()
+        self.addCleanup(p.stop)
 
-    def result(self, digest="d1", **checks):
+    def result(self, digest="d1", code="code1", **checks):
         f = self.conformance.results_file("claude", "2.1.400")
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": digest, "checks": checks}))
+        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": digest, "code": code,
+                                 "checks": checks}))
 
     def recorded(self):
         return json.loads(self.conformance.results_file("claude", "2.1.400").read_text())["checks"]
 
-    def test_only_a_recorded_pass_counts(self):
+    def src(self):
+        return self.conformance.fence_source("claude")
+
+    def test_only_a_recorded_pass_on_this_code_counts(self):
         held = {"port": "control", "kind": "safety", "holds": runtime_ports.HOLDS_GIT_PLATFORM}
         got = self.gb.fence_check_gaps()
         self.assertEqual(len(got), 1, "no result recorded refuses too")
@@ -271,11 +285,19 @@ class SwitchOn(unittest.TestCase):
             self.assertIn("brunna git-broker checks claude", got[0])
         self.result(**{"git-fence": {**held, "state": "pass"}, "control": {"kind": "safety", "state": "fail"}})
         self.assertEqual(self.gb.fence_check_gaps(), [], "another check's fail isn't this")
+        self.result(code="older", **{"git-fence": {**held, "state": "pass"}})
+        self.assertIn("passed on older code", self.gb.fence_check_gaps()[0])
 
-    def test_a_runtime_with_no_checked_copy_refuses(self):
+    def test_a_runtime_only_installed_is_counted_by_the_users_own_copy(self):
         with mock.patch.object(runtime_ports, "installed", lambda: ["claude", "codex"]):
             got = self.gb.fence_check_gaps()
-        self.assertTrue(any("no checked copy of codex" in w for w in got), got)
+            self.assertTrue(any("no copy of codex" in w for w in got), got)
+            self.user_codex = pathlib.Path("/fake/codex")
+            src = self.conformance.fence_source("codex")
+            self.assertEqual((src["kind"], src["version"], src["exe"]), ("session", "0.180.0", "/fake/codex"))
+            self.assertEqual(src["file"], runtime_ports.session_result_file("codex", "0.180.0"))
+            got = self.gb.fence_check_gaps()
+            self.assertTrue(any(w.startswith("codex 0.180.0 has no pass") for w in got), got)
 
     def test_not_ready_says_it(self):
         self.result(**{"git-fence": {"kind": "safety", "state": "fail", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
@@ -285,18 +307,27 @@ class SwitchOn(unittest.TestCase):
             why = self.gb.not_ready("proj", {"name": "proj", **ON})
         self.assertTrue(any("git-fence" in w for w in why), why)
 
-    def test_merge_keeps_the_other_checks_and_only_the_same_binary(self):
+    def test_merge_keeps_the_other_checks_stamps_the_code_and_only_the_same_binary(self):
         self.result(**{"control": {"state": "pass"}, "git-fence": {"state": "error"}})
         doc = {"runtime": "claude", "version": "2.1.400", "digest": "d1", "checks": {"git-fence": {"state": "pass"}}}
-        self.conformance.merge(doc)
-        self.assertEqual(self.recorded(), {"control": {"state": "pass"}, "git-fence": {"state": "pass"}})
+        self.conformance.merge(doc, self.src())
+        self.assertEqual(self.recorded(), {"control": {"state": "pass"}, "git-fence": {"state": "pass", "code": "code1"}})
         with self.assertRaises(RuntimeError):
-            self.conformance.merge({**doc, "digest": "d2", "checks": {"control": {"state": "fail"}}})
+            self.conformance.merge({**doc, "digest": "d2", "checks": {"control": {"state": "fail"}}}, self.src())
         self.assertEqual(self.recorded()["control"], {"state": "pass"}, "nothing written")
         self.conformance.results_file("claude", "2.1.400").unlink()
-        with self.assertRaises(RuntimeError):   # never a partial result standing alone
-            self.conformance.merge(doc)
+        with self.assertRaises(RuntimeError):   # never a partial platform result standing alone
+            self.conformance.merge(doc, self.src())
         self.assertFalse(self.conformance.results_file("claude", "2.1.400").exists())
+
+    def test_a_session_result_may_be_started_by_a_merge(self):
+        self.user_codex = pathlib.Path("/fake/codex")
+        src = self.conformance.fence_source("codex")
+        doc = {"runtime": "codex", "version": "0.180.0", "digest": "c1", "checks": {"git-fence": {"state": "pass"}}}
+        self.conformance.merge(doc, src)
+        got = json.loads(pathlib.Path(src["file"]).read_text())
+        self.assertEqual(got["checks"], {"git-fence": {"state": "pass", "code": "code1"}})
+        self.assertEqual(got["side"], "session")
 
     def test_the_checks_command_runs_only_what_lacks_a_pass_and_merges_it(self):
         import git_rebuild
@@ -337,9 +368,10 @@ class BrokerAnswers(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         import git_broker
         self.gb = git_broker
-        p = mock.patch.object(hubconf, "projects", lambda: {"proj": {"name": "proj", **ON}})
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(hubconf, "projects", lambda: {"proj": {"name": "proj", **ON}}),
+                  mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})):
+            p.start()
+            self.addCleanup(p.stop)
 
     def serve(self, kinds, frame):
         import threading

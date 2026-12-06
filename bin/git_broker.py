@@ -408,22 +408,23 @@ def session_render_gaps(project: str, doc: dict) -> list[str]:
 def fence_check_gaps() -> list[str]:
     """Why a switched-on project's sessions can't be counted fenced (docs/design/git-broker.md step 6d): for each runtime
     its sessions may use (runtime.installed and runtime.default) with checks that hold only switched-on projects
-    (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence), the platform's checked copy must have a recorded pass of
-    each. No copy, no result, an error or not-checkable refuses as a fail does: the owner runs them first with
-    `brunna git-broker checks`. Only reads."""
+    (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence), a recorded pass of each, made on the platform's code as
+    it is now, on the copy its sessions are counted by (conformance.fence_source: the platform's checked copy for a
+    runtime its own work uses, the user's own copy for one only installed). No copy, no result, an error or
+    not-checkable refuses as a fail does: the owner runs them first with `brunna git-broker checks`. Only reads."""
     import conformance
     import runtime_ports
     out = []
     for rt in dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]):
-        version, gaps = conformance.fence_gaps(rt)
+        src, gaps = conformance.fence_gaps(rt)
         if not gaps:
             continue
-        if version is None:
-            out.append(_("the platform has no checked copy of {runtime}: its sessions in a project switched on can't be "
+        if src is None:
+            out.append(_("no copy of {runtime} can be found to check: its sessions in a project switched on can't be "
                          "checked to be fenced", runtime=rt))
         else:
-            out.append(_("the platform's {runtime} {version} has no pass recorded for {checks}: run `brunna git-broker "
-                         "checks {runtime}` first", runtime=rt, version=version,
+            out.append(_("{runtime} {version} has no pass recorded for {checks}: run `brunna git-broker checks "
+                         "{runtime}` first", runtime=rt, version=src["version"],
                          checks=", ".join(f"{n} ({s})" for n, s in sorted(gaps.items()))))
     return out
 
@@ -606,6 +607,7 @@ class Broker:
         self.lock_fd: int | None = None                    # the serving broker's lock (hold_lock)
         self.selector = None                               # serve's, while it runs: bind and unbind keep it current
         self.synced = False                                # a published index has been read once (sync)
+        self.failing: dict[str | None, str] = {}           # what a rescan last failed with, per project: logged on change
 
     # ---------- start ----------
 
@@ -644,10 +646,10 @@ class Broker:
         removed (left by a broker that stopped while they were switched off)."""
         try:
             docs = self.projects()
-        except Exception as e:   # noqa: BLE001 (logged; the bound set stays)
-            self.log({"project": None, "socket": None, "sub": None, "path": "rescan", "exit": NOT_RUN,
-                      "error": type(e).__name__})
+        except Exception as e:   # noqa: BLE001 (logged once; the bound set stays)
+            self._failed(None, "rescan", type(e).__name__)
             return
+        self._failed(None, "rescan", None)
         roster = any(isinstance(d, dict) and d.get("_roster") for d in docs.values())
         if roster and self.synced:
             return
@@ -661,10 +663,10 @@ class Broker:
             self.unbind(name)
             try:
                 self.bind(name)
+                self._failed(name, "bind", None)
             except OSError as e:   # retried at the next rescan; never fatal to the other projects
                 self.unbind(name)
-                self.log({"project": name, "socket": None, "sub": None, "path": "bind", "exit": NOT_RUN,
-                          "error": type(e).__name__})
+                self._failed(name, "bind", f"{type(e).__name__}: {e.strerror or e}")
         if first:
             for d in (self.root.iterdir() if self.root.is_dir() else ()):
                 if d.name in want or not d.is_dir() or d.is_symlink():
@@ -673,6 +675,16 @@ class Broker:
                     with contextlib.suppress(OSError):
                         if stat.S_ISSOCK(os.lstat(d / kind).st_mode):
                             os.unlink(d / kind)
+
+    def _failed(self, project: str | None, path: str, why: str | None) -> None:
+        """A rescan's failure logged when it starts or changes, not every RESCAN_S (the log is the calls' record)."""
+        if self.failing.get(project) == why:
+            return
+        if why is None:
+            self.failing.pop(project, None)
+            return
+        self.failing[project] = why
+        self.log({"project": project, "socket": None, "sub": None, "path": path, "exit": NOT_RUN, "error": why})
 
     def _still(self, project: str, kind: str, ident: tuple[int, int]) -> bool:
         try:
@@ -833,8 +845,12 @@ class Broker:
             except FileNotFoundError:
                 pass
             s = unix_bind(p)
-            s.listen(16)
-            st = os.lstat(p)
+            try:
+                s.listen(16)
+                st = os.lstat(p)
+            except BaseException:
+                s.close()
+                raise
             self.listeners[s] = (project, kind)
             self.bound.setdefault(project, {})[kind] = (s, (st.st_dev, st.st_ino))
             if self.selector is not None:

@@ -6581,6 +6581,21 @@ review's two blocking findings and its eight should-fix items (listed after the 
   "no tracking information, name the remote and the branch" and runs nothing (measured 12-06): a deploy pulls from its
   registry URL, never from a path.
 
+**As built, after the code's blind review (12-06).** No blocking finding; the should-fix items, each taken:
+- **Which copy a runtime is counted by.** The platform keeps a checked copy only of a runtime its own work uses
+  (`runtime_ports.platform_work`); one only installed (Codex here) has none that is kept up, and its sessions run the
+  user's own copy. So readiness and `git-broker checks` read `conformance.fence_source`: the platform's current copy
+  and its full result for the first, the user's own copy (`user_copy`, `version_of`) and that version's session result
+  for the second (a merge may start that file; a platform result must exist first).
+- **A pass carries the code it ran on.** Every run's result has `code` (`code_digest`), each merged entry its own;
+  a pass made on older code (a fix to the fence since) counts as missing, so the check runs again.
+- **Every failed start waits**, an `Answer` or any other exception (a git that hangs on `config --global`).
+- **A rescan's failure is logged when it starts or changes**, not every 2 s (the log is the calls' record); a bind that
+  fails after `bind()` closes its socket.
+- Nits taken: `carry_letters` can't fail a finished rebuild (said, letters left where dispatch reads them); doctor's row
+  for a switched-on project says when the broker isn't answering (`broker_gaps`). Left as is: probes stay unlogged (the
+  `N` frame names the nonce folder, which the project itself writes: nothing a prober learns it couldn't read).
+
 **r2, from the blind review (12-06).** Blocking: B1, `named` doesn't narrow a run and `record()` replaces a version's
 whole result, so 6d's run was wrong twice: now `only`, merged under the store's lock, by the owner's own command,
 outside the rebuild (with S2: hours long, billed, and inside the rebuild's hold). B2: moving the letters before the swap

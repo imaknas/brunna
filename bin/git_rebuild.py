@@ -716,12 +716,12 @@ def usage() -> str:
 
 def checks_command(runtimes: list[str]) -> int:
     """`brunna git-broker checks [<runtime>]…` (docs/design/git-broker.md step 6d): for each runtime (by default every
-    one sessions may use), the checks that hold switched-on projects and lack a recorded pass on the platform's current
-    copy are run and added to that version's result (conformance.merge); what passes already isn't run again. The
-    owner runs it before the rebuild, which only reads: a check may run long and make billed model runs."""
+    one sessions may use), the checks that hold switched-on projects and lack a recorded pass on the platform's code as
+    it is now are run against the copy its sessions are counted by (conformance.fence_source) and merged into that
+    version's result (conformance.merge); what passes already isn't run again. The owner runs it before the rebuild,
+    which only reads: a check may run long and make billed model runs."""
     import conformance
     import runtime_ports
-    import runtime_store
     names = runtimes or list(dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]))
     code = 0
     for rt in names:
@@ -732,25 +732,24 @@ def checks_command(runtimes: list[str]) -> int:
         if not conformance.git_platform_checks(rt):
             print(_("{runtime}: no check holds a switched-on project's sessions", runtime=rt))
             continue
-        version, gaps = conformance.fence_gaps(rt)
-        if version is None:
-            print(_("{runtime}: the platform has no checked copy (the nightly update-runtimes makes one)", runtime=rt),
-                  file=sys.stderr)
+        src, gaps = conformance.fence_gaps(rt)
+        if src is None:
+            print(_("{runtime}: no copy of it can be found to check (the platform's checked copy for a runtime its own "
+                    "work uses, else your own)", runtime=rt), file=sys.stderr)
             code = 1
             continue
         if not gaps:
             print(_("{runtime} {version}: every check that holds switched-on projects has passed", runtime=rt,
-                    version=version))
+                    version=src["version"]))
             continue
         print(_("{runtime} {version}: running {checks} (this may take long, and makes model runs)", runtime=rt,
-                version=version, checks=", ".join(sorted(gaps))), flush=True)
+                version=src["version"], checks=", ".join(sorted(gaps))), flush=True)
         try:
-            cur = runtime_store.current(rt)
-            doc = conformance.run(rt, str(cur.exe), only=sorted(gaps), named=sorted(gaps))
-            if doc["version"] != version:
-                raise RuntimeError(_("the current copy changed while the checks ran ({old} → {new}): not recorded",
-                                     old=version, new=doc["version"]))
-            conformance.merge(doc)
+            doc = conformance.run(rt, src["exe"], only=sorted(gaps), named=sorted(gaps))
+            if doc["version"] != src["version"]:
+                raise RuntimeError(_("the copy changed while the checks ran ({old} → {new}): not recorded",
+                                     old=src["version"], new=doc["version"]))
+            conformance.merge(doc, src)
         except (RuntimeError, OSError, runtime_ports.Unsupported) as e:
             print(f"git-broker: {rt}: {e}", file=sys.stderr)
             code = 1

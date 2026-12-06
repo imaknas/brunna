@@ -2095,6 +2095,8 @@ def doctor_git_platform(add) -> None:
                 add("bad", gap, _("docs/design/git-broker.md, \"Step 3 slice 4\""))
             for gap in git_broker.session_render_gaps(project, docs[project]):   # the rebuild refuses these too
                 add("bad", gap, _("docs/design/git-broker.md, \"Step 4, Codex\""))
+            for gap in git_broker.broker_gaps(project):   # its service down: every git write of it fails closed
+                add("bad", gap, _("docs/design/git-broker.md, \"Step 6\""))
 
 
 def doctor_checkout_race(add, why_no_sandbox, installed) -> None:

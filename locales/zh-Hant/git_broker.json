@@ -115,9 +115,9 @@
  "another git broker is serving this platform (process {pid}); this one waits": "已經有另一個 git broker 在服務這個平台(process {pid}),所以這個先等著",
  "the platform's git broker is serving": "平台的 git broker 開始服務了",
  "calls running": "還有呼叫在跑",
- "the platform has no checked copy of {runtime}: its sessions in a project switched on can't be checked to be fenced": "平台沒有 {runtime} 檢查過的版本，所以沒辦法確認它在開啟的專案裡的 session 有圍欄",
- "the platform's {runtime} {version} has no pass recorded for {checks}: run `brunna git-broker checks {runtime}` first": "平台的 {runtime} {version} 在 {checks} 還沒有記錄到通過：先跑 `brunna git-broker checks {runtime}`",
  "the platform's git broker refuses {project}'s {kind} socket: {why}": "平台的 git broker 拒絕了 {project} 的 {kind} socket:{why}",
  "(the published registry doesn't have the switch on yet: run `brunna config apply`)": "(發布出去的登錄裡開關還沒打開：先跑 `brunna config apply`)",
- "the platform's git broker isn't running, or hasn't bound {project}'s sockets yet": "平台的 git broker 沒在跑，或是還沒替 {project} 綁好 socket"
+ "the platform's git broker isn't running, or hasn't bound {project}'s sockets yet": "平台的 git broker 沒在跑，或是還沒替 {project} 綁好 socket",
+ "no copy of {runtime} can be found to check: its sessions in a project switched on can't be checked to be fenced": "找不到可以拿來檢查的 {runtime},所以沒辦法確認它在開啟的專案裡的 session 有圍欄",
+ "{runtime} {version} has no pass recorded for {checks}: run `brunna git-broker checks {runtime}` first": "{runtime} {version} 在 {checks} 還沒有記錄到通過：先跑 `brunna git-broker checks {runtime}`"
 }

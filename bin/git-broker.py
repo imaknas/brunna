@@ -43,11 +43,12 @@ def main(argv: list[str]) -> int:
         broker = git_broker.Broker()
         try:
             broker.start()
-        except git_broker.Answer as a:
+        except Exception as e:   # noqa: BLE001 (an Answer, or anything else: never an exit restarted in a loop)
             broker.close()
-            if str(a) != said:
-                print(a, file=sys.stderr, flush=True)
-                said = str(a)
+            why = str(e) if isinstance(e, git_broker.Answer) else f"{type(e).__name__}: {e}"
+            if why != said:
+                print(why, file=sys.stderr, flush=True)
+                said = why
             stop.wait(git_broker.RETRY_S)
             continue
         if said is not None:

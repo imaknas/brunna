@@ -268,7 +268,8 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
         if not version:
             raise RuntimeError(_("{exe} does not say its version", exe=exe))
         out = {"runtime": runtime, "version": version, "binary": str(resolved), "digest": digest(resolved),
-               "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "checks": {}}
+               "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+               "code": code_digest(runtime), "checks": {}}
         # the checks that need the user's login last, and none of them after a safety fail or when the adapter says a
         # refresh of that login could fall due while they run (section 3a; runtime-codex.md, Step 1 r2, S4)
         todo = [c for c in todo if not c.login] + [c for c in todo if c.login]
@@ -361,23 +362,52 @@ def record(doc: dict) -> pathlib.Path:
     return f
 
 
-def merge(doc: dict) -> pathlib.Path:
-    """Some checks' results (a run with only=…) put into the version's whole result, the others kept: only into a result
-    for the same binary (its digest), never a partial one standing alone (promotion reads the whole). Raises
-    RuntimeError, writing nothing, when there is no such result."""
-    f = results_file(doc["runtime"], doc["version"])
-    with _results_lock(doc["runtime"]):
+def fence_source(runtime: str) -> dict | None:
+    """Where switching on reads a runtime's checks that hold switched-on projects (docs/design/git-broker.md step 6d):
+    for a runtime the platform's own work uses (runtime_ports.platform_work), its checked copy (the store's current)
+    and that version's full result; for one only installed (sessions only: the platform keeps no copy of it), the
+    user's own copy, whose version its sessions run, and that version's session result. {"kind": "platform" or
+    "session", "version", "exe", "file"}; None when there is no such copy (no version, or no file for it)."""
+    import runtime_store
+    mod = runtime_ports._module(runtime)
+    try:
+        if runtime in runtime_ports.platform_work():
+            cur = runtime_store.current(runtime)
+            if cur is None:
+                return None
+            return {"kind": "platform", "version": cur.version, "exe": str(cur.exe),
+                    "file": results_file(runtime, cur.version)}
+        find = getattr(mod, "user_copy", None)
+        exe = find() if callable(find) else None
+        version = mod.version_of(exe) if exe else None
+        f = runtime_ports.session_result_file(runtime, version) if version else None
+        return {"kind": "session", "version": version, "exe": str(exe), "file": f} if f else None
+    except (OSError, RuntimeError, ValueError, runtime_ports.Unsupported):
+        return None
+
+
+def merge(doc: dict, src: dict) -> pathlib.Path:
+    """Some checks' results (a run with only=…, against src's exe) put into src's result file, the others kept, each
+    merged entry stamped with the code it ran on (code_digest): only into a result of the same binary (its digest). A
+    platform copy's full result must exist (promotion reads it whole, never a part standing alone); a session result
+    may be new. Raises RuntimeError, writing nothing, otherwise."""
+    f, rt = pathlib.Path(src["file"]), doc["runtime"]
+    code = code_digest(rt)
+    with _results_lock(rt):
         try:
             whole = json.loads(f.read_text())
         except (OSError, ValueError):
             whole = None
         if not isinstance(whole, dict) or not isinstance(whole.get("checks"), dict):
-            raise RuntimeError(_("{runtime} {version} has no recorded result to add these checks to (the nightly "
-                                 "update-runtimes records one)", runtime=doc["runtime"], version=doc["version"]))
-        if whole.get("digest") != doc.get("digest"):
+            if src["kind"] == "platform":
+                raise RuntimeError(_("{runtime} {version} has no recorded result to add these checks to (the nightly "
+                                     "update-runtimes records one)", runtime=rt, version=doc["version"]))
+            whole = {**doc, "checks": {}, "side": "session", "current": None}
+        elif whole.get("digest") != doc.get("digest"):
             raise RuntimeError(_("{runtime} {version}'s recorded result is of another binary: not merged",
-                                 runtime=doc["runtime"], version=doc["version"]))
-        _write(f, {**whole, "checks": {**whole["checks"], **doc["checks"]}})
+                                 runtime=rt, version=doc["version"]))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        _write(f, {**whole, "checks": {**whole["checks"], **{n: {**c, "code": code} for n, c in doc["checks"].items()}}})
     return f
 
 
@@ -388,32 +418,32 @@ def git_platform_checks(runtime: str) -> list[str]:
     return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_GIT_PLATFORM]
 
 
-def fence_gaps(runtime: str) -> tuple[str | None, dict[str, str]]:
-    """For switching a project on (docs/design/git-broker.md step 6d): the version of the runtime's current copy, and
-    each check that holds switched-on projects which hasn't a recorded pass for it, with its state. No current copy:
-    (None, every such check). Only reads."""
-    import runtime_store
+def fence_gaps(runtime: str) -> tuple[dict | None, dict[str, str]]:
+    """For switching a project on (docs/design/git-broker.md step 6d): the runtime's source (fence_source), and each check
+    that holds switched-on projects without a recorded pass there made on the platform's code as it is now (the
+    entry's own code stamp, or the result's: a fix to the fence makes it run again), with why. No source: (None, every
+    such check). Only reads."""
     names = git_platform_checks(runtime)
     if not names:
         return None, {}
-    try:
-        cur = runtime_store.current(runtime)
-    except (OSError, RuntimeError, runtime_ports.Unsupported):
-        cur = None
-    if cur is None:
+    src = fence_source(runtime)
+    if src is None:
         return None, {n: "no copy" for n in names}
     try:
-        got = (json.loads(results_file(runtime, cur.version).read_text()) or {}).get("checks") or {}
-    except (OSError, ValueError, AttributeError):
-        got = {}
+        whole = json.loads(pathlib.Path(src["file"]).read_text())
+        whole = whole if isinstance(whole, dict) else {}
+    except (OSError, ValueError):
+        whole = {}
+    got = whole.get("checks") if isinstance(whole.get("checks"), dict) else {}
+    code = code_digest(runtime)
     out = {}
     for n in names:
-        state = (got.get(n) or {}).get("state") if isinstance(got.get(n), dict) else None
-        if state != "pass":
-            out[n] = state or "not run"
-    return cur.version, out
-
-
+        c = got.get(n) if isinstance(got.get(n), dict) else {}
+        if c.get("state") != "pass":
+            out[n] = c.get("state") or "not run"
+        elif (c.get("code") or whole.get("code")) != code:
+            out[n] = "passed on older code"
+    return src, out
 def record_session(doc: dict, current: str | None) -> pathlib.Path:
     """Write a session version's result (its session-side checks), with the version of the platform's copy it was
     paired with: <version>.session.json, beside and never over the full result promotion reads."""
