@@ -343,16 +343,40 @@ Where the build differs from the text above, and why:
   then the moves by plain renames, then execs the old checkout on the old venv to render back and start. Neither
   re-runs the fresh preflight (the plan is the journal's); both check for open sessions, and the stop waits for every
   process as in step 2.
-- **`--resume`, `--rollback` and `--finish`** refuse in a session, a sandbox or a linked worktree, as the dry run and
-  `--apply` do.
-- **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `instance:renamed`, `instance:link`,
-  `checkout:renamed`, `venv:built`) ends the process there, honoured only under a HOME that isn't the account's.
-  `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`, `_resume*.py` and
-  `_rollback*.py` run it, and `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in.
-  What the fixture leaves out: a lease service; the letters and the owner's task are checked in the bus's own rows, not
-  through `inbox`; the sandboxed project's outbox is checked as its moved `.git/brunna` and its re-rendered settings
-  naming the workspace, not as a write from inside the sandbox; answering no to moving the checkout or its origin isn't
-  run; and it hasn't run on Linux yet.
+- **`--resume`, `--rollback`, `--finish` and `--verify`** refuse in a session, a sandbox or a linked worktree, as the
+  dry run and `--apply` do. `--verify` and `--finish` refuse on a journal whose step 5 isn't done (`--resume` first):
+  a migration verified with its units still stopped would let `--finish` remove the links under it.
+- **One run at a time.** Every writing mode holds an exclusive flock on `~/.local/state/brunna/migrate-names.lock`
+  for its whole run; its fd crosses the exec as the scheduler lock's does (named in the journal, taken over only when
+  in the new process it is that file). The scheduler lock is taken *before* the units are stopped, so a tick that runs
+  ends its job instead of being stopped under it.
+- **Path overrides.** The preflight refuses while any spelling of `ROOT`, `HOME`, `CONFIG`, `STATE` or `EVALS` is set
+  in the environment: the plan is made from the usual places. (`PYTHON` is the migration's own pin.)
+- **The settings step** is made again from where any stop left it: the old text journalled first, the new file
+  written from it if missing, the old one removed if still there, and both names committed (a deletion not yet
+  committed included).
+- **Linked worktrees' pointers** (the admin dir's `gitdir`, the top's `.git` file) are rewritten by the migrator
+  after `git worktree repair`: a git that still reaches the old path through its link (Linux's) leaves them.
+- **The units' start** records what failed in the journal, and `--verify` asks the service manager (`launchctl
+  print`; systemd's `ActiveState`/`UnitFileState`) whether each stopped unit is loaded again, not only that its file
+  is there.
+- **The owner's class, more.** A user-level file that holds the per-folder entries is rewritten without the
+  checkout's pair (the per-folder question is its own, and a no holds); no rewrite is written that would make a JSON
+  key or a TOML table twice, and a file the coding agent's app writes meanwhile is read again. A config file the
+  owner let change (a registry `run:` line, `services.tsv`) is rendered again (`config apply`) before the start.
+  A sandboxed project's repo is never run in as the owner: `sync-local-setup` runs only for the others; a sandboxed
+  one gets its rules files' platform block rewritten as text, and its own next session runs `sync-local-setup` inside
+  its sandbox.
+- **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
+  `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
+  HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,
+  `_resume*.py`, `_rollback*.py`, `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside
+  the settings step, `--verify`/`--finish` before the start) run it, on macOS and on Linux (`bin/linux-test`), and
+  `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in, the run lock, the path
+  overrides, the owner's files and the MCP and AppArmor steps. What the fixture leaves out: a lease service; the
+  letters and the owner's task are checked in the bus's own rows, not through `inbox`; the sandboxed project's outbox
+  is checked as its moved `.git/brunna` and its re-rendered settings naming the workspace, not as a write from inside
+  the sandbox.
 
 ## Later: dropping the old names from the code
 

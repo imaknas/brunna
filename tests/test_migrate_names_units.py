@@ -4,6 +4,7 @@ the units back.
 
     bin/py -m unittest tests.test_migrate_names_units
 """
+import json
 import os
 import pathlib
 import shutil
@@ -74,6 +75,37 @@ class Launchd(Base):
         self.assertEqual(self.calls, [["launchctl", "enable", f"gui/{UID}/local.alpha.web"],
                                       ["launchctl", "bootstrap", f"gui/{UID}",
                                        str(self.units_dir / "local.alpha.web.plist")]])
+
+    def test_the_scheduler_lock_is_taken_before_a_unit_is_stopped(self):
+        """A tick that runs ends its job first: the lock, then the stops (never a tick killed mid-job)."""
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "take_lock", side_effect=lambda j: self.calls.append(["lock"]) or 0), \
+                mock.patch.object(mn, "still_running", return_value=[]):
+            mn.do_stop({"plan": {}, "done": []})
+        self.assertEqual(self.calls[0], ["lock"], self.calls)
+        self.assertTrue(any(c[1:2] == ["bootout"] for c in self.calls[1:]))
+
+    def test_a_unit_that_didnt_start_fails_verify(self):
+        """The failed start is in the journal, and verify asks launchd, never only the unit folder."""
+        def run_(*argv):
+            self.calls.append(list(argv))
+            bad = argv[-1].endswith("local.alpha.web.plist") or argv[-1].endswith("/local.alpha.web")
+            if argv[1] == "bootstrap" and bad:
+                return subprocess.CompletedProcess(list(argv), 5, "", "Bootstrap failed: 5: Input/output error")
+            if argv[1] == "print":
+                return subprocess.CompletedProcess(list(argv), 113 if bad else 0, "", "")
+            return subprocess.CompletedProcess(list(argv), 0, "", "")
+        j = {"plan": {"venv": {}}, "units": [self.scheduler, "local.alpha.web"], "done": ["start"]}
+        with mock.patch.object(mn.Units, "_run", side_effect=run_), mock.patch.object(mn, "say") as say, \
+                mock.patch.object(mn, "release"), mock.patch.object(mn, "TICK_WAIT_S", 0), \
+                mock.patch.object(mn, "save"), mock.patch.object(mn.inv, "scan", return_value=[]), \
+                mock.patch.object(mn.inv, "blocking", return_value=[]):
+            mn.do_start(j)
+            self.assertEqual([f.split(":")[0] for f in j["start_failed"]], ["local.alpha.web"])
+            self.assertEqual(mn.verify(j), mn.FAILED)
+        said = " ".join(str(c) for c in say.call_args_list)
+        self.assertIn("local.alpha.web", said)
+        self.assertIn("Input/output error", said)
 
     def test_the_stop_leaves_the_watchdog_and_the_start_reloads_it_last(self):
         with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(mn, "say"), \
@@ -180,7 +212,7 @@ class McpRegistration(Base):
 
     def test_the_old_name_is_registered_again_under_the_new_one_on_a_yes(self):
         with self.regs(names.old("cli")), mock.patch.object(mn, "ask", return_value=True):
-            left = mn.owners_class(self.j, [], back=False)
+            left, _cfg = mn.owners_class(self.j, [], back=False)
         self.assertEqual(left, [])
         self.assertEqual(self.ran, [["claude", "mcp", "add", names.new("cli"), "--", "cli", "mcp"],
                                     ["claude", "mcp", "remove", names.old("cli")]], "the new one first")
@@ -188,20 +220,20 @@ class McpRegistration(Base):
 
     def test_a_no_leaves_it_and_says_so(self):
         with self.regs(names.old("cli")), mock.patch.object(mn, "ask", return_value=False):
-            left = mn.owners_class(self.j, [], back=False)
+            left, _cfg = mn.owners_class(self.j, [], back=False)
         self.assertEqual(self.ran, [])
         self.assertTrue(any(names.old("cli") in x for x in left), left)
 
     def test_a_failed_registration_keeps_the_old_one(self):
         self.ah.fail = "add"
         with self.regs(names.old("cli")), mock.patch.object(mn, "ask", return_value=True):
-            left = mn.owners_class(self.j, [], back=False)
+            left, _cfg = mn.owners_class(self.j, [], back=False)
         self.assertEqual([a[2] for a in self.ran], ["add"], "the old one isn't removed")
         self.assertTrue(left)
 
     def test_nothing_is_asked_when_it_is_registered_under_the_new_name(self):
         with self.regs(names.new("cli")), mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
-            self.assertEqual(mn.owners_class(self.j, [], back=False), [])
+            self.assertEqual(mn.owners_class(self.j, [], back=False), ([], []))
 
     def test_the_rollback_puts_back_only_what_it_moved(self):
         with self.regs(names.new("cli")), mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
@@ -261,7 +293,7 @@ class AppArmor(unittest.TestCase):
 
     def test_verify_counts_it(self):
         self.profile(names.old("product"), "/elsewhere/python3.12")
-        j = {"plan": {"venv": {"old": "/old", "new": str(self.venv.parent)}}, "units": [], "done": []}
+        j = {"plan": {"venv": {"old": "/old", "new": str(self.venv.parent)}}, "units": [], "done": ["start"]}
         with mock.patch.object(mn.inv, "scan", return_value=[]), mock.patch.object(mn.inv, "blocking", return_value=[]), \
                 mock.patch.object(mn.inv, "unit_files", return_value=[]), mock.patch.object(mn, "Units") as U, \
                 mock.patch.object(mn, "say") as say, mock.patch.object(mn, "save"):
@@ -269,6 +301,181 @@ class AppArmor(unittest.TestCase):
             self.assertEqual(mn.verify(j), mn.FAILED)
         self.assertEqual(j["status"], "verify-failed")
         self.assertTrue(any("sudo the-command" in str(c) for c in say.call_args_list))
+
+
+class RunLock(Base):
+    def test_a_second_run_is_refused_while_one_holds_the_lock(self):
+        import fcntl
+        f = mn.run_lock_path()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(f, os.O_RDWR | os.O_CREAT)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)   # the other run
+        p = mock.patch.object(mn, "RUN_FD", None)
+        p.start()
+        self.addCleanup(p.stop)
+        with self.assertRaises(mn.Refuse) as e:
+            mn.take_run_lock(None)
+        self.assertIn("another", str(e.exception))
+        with mock.patch.object(mn, "terminal_check"), mock.patch.object(mn.mp, "read_journal", return_value=None):
+            self.assertEqual(mn.main(["--resume"]), mn.REFUSED)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        mine = mn.take_run_lock(None)
+        self.addCleanup(os.close, mine)
+        self.assertEqual(mn.RUN_FD, mine)
+
+    def test_the_fd_handed_across_the_exec_is_taken_over(self):
+        p = mock.patch.object(mn, "RUN_FD", None)
+        p.start()
+        self.addCleanup(p.stop)
+        fd = mn.take_run_lock(None)
+        self.addCleanup(os.close, fd)
+        mn.RUN_FD = None   # the exec'd process: the fd is open, the journal names it
+        self.assertEqual(mn.take_run_lock({"run_fd": fd}), fd)
+        # a number that is some other file here is never taken for it
+        other = os.open(self.tmp / "other", os.O_RDWR | os.O_CREAT)
+        self.addCleanup(os.close, other)
+        mn.RUN_FD = None
+        with self.assertRaises(mn.Refuse):
+            mn.take_run_lock({"run_fd": other})
+
+
+class Overrides(Base):
+    def test_a_path_override_in_the_environment_is_refused(self):
+        plan = {"checkout": {"old": str(self.tmp)}, "venv": {}, "settings": {}}
+        with mock.patch("owner_terminal.refusal", return_value=None), \
+                mock.patch.object(mn, "sessions_open", return_value=[]), \
+                mock.patch.object(mn, "still_running", return_value=[]):
+            self.assertEqual(mn.preflight(plan, [], fresh=False), [])
+            for key in mn.PATH_OVERRIDES:
+                for var in names.env_names(key):
+                    with self.subTest(var=var), mock.patch.dict(os.environ, {var: "/elsewhere"}):
+                        why = mn.preflight(plan, [], fresh=False)
+                        self.assertTrue(any(var in w for w in why), why)
+
+
+class UserFiles(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_a_rewrite_that_would_make_a_json_key_twice_is_refused(self):
+        f = self.tmp / "agent.json"
+        text = json.dumps({"projects": {"/h/old-co": {"a": 1}, "/h/new-co": {"a": 2}}, "hooks": "/h/old-co/bin/x"})
+        f.write_text(text)
+        why = mn.rewrite_user_file(f, [("/h/old-co", "/h/new-co")])
+        self.assertIn("twice", why)
+        self.assertEqual(f.read_text(), text, "left as it was")
+
+    def test_a_rewrite_that_would_make_a_toml_table_twice_is_refused(self):
+        f = self.tmp / "config.toml"
+        text = '[projects."/h/old-co"]\ntrust_level = "trusted"\n\n[projects."/h/new-co"]\ntrust_level = "trusted"\n'
+        f.write_text(text)
+        self.assertTrue(mn.rewrite_user_file(f, [("/h/old-co", "/h/new-co")]))
+        self.assertEqual(f.read_text(), text)
+
+    def test_a_file_written_meanwhile_is_read_again(self):
+        f = self.tmp / "agent.json"
+        f.write_text(json.dumps({"hooks": "/h/old-inst/x"}))
+        real = mn._duplicate
+        calls = []
+
+        def writer(path, text):
+            if not calls:   # the app writes the file while the new text is being made
+                path.write_text(json.dumps({"hooks": "/h/old-inst/x", "theirs": 1}))
+            calls.append(1)
+            return real(path, text)
+        with mock.patch.object(mn, "_duplicate", side_effect=writer):
+            self.assertIsNone(mn.rewrite_user_file(f, [("/h/old-inst", "/h/new-inst")]))
+        self.assertEqual(json.loads(f.read_text()), {"hooks": "/h/new-inst/x", "theirs": 1})
+
+    def test_a_no_to_the_per_folder_entries_holds_in_the_settings_rewrite(self):
+        """The per-folder entries are their own question: its no isn't overridden by the user settings' yes."""
+        f = self.tmp / "agent.json"
+        co_old, co_new, inst_old, inst_new = "/h/co", "/h/co2", "/h/.inst", "/h/.inst2"
+        f.write_text(json.dumps({"projects": {co_old: {}}, "hooks": inst_old + "/bin/x"}))
+        cfg = self.tmp / "config"
+        cfg.mkdir()
+        j = {"plan": {"checkout": {"old": co_old, "new": co_new}, "projects": []}, "answers": {"checkout": True},
+             "done": []}
+        answers = iter([False, True])   # "move them?" no, "update them?" yes
+        pending = [{"runtime": "x", "file": str(f), "from": co_old, "to": co_new}]
+        with mock.patch("runtime_ports.folder_moved", return_value=pending), \
+                mock.patch("runtime_ports.settings_files", return_value=[str(f)]), \
+                mock.patch("runtime_ports.mcp_registrations", return_value={}), \
+                mock.patch.object(mn, "ask", side_effect=lambda q: next(answers)), \
+                mock.patch.object(mn, "say"), mock.patch.object(mn, "_hub"), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn, "_worktrees", return_value=[]), \
+                mock.patch.object(hubconf, "config_dir", return_value=cfg), \
+                mock.patch.object(hubconf, "MAIN", self.tmp / "co2"):
+            left, _cfg = mn.owners_class(j, [(co_old, co_new), (inst_old, inst_new)], back=False)
+        doc = json.loads(f.read_text())
+        self.assertEqual(list(doc["projects"]), [co_old], "the checkout's entry stays: the owner said no")
+        self.assertEqual(doc["hooks"], inst_new + "/bin/x", "the rest is rewritten")
+        self.assertIn("your coding agents' entries for the checkout", " ".join(left))
+
+
+class Render(Base):
+    def render(self, projects, changed):
+        hub_calls = []
+        ran = []
+        with mock.patch.object(mn, "take_lock", return_value=0), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "save"), mock.patch.object(mn, "_rewrite_settings"), \
+                mock.patch.object(mn, "_commit_config"), mock.patch.object(mn, "_git_configs"), \
+                mock.patch.object(mn, "repoint_links", return_value=[]), \
+                mock.patch.object(mn, "_settings_file", return_value=self.tmp / "brunna.json"), \
+                mock.patch.object(mn, "owners_class",
+                                  side_effect=lambda *a: hub_calls.append(("owners",)) or ([], changed)), \
+                mock.patch.object(mn, "_hub", side_effect=lambda *a, **k: hub_calls.append(a)
+                                  or subprocess.CompletedProcess(a, 0, "", "")), \
+                mock.patch.object(mn.subprocess, "run", side_effect=lambda argv, **k: ran.append(argv)
+                                  or subprocess.CompletedProcess(argv, 0, "", "")):
+            mn.do_render({"plan": {"projects": projects}, "done": [], "answers": {}})
+        return hub_calls, ran
+
+    def test_a_config_file_the_owner_changed_is_rendered_again_before_the_start(self):
+        calls, _ran = self.render([], ["services.tsv"])
+        self.assertEqual(calls[calls.index(("owners",)) + 1:], [("config", "apply")])
+        calls, _ran = self.render([], [])
+        self.assertEqual(calls[-1], ("owners",), "nothing changed: nothing rendered again")
+
+    def test_a_sandboxed_projects_repo_is_never_run_in_as_the_owner(self):
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        block = names.block(names.old("marker"))
+        (ws / "CLAUDE.local.md").write_text(f"mine: /h/.old\n{block[0]}\nsee /h/.old/config\n{block[1]}\n")
+        with mock.patch.object(mn.mp, "pairs", return_value=[("/h/.old", "/h/.new")]):
+            _calls, ran = self.render([{"name": "beta", "workspace": str(ws), "sandboxed": True},
+                                       {"name": "alpha", "workspace": str(self.tmp), "sandboxed": False}], [])
+        synced = [argv[1] for argv in ran if str(argv[0]).endswith("sync-local-setup.sh")]
+        self.assertEqual(synced, [str(self.tmp)], "only the project that isn't sandboxed")
+        self.assertEqual((ws / "CLAUDE.local.md").read_text(),
+                         f"mine: /h/.old\n{block[0]}\nsee /h/.new/config\n{block[1]}\n",
+                         "the platform's block rewritten as text; the owner's line is the owner's question")
+
+
+class WorktreePointers(unittest.TestCase):
+    def test_both_pointers_follow_whatever_git_repair_left(self):
+        """A git that still reaches the old path through its link (Linux's) leaves the pointers: they are written."""
+        tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        old, new = tmp / "co", tmp / "co2"
+        admin = new / ".git" / "worktrees" / "side"
+        admin.mkdir(parents=True)
+        (new / ".worktrees" / "side").mkdir(parents=True)
+        (admin / "gitdir").write_text(f"{old}/.worktrees/side/.git\n")
+        (new / ".worktrees" / "side" / ".git").write_text(f"gitdir: {old}/.git/worktrees/side\n")
+        outside = tmp / "elsewhere"
+        outside.mkdir()
+        admin2 = new / ".git" / "worktrees" / "out"
+        admin2.mkdir()
+        (admin2 / "gitdir").write_text(f"{outside}/.git\n")
+        (outside / ".git").write_text(f"gitdir: {old}/.git/worktrees/out\n")
+        mn._point_worktrees(str(new), str(old), str(new))
+        self.assertEqual((admin / "gitdir").read_text(), f"{new}/.worktrees/side/.git\n")
+        self.assertEqual((new / ".worktrees" / "side" / ".git").read_text(), f"gitdir: {new}/.git/worktrees/side\n")
+        self.assertEqual((admin2 / "gitdir").read_text(), f"{outside}/.git\n", "a worktree outside keeps its path")
+        self.assertEqual((outside / ".git").read_text(), f"gitdir: {new}/.git/worktrees/out\n")
 
 
 if __name__ == "__main__":
