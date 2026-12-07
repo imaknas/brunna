@@ -2933,7 +2933,8 @@ def installs(projects=None) -> list[dict] | None:
             globals_.append(bun / "install" / "global" / _OPENAI)
         for package in dict.fromkeys(globals_):
             npm_package("package", package)
-        for codex_home_ in codex_homes(sh.get("CODEX_HOME", [])):
+        _LAST_HOMES[:] = sh.get("CODEX_HOME", [])
+        for codex_home_ in codex_homes(_LAST_HOMES):
             for pkg in _listdir(codex_home_ / "packages"):
                 for rel in _listdir(pkg / "releases"):
                     if (x := _layout(rel)):
@@ -3001,7 +3002,9 @@ def _project_roots(name: str, doc: dict) -> list[pathlib.Path]:
 SIGNING_TEAM, SIGNING_ID = "2DC432GLL2", "codex"
 # folders on macOS's sealed system volume: nothing can be installed there, so no Codex is looked for by signature in them
 _SEALED = ("/System/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/bin/", "/sbin/")
+_UNSEALED = ("/System/Volumes/",)   # the data volume's firmlinks: written like any folder
 PS_TIMEOUT_S = 30
+_LAST_HOMES: list[str] = []   # the Codex homes the shell named at the last installs() (its CODEX_HOME)
 CODESIGN_TIMEOUT_S = 30
 
 
@@ -3021,7 +3024,7 @@ def install_places(found: list[dict] | None = None) -> tuple[set[str], list[str]
         if via and os.path.isdir(via) and t.get("kind") in ("npm", "package", "project", "daemon", "app", "extension"):
             folders.append(os.path.realpath(via))
     folders.append(os.path.realpath(runtime_store.root(NAME)))
-    folders += [os.path.realpath(h / "packages") for h in codex_homes()]
+    folders += [os.path.realpath(h / "packages") for h in codex_homes(_LAST_HOMES)]
     return files, sorted(set(folders))
 
 
@@ -3061,7 +3064,7 @@ def codex_processes(found: list[dict] | None = None) -> list[dict] | None:
         return None
     files, folders = places
     try:
-        r = subprocess.run(["/bin/ps", "-axww", "-o", "pid=,uid=,command="], capture_output=True, text=True,
+        r = subprocess.run(["/bin/ps", "-axww", "-o", "pid=,uid=,stat=,command="], capture_output=True, text=True,
                            timeout=PS_TIMEOUT_S, stdin=subprocess.DEVNULL, errors="surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -3069,11 +3072,11 @@ def codex_processes(found: list[dict] | None = None) -> list[dict] | None:
         return None
     me, uid, rows = os.getpid(), os.getuid(), []
     for line in r.stdout.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        parts = line.split(None, 3)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
             continue
-        if int(parts[1]) == uid:
-            rows.append((int(parts[0]), parts[2] if len(parts) > 2 else ""))
+        if int(parts[1]) == uid and not parts[2].startswith("Z"):   # a zombie runs nothing: only its parent's to reap
+            rows.append((int(parts[0]), parts[3] if len(parts) > 3 else ""))
     if not any(pid == me for pid, _c in rows):
         return None
     out, signed = [], {}
@@ -3081,19 +3084,23 @@ def codex_processes(found: list[dict] | None = None) -> list[dict] | None:
         if pid == me:
             continue
         exe = runtime_ports.process_path(pid)
-        program = command.split(" ", 1)[0]
+        # the program and its first argument (the npm shim started by its bin link runs as `node …/bin/codex`)
+        argv = command.split(" ", 2)[:2]
         why = None
         if exe is None:
-            if runtime_ports.process_start(pid) is None:   # it ended meanwhile
-                continue
+            try:   # strict: a lookup that failed is never taken as "it ended"
+                if not runtime_ports.process_starts([pid], strict=True).get(pid):
+                    continue   # it ended meanwhile
+            except runtime_ports.SessionsUnknown:
+                return None
             why = "unresolvable"
         elif exe in files or any(exe.startswith(f + "/") for f in folders):
             why = "location"
-        elif "codex" in os.path.basename(exe).lower() or "codex" in os.path.basename(program).lower():
+        elif "codex" in os.path.basename(exe).lower() or any("codex" in os.path.basename(a).lower() for a in argv):
             why = "name"
         elif PACKAGE in command:
             why = "package"
-        elif sys.platform == "darwin" and not exe.startswith(_SEALED):
+        elif sys.platform == "darwin" and (not exe.startswith(_SEALED) or exe.startswith(_UNSEALED)):
             got = _signed_codex(exe, signed)
             why = "signature" if got else ("unreadable-signature" if got is None else None)
         if why:
@@ -3107,23 +3114,33 @@ def _process_names(procs: list[dict]) -> str:
     return ", ".join(shown) + (", …" if len(procs) > 8 else "")
 
 
-def switch_refusals(project: str, doc: dict, rendered: bool = False) -> list[str]:
-    """Codex's reasons the project can't be rebuilt onto the broker now (git-broker.md switch steps 2 and 3; the rebuild
-    asks a runtime whose installs are found or listed, runtime_ports.switch_runtimes): its installs listed, no process of
-    the owner's that may be Codex (codex_processes), the workspace trusted in the user's Codex config (an untrusted
-    folder doesn't load its rendered file). rendered: also each session folder's rendered file as recorded and nothing
-    else of the project's that Codex would load (after the rebuild's own render, inside its hold). Only reads."""
+def switch_refusals(project: str, doc: dict, rendered: bool = False, found: bool = True) -> list[str]:
+    """Codex's reasons the project can't be rebuilt onto the broker now (git-broker.md switch steps 2 and 3). Always: no
+    process of the owner's that is or may be Codex (codex_processes; the fenced file is rendered whatever is installed,
+    and a Codex no listing covers is still caught by its name or signature). When Codex is found or listed (found,
+    runtime_ports.switch_runtimes): its installs listed, the workspace and every rendered folder trusted in the user's
+    Codex config (an untrusted folder doesn't load its rendered file; a linked worktree takes its main repo's trust,
+    M22). rendered: also each session folder's rendered file as recorded and nothing else of the project's that Codex
+    would load (after the rebuild's own render, inside its hold). Only reads."""
     import registry
     out = []
-    found = installs()
-    if found is None:
+    listed = installs()
+    if listed is None:
         return [_("Codex's installs on this machine can't be listed ({why}): try again", why=installs_why() or "-")]
-    procs = codex_processes(found)
+    procs = codex_processes(listed)
     if procs is None:
         out.append(_("which processes may be Codex can't be found out (the process listing failed): try again"))
-    elif procs:
-        out.append(_("programs that are or may be Codex run ({who}): close every Codex (the app, the CLI, its daemon "
-                     "with codex app-server stop) for the switch, then run the rebuild", who=_process_names(procs)))
+    else:
+        unknown = [x for x in procs if x["why"] in ("unresolvable", "unreadable-signature")]
+        if (codex := [x for x in procs if x not in unknown]):
+            out.append(_("Codex runs ({who}): close every Codex (the app, the CLI, its daemon with codex app-server "
+                         "stop) for the switch, then run the rebuild", who=_process_names(codex)))
+        if unknown:
+            out.append(_("programs run whose executable can't be read, so they can't be told from Codex ({who}): "
+                         "restart or close them (a program updated while it ran is one), then run the rebuild",
+                         who=_process_names(unknown)))
+    if not found and not listed:
+        return out
     ws = registry.dirs({**doc, "name": project}).get("workspace")
     if sys.platform != "darwin":
         out.append(_("Codex's own sandbox isn't measured on this system"))
@@ -3146,6 +3163,17 @@ def switch_refusals(project: str, doc: dict, rendered: bool = False) -> list[str
             for f in folders:
                 if (why := static_confinement(project, ws, f, files_only=True)):
                     out.append(_("{folder}: {why}", folder=f, why=why))
+                    continue
+                try:
+                    own = folder_trust(f)
+                except ValueError as e:
+                    out.append(str(e))
+                    continue
+                inside = (os.path.realpath(f) + "/").startswith(os.path.realpath(ws) + "/")
+                if own != "trusted" and not (inside and trust == "trusted" and own is None):
+                    out.append(_("{folder} isn't trusted in Codex's config, so a Codex session there wouldn't load the "
+                                 "platform's profile: brunna user-settings --trust {project} --runtime codex, then run "
+                                 "the rebuild", folder=f, project=project))
     return out
 
 

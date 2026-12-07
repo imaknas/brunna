@@ -31,6 +31,17 @@ import git_rebuild as gr  # noqa: E402
 import hubconf  # noqa: E402
 from test_git_broker import FENCED, Fixture  # noqa: E402
 
+
+def setUpModule():
+    """No test here reads the machine's real Codex installs or process table (runtime_codex.installs asks the owner's
+    shells; codex_processes reads ps): none found, none running, unless a test says otherwise."""
+    import runtime_codex
+    for name, value in (("installs", lambda projects=None: []), ("codex_processes", lambda found=None: [])):
+        p = mock.patch.object(runtime_codex, name, value)
+        p.start()
+        unittest.addModuleCleanup(p.stop)
+
+
 PY = sys.executable   # the venv's, which has PyYAML
 
 

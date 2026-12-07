@@ -161,8 +161,9 @@
  "{why}: the whole deny is rendered, so git fails in these sessions": "{why}:因此產生的是整個 deny,在這些 session 裡 git 會失敗",
  "Codex's installs on this machine can't be listed ({why}): try again": "這台機器上的 Codex 安裝列不出來({why}):再試一次",
  "which processes may be Codex can't be found out (the process listing failed): try again": "查不出哪些程序可能是 Codex(程序列表失敗):再試一次",
- "programs that are or may be Codex run ({who}): close every Codex (the app, the CLI, its daemon with codex app-server stop) for the switch, then run the rebuild": "有是 Codex 或可能是 Codex 的程式在跑({who}):切換時要關掉所有 Codex(app、CLI,以及用 codex app-server stop 停掉它的 daemon),再跑重建",
  "{folder} isn't trusted in Codex's config, so a Codex session there wouldn't load the platform's profile: brunna user-settings --trust {project} --runtime codex, then run the rebuild": "{folder} 在 Codex 的設定裡沒有被信任，所以在那裡開的 Codex session 不會載入平台的設定檔:先執行 brunna user-settings --trust {project} --runtime codex,再跑重建",
  "{project}'s Codex profile wasn't rendered (render-project-settings)": "{project} 的 Codex 設定檔沒有產生出來(render-project-settings)",
- "{folder}: {why}": "{folder}:{why}"
+ "{folder}: {why}": "{folder}:{why}",
+ "Codex runs ({who}): close every Codex (the app, the CLI, its daemon with codex app-server stop) for the switch, then run the rebuild": "Codex 正在執行({who}):切換時要關掉所有 Codex(app、CLI,以及用 codex app-server stop 停掉它的 daemon),再跑重建",
+ "programs run whose executable can't be read, so they can't be told from Codex ({who}): restart or close them (a program updated while it ran is one), then run the rebuild": "有程式的執行檔讀不到，所以分不出它們是不是 Codex({who}):把它們重新啟動或關掉(執行中被更新過的程式就是這種),再跑重建"
 }

@@ -1366,10 +1366,10 @@ def keep_text(name: str, runtime: str, data: bytes) -> None:
 
 def session_runtimes(doc: dict | None = None) -> list[str]:
     """The runtimes that render session files into the project's folders: the installed ones, and for a project switched
-    on (enforce.git: platform) any found on the machine too (runtime_ports.switch_runtimes: its fenced file is rendered
-    whatever runtime.installed says, git-broker.md r6 B1)."""
+    on (enforce.git: platform) every one that lists its installs too, found or not (runtime_ports.rendered_runtimes: its
+    fenced file is rendered whatever is installed, git-broker.md r6 B1)."""
     import runtime_ports
-    names = runtime_ports.switch_runtimes() if doc is not None and policy.git_platform(doc) else runtime_ports.installed()
+    names = runtime_ports.rendered_runtimes() if doc is not None and policy.git_platform(doc) else runtime_ports.installed()
     return [n for n in names if "session_files" in runtime_ports.capabilities(n)]
 
 

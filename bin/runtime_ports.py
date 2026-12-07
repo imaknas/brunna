@@ -1103,6 +1103,14 @@ def installed() -> list[str]:
     return out or [default_name()]
 
 
+def rendered_runtimes() -> list[str]:
+    """The runtimes a switched-on project gets session files of (git-broker.md: a runtime's fenced session file is
+    rendered for every switched-on project whatever the list says): the installed and default ones, and every one whose
+    adapter lists its installs, found on the machine or not (one installed after the switch loads the fenced file)."""
+    out = list(dict.fromkeys([*installed(), default_name()]))
+    return out + [n for n in RUNTIMES if n not in out and callable(getattr(_module(n), "installs", None))]
+
+
 def switch_runtimes() -> list[str]:
     """The runtimes a switched-on project's sessions may use (git-broker.md, "This half runs whenever any Codex is found
     or listed", r6 B1): runtime.installed and runtime.default, and any whose adapter lists its installs on the machine

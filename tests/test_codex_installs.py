@@ -246,9 +246,6 @@ class Shell(unittest.TestCase):
                 rx._shell_env()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Processes(unittest.TestCase):
     """codex_processes(): the superset of the owner's processes that may be Codex (switch step 3, r5 S2/S3), over a
@@ -266,32 +263,42 @@ class Processes(unittest.TestCase):
                        "via": str(self.tmp / "usrbin" / "codex")}]
         me, uid = os.getpid(), os.getuid()
         self.table = [(me, uid, "python me"), (2, uid, "/x/zsh -l"), (3, uid + 1, "/other/codex"),
-                      (4, uid, "node /x/lib/node_modules/@openai/codex/bin/codex.js"), (5, uid, "/x/Helper"),
+                      (4, uid, "node --require x /x/lib/node_modules/@openai/codex/bin/codex.js"), (5, uid, "/x/Helper"),
                       (6, uid, f"{self.rel}/bin/codex app-server"), (7, uid, "/x/gone"), (8, uid, "/x/ended"),
                       (9, uid, "CodeX-thing --run"), (10, uid, "/usrbin/ls"), (11, uid, "/x/unsigned"),
-                      (12, uid, "/x/odd")]
+                      (12, uid, "/x/odd"), (13, uid, "/x/zombie"), (14, uid, "node /x/bin/codex --yolo")]
+        self.zombies = {13}
         self.exe = {me: "/x/python", 2: "/bin/zsh", 3: "/other/codex", 4: "/x/node", 5: "/Apps/Some.app/Helper",
                     6: str(self.rel / "bin" / "codex"), 7: None, 8: None, 9: "/x/thing", 10: str(self.tmp / "usrbin" / "ls"),
-                    11: "/x/unsigned", 12: "/x/odd"}
+                    11: "/x/unsigned", 12: "/x/odd", 13: None, 14: "/x/node"}
+        self.starts_fail = False
         self.sign = {"/Apps/Some.app/Helper": True, "/x/unsigned": False, "/x/odd": None}
         self.ps_fails = False
         import runtime_ports
         for target, name, value in ((rx, "codex_homes", lambda extra=(): [self.tmp / "home" / ".codex"]),
                                     (runtime_store, "root", lambda rt: self.tmp / "store" / rt),
                                     (runtime_ports, "process_path", lambda pid: self.exe.get(pid)),
-                                    (runtime_ports, "process_start", lambda pid: None if pid == 8 else "s"),
+                                    (runtime_ports, "process_starts", self.starts),
                                     (rx, "_signed_codex", lambda exe, cache: self.sign.get(exe, False)),
                                     (rx.subprocess, "run", self.fake_ps)):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
 
+    def starts(self, pids, strict=False):
+        import runtime_ports
+        if self.starts_fail:
+            if strict:
+                raise runtime_ports.SessionsUnknown("ps timed out")
+            return {}
+        return {p: "s" for p in pids if p != 8}
+
     def fake_ps(self, argv, **kw):
         if argv[0] != "/bin/ps":
             raise AssertionError(argv)
         if self.ps_fails:
             raise rx.subprocess.TimeoutExpired(argv, 30)
-        out = "".join(f"{pid:>6} {uid:>5} {cmd}\n" for pid, uid, cmd in self.table)
+        out = "".join(f"{pid:>6} {uid:>5} {'Z' if pid in self.zombies else 'S+'} {cmd}\n" for pid, uid, cmd in self.table)
         return rx.subprocess.CompletedProcess(argv, 0, out, "")
 
     def hits(self):
@@ -300,10 +307,14 @@ class Processes(unittest.TestCase):
 
     def test_each_kind_of_hit_and_nothing_else(self):
         got = self.hits()
-        want = {4: "package", 6: "location", 7: "unresolvable", 9: "name"}
+        want = {4: "package", 6: "location", 7: "unresolvable", 9: "name", 14: "name"}
         if sys.platform == "darwin":
             want.update({5: "signature", 12: "unreadable-signature"})
-        self.assertEqual(got, want, "another uid's, this process, one that ended, a sealed or unsigned one: none")
+        self.assertEqual(got, want, "another uid's, this process, one that ended, a zombie, a sealed or unsigned one: none")
+
+    def test_a_start_time_that_cant_be_looked_up_is_never_taken_as_ended(self):
+        self.starts_fail = True
+        self.assertIsNone(self.hits())
 
     def test_an_installs_binary_and_its_package_folder_are_places_never_a_bin_folder(self):
         self.exe[10] = str(self.tmp / "usrbin" / "codex-real")
@@ -336,12 +347,20 @@ class Processes(unittest.TestCase):
                 mock.patch.object(rx.sys, "platform", "darwin"), \
                 mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"}):
             got = rx.switch_refusals("pa", doc, rendered=True)
+            self.assertEqual(len(got), 2, got)
+            self.assertIn("Codex runs", got[0])
+            self.assertIn("can't be read", got[1])
+            self.assertNotIn("ollama", got[0])
+            self.table = [r for r in self.table if r[0] in (os.getpid(), 7)]
+            got = rx.switch_refusals("pa", doc, found=False)
             self.assertEqual(len(got), 1, got)
-            self.assertIn("may be Codex", got[0])
+            self.assertIn("can't be told from Codex", got[0], "the processes are checked whatever is found")
             self.table = [r for r in self.table if r[0] == os.getpid()]
             self.assertEqual(rx.switch_refusals("pa", doc, rendered=True), [])
             trust["v"] = None
             self.assertIn("isn't trusted", rx.switch_refusals("pa", doc)[0])
+            with mock.patch.object(rx, "installs", lambda projects=None: []):
+                self.assertEqual(rx.switch_refusals("pa", doc, found=False), [], "no Codex at all: no trust asked")
             trust["v"] = "trusted"
             with mock.patch.object(rx, "static_confinement", lambda p, w, f, files_only=False: "changed"):
                 self.assertEqual(rx.switch_refusals("pa", doc), [], "the rendered files only when asked")
@@ -352,3 +371,7 @@ class Processes(unittest.TestCase):
             self.assertIn("can't be found out", rx.switch_refusals("pa", doc)[0])
         with mock.patch.object(rx, "installs", lambda projects=None: None):
             self.assertIn("can't be listed", rx.switch_refusals("pa", doc)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

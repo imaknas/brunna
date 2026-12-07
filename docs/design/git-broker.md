@@ -6686,8 +6686,25 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
        - the workspace trusted;
        - after the render, each session folder's file as recorded (`static_confinement`'s files check).
      - The same checks, but the rendered files, run read-only in `preconditions` (so `--check` says them).
-   - `fence_check_gaps` and `render-project-settings` (for a switched-on project) take the same runtime list, so a
-     Codex found on the machine gets its fenced file and needs its passes whatever `runtime.installed` says.
+   - `fence_check_gaps` takes the same runtime list, so a Codex found on the machine needs its passes whatever
+     `runtime.installed` says. `render-project-settings` renders a switched-on project's fenced Codex file whatever is
+     found (`runtime_ports.rendered_runtimes`: every adapter that lists its installs), and the process check runs
+     whatever is found too (a Codex no listing covers is still caught by its name or signature); only the installs,
+     trust and rendered-file checks wait for a Codex found or listed.
+   - The blind code review found:
+     - a failed start-time lookup taken as "the process ended", which skipped an unresolvable process (now strict:
+       `None`, refused);
+     - the fenced file rendered only while a Codex was found (and taken out when none was), against "whatever the list
+       says";
+     - non-Codex programs whose binary was replaced while running (ollama) refused as "Codex" (now said apart, and
+       zombies left out);
+     - trust checked only at the workspace (now each rendered folder, a linked worktree inside taking the
+       workspace's, M22);
+     - the npm shim started through its bin link (`node …/bin/codex`) missed by the package rule (now the first
+       argument's name counts);
+     - the shell's `CODEX_HOME` left out of the places.
+
+     Each is fixed and tested; the tests no longer read the machine's real installs or process table.
    - `hubconf.process_cwds`' fail-open was already closed (`None`, never an empty list).
 
    Left in this slice: the user's Codex configs (every Codex home's `config.toml`, its `[profiles.*]`, the system and

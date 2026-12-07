@@ -633,14 +633,16 @@ def switch_refusals(project: str, own: dict | None, projects: dict, state) -> li
 
 def runtime_refusals(project: str, doc: dict, rendered: bool = False) -> list[str]:
     """Each runtime's own reasons the project can't be rebuilt now (an adapter's switch_refusals: for Codex, its
-    processes, its installs and the trust), for every runtime a switched-on project's sessions may use
-    (runtime_ports.switch_runtimes). rendered: after the rebuild's render, the rendered files checked too."""
+    processes, its installs and the trust), for every runtime that has them; found: whether a switched-on project's
+    sessions may use it (runtime_ports.switch_runtimes). rendered: after the rebuild's render, the rendered files checked
+    too."""
     import runtime_ports
     out = []
-    for rt in runtime_ports.switch_runtimes():
+    found = runtime_ports.switch_runtimes()
+    for rt in runtime_ports.RUNTIMES:
         fn = getattr(runtime_ports._module(rt), "switch_refusals", None)
         if callable(fn):
-            out += fn(project, doc, rendered=rendered)
+            out += fn(project, doc, rendered=rendered, found=rt in found)
     return out
 
 

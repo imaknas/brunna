@@ -26,6 +26,17 @@ import git_broker  # noqa: E402
 import git_hooks  # noqa: E402
 import policy  # noqa: E402
 
+
+def setUpModule():
+    """No test here reads the machine's real Codex installs or process table (runtime_codex.installs asks the owner's
+    shells; codex_processes reads ps): none found, none running, unless a test says otherwise."""
+    import runtime_codex
+    for name, value in (("installs", lambda projects=None: []), ("codex_processes", lambda found=None: [])):
+        p = mock.patch.object(runtime_codex, name, value)
+        p.start()
+        unittest.addModuleCleanup(p.stop)
+
+
 REAL_SANDBOXED = git_hooks.Gate.sandboxed
 
 # stands in for the test runner: the tree of the index bytes on its stdin (written into a throwaway object folder, as

@@ -448,9 +448,6 @@ class Renderer(Fenced):
         self.assertIn("older, unfenced", gaps[0])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SessionRuntimes(unittest.TestCase):
     """A switched-on project gets the session files of every runtime found on the machine (r6 B1), whatever
@@ -468,5 +465,10 @@ class SessionRuntimes(unittest.TestCase):
             self.assertNotIn("codex", rps.session_runtimes(off))
             found["v"] = None   # can't be listed: never taken as none
             self.assertIn("codex", rps.session_runtimes(on))
-            found["v"] = []
-            self.assertNotIn("codex", rps.session_runtimes(on))
+            found["v"] = []   # none found: rendered all the same (a Codex installed later loads the fenced file)
+            self.assertIn("codex", rps.session_runtimes(on))
+            self.assertNotIn("codex", rps.session_runtimes(off))
+
+
+if __name__ == "__main__":
+    unittest.main()
