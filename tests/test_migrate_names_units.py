@@ -317,7 +317,7 @@ class RunLock(Base):
         self.addCleanup(p.stop)
         with self.assertRaises(mn.Refuse) as e:
             mn.take_run_lock(None)
-        self.assertIn("another", str(e.exception))
+        self.assertIn("migrate-names", str(e.exception))
         with mock.patch.object(mn, "terminal_check"), mock.patch.object(mn.mp, "read_journal", return_value=None):
             self.assertEqual(mn.main(["--resume"]), mn.REFUSED)
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -365,7 +365,7 @@ class UserFiles(unittest.TestCase):
         text = json.dumps({"projects": {"/h/old-co": {"a": 1}, "/h/new-co": {"a": 2}}, "hooks": "/h/old-co/bin/x"})
         f.write_text(text)
         why = mn.rewrite_user_file(f, [("/h/old-co", "/h/new-co")])
-        self.assertIn("twice", why)
+        self.assertIn("/h/new-co", why, "the key made twice is named")
         self.assertEqual(f.read_text(), text, "left as it was")
 
     def test_a_rewrite_that_would_make_a_toml_table_twice_is_refused(self):
@@ -413,7 +413,7 @@ class UserFiles(unittest.TestCase):
         doc = json.loads(f.read_text())
         self.assertEqual(list(doc["projects"]), [co_old], "the checkout's entry stays: the owner said no")
         self.assertEqual(doc["hooks"], inst_new + "/bin/x", "the rest is rewritten")
-        self.assertIn("your coding agents' entries for the checkout", " ".join(left))
+        self.assertEqual(len(left), 1, "the per-folder entries are said to be left")
 
 
 class Render(Base):
