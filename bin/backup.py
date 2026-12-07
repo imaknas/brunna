@@ -2,7 +2,7 @@
 """Encrypted cloud backup (restic → Backblaze B2). Settings in {settings}'s backup.
 
   backup.py run       nightly (platform job): stage consistent copies → restic backup → apply the retention rules on
-                      Sundays → restic check
+                      Sundays (grouped by host and tags; held while a migrate-names is unfinished) → restic check
   backup.py verify    monthly (platform job): restore the latest snapshot into a temp dir, check SQLite, git bundles and
                       required files, then restic check --read-data-subset=10%; the temp dir is deleted afterwards
   backup.py restore <destination> [--include <path>]   restore (new machine: first put backup-password and b2-env back
@@ -47,6 +47,7 @@ import gitdirs  # noqa: E402
 import hubconf  # noqa: E402
 import project_data  # noqa: E402
 import i18n  # noqa: E402
+import migrate_paths  # noqa: E402
 import project_git  # noqa: E402
 from project_git import EX_SANDBOX  # noqa: E402
 
@@ -403,10 +404,11 @@ def cmd_run() -> int:
             say(_("Some files could not be read and are not in this snapshot: {detail}",
                   detail=(r.stderr or "").strip()[-400:]))
         summary = next((json.loads(l) for l in r.stdout.splitlines() if '"message_type":"summary"' in l), {})
-        if retention_due(now().date(), last_retention()):   # Sundays, or the first backup after a missed one
-            k = CFG.get("keep") or {}
-            restic("forget", "--prune", "--keep-daily", str(k.get("daily", 14)), "--keep-weekly", str(k.get("weekly", 8)),
-                   "--keep-monthly", str(k.get("monthly", 12)), capture=True)
+        if migrate_paths.migration_open():
+            say(_("The retention rules wait while brunna migrate-names is unfinished: its forget can't be undone, so "
+                  "the snapshots from before the move are kept until --finish"))
+        elif retention_due(now().date(), last_retention()):   # Sundays, or the first backup after a missed one
+            restic(*forget_args(CFG.get("keep") or {}), capture=True)
             OUT.mkdir(parents=True, exist_ok=True)
             retention_file().write_text(now().date().isoformat() + "\n")
         restic("check", capture=True)
@@ -433,6 +435,14 @@ def last_retention() -> datetime.date | None:
         return datetime.date.fromisoformat(retention_file().read_text().strip())
     except (OSError, ValueError):
         return None
+
+
+def forget_args(keep: dict) -> list[str]:
+    """restic's retention, grouped by host and tags, never by paths (docs/design/rename-migrate.md, "Backups"): a moved
+    folder would start a group of its own, and a group that gets no new snapshots keeps its whole retention for good.
+    Every snapshot this script makes is tagged nightly, so the snapshots from before and after a move are one group."""
+    return ["forget", "--prune", "--group-by", "host,tags", "--keep-daily", str(keep.get("daily", 14)),
+            "--keep-weekly", str(keep.get("weekly", 8)), "--keep-monthly", str(keep.get("monthly", 12))]
 
 
 def retention_due(today: datetime.date, last: datetime.date | None) -> bool:

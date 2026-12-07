@@ -85,7 +85,7 @@ raised RuntimeError('restic snapshots 失敗(exit 1)')
 exit 2
 加密的雲端備份(restic → Backblaze B2)。設定在 brunna.json 的 backup。
 
-  backup.py run       每晚(平台 job):stage 一致的副本 → restic backup → 週日套保留規則 → restic check
+  backup.py run       每晚(平台 job):stage 一致的副本 → restic backup → 週日套保留規則(依主機與 tag 分組;migrate-names 還沒收尾前先不套)→ restic check
   backup.py verify    每月(平台 job):還原最新快照到暫存目錄,檢查 SQLite、git bundle、必要檔案,
                       再 restic check --read-data-subset=10%;跑完刪掉暫存目錄
   backup.py restore <目的地> [--include <路徑>]   還原(新機器:先放回 .secrets/backup-password 跟 b2-env)

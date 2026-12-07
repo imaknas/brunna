@@ -68,5 +68,34 @@ class SharedState(unittest.TestCase):
             self.assertNotIn(backup.hubconf.shared(), backup.included())
 
 
+class Grouping(unittest.TestCase):
+    """Retention groups by host and tags, never by paths: after migrate-names moves the folders, the old snapshots and
+    the new ones are one group (docs/design/rename-migrate.md, "Backups")."""
+
+    def test_grouped_by_host_and_tags(self):
+        args = backup.forget_args({"daily": 3})
+        self.assertEqual(args[args.index("--group-by") + 1], "host,tags")
+        self.assertEqual(args[args.index("--keep-daily") + 1], "3")
+        self.assertIn("--prune", args)
+
+    def test_held_while_a_migration_is_open(self):
+        import json
+        import os
+        import shutil
+        import tempfile
+        from unittest import mock
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            mp = backup.migrate_paths
+            self.assertFalse(mp.migration_open())
+            mp.write_atomic(mp.journal_path(), json.dumps({"status": "running"}))
+            self.assertTrue(mp.migration_open())
+            mp.write_atomic(mp.journal_path(), json.dumps({"status": "verified"}))
+            self.assertTrue(mp.migration_open(), "the forget waits until --finish")
+            mp.write_atomic(mp.journal_path(), json.dumps({"status": "finished"}))
+            self.assertFalse(mp.migration_open())
+
+
 if __name__ == "__main__":
     unittest.main()

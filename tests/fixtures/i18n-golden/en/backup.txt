@@ -86,7 +86,7 @@ exit 2
 Encrypted cloud backup (restic → Backblaze B2). Settings in brunna.json's backup.
 
   backup.py run       nightly (platform job): stage consistent copies → restic backup → apply the retention rules on
-                      Sundays → restic check
+                      Sundays (grouped by host and tags; held while a migrate-names is unfinished) → restic check
   backup.py verify    monthly (platform job): restore the latest snapshot into a temp dir, check SQLite, git bundles and
                       required files, then restic check --read-data-subset=10%; the temp dir is deleted afterwards
   backup.py restore <destination> [--include <path>]   restore (new machine: first put backup-password and b2-env back
