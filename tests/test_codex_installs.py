@@ -547,7 +547,9 @@ class Configs(unittest.TestCase):
         for cmd, args in ((str(here / cli), '["mcp"]'), (str(here / "py"), f'["{here / "agenthub"}", "mcp"]')):
             self.assertEqual(self.got(f'[mcp_servers.{cli}]\ncommand = "{cmd}"\nargs = {args}\n'), [],
                              "the platform's own")
-        for cmd in ("/x/bin/" + cli, "/x/bin/other"):
+        self.assertTrue(self.got(f'[mcp_servers.{cli}]\ncommand = "{here / cli}"\nargs = ["mcp"]\ncwd = "/x"\n'),
+                        "a cwd of its own")
+        for cmd in ("/x/bin/" + cli, "/x/bin/other", "bin/" + cli):
             self.assertTrue(self.got(f'[mcp_servers.{cli}]\ncommand = "{cmd}"\nargs = ["mcp"]\n'),
                             "named as the platform's, but running something else")
         (self.homes[1] / "config.toml").write_bytes(b"model = \"\xff\"\n")

@@ -1652,10 +1652,10 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
             answered.add(src)
         except OSError as e:
             problems[src] = _("the rollout {path} can't be read ({why})", path=f, why=e.strerror or e)
-            cursors[key] = {**(cur or {}), "unreadable": str(f)}
+            cursors[key] = _failed(cur, f, e)
         except Exception as e:   # noqa: BLE001 (content it doesn't expect holds the projects, never stops the scan)
             problems[src] = _("the rollout {path} can't be judged ({why})", path=f, why=f"{type(e).__name__}: {e}"[:200])
-            cursors[key] = {**(cur or {}), "unreadable": str(f)}
+            cursors[key] = _failed(cur, f, e)
     if whole:
         for key in [k for k in cursors if k not in seen]:
             cur = cursors.pop(key)
@@ -1690,6 +1690,15 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
     return 0
 
 
+def _failed(cur: dict | None, f, e) -> dict:
+    """The cursor kept for a rollout that failed: the old one, marked unreadable, with the key its marks were made under
+    (a first read that marked and then failed has no old one), so a gone file still closes them."""
+    out = {**(cur or {}), "unreadable": str(f)}
+    if getattr(e, "rollout_key", None):
+        out["key"] = e.rollout_key
+    return out
+
+
 def _ts(s) -> float | None:
     import git_marks
     t = git_marks.when(s)
@@ -1722,36 +1731,45 @@ def _read_rollout(f: pathlib.Path, st, cur: dict | None, targets: dict, state, v
         c.update(sid=sid, cli=cli, birth=birth, key=session_key(fst, sid) if sid else f"file:{fst.st_dev}:{fst.st_ino}")
         c.pop("unreadable", None)
         key = c["key"]
-        if fst.st_size > start:
-            fh.seek(start)
-            pos = start
-            while True:
-                line = fh.readline(TURN_LINE_MAX + 1)
-                if not line:
-                    break
-                if not line.endswith(b"\n"):
-                    if len(line) <= TURN_LINE_MAX:
-                        break   # a partial last line: read once it is whole
-                    rest = len(line)
-                    while not line.endswith(b"\n"):
-                        line = fh.readline(1 << 20)
-                        if not line:
-                            break
-                        rest += len(line)
-                    if not line.endswith(b"\n"):
-                        break
-                    for p in targets:
-                        if pos >= old_offset or p in moved:
-                            _mark(p, "rollout", key, _("a rollout line too long to read ({n} bytes) may be a turn's "
-                                                       "settings", n=rest), state)
-                    pos += rest
-                    continue
-                _judge_line(line, pos, old_offset, old_bounds, moved, targets, c, key, state, vcache)
-                pos += len(line)
-            c["offset"] = pos
+        try:
+            _read_lines(fh, fst, start, old_offset, old_bounds, moved, targets, c, key, state, vcache)
+        except Exception as e:   # the marks made so far are under key: the cursor kept for the failure names it
+            e.rollout_key = key
+            raise
         c["bounds"] = bounds
         _close_idle(c, fst, targets, state, now)
         return c
+
+
+def _read_lines(fh, fst, start, old_offset, old_bounds, moved, targets, c, key, state, vcache) -> None:
+    """The lines past start, judged; the offset moved past the last whole one."""
+    if fst.st_size > start:
+        fh.seek(start)
+        pos = start
+        while True:
+            line = fh.readline(TURN_LINE_MAX + 1)
+            if not line:
+                break
+            if not line.endswith(b"\n"):
+                if len(line) <= TURN_LINE_MAX:
+                    break   # a partial last line: read once it is whole
+                rest = len(line)
+                while not line.endswith(b"\n"):
+                    line = fh.readline(1 << 20)
+                    if not line:
+                        break
+                    rest += len(line)
+                if not line.endswith(b"\n"):
+                    break
+                for p in targets:
+                    if pos >= old_offset or p in moved:
+                        _mark(p, "rollout", key, _("a rollout line too long to read ({n} bytes) may be a turn's "
+                                                   "settings", n=rest), state)
+                pos += rest
+                continue
+            _judge_line(line, pos, old_offset, old_bounds, moved, targets, c, key, state, vcache)
+            pos += len(line)
+        c["offset"] = pos
 
 
 def _close_idle(c: dict, st, targets: dict, state, now: float) -> None:
@@ -1816,7 +1834,7 @@ def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved:
                 if any(_inside(cwd, os.path.realpath(r))
                        for r in [t["pol"].get("workspace"), *(t["pol"].get("write") or [])] if r):
                     c["turn"]["watch"].append(p)
-                    if slugs is None or pl.get("model") not in slugs:
+                    if slugs is None or not isinstance(pl.get("model"), str) or pl["model"] not in slugs:
                         said.append(("shape", _("a turn in {project} ran model {model}, which the fence checks didn't "
                                                 "drive", project=p, model=pl.get("model"))))
             if said:
@@ -1824,9 +1842,10 @@ def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved:
                 if judged(p):
                     flush(p)
         return
-    for p in list(((c.get("turn") or {}).get("pending") or {})):
-        if p in targets and judged(p):
-            flush(p)
+    if not c.get("end") and not c.get("closed"):   # an ended turn's verdict never reopens its marks
+        for p in list(((c.get("turn") or {}).get("pending") or {})):
+            if p in targets and judged(p):
+                flush(p)
     if kind == "response_item":
         turn = c.get("turn") or {}
         name = call_name(pl)
@@ -1841,6 +1860,7 @@ def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved:
         t = pl.get("type")
         if t in ("task_complete", "turn_aborted") and pl.get("turn_id") and pl.get("turn_id") == (c.get("turn") or {}).get("id"):
             c["end"] = {"turn": pl["turn_id"], "at": e.get("timestamp")}
+            c["turn"]["pending"] = {}   # what wasn't judged by its end never will be: it ran before the bound
         elif t == "item_completed" and isinstance(pl.get("item"), dict) and pl["item"].get("type") == "McpToolCall":
             import names
             item = pl["item"]
@@ -4203,8 +4223,9 @@ def _platform_server(name, s) -> bool:
     link in ~/.local/bin, or bin/ itself) with `mcp`, or bin/py with the CLI script and `mcp`, each compared by where it
     resolves; a server with the name that runs anything else is any server."""
     import names
-    if str(name) not in names.all("cli") or not isinstance(s, dict) or not isinstance(s.get("command"), str):
-        return False
+    if str(name) not in names.all("cli") or not isinstance(s, dict) or not isinstance(s.get("command"), str) \
+            or not os.path.isabs(os.path.expanduser(s["command"])) or s.get("cwd") is not None:
+        return False   # a relative path runs from wherever Codex starts it
     here = pathlib.Path(__file__).resolve().parent
     real = os.path.realpath(os.path.expanduser(s["command"]))
     clis = {os.path.realpath(d / n) for n in names.all("cli") for d in (pathlib.Path.home() / ".local" / "bin", here)}
@@ -4213,7 +4234,7 @@ def _platform_server(name, s) -> bool:
     if args == ["mcp"]:
         return real in clis
     return real == os.path.realpath(here / "py") and isinstance(args, list) and len(args) == 2 and args[1] == "mcp" \
-        and isinstance(args[0], str) and os.path.realpath(args[0]) in clis
+        and isinstance(args[0], str) and os.path.isabs(args[0]) and os.path.realpath(args[0]) in clis
 
 
 def _mcp_off(layers) -> set[str]:

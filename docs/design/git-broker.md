@@ -7311,6 +7311,16 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
        disables it.
      - A config that isn't UTF-8 is one that can't be read. On the hook path, an error in the check is a reason, never
        a raise.
+   - **The third code review (12-08)** reviewed the fixes and found three ways a mark was held too long, none of
+     them a turn that escaped. Each is fixed:
+     - An ended turn's held verdict no longer reopens its marks. Before, a line after the end could flush it: a turn
+       begun and ended before the bound, or a re-read from another project's moved bound.
+     - A first read that marked and then failed keeps the session key in the cursor it leaves, so the marks close
+       once the file is gone. A turn's `model` that isn't a string is a model the checks didn't drive, never a raise.
+     - The platform's own server needs an absolute command (and script) and no `cwd` of its own. A relative path runs
+       from wherever Codex starts it.
+     - Left as stated: the installs job writes its pid record after its marks. A run that dies between them leaves a
+       `process:` mark with no pids, which closes once its process is seen only as a residual hit.
    - **Before `FINISHED` (12-08), checked on this machine.**
      - **A process mark is tied to its pids.** A `process:` key stays open while any pid that produced it still runs,
        however that pid is seen now. Replaced while it ran it is unresolvable, and a timed-out signature read is

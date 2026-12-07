@@ -281,6 +281,53 @@ class Scan(Base):
         self.scan()
         self.assertEqual(self.marks(), [("rollout", True)])
 
+    def test_a_turn_ended_before_the_bound_isnt_marked_by_a_later_line(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        self.rollout(lines=[self.line("turn_context", self.tc(entries=wide), ts="2026-12-01T08:00:00Z"),
+                                self.line("event_msg", {"type": "task_complete", "turn_id": "t1"},
+                                          ts="2026-12-01T08:05:00Z"),
+                                self.line("event_msg", {"type": "token_count"})])
+        self.scan()
+        self.assertEqual(self.marks(), [])
+
+    def test_a_re_read_never_reopens_an_ended_turns_closed_mark(self):
+        q = str(self.top / "workspace" / "q")
+        os.makedirs(q + "/.git")
+        self.targets["q"] = {"since": SINCE, "pol": {"workspace": q, "write": [], "git_fence": self.fence}, "gits": []}
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=wide)),
+                                self.line("event_msg", {"type": "task_complete", "turn_id": "t1"})])
+        self.scan(now=f.stat().st_mtime + rx.TURN_IDLE_S + 1)
+        self.assertEqual(self.marks(), [("rollout", False)])
+        self.targets["q"] = dict(self.targets["q"], since="2026-12-02T09:00:00+00:00")
+        with open(f, "a") as fh:
+            fh.write(self.line("event_msg", {"type": "token_count"}))
+        self.scan(now=f.stat().st_mtime + 60)
+        self.assertEqual(self.marks(), [("rollout", False)], "not reopened by a line after the turn's end")
+
+    def test_a_first_read_that_marks_then_fails_closes_its_marks_once_gone(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=wide)),
+                                self.line("turn_context", self.tc(turn="t2", model=["a", "list"]))])
+        real, n = rx._judge_line, []
+
+        def judge(*a, **kw):
+            n.append(1)
+            if len(n) == 3:
+                raise TypeError("odd")
+            return real(*a, **kw)
+        with mock.patch.object(rx, "_judge_line", judge):
+            self.scan()
+        self.assertIn(("rollout", True), self.marks())
+        f.unlink()
+        self.scan()
+        self.assertEqual([k for k in self.marks() if k[0] == "rollout"], [("rollout", False)])
+
+    def test_a_list_as_a_turns_model_is_judged_not_raised(self):
+        self.rollout(lines=[self.line("turn_context", self.tc(model=["a"]))])
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)])
+
     def test_a_rollout_with_no_session_id_closes_under_the_key_it_marked(self):
         f = self.day / "rollout-x.jsonl"
         f.write_text(self.line("session_meta", {"cli_version": "0.172.0"})
