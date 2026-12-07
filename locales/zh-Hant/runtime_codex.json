@@ -254,5 +254,7 @@
  "{url} could not be read: {error}": "{url} 讀不到:{error}",
  "{url}: HTTP {code}": "{url}:HTTP {code}",
  "{url}: larger than expected": "{url}:比預期的大",
- "the package unpacks to more than a Codex package can be": "套件解開後比 Codex 的套件可能有的大小還大"
+ "the package unpacks to more than a Codex package can be": "套件解開後比 Codex 的套件可能有的大小還大",
+ "config.toml would change more than those folders' entries; nothing was written": "config.toml 會改到不只那些資料夾的項目;什麼都沒寫",
+ "{file}: {folder} is trusted under both paths; left as it is": "{file}:{folder} 在新舊兩個路徑下都被信任;維持原樣"
 }

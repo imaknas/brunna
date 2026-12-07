@@ -197,14 +197,19 @@ def _slug(path: str) -> str | None:
     return s if len(s) <= SLUG_MAX else None
 
 
-def folder_moved(old: str, new: str) -> list[dict]:
+def folder_moved(old: str, new: str, user_files: bool = False, apply: bool = True) -> list[dict]:
     """A project folder moved from old to new (rename-project.sh): Claude Code names a folder's records (its sessions'
     transcripts, its auto memory) after the folder's path, and the Desktop app keeps a session's folder as it was when
     the session started. So each record of old (and of the worktrees under its .claude/worktrees) moves to new's name and
     its old name is left as a link: one copy, whichever path a session opens (12-02: copied records forked). A record of
     new that is already there gets what it lacks, and the old one is kept beside as <name>.before-rename; a link at new's
     name left by an earlier rename back the other way is taken out first (it would make a loop). Returns
-    [{"from", "to", "backup"}] for each record handled, and {"skipped": why} for a path whose record name it can't make."""
+    [{"from", "to", "backup"}] for each record handled, and {"skipped": why} for a path whose record name it can't make.
+    user_files: instead, the folder's entries in the user's ~/.claude.json (its trust, its worktree state), a user-level
+    file: only on the owner's own yes (brunna migrate-names asks for it; AGENTS.md), never by an unattended rename.
+    apply False says what would move and writes nothing."""
+    if user_files:
+        return _config_folder_moved(old, new, apply)
     import shutil
     so, sn = _slug(old), _slug(new)
     if so is None or sn is None:
@@ -236,6 +241,39 @@ def folder_moved(old: str, new: str) -> list[dict]:
                 rec.rename(backup)
             rec.symlink_to(dest.name if dest.parent == root else dest)
             done.append({"from": str(rec), "to": str(dest), "backup": str(backup) if backup else None})
+    return done
+
+
+def _config_folder_moved(old: str, new: str, apply: bool) -> list[dict]:
+    """The per-folder entries of ~/.claude.json ("projects": {<path>: …}) for old and the folders under it, renamed to
+    new's path; the rest of the file kept. An entry already there under the new path is left, both, and said. Returns
+    [{"file", "from", "to", "backup": None}] (keys only: an entry's values may hold a server's token)."""
+    f = _user_config_file()
+    try:
+        text = f.read_text()
+    except FileNotFoundError:
+        return []
+    doc = json.loads(text)
+    projects = doc.get("projects") if isinstance(doc, dict) else None
+    if not isinstance(projects, dict):
+        return []
+    done, moved = [], {}
+    for key in list(projects):
+        if key != old and not key.startswith(old.rstrip("/") + "/"):
+            continue
+        to = new + key[len(old):]
+        if to in projects:
+            done.append({"skipped": _("{file}: {folder} is there under both paths; the entry for {new} is kept, the "
+                                      "other left as it is", file=f, folder=key, new=to)})
+            continue
+        moved[key] = to
+        done.append({"file": str(f), "from": key, "to": to, "backup": None})
+    if apply and moved:
+        if f.is_symlink() or f.read_text() != text:
+            raise ValueError(_("{file} changed while this ran (or is a link); nothing was written", file=f))
+        doc["projects"] = {moved.get(k, k): v for k, v in projects.items()}
+        import hubconf
+        hubconf.write_atomic(f, json.dumps(doc, indent=2, ensure_ascii=False) + "\n", mode=f.stat().st_mode & 0o7777)
     return done
 
 

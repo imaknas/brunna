@@ -442,10 +442,13 @@ def user_controls() -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(dirs)), list(dict.fromkeys(files))
 
 
-def folder_moved(old: str, new: str) -> list[dict]:
+def folder_moved(old: str, new: str, user_files: bool = False, apply: bool = True) -> list[dict]:
     """A project folder moved (rename-project.sh): each runtime whose adapter keeps records named after a folder's path
-    moves them along (the optional adapter function folder_moved(old, new) -> [{from, to, backup}]). Every runtime the
-    platform knows, installed or not: its records may be there from before."""
+    moves them along (the optional adapter function folder_moved(old, new, user_files, apply) -> [{from, to, backup}]).
+    Every runtime the platform knows, installed or not: its records may be there from before.
+    user_files: instead, the folder's entries in the runtimes' user-level settings (trust, per-folder state), which the
+    platform changes only on the owner's own yes at a terminal (brunna migrate-names); apply False only says what would
+    move. Each entry carries "file" then."""
     out = []
     for name in RUNTIMES:
         try:
@@ -453,7 +456,8 @@ def folder_moved(old: str, new: str) -> list[dict]:
         except Exception:   # noqa: BLE001
             continue
         if callable(fn):
-            out += [{**r, "runtime": name} for r in fn(old, new)]
+            got = fn(old, new, user_files=True, apply=apply) if user_files else fn(old, new)
+            out += [{**r, "runtime": name} for r in got]
     return out
 
 

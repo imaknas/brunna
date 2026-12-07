@@ -129,5 +129,7 @@
  "{url} could not be read: {error}": "{url} 讀不到:{error}",
  "the vendor's manifest of {version} can't be read": "讀不懂官方 {version} 的清單",
  "the download failed: {error}": "下載失敗:{error}",
- "the download is larger than the manifest says": "下載的檔案比清單寫的大"
+ "the download is larger than the manifest says": "下載的檔案比清單寫的大",
+ "{file}: {folder} is there under both paths; the entry for {new} is kept, the other left as it is": "{file}:{folder} 在新舊兩個路徑下都有;留下 {new} 那筆,另一筆不動",
+ "{file} changed while this ran (or is a link); nothing was written": "{file} 在執行期間被改了(或它是個連結);什麼都沒寫"
 }

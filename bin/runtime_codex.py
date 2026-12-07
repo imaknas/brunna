@@ -1005,6 +1005,76 @@ def set_project_trust(text: str, folder: str, level: str | None) -> str:
     return out
 
 
+def move_project_trust(text: str, old: str, new: str) -> tuple[str, list[tuple[str, str]], list[str]]:
+    """config.toml's text with each [projects."<folder>"] table for old, or a folder under it, renamed to new's path
+    (the table's header only; its body and everything else kept byte for byte, checked by parsing). (text, [(from,
+    to)], [folders left because new's path has a table already]). Refused for a form this writer doesn't edit."""
+    import copy
+    import tomllib
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(_("config.toml doesn't parse ({error})", error=e)) from e
+    have = before.get("projects") or {}
+    under = lambda k: k == old or k.startswith(old.rstrip("/") + "/")   # noqa: E731
+    lines, moved, both = text.splitlines(keepends=True), [], []
+    for i, ln in enumerate(lines):
+        key = _project_key(ln.rstrip("\r\n"))
+        if key is None or not under(key):
+            continue
+        to = new + key[len(old):]
+        if to in have:
+            both.append(key)
+            continue
+        end = ln[len(ln.rstrip("\r\n")):]
+        lines[i] = f"[projects.{_toml_string(to)}]{end}"
+        moved.append((key, to))
+    if any(under(k) for k in have) and len(moved) + len(both) != sum(1 for k in have if under(k)):
+        raise Refused(_("config.toml sets {folder} in a form this writer doesn't edit", folder=old))
+    out = "".join(lines)
+    expect = copy.deepcopy(before)
+    for key, to in moved:
+        expect["projects"][to] = expect["projects"].pop(key)
+    try:
+        after = tomllib.loads(out)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(_("config.toml would not parse after the edit ({error})", error=e)) from e
+    if not _same(after, expect):
+        raise Refused(_("config.toml would change more than those folders' entries; nothing was written"))
+    return out, moved, both
+
+
+def folder_moved(old: str, new: str, user_files: bool = False, apply: bool = True) -> list[dict]:
+    """A folder moved from old to new (runtime_ports.folder_moved). Codex keeps no records named after a folder, so only
+    user_files does anything: its per-folder trust in $CODEX_HOME/config.toml ([projects."<path>"]) moves to the new
+    path, and the platform's record of the entries `--trust` wrote follows. A user-level file: only on the owner's own
+    yes (brunna migrate-names asks; AGENTS.md), never by an unattended rename. apply False writes nothing.
+    [{"file", "from", "to", "backup": None}], {"skipped": why} for a folder whose new path has an entry already."""
+    if not user_files:
+        return []
+    _h, cfg = _files()
+    before = _read(cfg)
+    if not before:
+        return []
+    after, moved, both = move_project_trust(before, old, new)
+    out = [{"file": str(cfg), "from": a, "to": b, "backup": None} for a, b in moved]
+    out += [{"skipped": _("{file}: {folder} is trusted under both paths; left as it is", file=cfg, folder=k)} for k in both]
+    if apply and moved:
+        if cfg.is_symlink():
+            raise Refused(_("{file} is a link", file=cfg))
+        if _read(cfg) != before:
+            raise Refused(_("{config} changed while this ran; nothing was written: run it again", config=cfg))
+        _write(cfg, after)
+        import hubconf
+        rec = _trust_record()
+        if any(a in rec for a, _b in moved):
+            for a, b in moved:
+                if a in rec:
+                    rec[b] = rec.pop(a)
+            hubconf.write_atomic(hubconf.STATE / TRUST_RECORD, json.dumps(rec, ensure_ascii=False, indent=1))
+    return out
+
+
 def _trust_record() -> dict:
     import hubconf
     try:

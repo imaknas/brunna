@@ -417,7 +417,9 @@ class Trust(World):
         hits = [h for h in hits if not (h.startswith("conformance_codex.py:") and "world.tool" in h)]
         self.assertEqual(sorted(h.split(":")[0] for h in hits), ["runtime_codex.py"] * len(hits), hits)
         callers = [h for h in hits if "def set_project_trust" not in h]
-        self.assertEqual(len(callers), 3, hits)   # the header it writes, user_trust's call, the cleanup's call
+        # the header it writes, user_trust's call, the cleanup's call, and folder_moved's rename of a header (a folder
+        # migrate-names moved, on the owner's own yes)
+        self.assertEqual(len(callers), 4, hits)
 
 
 class Render(World):
