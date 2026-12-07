@@ -143,9 +143,19 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      **12-08, slice 5a (confinement):** `unconfined(project)` by the switch record, the session binary's digest passes
      of every fence check, the `fenced` mark and pre-switch set (a pre-switch session told why), and
      `HOLDS_SESSIONS_UNFENCED`; the proxy (decision 4) alone still holds a switched-on project's Codex sessions.
-     Left (5b–7): the fenced file in nested repos and submodules, a project's own installs charged to it alone; the alert, the rollout scan, the marks (the `codex-installs` job, a worktree made inside
-     after the switch, one project's own installs charged to it alone) and the user MCP check; then the rules text and
-     `FINISHED`.
+     **12-08, slice 6 (the marks):** a switched-on project is marked while something may have written its git dir.
+     While a mark stands, its Codex sessions aren't confined and `land` refuses; a clean git_fence scan after the cause
+     ended clears it. What marks a project:
+     - the hook's own turn, when its settings could write the project's git;
+     - the rollout scan (`brunna/codex-rollouts`, every 15 minutes, and the rebuild before `begin` and `finish`): a
+       turn with no pass, a model or tool the checks didn't drive, an MCP call that ran, or a config problem that
+       appeared after the switch;
+     - the installs job (`brunna/codex-installs`, hourly; it first runs the checks a binary lacks): an install, or a
+       running Codex, with no pass.
+     Every MCP server but the platform's own must be set to ask (M34), or the switch refuses. `git-fence-turn` records
+     the tools each bundled model is offered.
+     Left: the fenced file in nested repos and submodules (the owner's question of 12-08; the rebuild refuses them
+     meanwhile), the docs, then `FINISHED`.
      Found while building: any deny glob refuses a folder's rename below it, so Codex sessions in a sandboxed project
      can't rename folders, fence or not. Measured 12-04 on 0.172 (M21–M30,
      four real turns with his login): the `[!/…]` class spelling broke the top `.git`, so the classes stay `[!x]`;
