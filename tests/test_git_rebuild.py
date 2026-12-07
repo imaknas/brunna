@@ -729,6 +729,14 @@ class Command(unittest.TestCase):
         with mock.patch.object(hubconf, "process_cwds", lambda: [(os.getpid(), "python", "/")]):
             gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())
         self.assertEqual(self.runtime_inner, [[str(ws / "deep" / "sub")]])
+        # a root inside another (an allow_write repo inside the workspace) counts; a folder that can't be opened refuses
+        self.assertEqual(gr.head_entries([ws, ws / "deep" / "sub"], gits=True), ([ws / "deep" / "sub"], False))
+        shut = ws / "shut"
+        shut.mkdir()
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o755)
+        if not os.access(shut, os.R_OK):   # (root reads it anyway)
+            self.assertTrue(gr.head_entries([ws], gits=True)[1], "not looked into: no answer")
 
     def test_not_knowing_who_runs_in_its_folders_is_a_refusal(self):
         """hubconf.process_cwds() is None when lsof fails or its listing hasn't this process: never "nobody"."""

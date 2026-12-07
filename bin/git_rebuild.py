@@ -463,7 +463,9 @@ def head_entries(roots, cap: int = WALK_CAP, gits: bool = False) -> tuple[list[p
     gits: instead, every folder below them (not a root itself) holding an entry named .git in any case, a gitfile or a
     folder: a repo or linked worktree of its own there."""
     found, seen, todo, done = [], 0, [], set()
-    tops = {pathlib.Path(r) for r in roots}
+    # a root inside another root is a folder below it like any other (an allow_write repo inside the workspace)
+    tops = {pathlib.Path(r) for r in roots
+            if not any(pathlib.Path(r) != pathlib.Path(o) and pathlib.Path(o) in pathlib.Path(r).parents for o in roots)}
     for r in roots:
         try:
             todo.append((os.open(r, DIRF), pathlib.Path(r)))
@@ -476,7 +478,15 @@ def head_entries(roots, cap: int = WALK_CAP, gits: bool = False) -> tuple[list[p
             if (st.st_dev, st.st_ino) in done:
                 continue
             done.add((st.st_dev, st.st_ino))
-            for e in os.scandir(fd):
+            try:
+                listing = list(os.scandir(fd))
+            except OSError:
+                if not gits:
+                    raise
+                for f, _a in todo:
+                    os.close(f)
+                return found, True
+            for e in listing:
                 seen += 1
                 if seen > cap:
                     for f, _a in todo:
@@ -497,7 +507,10 @@ def head_entries(roots, cap: int = WALK_CAP, gits: bool = False) -> tuple[list[p
                     try:
                         todo.append((os.open(name, DIRF, dir_fd=fd), at / name))
                     except OSError:
-                        pass
+                        if gits:   # a folder it can't look into may hold one: not an answer
+                            for f, _a in todo:
+                                os.close(f)
+                            return found, True
         finally:
             os.close(fd)
     return sorted(set(found)), False

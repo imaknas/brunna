@@ -6740,7 +6740,13 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      - an explicit `sandbox_mode = "workspace-write"` or `default_permissions = ":workspace"` passes. Under it, a
        session in an untrusted folder above the project may run writable there (M25 measured `:read-only` only with no
        mode set). That is the session started above a project, outside the guarantee by the owner's decision of 12-04
-       (point 6), and the rollout scan of slice 6 is what catches it.
+       (point 6), and the rollout scan of slice 6 is what catches it;
+     - a nested `.codex/config.toml` below a trusted folder elsewhere, and a linked worktree of a trusted repo
+       elsewhere (it takes that repo's trust, M22), aren't read (left for slice 6's scan).
+   - **Left for slice 5:** any `.git` below the project's folders refuses the switch: a submodule, a vendored clone, a
+     `pip -e` checkout. That is the fail-closed answer, but an ordinary project will meet it, so slice 5 renders the
+     fenced profile into such folders (each a session folder of its own, as M22's worktree with its own file showed)
+     instead of refusing them. A folder the walk can't open refuses as "didn't finish".
    - **Left for slice 5's marks:** a worktree made inside a root after the switch, and the `codex-installs` job with its
      mark for a newly found install.
 4. **`profile-reread` and `git-fence-turn`** (item 5): the first no-login; the second with the owner's login (decision
