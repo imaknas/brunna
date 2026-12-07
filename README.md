@@ -124,8 +124,8 @@ overnight (no digest, no `todo.md`, and each `STATE.md` stays a placeholder) unt
   answer.
 - **Tools other people make (early).** A service is a repository with an MCP server, a CLI and a small manifest,
   and it installs with `brunna service add`. It runs in its own sandbox on your models, and its tools are offered
-  only to the projects you allow. On macOS it reaches only the hosts it declares; on Linux its outbound network isn't
-  confined yet. See [Services](#services) below.
+  only to the projects you allow. On macOS and Linux alike it reaches only the hosts it
+  declares. See [Services](#services) below.
 - **English or Traditional Chinese**, for what you read and what your agents write.
 
 Notes, the mailbox and your list work with any agent that speaks MCP, and need no model. Running work on its own

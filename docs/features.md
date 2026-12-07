@@ -74,7 +74,7 @@ so the agent never holds your keys.
 - **Services.** A program with a CLI and an MCP server, installed from its repository (`brunna service add`), set up
   and run in a sandbox made for a stranger's code, kept up to date with its release tags, its data backed up. A
   project that consumes it calls its tools from its agent sessions through `brunna mcp`, or its CLI with `brunna
-  service run`; on macOS it reaches only the hosts it was granted, through the platform's proxy. A project of yours
+  service run`; on macOS and Linux alike it reaches only the hosts it was granted, through the platform's proxy. A project of yours
   can be a service too ([`docs/services.md`](services.md), [`docs/service-authors.md`](service-authors.md)).
 
 ## Any agent, any model

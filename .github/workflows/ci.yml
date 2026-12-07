@@ -51,8 +51,8 @@ jobs:
           TMPDIR="$HOME/tmp" bin/py -c 'import sys; sys.path.insert(0, "bin"); import landlock_mounts as m; p = m.problem(); print(p or "user namespace: ok"); sys.exit(1 if p else 0)'
           TMPDIR="$HOME/tmp" bin/py -m unittest tests.test_installed_services tests.test_sandboxed_services tests.test_landlock_mounts
         env:
-          AGENT_HUB_LANG_UI: en
-          AGENT_HUB_LANG_CONTENT: en
+          BRUNNA_LANG_UI: en
+          BRUNNA_LANG_CONTENT: en
   test-macos:
     runs-on: macos-latest
     steps:
@@ -63,8 +63,8 @@ jobs:
       # on Linux, so a test assuming either language fails somewhere
       - run: bin/run-tests
         env:
-          AGENT_HUB_LANG_UI: en
-          AGENT_HUB_LANG_CONTENT: en
+          BRUNNA_LANG_UI: en
+          BRUNNA_LANG_CONTENT: en
   # a newcomer's first minutes on a clean machine, on both systems: install, init, connect two projects, mail, the
   # status page and glance (tests/fresh-install.sh)
   install:

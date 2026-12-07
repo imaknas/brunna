@@ -1,6 +1,6 @@
 # Security
 
-agent-hub runs coding agents unattended, gives them sandboxes, and holds credentials for the services it schedules.
+brunna runs coding agents unattended, gives them sandboxes, and holds credentials for the services it schedules.
 A flaw in any of that matters, so please report one privately.
 
 ## Reporting

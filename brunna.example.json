@@ -7,7 +7,7 @@
   "memory_copies": "~/.memory-copies",
   "git_origin": "~/git-origin",
   "owner": {
-    "_comment": "You: address is the mailbox address letters to you are sent to (part of the protocol, don't change it); tag is your name as the owner label of the zh-Hant to-do lines (contracts/state-todo.v2.md; the English set labels you `owner`)",
+    "_comment": "You: address is the mailbox address letters to you are sent to (part of the protocol, don't change it); tag is your name as the owner label of the zh-Hant to-do lines (contracts/state-todo.v2.md; the English set labels you `owner`); principal_id and legal_person: how you are named in Principal Handoff records, the same on every system that exchanges them with you (a legal person's settlements name a representative)",
     "address": "owner",
     "aliases": [],
     "tag": "Me",
@@ -29,7 +29,7 @@
     "discord_channel_file": ".secrets/discord-alert-channel"
   },
   "bus_dir": "~/.local/state/brunna-bus",
-  "_bus_dir_comment": "The event bus (bus.db, hubbus.log). Deliberately outside the hub directory: sandboxed projects deny writes to the hub directory, and a deny overrides the sandbox's allowWrite (tested in the 2026-10-22 pilot)",
+  "_bus_dir_comment": "The event bus (bus.db, hubbus.log). Deliberately outside the hub directory: sandboxed projects deny writes to the hub directory, and a deny overrides the sandbox's allowWrite",
   "backup": {
     "_comment": "Optional: nightly encrypted backup (restic). The password is in .secrets/backup-password (keep another copy in your password manager), the B2 key in .secrets/b2-env. Without it, delete the whole section",
     "repo": "b2:<your-bucket>:brunna",
@@ -137,10 +137,8 @@
     ]
   },
   "hosts": {
-    "_comment": "server: the ssh name of the machine that runs the hub, needed only when it runs on one machine and is driven from another; leave it empty when one machine does everything. mbp_home/mini_home: path translation for reading old transcripts, usually left empty",
-    "server": "",
-    "mbp_home": "",
-    "mini_home": ""
+    "_comment": "server: the ssh name of the machine that runs the hub, needed only when it runs on one machine and is driven from another; leave it empty when one machine does everything",
+    "server": ""
   },
   "modules": {
     "_comment": "Features that can stay off (modules/<name>.yaml): adopted only when true. assistant needs the assistant section set up first, backup the backup section",

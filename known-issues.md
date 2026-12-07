@@ -13,8 +13,9 @@
 - **Cause**: on macOS, Claude Code's Keychain credentials and `~/.claude/.credentials.json` can get out of sync, and the
   headless run picks up the stale one.
 - **Fix**: when scheduled or automated Claude Code gets a 401, first check that the two credentials match, before
-  suspecting an expired token or anything else. The platform's headless calls use `~/.claude/headless-oauth-token`
-  (`CLAUDE_CODE_OAUTH_TOKEN`) by default; confirm that one is still valid too.
+  suspecting an expired token or anything else. The platform's headless calls log in as `runtime.login` says: your API key (`key`, what
+  `brunna init` sets up) or the headless token (`token`, `~/.claude/headless-oauth-token`); confirm that one is still valid
+  too.
 
 ## "Invalid signature in thinking block"
 
@@ -174,7 +175,7 @@
   `User interaction is not allowed`); launchd's gui domain (the scheduler, `schedulectl run`) can.
 - **Fix**: to test a scheduled job that needs the Claude login, always use `schedulectl run <name>` (goes through
   launchd), don't SSH in and run the script directly. The platform's headless calls use
-  `~/.claude/headless-oauth-token` instead and are not affected, but that token keeps connectors from loading, so jobs
+  the API key or the headless token instead and are not affected, but that token keeps connectors from loading, so jobs
   with `connectors: true` in the registry deliberately don't use it.
 - **Other CLIs are the same**: gh stores its token in the keychain by default, which an SSH session (including sessions
   the desktop app opens over SSH) cannot read, so `gh auth status` says the token is invalid. To use gh under SSH, run
@@ -188,8 +189,8 @@
   jobs with `connectors: true` use it; the assistant and leases use the headless token),
   `~/.claude/.credentials.json` (used under SSH when the keychain cannot be read; the refresh token lasts about 28 days
   and is extended when used), `~/.claude/headless-oauth-token` (`claude setup-token`, one year; with
-  `CLAUDE_CODE_OAUTH_TOKEN` set, claude.ai connectors don't load). The platform's `claude -p` always uses the headless
-  token by default (handled in one place in `llm.py`; callers must not set it themselves); only jobs with
+  `CLAUDE_CODE_OAUTH_TOKEN` set, claude.ai connectors don't load). The platform's `claude -p` logs in as `runtime.login` says, the API
+  key or the headless token (handled in one place in `llm.py`; callers must not set it themselves); only jobs with
   `connectors: true` in the registry use the subscription login. The claude module runs `claude-login` hourly to check
   them and alerts when one breaks; the keychain login only while some job declares `connectors: true` (with none it
   says it was not checked). One problem is one alert: a changed error text or count is not sent again as new.

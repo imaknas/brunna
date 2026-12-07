@@ -35,7 +35,8 @@ bin/run-tests        # every test, in parallel, under a throwaway HOME
 bin/linux-test       # the same suite in a Linux container (Docker)
 ```
 
-CI runs `bin/lint`, `bin/linux-test` and a gitleaks scan on every pull request.
+CI runs `bin/lint`, the tests on Linux (in Docker and on a real Ubuntu runner) and on macOS, the installer on both, and a
+gitleaks scan, on every pull request.
 
 `bin/run-tests` runs the suite as a zh-Hant instance, and CI runs it as an English one on macOS and on Linux
 (`bin/linux-test`), so a test that

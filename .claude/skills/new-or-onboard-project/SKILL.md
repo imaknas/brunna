@@ -1,6 +1,6 @@
 ---
 name: new-or-onboard-project
-description: Create a brand-new project or bring an existing folder into the agent-hub pipeline, end to end. Use whenever the user asks to "start/create a new project" or "onboard/connect this folder/project" — handles location, scaffolding, visibility, sandbox and push decisions, then delegates everything mechanical to one command.
+description: Create a brand-new project or bring an existing folder into brunna, end to end. Use whenever the user asks to "start/create a new project" or "onboard/connect this folder/project" — handles location, scaffolding, visibility, sandbox and push decisions, then delegates everything mechanical to one command.
 ---
 
 # New or Onboard Project
@@ -8,17 +8,17 @@ description: Create a brand-new project or bring an existing folder into the age
 Two commands do the mechanical work, so this skill covers only the decisions that need judgment. Don't redo by hand
 what they already do (no `git init` first, no `gh repo create`):
 
-- `agenthub connect <folder>`: existing folders. It works out the layout (one folder, one repo, a monorepo, or a folder
+- `brunna connect <folder>`: existing folders. It works out the layout (one folder, one repo, a monorepo, or a folder
   holding several repos), says what connecting does, asks per layout, and calls `onboard-project.sh` for each project.
-- `agenthub onboard <path>` (= `bin/onboard-project.sh`): one project, new or existing. It does the git init, an empty
+- `brunna onboard <path>` (= `bin/onboard-project.sh`): one project, new or existing. It does the git init, an empty
   first commit and the GitHub repo. What is in the folder stays uncommitted.
 
 ## Decision 1: a brand-new project, or existing folders?
 
 - **Brand-new project** (the user says "create a new project for me"): the directory usually doesn't exist yet or is
-  empty. Go to decisions 2, 3, 4 and 5, then run `agenthub onboard`; it creates the directory itself.
+  empty. Go to decisions 2, 3, 4 and 5, then run `brunna onboard`; it creates the directory itself.
 - **Existing folders** (the user says "connect this" or points at a path that already has things in it): skip decision 3,
-  look at decisions 4 and 5, then run `agenthub connect <folder>`. A repo with unsaved changes is skipped and the reason
+  look at decisions 4 and 5, then run `brunna connect <folder>`. A repo with unsaved changes is skipped and the reason
   printed: **don't clean it up for the user and re-run**. Pass the message on unchanged and let them decide whether to
   commit or discard those changes. This protects their work that isn't ready yet. The same for a folder inside another
   repo, or a repo with nothing on its current branch: the user decides.
@@ -48,7 +48,7 @@ unsure, ask; don't guess.
 
 `--no-remote` (no GitHub repo) only when the user says the project doesn't need one for now; when the settings have no
 `github.owner`, onboarding stays local by itself and says so (`--public` fails). Tell them the trade-off: without a remote there is no copy beyond this machine (the platform's
-encrypted backup, if on, still covers it). `agenthub connect` uses `--no-remote` unless given `--remote`.
+encrypted backup, if on, still covers it). `brunna connect` uses `--no-remote` unless given `--remote`.
 
 ## Decision 5: sandbox it, and which branches may the platform push?
 
@@ -86,8 +86,8 @@ for them:
 ## Run
 
 ```bash
-agenthub connect <folder> [--remote] [--sandbox] [--push none|others|all]                 # existing folders
-agenthub onboard [--public] [--no-remote] [--sandbox] [--push none|others|all] <path>     # one project
+brunna connect <folder> [--remote] [--sandbox] [--push none|others|all]                 # existing folders
+brunna onboard [--public] [--no-remote] [--sandbox] [--push none|others|all] <path>     # one project
 ```
 
 Both leave nothing half-done when something fails, and carry on when run again after an interruption. When it
