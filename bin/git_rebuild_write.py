@@ -924,7 +924,30 @@ class Switch:
             if registry.publish_switch(without={project}) is None:
                 raise Refused(_("{project}: the registry index wasn't published, so its switch record stays and it "
                                 "stays switched on", project=project))
-            return switch_state.remove(project, self.state)
+            had = switch_state.remove(project, self.state)
+        import runtime_ports
+        for rt in runtime_ports.RUNTIMES:   # the pre-switch sets go with the switch (a later switch starts its own)
+            runtime_ports.prefence_file(project, rt).unlink(missing_ok=True)
+        return had
+
+
+def unsorted_texts(project: str) -> str | None:
+    """Why the rebuild can't be finished because a session text the renderer recorded for the project is neither marked
+    `fenced` nor in the pre-switch set (git-broker.md "Confined"): a session under it would get the generic refusal and
+    lose the reason. None when every one is sorted."""
+    import runtime_ports
+    for rt in runtime_ports.RUNTIMES:
+        rec = runtime_ports.rendered_session_files(project, rt)
+        if not rec:
+            continue
+        shas = {x for f in (rec.get("folders") or {}).values() if isinstance(f, dict) for x in f.values()}
+        shas |= {x for h in (rec.get("history") or {}).values() if isinstance(h, list) for x in h}
+        left = shas - set(rec.get("fenced") or []) - set(runtime_ports.rendered_prefence(project, rt))
+        if left:
+            return _("{project}: {n} of {runtime}'s session texts are neither marked fenced nor in the pre-switch set "
+                     "(render-project-settings didn't sort them); the rebuild isn't finished, it stays fenced",
+                     project=project, n=len(left), runtime=rt)
+    return None
 
 
 def scan(project: str) -> int:
@@ -983,6 +1006,8 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) ->
     if failed is None and stopped is None:
         try:   # the rebuilt record last: after the units (hold) and the session settings are rendered fenced
             switch.render(project)
+            if (why := unsorted_texts(project)):
+                raise Refused(why)
             switch.finish(project, pinned, at)
         except (Refused, registry.SwitchRefused, OSError) as e:
             failed = e

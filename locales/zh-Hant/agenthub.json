@@ -456,5 +456,7 @@
  "{project} is published disabled: its folders are, hold or sit inside {others}'s, with a switch record": "{project} 以停用狀態發布:它的資料夾就是、包含或位在 {others} 的資料夾裡,而那邊有開關紀錄",
  "{project}'s switch record doesn't match its workspace now (its folders or its repo changed): it stays fenced and its git isn't served": "{project} 的開關紀錄和它現在的 workspace 對不上(資料夾或 repo 變了):它仍然隔離著,git 也不會替它服務",
  "brunna git-broker off {project}": "brunna git-broker off {project}",
- "docs/design/git-broker.md, \"Step 6\"": "docs/design/git-broker.md 的 \"Step 6\""
+ "docs/design/git-broker.md, \"Step 6\"": "docs/design/git-broker.md 的 \"Step 6\"",
+ "{project}: {n} {runtime} {n:session|sessions} of the last day started before the git broker was switched on, and {n:was|were} given nothing after that": "{project}:過去一天有 {n} 個 {runtime} session 是在 git broker 切換之前開的，之後就什麼都沒給它們",
+ "close them and open new ones": "把它們關掉，再開新的"
 }

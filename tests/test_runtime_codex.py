@@ -475,6 +475,7 @@ class ThroughTheHook(ti.Bus):
                 out = self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex")
                 self.assertIn("on-request", out)
                 self.assertTrue(hubconf.session_file(sid, self.he.UNCONFINED).exists())
+                self.assertEqual(json.loads(hubconf.session_file(sid, self.he.UNCONFINED).read_text())["kind"], "outside")
                 self.assertEqual(ended, [sid], "what it held is free at once")
                 self.assertEqual(self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex"), "",
                                  "told once")
@@ -668,6 +669,41 @@ class Doctor(unittest.TestCase):
     def codex_said():
         """Codex with its reason: Codex runs git in the folder outside its sandbox (runtime-codex.md, r2 B1)"""
         return f"codex ({runtime_ports.unconfined_reason('codex')})"
+
+    def test_a_switched_on_project_is_asked_by_name_and_its_pre_switch_sessions_counted(self):
+        """git-broker.md "Confined" (slice 5a): a switched-on project's Codex sessions may be confined while Codex isn't
+        runtime-wide, so doctor asks for it by name; hub-event's pre-switch marks are counted for their project."""
+        import git_broker
+        ah = ti.load_file("agenthub_codex_switched", BIN / "agenthub")
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d).resolve()
+            docs = {"on": {"enforce": {"sandbox": True, "git": "platform"}, "paths": {"workspace": str(d / "on")}},
+                    "plain": {"enforce": {"sandbox": True}, "paths": {"workspace": str(d / "plain")}}}
+            marks = d / "addr"
+            marks.mkdir()
+            (marks / "codex:s1.unconfined").write_text(json.dumps({"project": "on", "kind": "pre-switch"}))
+            (marks / "codex:s2.unconfined").write_text(json.dumps({"project": "on", "kind": "pre-switch"}))
+            (marks / "codex:s3.unconfined").write_text(json.dumps({"project": "plain", "kind": "outside"}))
+            asked, rows = [], []
+            with mock.patch.object(hubconf, "projects", lambda: docs), \
+                    mock.patch.object(hubconf, "session_addresses_dir", lambda: marks), \
+                    mock.patch.object(git_broker, "switch_state",
+                                      lambda p, doc=None, state=None: git_broker.REBUILT if p == "on" else git_broker.OFF), \
+                    mock.patch.object(runtime_codex, "trust_problems", lambda p, w: []), \
+                    mock.patch.object(runtime_ports, "session_confinement",
+                                      lambda n, p, ws, cwd, *a: asked.append((n, p)) or (True, None)):
+                ah.doctor_confined(lambda *a: rows.append(a), ["claude", "codex"])
+        self.assertIn(("codex", "on"), asked)
+        self.assertNotIn(("codex", "plain"), asked, "not switched on: B1's runtime-wide row says it")
+        texts = [r[1] for r in rows]
+        self.assertIn(i18n.translate("agenthub", "{project}: {runtime} sessions confined", {"project": "on",
+                                                                                           "runtime": "codex"}), texts)
+        self.assertIn(i18n.translate("agenthub", "{project}: {n} {runtime} {n:session|sessions} of the last day started "
+                                     "before the git broker was switched on, and {n:was|were} given nothing after that",
+                                     {"project": "on", "n": 2, "runtime": "codex"}), texts)
+        self.assertIn(i18n.translate("agenthub", "{n} {runtime} {n:session|sessions} of the last day ran outside the "
+                                     "platform's profile in a sandboxed project, and {n:was|were} given nothing after "
+                                     "that", {"n": 1, "runtime": "codex"}), texts)
 
     def test_codexs_reason_is_b1(self):
         self.assertEqual(runtime_ports.unconfined_reason("codex"), runtime_codex.unconfined())

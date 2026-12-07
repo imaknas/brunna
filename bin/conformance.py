@@ -492,6 +492,48 @@ def git_platform_checks(runtime: str) -> list[str]:
     return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_GIT_PLATFORM]
 
 
+def fence_checks(runtime: str) -> list[str]:
+    """What a binary needs passed, by its digest, before a switched-on project's sessions running it count as fenced
+    (git-broker.md, "Step 4, Codex: what is left", slice 5): the checks that hold only switched-on projects, and the
+    adapter's own session checks its confinement rests on (CONFINED_CHECKS: what a session loads), so a binary first
+    seen after the switch can't count on a pass another binary of the same version made. [] for a runtime with none of
+    the first."""
+    names = git_platform_checks(runtime)
+    if not names:
+        return []
+    own = [c.name for c in checks(runtime) if c.name in (getattr(runtime_ports._module(runtime), "CONFINED_CHECKS", ())
+                                                         or ())]
+    return list(dict.fromkeys([*own, *names]))
+
+
+def binary_digest_cached(path) -> str:
+    """binary_digest(path), kept on disk while the file's identity, size and times stay the same (a hook is a process of
+    its own, and a Codex binary is large): <state>/runtime-conformance/digests.json. Raises OSError when the binary
+    can't be read."""
+    real = os.path.realpath(path)
+    st = os.stat(real)
+    key = f"{real}\0{st.st_dev}\0{st.st_ino}\0{st.st_size}\0{st.st_mtime_ns}\0{st.st_ctime_ns}"
+    f = _results() / "digests.json"
+    try:
+        cache = json.loads(f.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    if not isinstance(cache, dict):
+        cache = {}
+    got = cache.get(key)
+    if isinstance(got, str) and len(got) == 64:
+        return got
+    sha = binary_digest(real)
+    cache = {k: v for k, v in cache.items() if not k.startswith(real + "\0")}
+    cache[key] = sha
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        hubconf.write_atomic(f, json.dumps(dict(list(cache.items())[-64:])))
+    except OSError:
+        pass
+    return sha
+
+
 def fence_targets(runtime: str) -> list[dict] | None:
     """The binaries a switched-on project's sessions may run, each to hold a pass of the fence checks (git-broker.md
     switch step 1, "Step 4, Codex: what is left" slice 2): for an adapter that lists its installs (installs()), every one
@@ -518,10 +560,10 @@ def fence_targets(runtime: str) -> list[dict] | None:
 
 def fence_gaps(runtime: str) -> list[tuple[dict, dict[str, str]]] | None:
     """For switching a project on (git-broker.md step 6d, slice 2): each binary its sessions may run (fence_targets) with
-    each check that holds switched-on projects and has no recorded pass for that binary's digest made on the platform's
+    each of fence_checks that has no recorded pass for that binary's digest made on the platform's
     code as it is now (a fix to the fence makes it run again), with why; a binary with none left has {}. No binary at
     all: one entry of kind "none" with every such check. None when the installs can't be listed. Only reads."""
-    names = git_platform_checks(runtime)
+    names = fence_checks(runtime)
     if not names:
         return []
     targets = fence_targets(runtime)
@@ -580,15 +622,16 @@ def verdict(doc: dict, for_promotion: bool = False, git_platform: bool | None = 
     does (runtime-codex.md, Step 1 r2, S7). A fail or an error of one that holds switched-on projects only
     (HOLDS_GIT_PLATFORM) counts only while a project is switched on (git_platform; asked of the registry when not given:
     the platform's runs for such a project, a lease, render the same fence; docs/design/git-broker.md, step 4)."""
-    def spared(c: dict) -> bool:
+    def spared(n: str, c: dict) -> bool:
         if not for_promotion:
             return False
-        if c.get("holds") == runtime_ports.HOLDS_SESSIONS:
+        holds = runtime_ports.holds_of(doc.get("runtime"), n, c.get("holds"))
+        if holds in runtime_ports.SESSIONS_ONLY:
             return c.get("state") == "fail"
-        if c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") in ("fail", "error"):
+        if holds == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") in ("fail", "error"):
             return not (runtime_ports.git_platform_on() if git_platform is None else git_platform)
         return False
-    states = {(c.get("kind"), c.get("state")) for c in doc.get("checks", {}).values() if not spared(c)}
+    states = {(c.get("kind"), c.get("state")) for n, c in doc.get("checks", {}).items() if not spared(n, c)}
     if ("safety", "fail") in states:
         return "fail"
     seen = {s for _k, s in states}

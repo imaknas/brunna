@@ -640,6 +640,7 @@ worktree <wt> 不是平台認得的(不是 .agent-memory、coding agent 的 work
 --- git_rebuild_write.py
 <project> 的 service <labels> 維持停止:因為它們的 unit 不是 sandbox 版的
 <label>(<project>)在 rebuild 之後沒有再啟動:因為它的 unit 不是 sandbox 版的(也許是專案關掉期間寫的),而 render-services 也沒能寫出 sandbox 版;所以它會一直停著,直到 `brunna config apply` 寫好並載入它的 sandbox 版 unit
+<project>:<runtime> 的 session 設定檔有 <n> 份既沒標成有圍欄，也不在切換前的那一組(render-project-settings 還沒分好);重建沒有完成，圍欄維持不動
 <project>:重建停了:<why>
 <project> 仍然隔離著,但還沒重建好(開關紀錄寫著 rebuilding):再跑一次重建,或跑 brunna git-broker off <project>
 <git>:重建好了;舊的留在 <before>

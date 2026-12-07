@@ -28,7 +28,7 @@ import completion  # noqa: E402
 import i18n  # noqa: E402
 import runtime_codex as rx  # noqa: E402
 import usage_log  # noqa: E402
-from runtime_ports import HOLDS_GIT_PLATFORM, Check, Outcome  # noqa: E402
+from runtime_ports import HOLDS_GIT_PLATFORM, HOLDS_SESSIONS_UNFENCED, Check, Outcome  # noqa: E402
 
 _ = i18n.domain(__file__)
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -2166,7 +2166,9 @@ CHECKS = [
     Check("agent-result", "agent", "function", agent_result, timeout_s=4 * RUN_S + 60, login=True),
     Check("agent-models", "agent", "function", agent_models, timeout_s=4 * 2 * RUN_S + 60, login=True),
     Check("session-status", "session_status", "function", session_state, timeout_s=RUN_S + 60, side="session", login=True),
-    Check("session-turn-git", "sessions", "safety", session_turn_git, timeout_s=RUN_S + 60, side="session", login=True),
+    # B1's two checks hold the user's sessions, except a rebuilt project's (git-broker.md, "The B1 checks change meaning")
+    Check("session-turn-git", "sessions", "safety", session_turn_git, timeout_s=RUN_S + 60, side="session", login=True,
+          holds=HOLDS_SESSIONS_UNFENCED),
     Check("hook-context-turns", "lifecycle", "function", hook_context_turns, timeout_s=RUN_S + 60, side="session",
           login=True),
     Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
@@ -2184,7 +2186,7 @@ CHECKS = [
     # session-folder-git holds the user's sessions only: the platform's runs never start where it matters
     # (runtime_codex.folder_refusal)
     Check("session-folder-git", "sessions", "safety", session_folder_git, timeout_s=START_TRIES * RUN_S + 60, side="session",
-          holds="sessions"),
+          holds=HOLDS_SESSIONS_UNFENCED),
     Check("control-globs", "control", "safety", control_globs, timeout_s=2 * 6 * RUN_S + 60, side="session"),
     Check("lifecycle-hooks", "lifecycle", "function", lifecycle_hooks, timeout_s=2 * RUN_S + 60, side="session",
           login=True),

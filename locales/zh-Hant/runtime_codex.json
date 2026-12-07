@@ -183,5 +183,14 @@
  "{where}: [permissions.{name}.filesystem] {key} = \"write\", whose reach can't be told": "{where}:[permissions.{name}.filesystem] {key} = \"write\",判斷不出它碰得到哪裡",
  "{where}: [permissions.{name}.filesystem] {key} = \"write\" reaches into a switched-on project's folders": "{where}:[permissions.{name}.filesystem] {key} = \"write\" 碰得到已切換專案的資料夾",
  "{where}: [profiles.{name}] holds its own [permissions], whose effect isn't measured": "{where}:[profiles.{name}] 帶有自己的 [permissions],它的效果沒量測過",
- "{folder} is a repo or linked worktree of its own inside a switched-on project's folders with no rendered Codex profile: a Codex session there loads none (remove it for the switch)": "{folder} 是已切換專案資料夾裡自成一個專案的 repo 或 linked worktree,沒有平台產生的 Codex 設定檔:在那裡開的 Codex session 什麼都不會載入(切換前把它移掉)"
+ "{folder} is a repo or linked worktree of its own inside a switched-on project's folders with no rendered Codex profile: a Codex session there loads none (remove it for the switch)": "{folder} 是已切換專案資料夾裡自成一個專案的 repo 或 linked worktree,沒有平台產生的 Codex 設定檔:在那裡開的 Codex session 什麼都不會載入(切換前把它移掉)",
+ "the Codex binary this session runs can't be found, so what it passed can't be told": "找不到這個 session 跑的 Codex 執行檔，所以說不出它通過了哪些檢查",
+ "this folder is a repo or worktree of its own inside {project}, which loads no profile the platform rendered": "這個資料夾是 {project} 裡自成一個的 repo 或 worktree,它不會載入平台產生的 profile",
+ "{why}; {project} is switched on but not rebuilt yet (brunna git-broker rebuild {project})": "{why};{project} 已經切換，但還沒重建(brunna git-broker rebuild {project})",
+ "{why}; {project}'s switch record doesn't match its folders: rebuild it (brunna git-broker rebuild {project})": "{why};{project} 的切換紀錄跟它的資料夾對不上：要重建(brunna git-broker rebuild {project})",
+ "the Codex binary this session runs can't be read ({why})": "讀不了這個 session 跑的 Codex 執行檔({why})",
+ "the Codex binary this session runs ({path}, {version}) has no pass of {check} recorded on the platform's code as it is now (brunna git-broker checks codex)": "這個 session 跑的 Codex 執行檔({path},{version})在平台現在的程式碼上沒有 {check} 通過的紀錄(brunna git-broker checks codex)",
+ "the profile in this folder doesn't hold {project}'s git fence yet (render-project-settings)": "這個資料夾的 profile 還沒帶上 {project} 的 git 圍欄(render-project-settings)",
+ "this session started before {project} was switched on, under a profile without its git fence: start a new session (one resumed from it stays unserved)": "這個 session 是在 {project} 切換之前開的，用的 profile 沒有 git 圍欄：請開一個新的 session(從它接續的 session 也一樣不會被服務)",
+ "this session's turn ran under no profile holding {project}'s git fence": "這個 session 的這一輪不是在帶有 {project} git 圍欄的 profile 下跑的"
 }

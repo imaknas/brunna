@@ -1641,7 +1641,8 @@ folders):
   anyway.
 - **D13, promotion with a sessions-only safety fail.** `session-folder-git` (B1) gates the sandboxed sessions of a
   version, but not the platform's copy, whose runs never start where it matters. Recommended: yes; without it no Codex
-  copy can be promoted.
+  copy can be promoted. (12-08: it and `session-turn-git` hold `HOLDS_SESSIONS_UNFENCED`, spared in promotion as
+  "sessions" and holding no session of a project rebuilt behind the git fence; git-broker.md, "what is left", 5a.)
 - **D3 stays as it is.** The default runtime is yours; Step 1 needs a pin or a provider, not the default.
 
 #### r2 (11-14), after the blind review

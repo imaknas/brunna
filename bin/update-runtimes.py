@@ -83,9 +83,10 @@ def _problems(doc: dict) -> tuple[list[str], list[str]]:
     lines, ids = [], []
     on = None
     for name, c in doc.get("checks", {}).items():
-        if c.get("holds") == runtime_ports.HOLDS_SESSIONS and c.get("state") == "fail":
+        holds = runtime_ports.holds_of(doc.get("runtime"), name, c.get("holds"))
+        if holds in runtime_ports.SESSIONS_ONLY and c.get("state") == "fail":
             continue   # it holds the user's sessions only, never the copy (doctor's confined row names it)
-        if c.get("holds") == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") in ("fail", "error"):
+        if holds == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") in ("fail", "error"):
             on = runtime_ports.git_platform_on() if on is None else on
             if not on:
                 continue   # it holds switched-on projects only, and there is none (switching one on refuses it)

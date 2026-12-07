@@ -762,6 +762,10 @@ class Job(Instance):
         self.outcome["control"] = "fail"
         self.holds["control"] = runtime_ports.HOLDS_GIT_PLATFORM
         self.live_session("S1", OLD)
+        # the record's holds as read (a check defined so; holds_of reads the definition over a stale record)
+        p = mock.patch.object(runtime_ports, "holds_of", lambda r, n, s="": s)
+        p.start()
+        self.addCleanup(p.stop)
         with mock.patch.object(runtime_ports, "git_platform_on", lambda: False):
             self.run_job()
         self.assertIn(("session-versions-claude", []), self.alerts, "it holds nothing while no project is switched on")

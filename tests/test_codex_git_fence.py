@@ -337,7 +337,7 @@ class Rules(unittest.TestCase):
 class Confinement(tc.World):
     def test_a_switched_on_projects_session_is_refused_naming_the_proxy(self):
         on = {"proj": {"enforce": {"sandbox": True, "git": "platform"}}}
-        with mock.patch.object(hubconf, "projects", lambda: on), mock.patch.object(rc, "unconfined", lambda: None), \
+        with mock.patch.object(hubconf, "projects", lambda: on), mock.patch.object(rc, "unconfined", lambda project=None: None), \
                 mock.patch.object(rc, "static_confinement", lambda *a, **k: None), \
                 mock.patch.object(rc, "version_confinement", lambda v: None):
             ok, why = rc.confinement("proj", self.ws, self.ws, None, "0.172.0")

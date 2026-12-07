@@ -102,7 +102,25 @@ def runtimes() -> list[str]:
     version, so nothing is installed or checked for it, whether or not the platform runs its own work on it (that has its
     own checked copy; docs/design/runtime-codex.md, Step 1 r2, S6, and Step 6)."""
     return [n for n in runtime_ports.installed() if "distribution" in runtime_ports.capabilities(n)
-            and runtime_ports.unconfined_reason(n) is None]
+            and (runtime_ports.unconfined_reason(n) is None or _confined_when_switched(n))]
+
+
+def _confined_when_switched(runtime: str) -> bool:
+    """A runtime unconfined runtime-wide whose sessions can count as confined in a project switched on (its adapter's
+    unconfined takes a project: Codex, git-broker.md slice 5), while one has a switch record: its versions' session checks run then."""
+    import inspect
+    fn = getattr(runtime_ports._module(runtime), "unconfined", None)
+    try:
+        takes = callable(fn) and "project" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        takes = False
+    if not takes:
+        return False
+    try:
+        import git_broker
+        return any(git_broker.switch_state(p, d) != git_broker.OFF for p, d in hubconf.projects().items())
+    except Exception:   # noqa: BLE001 (a registry that can't be read switches nothing on here)
+        return False
 
 
 # ---------- 1. what is seen ----------
@@ -339,7 +357,7 @@ def alert_failed(runtime: str, st: dict) -> None:
         checks = (doc or {}).get("checks") or {}
         for n in runtime_ports.failed_checks(doc, "safety"):
             # a check that holds switched-on projects only holds nothing while none is: no alert for it then
-            if (checks[n].get("holds") == runtime_ports.HOLDS_GIT_PLATFORM
+            if (runtime_ports.holds_of(runtime, n, checks[n].get("holds")) == runtime_ports.HOLDS_GIT_PLATFORM
                     and not (on := runtime_ports.git_platform_on() if on is None else on)):
                 continue
             by.setdefault((n, checks[n].get("reason") or "-"), []).append(version)

@@ -862,6 +862,21 @@ def session_files(pol: dict, folder) -> dict[str, str]:
     return {SESSION_CONFIG: session_config(pol, folder)}
 
 
+def fenced_text(text: str, pol: dict, folder) -> bool:
+    """Whether a session file text holds the project's git fence for folder (render-project-settings' `fenced` mark,
+    git-broker.md "Confined"): its profile's filesystem table has every entry fence_entries gives, as given. False for a
+    policy with no fence, a text that doesn't parse, and a fence that can't be computed."""
+    import tomllib
+    if not pol.get("git_fence"):
+        return False
+    try:
+        want = fence_entries(pol, folder)
+        got = tomllib.loads(text)["permissions"][SESSION_PROFILE]["filesystem"]
+    except Exception:   # noqa: BLE001 (can't be told: not fenced)
+        return False
+    return bool(want) and isinstance(got, dict) and all(got.get(k) == v for k, v in want.items())
+
+
 def session_notes(pol: dict) -> list[str]:
     """What the renderer says of a project's Codex sessions beside writing: domains its proxy can't name."""
     _ok, bad = session_domains(pol)
@@ -1068,6 +1083,11 @@ CONFINED_CHECKS = ("control-globs", "session-profile")
 TURN_LINE_MAX = 64 << 20   # a rollout line longer than this isn't read
 
 
+def _git_broker():
+    import git_broker
+    return git_broker
+
+
 def _rendered(project: str) -> dict:
     import runtime_ports
     return runtime_ports.rendered_session_files(project, NAME)
@@ -1115,11 +1135,47 @@ def static_confinement(project: str, ws, cwd, files_only: bool = False) -> str |
     return user_missing()
 
 
-def version_confinement(version: str | None) -> str | None:
-    """Why this Codex version's sessions aren't confined: no recorded pass of each of CONFINED_CHECKS for it (S9; the
-    nightly session-versions job runs them for the versions sessions run). The session's version is its running
-    process's (session_version); None when it can't be read gives a reason too."""
+def _switch(project: str | None) -> str:
+    """git_broker.switch_state of the project (OFF for none)."""
+    import git_broker
+    return git_broker.switch_state(project) if project else git_broker.OFF
+
+
+def running_binary(env=None) -> str | None:
+    """The native Codex binary the session this process's hook is for runs (session_pid's process, resolved through
+    npm's node shim); None when it can't be found."""
     import runtime_ports
+    pid = session_pid(env if env is not None else os.environ)
+    real = runtime_ports.process_path(pid) if pid else None
+    return native_binary(real) if real else None
+
+
+def version_confinement(version: str | None, project: str | None = None, exe: str | None = None) -> str | None:
+    """Why this Codex session isn't confined by what its version passed (S9). For a project switched on (its switch
+    record, whatever state: git-broker.md "Step 4, Codex: what is left", slice 5): the native binary the session runs
+    (exe, else running_binary()) must hold a recorded pass of every one of conformance.fence_checks, by its digest, on
+    the platform's code as it is now: a version read from the thread's rollout, a binary that can't be found or read, or
+    a pass another binary of the same version made count for nothing. For another project, a recorded pass of each of
+    CONFINED_CHECKS for the session's version (the nightly session-versions job runs them)."""
+    import runtime_ports
+    if project and _switch(project) != _git_broker().OFF:
+        import conformance
+        exe = exe or running_binary()
+        if not exe:
+            return _("the Codex binary this session runs can't be found, so what it passed can't be told")
+        try:
+            sha = conformance.binary_digest_cached(exe)
+        except OSError as e:
+            return _("the Codex binary this session runs can't be read ({why})", why=e.strerror or e)
+        code = conformance.code_digest(NAME)
+        got = conformance.digest_result(NAME, sha, code)
+        for check in conformance.fence_checks(NAME):
+            c = got.get(check) or {}
+            if c.get("state") != "pass" or c.get("code") != code:
+                return _("the Codex binary this session runs ({path}, {version}) has no pass of {check} recorded on the "
+                         "platform's code as it is now (brunna git-broker checks codex)", path=exe,
+                         version=version or "?", check=check)
+        return None
     if not version or not runtime_ports.checkable_version(version):
         return _("this session's Codex version can't be read")
     for check in CONFINED_CHECKS:
@@ -1196,32 +1252,72 @@ TURN_SHOWS_PROXY = False
 
 def proxy_unrecorded(project: str) -> str | None:
     """Why a Codex session of this project isn't confined by what a turn records of the network (above), for a project
-    whose git goes through the platform; None for any other project, whose sessions the other checks decide. A
-    registry that can't be read can't say which a project is, so every project's session is refused then, said."""
-    import hubconf
-    import policy
+    whose git goes through the platform (its switch record: git_broker.switch_state, the source every confinement rule
+    reads, r6 S6); None for any other project, whose sessions the other checks decide. A switch state that can't be told
+    refuses, said."""
     if TURN_SHOWS_PROXY:
         return None
     try:
-        doc = (hubconf.projects() or {}).get(project)
+        off = _switch(project) == _git_broker().OFF
     except Exception as e:   # noqa: BLE001 (can't be told: not confined, and said)
         return _("whether {project}'s git goes through the platform can't be read ({why})", project=project,
                  why=type(e).__name__)
-    if not policy.git_platform(doc):
+    if off:
         return None
     return _("Codex records no sign of its network proxy in a turn's settings, so a session that turned it off can't be "
              "told apart: {project}'s git goes through the platform, and its Codex sessions count as confined only once "
              "Codex records it", project=project)
 
 
-def confinement(project: str, ws, cwd, raw: str | None = None, version: str | None = None) -> tuple[bool | None, str | None]:
+def _below_plainly(folder: str, cwd: str) -> bool:
+    """Whether cwd is folder or below it with no .git (a repo's folder or a gitfile: a nested repo, a submodule, a linked
+    worktree) at cwd or between them: such a folder is a session folder of its own, which doesn't load folder's file
+    (M22)."""
+    top, here = os.path.realpath(folder), os.path.realpath(cwd)
+    while here != top:
+        if os.path.lexists(os.path.join(here, ".git")):
+            return False
+        up = os.path.dirname(here)
+        if up == here:
+            return False
+        here = up
+    return True
+
+
+def _profile_of(project: str, sha: str | None) -> dict | None:
+    import runtime_ports
+    import tomllib
+    text = runtime_ports.rendered_session_text(project, NAME, sha or "")
+    try:
+        got = tomllib.loads(text or "")["permissions"][SESSION_PROFILE]["filesystem"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def confinement(project: str, ws, cwd, raw: str | None = None, version: str | None = None,
+                exe: str | None = None) -> tuple[bool | None, str | None]:
     """runtime_ports.session_confinement for Codex: (True, None) confined; (False, why) not; (None, None) not known yet
     (the hook's turn isn't in the rollout: nothing is told or recorded for it, S7). The static check (on disk), then
-    the session's version (S9), then the hook's own turn (S7, D6: a session the owner overrode by flag isn't served)."""
-    import tomllib
-    why = proxy_unrecorded(project) or unconfined() or static_confinement(project, ws, cwd) or version_confinement(version)
+    the session's version (S9; exe: the binary it runs, else found from this process's ancestors), then the hook's own
+    turn (S7, D6: a session the owner overrode by flag isn't served).
+    For a project switched on (git-broker.md "Confined"): the session's folder is the rendered folder or plainly below
+    it (no .git between, _below_plainly); with no turn yet, the folder's current file must carry the `fenced` mark; a
+    turn counts only against a text that carries it; a turn matching a text of the pre-switch set is refused naming it
+    (a session started before the switch), any other the generic TurnRefusal."""
+    import runtime_ports
+    why = proxy_unrecorded(project) or unconfined(project) or static_confinement(project, ws, cwd) \
+        or version_confinement(version, project, exe)
     if why:
         return False, why
+    rec = _rendered(project)
+    folder = next(f for f in rec["folders"] if (os.path.realpath(cwd) + "/").startswith(os.path.realpath(f) + "/"))
+    switched = _switch(project) != _git_broker().OFF
+    fenced = set(rec.get("fenced") or [])
+    current = rec["folders"][folder].get(SESSION_CONFIG)
+    if switched and not _below_plainly(folder, cwd):
+        return False, _("this folder is a repo or worktree of its own inside {project}, which loads no profile the "
+                        "platform rendered", project=project)
     tc, why = _turn_context(raw)
     if why:
         return False, why
@@ -1230,24 +1326,36 @@ def confinement(project: str, ws, cwd, raw: str | None = None, version: str | No
             hook = json.loads(raw or "{}") or {}
         except ValueError:
             hook = {}
-        return (None, None) if isinstance(hook, dict) and hook.get("turn_id") else (True, None)
-    import runtime_ports
-    rec = _rendered(project)
-    folder = next(f for f in rec["folders"] if (os.path.realpath(cwd) + "/").startswith(os.path.realpath(f) + "/"))
+        if isinstance(hook, dict) and hook.get("turn_id"):
+            return None, None
+        if switched and current not in fenced:
+            return False, _("the profile in this folder doesn't hold {project}'s git fence yet (render-project-settings)",
+                            project=project)
+        return True, None
     # the file as it is, and the texts written before it (a session keeps the profile it started with across a routine
-    # re-render: a project onboarded changes every other one's denies)
-    shas = list(dict.fromkeys([rec["folders"][folder].get(SESSION_CONFIG), *((rec.get("history") or {}).get(folder) or [])]))
+    # re-render: a project onboarded changes every other one's denies); for a switched-on project only fenced ones
+    shas = list(dict.fromkeys([current, *((rec.get("history") or {}).get(folder) or [])]))
+    if switched:
+        shas = [x for x in shas if x in fenced]
     bad = None
     for sha in shas:
-        text = runtime_ports.rendered_session_text(project, NAME, sha or "")
-        try:
-            rendered = tomllib.loads(text or "")["permissions"][SESSION_PROFILE]["filesystem"]
-        except (ValueError, KeyError, TypeError):
+        rendered = _profile_of(project, sha)
+        if rendered is None:
             continue
         got = turn_problems(tc, rendered)
         if not got:
             return True, None
         bad = bad or got
+    if switched:
+        for sha in runtime_ports.rendered_prefence(project, NAME):
+            rendered = _profile_of(project, sha)
+            if rendered is not None and not turn_problems(tc, rendered):
+                return False, runtime_ports.PreSwitch(_(
+                    "this session started before {project} was switched on, under a profile without its git fence: "
+                    "start a new session (one resumed from it stays unserved)", project=project))
+    if bad is None and switched and not shas:   # no text it may have started under holds the fence: the generic refusal
+        return False, runtime_ports.TurnRefusal(_(
+            "this session's turn ran under no profile holding {project}'s git fence", project=project))
     if bad is None:
         return False, _("the rendered profile can't be read")
     return False, runtime_ports.TurnRefusal("; ".join(bad))
@@ -1331,15 +1439,32 @@ FOLDER_GIT_CHECK = "session-folder-git"   # conformance_codex's check of B1
 GIT_CHECKS = ("session-turn-git", FOLDER_GIT_CHECK)   # conformance_codex's checks of B1, newest first
 
 
-def unconfined() -> str:
+def unconfined(project: str | None = None) -> str | None:
     """Why no Codex session in a sandboxed project is confined, whatever the platform renders (the owner, 12-01: until the
     git broker's fence is in effect): Codex runs git as you in the session's folder, outside its tool sandbox, and the
     project's git config can run programs through it (B1). Claude Code's own git in the folder is switched off
     (NO_FOLDER_GIT); Codex has no such switch. The newest recorded probe of it is named once there is one (review N4).
-    On a system whose Codex sandbox isn't measured, that comes first (M10)."""
+    On a system whose Codex sandbox isn't measured, that comes first (M10).
+    With a project (git-broker.md "Confined", slice 5): None for one its switch record says is rebuilt, on macOS (its
+    sessions can't write the git dir the rebuild made, git-fence; nor plant what B1 runs); B1's reason, with the
+    switch's state, for any other. With none, the runtime-wide word, B1's, for sessions_confined and unconfined_reason:
+    some sandboxed project may always be one not switched on."""
     import sys as _sys
     if _sys.platform != "darwin":
         return _("Codex's own sandbox isn't measured on this system (runtime-codex.md, M10)")
+    if project is not None:
+        gb = _git_broker()
+        state = _switch(project)
+        if state == gb.REBUILT:
+            return None
+        base = unconfined()
+        if state == gb.NOT_REBUILT:
+            return _("{why}; {project} is switched on but not rebuilt yet (brunna git-broker rebuild {project})",
+                     why=base, project=project)
+        if state == gb.MISMATCH:
+            return _("{why}; {project}'s switch record doesn't match its folders: rebuild it (brunna git-broker rebuild "
+                     "{project})", why=base, project=project)
+        return base
     import hubconf
     newest = None
     folder = hubconf.STATE / "runtime-conformance" / NAME

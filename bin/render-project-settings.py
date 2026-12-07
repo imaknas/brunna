@@ -1394,10 +1394,13 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
     if not ws or not ws.is_dir():
         return []
     pol, drift = policy.policy(name, doc, index), []
+    import git_broker
+    switched = git_broker.switch_state(name, doc) != git_broker.OFF   # by the render's own entry, not the published one
     for rname in session_runtimes(doc):
         rt = runtime_ports.load(rname, ports=("session_files", "control"))
         prev = _session_record(name, rname, ws)
-        rec = {"workspace": str(ws), "folders": {}, "history": {}, "foreign": [], "notes": []}
+        rec = {"workspace": str(ws), "folders": {}, "history": {}, "fenced": [], "foreign": [], "notes": []}
+        fenced_fn, fenced = getattr(rt, "fenced_text", None), set()
         try:
             tracked = set(project_git.strs(project_git.data(name, ws, "tracked", ws, *{r for f in rt.session_folders(ws)
                                                                                        for r in rt.session_files(pol, f)})))
@@ -1449,6 +1452,8 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
                 except (OSError, ValueError) as e:
                     drift.append(_("{runtime}: {file} could not be written ({why})", runtime=rname, file=relpath, why=line(e, 200)))
                     done.pop(rel, None)
+            if callable(fenced_fn):
+                fenced |= {done[rel] for rel, text in files.items() if rel in done and fenced_fn(text, pol, folder)}
             if done:
                 rec["folders"][key] = done
                 was_list = (prev.get("history") or {}).get(key) or []
@@ -1470,6 +1475,9 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
         except Exception as e:   # noqa: BLE001 (can't be told: its sessions aren't confined)
             rec["foreign"] = [line(_("can't be checked ({why})", why=f"{type(e).__name__}: {e}"), 400)]
         rec["notes"] = [line(n, 400) for n in (getattr(rt, "session_notes", None) or (lambda _p: []))(pol)]
+        rec["fenced"] = _fenced_marks(prev, rec, fenced)
+        if switched and not report:
+            _note_prefence(name, rname, prev, rec)
         if report:
             print(_("{project}: would write {runtime}'s session files into {n} {n:folder|folders}", project=name,
                     runtime=rname, n=len(rec["folders"])))
@@ -1480,6 +1488,33 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
     if not report:
         remove_session_files(name, doc, keep=session_runtimes(doc))   # said, not drift: nothing of the project's is wrong
     return drift
+
+
+def _shas(rec: dict) -> set[str]:
+    """Every text a session record names: the files as written and the history kept."""
+    out = {x for f in (rec.get("folders") or {}).values() if isinstance(f, dict) for x in f.values()}
+    return out | {x for h in (rec.get("history") or {}).values() if isinstance(h, list) for x in h}
+
+
+def _fenced_marks(prev: dict, rec: dict, new: set[str]) -> list[str]:
+    """The `fenced` mark (git-broker.md "Confined"): the shas of texts this render wrote that hold the project's git fence
+    (the adapter's fenced_text), and the earlier marks of texts still in the record; only the renderer sets it, and a
+    sha with no mark counts as unfenced."""
+    return sorted((set(prev.get("fenced") or []) | new) & _shas(rec))
+
+
+def _note_prefence(name: str, runtime: str, prev: dict, rec: dict) -> None:
+    """For a project switched on: every text of the last record and this one with no `fenced` mark is added to the
+    pre-switch set (runtime_ports.prefence_file), which only grows while the switch is on, so a session started under
+    one is told why after the history rotated past it."""
+    import runtime_ports
+    marked = set(rec.get("fenced") or []) | set(prev.get("fenced") or [])
+    add = (_shas(prev) | _shas(rec)) - marked
+    have = runtime_ports.rendered_prefence(name, runtime)
+    if not add - set(have):
+        return
+    f = runtime_ports.prefence_file(name, runtime)
+    hubconf.write_atomic(f, json.dumps({"shas": sorted(set(have) | add)}))
 
 
 def remove_session_files(name: str, doc: dict, keep=()) -> list[str]:

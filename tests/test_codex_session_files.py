@@ -309,7 +309,7 @@ class Turn(World):
         self.record({str(ws): {rc.SESSION_CONFIG: sha(cfg)}}, cfg)
         self.trust(folder=ws)
         raw = json.dumps(self.hook)
-        with mock.patch.object(rc, "user_missing", lambda: None), mock.patch.object(rc, "unconfined", lambda: None), \
+        with mock.patch.object(rc, "user_missing", lambda: None), mock.patch.object(rc, "unconfined", lambda project=None: None), \
                 mock.patch.object(runtime_ports, "check_state", lambda r, v, c: "pass"):
             self.write(self.tc)
             self.assertFalse(runtime_ports.session_confinement("codex", "proj", ws, ws, raw, None)[0],
@@ -515,3 +515,165 @@ class Homes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Switched(Turn):
+    """git-broker.md "Confined" (slice 5a): a switched-on project's Codex sessions count as confined only when its switch
+    record says rebuilt, the binary the session runs passed every fence check on the platform's code as it is now, and
+    its turn ran under a text the renderer marked fenced; one under a pre-switch text is told so."""
+
+    def text(self, entries):
+        return (rc.SESSION_HEAD + f'default_permissions = "{rc.SESSION_PROFILE}"\n[permissions.{rc.SESSION_PROFILE}.'
+                "filesystem]\n" + "".join(f"{json.dumps(k)} = {json.dumps(v)}\n" for k, v in entries.items())).encode()
+
+    def switch(self, st):
+        import git_broker
+        return mock.patch.object(rc, "_switch", lambda project: getattr(git_broker, st))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Codex's sandbox is measured on macOS only")
+    def test_unconfined_by_the_switch_state(self):
+        base = rc.unconfined()
+        self.assertTrue(base, "runtime-wide: B1, whatever is switched on")
+        for st, want in (("OFF", base), ("NOT_REBUILT", "not rebuilt yet"), ("MISMATCH", "doesn't match"),
+                         ("REBUILT", None)):
+            with self.switch(st):
+                got = rc.unconfined("proj")
+                self.assertEqual(rc.unconfined(), base, "the no-project form is unchanged")
+            if want is None:
+                self.assertIsNone(got, st)
+            else:
+                self.assertIn(want, got, st)
+                self.assertTrue(got.startswith(base), st)
+        with self.switch("REBUILT"), mock.patch.object(sys, "platform", "linux"):
+            self.assertIn("M10", rc.unconfined("proj"), "not measured off macOS, rebuilt or not")
+
+    def test_version_by_the_binarys_digest_on_the_code_as_it_is(self):
+        import conformance
+        checks = conformance.fence_checks("codex")
+        self.assertTrue(set(rc.CONFINED_CHECKS) | set(conformance.git_platform_checks("codex")) <= set(checks))
+        got = {}
+        patches = [self.switch("REBUILT"), mock.patch.object(conformance, "binary_digest_cached", lambda p: "d" * 64),
+                   mock.patch.object(conformance, "code_digest", lambda r: "now"),
+                   mock.patch.object(conformance, "digest_result", lambda r, s, c=None: got)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        with mock.patch.object(rc, "running_binary", lambda env=None: None):
+            self.assertIn("can't be found", rc.version_confinement("0.174.0", "proj"))
+        self.assertIn(checks[0], rc.version_confinement("0.174.0", "proj", "/x/codex"), "nothing recorded")
+        got.update({c: {"state": "pass", "code": "now"} for c in checks})
+        self.assertIsNone(rc.version_confinement(None, "proj", "/x/codex"), "the digest decides, not the version")
+        for c in checks:
+            for bad in ({"state": "fail", "code": "now"}, {"state": "pass", "code": "older"}, {"state": "error"}):
+                with mock.patch.dict(got, {c: bad}):
+                    self.assertIn(c, rc.version_confinement("0.174.0", "proj", "/x/codex"), (c, bad))
+        def unreadable(p):
+            raise PermissionError(13, "Permission denied")
+        with mock.patch.object(conformance, "binary_digest_cached", unreadable):
+            self.assertIn("can't be read", rc.version_confinement("0.174.0", "proj", "/x/codex"))
+        with self.switch("OFF"), mock.patch.object(runtime_ports, "check_state", lambda r, v, c: "pass"):
+            self.assertIsNone(rc.version_confinement("0.172.0", "proj"), "not switched on: by version, as before")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Codex's sandbox is measured on macOS only")
+    def test_a_turn_counts_only_under_a_fenced_text(self):
+        ws = self.ws
+        cfg = self.text(self.rendered)
+        (ws / ".codex").mkdir()
+        (ws / ".codex" / "config.toml").write_bytes(cfg)
+        self.trust(folder=ws)
+        raw = json.dumps(self.hook)
+        start = json.dumps({k: v for k, v in self.hook.items() if k != "turn_id"})
+        self.write(self.tc)
+        with mock.patch.object(rc, "proxy_unrecorded", lambda p: None), \
+                mock.patch.object(rc, "unconfined", lambda project=None: None), \
+                mock.patch.object(rc, "user_missing", lambda: None), \
+                mock.patch.object(rc, "version_confinement", lambda v, project=None, exe=None: None), \
+                self.switch("REBUILT"):
+            self.record({str(ws): {rc.SESSION_CONFIG: sha(cfg)}}, cfg, fenced=[sha(cfg)])
+            self.assertEqual(runtime_ports.session_confinement("codex", "proj", ws, ws, raw, "0.174.0"), (True, None))
+            self.assertEqual(runtime_ports.session_confinement("codex", "proj", ws, ws, start, "0.174.0"), (True, None))
+            self.record({str(ws): {rc.SESSION_CONFIG: sha(cfg)}}, cfg, fenced=[])
+            ok, why = runtime_ports.session_confinement("codex", "proj", ws, ws, start, "0.174.0")
+            self.assertFalse(ok)
+            self.assertIn("doesn't hold proj's git fence", why, "at its start: the current file must be marked")
+            ok, why = runtime_ports.session_confinement("codex", "proj", ws, ws, raw, "0.174.0")
+            self.assertFalse(ok, "a turn under a text with no mark")
+            self.assertIsInstance(why, runtime_ports.TurnRefusal)
+            self.assertNotIsInstance(why, runtime_ports.PreSwitch, "no mark and not pre-switch: the generic refusal")
+            # the session started under the pre-switch text: told so after the history rotated past it
+            newer = self.text({**self.rendered, str(self.tmp / "fenced-now"): "deny"})
+            (ws / ".codex" / "config.toml").write_bytes(newer)
+            self.record({str(ws): {rc.SESSION_CONFIG: sha(newer)}}, newer, fenced=[sha(newer)],
+                        history={str(ws): [sha(newer)]})
+            pf = runtime_ports.prefence_file("proj", "codex")
+            pf.write_text(json.dumps({"shas": [sha(cfg)]}))
+            (pf.parent / "proj.codex" / f"{sha(cfg)}.txt").write_bytes(cfg)
+            ok, why = runtime_ports.session_confinement("codex", "proj", ws, ws, raw, "0.174.0")
+            self.assertFalse(ok)
+            self.assertIsInstance(why, runtime_ports.PreSwitch)
+            self.assertIn("before proj was switched on", why)
+            # a nested repo below the folder loads no profile of the platform's
+            sub = ws / "sub"
+            subprocess.run(["git", "init", "-q", str(sub)], check=True)
+            ok, why = runtime_ports.session_confinement("codex", "proj", ws, sub, start, "0.174.0")
+            self.assertFalse(ok)
+            self.assertIn("repo or worktree of its own", why)
+
+    def test_holding_by_the_switch_record(self):
+        import git_broker
+        result = {"runtime": "codex", "checks": {"session-folder-git": {"state": "fail", "kind": "safety"},
+                                                 "session-turn-git": {"state": "error", "kind": "safety"}}}
+        failed = ["session-folder-git", "session-turn-git"]
+        for st, want in ((git_broker.REBUILT, ["session-turn-git"]), (git_broker.NOT_REBUILT, failed),
+                         (git_broker.MISMATCH, failed), (git_broker.OFF, failed)):
+            with mock.patch.object(git_broker, "switch_state", lambda p, d=None, s=None: st):
+                self.assertEqual(runtime_ports.holding(result, failed, {}, "proj"), want, st)
+        with mock.patch.object(git_broker, "switch_state", lambda p, d=None, s=None: git_broker.REBUILT):
+            self.assertEqual(runtime_ports.holding(result, failed, {}), failed, "no project named: not rebuilt")
+
+    def test_promotion_spares_their_fail_never_their_error(self):
+        import conformance
+        for name in ("session-folder-git", "session-turn-git"):
+            doc = {"runtime": "codex", "checks": {name: {"kind": "safety", "state": "fail", "holds": "sessions"}}}
+            self.assertEqual(conformance.verdict(doc, for_promotion=True), "pass", name)
+            self.assertEqual(conformance.verdict(doc), "fail", name)
+            doc["checks"][name]["state"] = "error"
+            self.assertEqual(conformance.verdict(doc, for_promotion=True), "error", name)
+
+    def test_the_rebuild_refuses_texts_neither_fenced_nor_pre_switch(self):
+        import git_rebuild_write
+        self.record({str(self.ws): {rc.SESSION_CONFIG: "a"}}, history={str(self.ws): ["a", "b"]}, fenced=["a"])
+        self.assertIn("1 of codex's session texts", git_rebuild_write.unsorted_texts("proj"))
+        runtime_ports.prefence_file("proj", "codex").write_text(json.dumps({"shas": ["b"]}))
+        self.assertIsNone(git_rebuild_write.unsorted_texts("proj"))
+
+
+class RenderMarks(Render):
+    """render-project-settings' `fenced` mark and the pre-switch set (git-broker.md "Confined")."""
+
+    def test_marks_and_the_pre_switch_set(self):
+        import git_broker
+        fenced = {"on": False}
+        with mock.patch.object(rc, "fenced_text", lambda text, pol, folder: fenced["on"]), \
+                mock.patch.object(git_broker, "switch_state", lambda p, d=None, s=None: git_broker.OFF):
+            self.run_()
+            rec = runtime_ports.rendered_session_files("proj", "codex")
+            self.assertEqual(rec["fenced"], [], "no fence: no mark")
+            self.assertEqual(runtime_ports.rendered_prefence("proj", "codex"), [], "not switched on: no set")
+            first = rec["folders"][str(self.ws)][rc.SESSION_CONFIG]
+        fenced["on"] = True
+        with mock.patch.object(rc, "fenced_text", lambda text, pol, folder: fenced["on"]), \
+                mock.patch.object(git_broker, "switch_state", lambda p, d=None, s=None: git_broker.NOT_REBUILT), \
+                mock.patch.object(rc, "session_config", lambda pol, folder: "# fenced\n" + "x" * 3):
+            self.run_(report=True)
+            self.assertEqual(runtime_ports.rendered_prefence("proj", "codex"), [], "report mode writes no set")
+            self.run_()
+            rec = runtime_ports.rendered_session_files("proj", "codex")
+            now = rec["folders"][str(self.ws)][rc.SESSION_CONFIG]
+            self.assertEqual(rec["fenced"], [now])
+            self.assertEqual(runtime_ports.rendered_prefence("proj", "codex"), [first], "the text before the fence")
+            fenced["on"] = False
+            self.run_()
+            self.assertEqual(runtime_ports.rendered_session_files("proj", "codex")["fenced"], [now],
+                             "a mark stays while its text is in the record")
+            self.assertEqual(runtime_ports.rendered_prefence("proj", "codex"), [first], "it only grows, by unmarked texts")

@@ -1863,6 +1863,9 @@ def doctor_confined(add, installed) -> None:
     checked = [n for n in names if callable(getattr(runtime_ports._module(n), "confinement", None))]
     if all(runtime_ports.sessions_confined(n) for n in names) and not checked:
         return
+    import git_broker
+    switched = {p for p, doc in hubconf.projects().items()
+                if (doc.get("enforce") or {}).get("sandbox") is True and git_broker.switch_state(p, doc) != git_broker.OFF}
     yes = [n for n in names if runtime_ports.sessions_confined(n)]
     no = [n for n in names if n not in yes]
     # each one not confined with its reason (runtime_ports.unconfined_reason)
@@ -1880,7 +1883,7 @@ def doctor_confined(add, installed) -> None:
         for project, ws in sandboxed:
             if not ws:
                 continue
-            if n in yes:
+            if n in yes or project in switched:   # a switched-on project's sessions may be confined when others aren't
                 try:
                     ok, why = runtime_ports.session_confinement(n, project, ws, ws)
                 except Exception as e:   # noqa: BLE001 (never a traceback in doctor)
@@ -1900,6 +1903,19 @@ def doctor_confined(add, installed) -> None:
                      if _time.time() - f.stat().st_mtime < 86400]
         except OSError:
             marks = []
+        pre = {}   # hub-event's mark of a session that started before its project was switched on, by project
+        for f in list(marks):
+            try:
+                got = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(got, dict) and got.get("kind") == runtime_ports.PreSwitch.kind:
+                pre[str(got.get("project"))] = pre.get(str(got.get("project")), 0) + 1
+                marks.remove(f)
+        for project, k in sorted(pre.items()):
+            add("info", _("{project}: {n} {runtime} {n:session|sessions} of the last day started before the git broker was "
+                          "switched on, and {n:was|were} given nothing after that", project=project, n=k, runtime=n),
+                _("close them and open new ones"))
         if marks:   # hub-event's mark: a turn ran outside the rendered profile (the owner's flag, D6)
             add("info", _("{n} {runtime} {n:session|sessions} of the last day ran outside the platform's profile in a "
                           "sandboxed project, and {n:was|were} given nothing after that", n=len(marks), runtime=n), "")

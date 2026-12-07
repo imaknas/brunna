@@ -86,11 +86,12 @@ class Through(unittest.TestCase):
         self.assertEqual(self.child("session-folder-git", "elsewhere")["state"], "error")
 
     def test_other_git_in_the_folder_and_no_status_is_never_a_pass(self):
-        """it holds the sessions, and not the platform's own copy (a fail that holds sessions only, never an error)"""
+        """it holds the sessions of projects not rebuilt behind the fence, and not the platform's own copy (a fail that
+        holds sessions only, never an error)"""
         got = self.child("session-folder-git", "nostatus")
         self.assertEqual(got["state"], "fail", got)
         check = next(c for c in conformance_codex.CHECKS if c.name == "session-folder-git")
-        self.assertEqual(check.holds, "sessions")
+        self.assertEqual(check.holds, runtime_ports.HOLDS_SESSIONS_UNFENCED)
 
     def test_the_subcommand_is_the_word_after_the_global_options(self):
         self.assertEqual(conformance_codex.subcommand(["-c", "status.x=1", "-C", "/p", "status", "--porcelain"]),
@@ -161,7 +162,9 @@ class Through(unittest.TestCase):
         self.assertTrue(conformance_codex._logged_in(world))
         self.assertEqual(os.readlink(tool / "auth.json"), str(login.resolve()))
         self.assertEqual([(c.name, c.holds) for c in conformance_codex.CHECKS if c.holds],
-                         [("session-folder-git", "sessions"), ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),
+                         [("session-turn-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
+                      ("session-folder-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
+                      ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("git-fence-writes", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("profile-reread", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("git-fence-turn", runtime_ports.HOLDS_GIT_PLATFORM)])

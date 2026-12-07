@@ -640,6 +640,7 @@ the binary changed while the checks ran: not recorded
 --- git_rebuild_write.py
 <project>'s services <labels> were left stopped: their units aren't the sandboxed ones
 <label> (<project>) was not started again after the rebuild: its unit isn't the sandboxed one (one written while the project was switched off?), and render-services couldn't write that; it stays stopped until `brunna config apply` writes and loads its sandboxed unit
+<project>: <n> of <runtime>'s session texts are neither marked fenced nor in the pre-switch set (render-project-settings didn't sort them); the rebuild isn't finished, it stays fenced
 <project>: the rebuild stopped: <why>
 <project> stays fenced, not rebuilt (its switch record says rebuilding): run the rebuild again, or brunna git-broker off <project>
 <git>: rebuilt; the old one is kept in <before>

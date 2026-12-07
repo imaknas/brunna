@@ -319,7 +319,7 @@ class SwitchOn(unittest.TestCase):
             self.assertTrue(any("can't be found or read" in w for w in got), got)
             self.codex = self.codex[:3]
             # a pass recorded for npm's digest covers the store's copy of the same binary, never the daemon's
-            for n in self.conformance.git_platform_checks("codex"):
+            for n in self.conformance.fence_checks("codex"):
                 self.conformance.record_digest({"runtime": "codex", "version": "0.172.0", "digest": self.sha(npm),
                                                 "checks": {n: {"state": "pass"}}})
             got = self.gb.fence_check_gaps()

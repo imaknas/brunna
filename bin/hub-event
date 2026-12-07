@@ -713,6 +713,7 @@ def _confinement(ev, cage, name: str) -> str | None:
         try:
             mark.parent.mkdir(parents=True, exist_ok=True)
             mark.write_text(json.dumps({"project": cage[0], "why": str(why)[:500],
+                                        "kind": getattr(why, "kind", "outside"),
                                         "at": datetime.datetime.now().isoformat(timespec="seconds")}))
         except OSError:
             pass

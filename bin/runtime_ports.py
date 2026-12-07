@@ -315,6 +315,25 @@ def rendered_session_files(project: str, runtime: str) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+def prefence_file(project: str, runtime: str):
+    """render-project-settings' pre-switch set for a project and runtime: <state>/rendered-settings/sessions/
+    <project>.<runtime>.prefence.json, {"shas": [...]}: every text it wrote there without the project's git fence, kept
+    from its first render with the switch on (git-broker.md "Confined"); removed with the switch."""
+    import hubconf
+    return hubconf.STATE / "rendered-settings" / "sessions" / f"{project}.{runtime}.prefence.json"
+
+
+def rendered_prefence(project: str, runtime: str) -> list[str]:
+    """The pre-switch set's shas ([] when there is none or it can't be read)."""
+    import json
+    try:
+        doc = json.loads(prefence_file(project, runtime).read_text())
+    except (OSError, ValueError):
+        return []
+    got = doc.get("shas") if isinstance(doc, dict) else None
+    return [x for x in got if isinstance(x, str)] if isinstance(got, list) else []
+
+
 def rendered_session_text(project: str, runtime: str, sha: str) -> str | None:
     """One text render-project-settings wrote for this runtime in this project, by its sha256 (its record's history), or
     None."""
@@ -331,6 +350,12 @@ def rendered_session_text(project: str, runtime: str, sha: str) -> str | None:
 class TurnRefusal(str):
     """A session_confinement reason that is the session's own (a turn of it ran outside what the platform rendered: the
     owner overrode it, D6), not the files': hub-event serves that session no more, whatever its later hooks say."""
+
+
+class PreSwitch(TurnRefusal):
+    """A TurnRefusal whose turn ran under a profile rendered before the project's git broker was switched on (a session
+    started earlier, or resumed from one): hub-event's mark says so (kind "pre-switch"), and doctor counts them apart."""
+    kind = "pre-switch"
 
 
 def session_confinement(name: str, project: str, ws, cwd, raw: str | None = None,
@@ -716,6 +741,25 @@ class Check(NamedTuple):
 
 HOLDS_SESSIONS = "sessions"
 HOLDS_GIT_PLATFORM = "git-platform"
+# what B1's checks hold (Codex's own git running the folder's git config): the user's sessions, as "sessions", except a
+# project's whose switch record says rebuilt, where a session can't plant what they plant (git-fence measures it;
+# docs/design/git-broker.md, "The B1 checks change meaning")
+HOLDS_SESSIONS_UNFENCED = "sessions-unfenced"
+SESSIONS_ONLY = (HOLDS_SESSIONS, HOLDS_SESSIONS_UNFENCED)   # holds no platform copy back: a fail spared in promotion
+
+
+def holds_of(runtime: str | None, name: str, stored: str | None = "") -> str:
+    """What a recorded check holds: its current definition's (conformance_<runtime>.CHECKS), so a result recorded before
+    a check's holds changed is read as it means now; the stored value for a check no longer defined."""
+    import importlib
+    try:
+        mod = importlib.import_module(f"conformance_{runtime}") if runtime in RUNTIMES else None
+    except ImportError:
+        mod = None
+    for c in getattr(mod, "CHECKS", None) or ():
+        if c.name == name:
+            return c.holds
+    return stored or ""
 
 
 CHECK_STATES = ("pass", "fail", "error", "not-checkable")
@@ -1678,13 +1722,29 @@ def _sessions_sandboxed(project) -> bool:
     return policy.mail_outbox(_project_doc(project))
 
 
-def holding(result: dict | None, failed: list[str], doc: dict | None) -> list[str]:
+def holding(result: dict | None, failed: list[str], doc: dict | None, project: str | None = None) -> list[str]:
     """Of a result's failed checks, those that hold this project's sessions: a check that holds HOLDS_GIT_PLATFORM only
-    when the project's git goes through the platform (policy.git_platform; docs/design/git-broker.md, step 4)."""
+    when the project's git goes through the platform (policy.git_platform; docs/design/git-broker.md, step 4); one that
+    holds HOLDS_SESSIONS_UNFENCED only when the project's switch record doesn't say rebuilt (keyed on the record, r6 S6;
+    no project named counts as not rebuilt). What a check holds is its current definition's (holds_of)."""
     import policy
     checks = (result or {}).get("checks") or {}
+    rt = (result or {}).get("runtime")
     on = policy.git_platform(doc)
-    return [n for n in failed if on or ((checks.get(n) or {}).get("holds")) != HOLDS_GIT_PLATFORM]
+    rebuilt = None
+    out = []
+    for n in failed:
+        holds = holds_of(rt, n, (checks.get(n) or {}).get("holds"))
+        if holds == HOLDS_GIT_PLATFORM and not on:
+            continue
+        if holds == HOLDS_SESSIONS_UNFENCED and (checks.get(n) or {}).get("state") == "fail":
+            if rebuilt is None:
+                import git_broker
+                rebuilt = bool(project) and git_broker.switch_state(project, doc) == git_broker.REBUILT
+            if rebuilt:
+                continue
+        out.append(n)
+    return out
 
 
 def git_platform_on() -> bool:
@@ -1710,7 +1770,8 @@ def gated(session: str, rec: dict | None = None) -> list[str]:
     if not failed:
         return []
     try:
-        return holding(result, failed, _project_doc(v.get("project"))) if _sessions_sandboxed(v.get("project")) else []
+        return holding(result, failed, _project_doc(v.get("project")), v.get("project")) \
+            if _sessions_sandboxed(v.get("project")) else []
     except Exception:
         return failed
 

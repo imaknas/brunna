@@ -6823,6 +6823,40 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    `PROJECT_DEPTH`, a broken `codex-package.json` or a junk binary named `codex` in its `node_modules`) makes
    `installs()` answer `None` or adds a binary that never passes, which holds every project's switch. A project's own
    entries are to count against that project alone (its mark), not the machine's listing.
+   **5a built 12-08 (confinement).** 5b is the rest: the fenced file rendered into nested repos and submodules instead
+   of refusing the switch, and a project's own installs charged to that project alone. What 5a makes true, for a
+   project with a switch record (`switch_state` not OFF), every other project as before:
+   - `runtime_codex.unconfined(project)` is None only when the record says REBUILT, on macOS; NOT_REBUILT and MISMATCH
+     add their state to B1's reason. With no project it is B1's runtime-wide word, unchanged (`sessions_confined`,
+     `unconfined_reason`: some sandboxed project may always be one not switched on).
+   - `version_confinement(version, project, exe)` reads the native binary the session runs (`running_binary`, the
+     session's process resolved through npm's shim) and needs a pass of every one of `conformance.fence_checks`
+     (`CONFINED_CHECKS` and the four HOLDS_GIT_PLATFORM checks) recorded for its digest on the platform's code as it is
+     now. The review asked whether `git-fence-writes` and `profile-reread` belong here: yes, since a binary first seen
+     after the switch is otherwise held to less than the switch was. A binary that can't be found or read refuses;
+     the digest is cached by the file's identity (`binary_digest_cached`, `<results>/digests.json`).
+   - The renderer marks a text `fenced` when the adapter's `fenced_text` finds every `fence_entries` entry in its
+     profile (parsed, not taken from the policy). A mark lives as long as its text stays in the record. Every text
+     with no mark that a render of a switched-on project sees, in the last record or this one, joins
+     `<project>.<runtime>.prefence.json`, which only grows while the switch is on and goes with `git-broker off`.
+     Report mode writes neither. The rebuild refuses to finish while a recorded text is in neither
+     (`unsorted_texts`), so a session can't lose its reason.
+   - `confinement`: the session's folder must be the rendered one or plainly below it (no `.git` between, M22). With
+     no turn yet, the current file must be marked. A turn counts only against marked texts. One that matches a
+     pre-switch text is a `PreSwitch` refusal ("started before <project> was switched on … start a new session"),
+     any other a plain `TurnRefusal`, both marked `.unconfined` by hub-event for good, with the mark's `kind`.
+     Doctor asks per project for every switched-on one, whatever the runtime-wide word, and counts pre-switch marks
+     by project.
+   - `session-folder-git` and `session-turn-git` hold `HOLDS_SESSIONS_UNFENCED`: their fail holds a project's
+     sessions only until its record says REBUILT (`runtime_ports.holding`, keyed on the record, r6 S6); promotion
+     spares the fail as for "sessions", never the error. What a recorded check holds is read from its current
+     definition (`holds_of`), so results recorded before the change mean what it means now. `brunna runtimes`
+     (12-08): Codex has no platform copy that runs work, so nothing is promoted by it.
+   - `session_versions` checks a runtime's session versions while any project has a switch record, when its adapter's
+     `unconfined` takes a project.
+   `proxy_unrecorded` still comes first: while `TURN_SHOWS_PROXY` is False (the owner's decision 4) every switched-on
+   project's Codex session stays unconfined with the proxy's reason. 5a makes every other condition real, so that the
+   proxy alone holds them.
 6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 

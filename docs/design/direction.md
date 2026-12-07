@@ -137,9 +137,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      native binary's digest, and every Codex install on the machine needs its own pass; all four here pass. The rebuild
      renders fenced first, then refuses while any process may be Codex or a user's Codex config could reach the
      project's git. `profile-reread` and `git-fence-turn` are built (slice 4): the patch tool is driven with no login by a
-     stand-in model endpoint on every tool shape the binary parses, and all four binaries pass both. Left (slices 5–7):
-     the fenced mark, `unconfined(project)` and
-     `HOLDS_SESSIONS_UNFENCED`; the alert, the rollout scan, the marks (the `codex-installs` job, a worktree made inside
+     stand-in model endpoint on every tool shape the binary parses, and all four binaries pass both.
+     **12-08, slice 5a (confinement):** `unconfined(project)` by the switch record, the session binary's digest passes
+     of every fence check, the `fenced` mark and pre-switch set (a pre-switch session told why), and
+     `HOLDS_SESSIONS_UNFENCED`; the proxy (decision 4) alone still holds a switched-on project's Codex sessions.
+     Left (5b–7): the fenced file in nested repos and submodules, a project's own installs charged to it alone; the alert, the rollout scan, the marks (the `codex-installs` job, a worktree made inside
      after the switch, one project's own installs charged to it alone) and the user MCP check; then the rules text and
      `FINISHED`.
      Found while building: any deny glob refuses a folder's rename below it, so Codex sessions in a sandboxed project
