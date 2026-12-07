@@ -308,7 +308,12 @@ Where the build differs from the text above, and why:
   render-services, `systemd_units` and init's core-unit install; the migrator stops and starts units itself
   (`migrate_names.Units`). Under a HOME that isn't the account's, the migrator only records what it would stop and start
   (`units-simulated.json` in the user state folder) and doesn't wait for a tick: no test ever reaches the account's
-  units. A unit of the other spelling is removed in step 4 (its file and its load), never started.
+  units. A unit of the other spelling is removed in step 4 (its file and its load), never started, and `--rollback`
+  doesn't bring it back (it was a second scheduler). A failed `registry check --rebuild`, `init --scheduler-only` or
+  `config apply` refuses, so the render stays undone; `--verify` also requires every unit stopped in step 2 to be
+  there again. A stop that can't finish (a tick or detached work past its bound) starts the units again and marks the
+  migration rolled back, since nothing has moved; a `--rollback` whose stop can't finish starts them again too, on the
+  layout as it is (the links keep the old paths working), and can be run again.
 - **The re-render (4)** also rebuilds the registry's index (`registry.py check --rebuild`), which names the config
   folder it was built from and otherwise refuses every `config apply` after the instance moved.
 - **The inventory.** The texts rendered for a runtime's sessions (`.state/rendered-settings/sessions/<project>.<runtime>/
@@ -332,9 +337,16 @@ Where the build differs from the text above, and why:
   then the moves by plain renames, then execs the old checkout on the old venv to render back and start. Neither
   re-runs the fresh preflight (the plan is the journal's); both check for open sessions, and the stop waits for every
   process as in step 2.
-- **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `instance:link`, `venv:built`) ends the process
-  there, honoured only under a HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance;
-  `tests/test_migrate_names_e2e.py`, `_resume.py` and `_rollback.py` run it.
+- **`--resume`, `--rollback` and `--finish`** refuse in a session, a sandbox or a linked worktree, as the dry run and
+  `--apply` do.
+- **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `instance:renamed`, `instance:link`,
+  `checkout:renamed`, `venv:built`) ends the process there, honoured only under a HOME that isn't the account's.
+  `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`, `_resume*.py` and
+  `_rollback*.py` run it, and `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in.
+  What the fixture leaves out: a lease service; the letters and the owner's task are checked in the bus's own rows, not
+  through `inbox`; the sandboxed project's outbox is checked as its moved `.git/brunna` and its re-rendered settings
+  naming the workspace, not as a write from inside the sandbox; answering no to moving the checkout or its origin isn't
+  run; and it hasn't run on Linux yet.
 
 ## Later: dropping the old names from the code
 

@@ -179,6 +179,12 @@ class Units:
 
 # ---------- processes ----------
 
+def other_spelling(label: str) -> bool:
+    """A unit of the platform's under the unit spelling this release doesn't write (removed in step 4, never started)."""
+    o = names.old("unit")
+    return o != names.current("unit") and label.startswith((o + "-", o + "."))
+
+
 def _ancestors() -> set[int]:
     out, pid = {os.getpid()}, os.getpid()
     table = _ps()
@@ -189,12 +195,19 @@ def _ancestors() -> set[int]:
 
 
 def _ps() -> dict[int, tuple[int, str]]:
-    r = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True)
+    """pid -> (parent, command line) of every process. Raises Refuse when it can't be listed: a listing without this
+    very process is no listing ("nothing runs" is decided from it)."""
+    try:
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refuse(_("the processes can't be listed: {error}", error=e)) from None
     out = {}
     for line in r.stdout.splitlines():
         parts = line.split(None, 2)
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             out[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) > 2 else "")
+    if os.getpid() not in out:
+        raise Refuse(_("the processes can't be listed: {error}", error=(r.stderr or "").strip()[:200] or "ps"))
     return out
 
 
@@ -589,6 +602,7 @@ def do_instance(j: dict) -> None:
     if not e.get("new"):
         return
     _rename(e["old"], e["new"])
+    stop_point("instance:renamed")
     if not os.path.lexists(e["old"]):
         os.symlink(e["new"], e["old"])
     j["sub"] = "linked"
@@ -631,6 +645,7 @@ def do_checkout(j: dict) -> None:
     old, new = e["old"], e["new"]
     tops = [str(t) for t in _worktrees(pathlib.Path(old) / ".git")]
     _rename(old, new)
+    stop_point("checkout:renamed")
     if not os.path.lexists(old):
         os.symlink(new, old)
     j["sub"] = "linked"
@@ -642,7 +657,8 @@ def do_checkout(j: dict) -> None:
             say(_("  git worktree repair: {error}", error=r.stderr.strip()[:300]))
     import runtime_ports
     for o, n in [(old, new), *zip(tops, moved)]:
-        runtime_ports.folder_moved(o, n)
+        if o != n:   # a worktree outside the checkout keeps its path
+            runtime_ports.folder_moved(o, n)
     settings_follow(j, "checkout")
 
 
@@ -900,18 +916,20 @@ def do_render(j: dict, back: bool = False) -> None:
             save(j)
             w.unlink()
     units = Units()
-    cur = names.current("unit")
     if not back:
         for label in units.platform():
-            if not label.startswith(cur) and not label.startswith(names.unit_label("", cur)):
+            if other_spelling(label):
                 units.remove(label)
     # the registry's index names the config folder it was built from (.shared/registry: rebuilt)
     r = subprocess.run([*hubconf.launch(BIN / "registry.py"), "check", "--rebuild"], capture_output=True, text=True)
     if r.returncode != 0:
-        say(_("  registry: {error}", error=(r.stderr or r.stdout).strip()[-600:]))
+        raise Refuse(_("registry: {error}", error=(r.stderr or r.stdout).strip()[-600:]))
     steps = [("init", "--scheduler-only"), ("config", "apply"), ("install-cli",)]
     for args in steps:
         r = _hub(*args, pass_fds=(fd,))
+        if r.returncode != 0 and args != ("install-cli",):   # install-cli says 1 for a folder not on PATH
+            raise Refuse(_("{cli} {args} failed: {error}", cli=names.current("cli"), args=" ".join(args),
+                           error=(r.stderr or r.stdout).strip()[-600:]))
         if r.returncode != 0:
             say(_("  {cli} {args}: {error}", cli=names.current("cli"), args=" ".join(args),
                   error=(r.stderr or r.stdout).strip()[-600:]))
@@ -991,6 +1009,12 @@ def verify(j: dict | None) -> int:
             text = inv._read_text(f) or ""
             if old_py + "/" in text:
                 bad.append(inv.hit("rewritten", f, _("names the old venv's interpreter")))
+    if j:
+        there = set(Units().platform())
+        for label in j.get("units") or []:
+            if not other_spelling(label) and label not in there:
+                bad.append(inv.hit("unknown", inv.unit_folder() / label, _("a unit stopped for the migration isn't "
+                                                                           "there again")))
     if j and j.get("bus_events") is not None:
         n = bus_count(hubconf.bus_db())
         if n is None or n < j["bus_events"]:
@@ -1070,6 +1094,18 @@ def run_steps(j: dict) -> int:
             return verify(j)
         say(_("{step}:", step=step))
         begin(j, step)
+        if step == "stop" and not j["done"]:
+            try:
+                do_stop(j)
+            except Refuse:
+                # nothing has moved: the stop itself is rolled back, and the platform runs as before
+                undo_stop(j)
+                j["status"] = "rolled-back"
+                save(j)
+                raise
+            mark_done(j, step)
+            stop_point(step)
+            continue
         table[step](j)
         mark_done(j, step)
         stop_point(step)
@@ -1142,7 +1178,15 @@ def cmd_rollback() -> int:
             say(_("stop (again):"))
             if (s := sessions_open()):
                 raise Refuse(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
-            do_stop(j)
+            try:
+                do_stop(j)
+            except Refuse:
+                # the platform runs on as the migration left it (the links keep the old paths working); the rollback
+                # can be run again once what still runs has ended
+                undo_stop(j)
+                j.pop("rollback", None)
+                save(j)
+                raise
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
             for f, text in ((j.get("rewrites") or {}).get("owner_files") or {}).items():
@@ -1263,6 +1307,12 @@ def cmd_dry_run() -> int:
     return OK
 
 
+def terminal_check() -> None:
+    import owner_terminal
+    if (r := owner_terminal.refusal()):
+        raise Refuse(_("run it from a plain terminal, not from {where}", where=r))
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] in (["-h"], ["--help"]):
         print(_(__doc__))
@@ -1275,6 +1325,8 @@ def main(argv: list[str]) -> int:
     try:
         if "--apply" in flags:
             return cmd_apply()
+        if flags & {"--resume", "--rollback", "--finish"}:
+            terminal_check()
         if "--resume" in flags:
             return cmd_resume()
         if "--rollback" in flags:

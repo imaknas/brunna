@@ -128,9 +128,9 @@ class Base(unittest.TestCase):
 
 
 # where a run is interrupted (each step's end, and inside the instance and venv steps)
-POINTS = ("stop", "repos", "bus", "evals", "settings", "instance:link", "instance", "checkout", "origin", "venv:built",
-          "venv", "render")
-EARLY, LATE = POINTS[:6], POINTS[6:]
+POINTS = ("stop", "repos", "bus", "evals", "settings", "instance:renamed", "instance:link", "instance",
+          "checkout:renamed", "checkout", "origin", "venv:built", "venv", "render")
+EARLY, LATE = POINTS[:7], POINTS[7:]
 
 
 class Resume:

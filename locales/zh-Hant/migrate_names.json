@@ -19,7 +19,6 @@
  "  the platform's entries in your coding agents' user settings name the old paths:": "  你的 coding agent 使用者設定裡,平台的項目寫著舊路徑:",
  "update them?": "要更新嗎?",
  "change {file} so?": "{file} 要這樣改嗎?",
- "  registry: {error}": "  registry:{error}",
  "  link re-pointed: {link}": "  連結改指向新位置:{link}",
  "  ✗ {what}": "  ✗ {what}",
  "✗ {n} {n:place|places} still use the old names; put them right and run {cli} migrate-names --verify again, or --rollback": "✗ 還有 {n} 處在用舊名稱;改好之後再跑 {cli} migrate-names --verify,或用 --rollback 還原",
@@ -80,5 +79,9 @@
  "yours: shown and asked": "你的:先給你看、問過才改",
  "not the platform's: left, for you to look at": "不是平台的:不動,留給你看",
  "kept": "保留",
- "refuses": "拒絕"
+ "refuses": "拒絕",
+ "registry: {error}": "registry:{error}",
+ "the processes can't be listed: {error}": "列不出程序:{error}",
+ "{cli} {args} failed: {error}": "{cli} {args} 失敗:{error}",
+ "a unit stopped for the migration isn't there again": "遷移時停下的單元沒有回來"
 }
