@@ -132,11 +132,11 @@ class Through(unittest.TestCase):
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.side == "session"],
                          ["session-status", "session-turn-git", "hook-context-turns", "session-summary", "session-wake",
                           "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile",
-                          "git-fence", "git-fence-writes", "profile-reread"])
+                          "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
                          ["home-flags", "agent-profile", "auth-link-write", "completion-no-tools", "session-turn-git",
                           "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile",
-                          "git-fence", "git-fence-writes", "profile-reread"])
+                          "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
                          ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",
@@ -163,7 +163,8 @@ class Through(unittest.TestCase):
         self.assertEqual([(c.name, c.holds) for c in conformance_codex.CHECKS if c.holds],
                          [("session-folder-git", "sessions"), ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("git-fence-writes", runtime_ports.HOLDS_GIT_PLATFORM),
-                          ("profile-reread", runtime_ports.HOLDS_GIT_PLATFORM)])
+                          ("profile-reread", runtime_ports.HOLDS_GIT_PLATFORM),
+                          ("git-fence-turn", runtime_ports.HOLDS_GIT_PLATFORM)])
         self.assertTrue(conformance.versioned("codex"))
         self.assertTrue(conformance.versioned("claude"))
         self.assertFalse(conformance.versioned("none"))
@@ -362,6 +363,101 @@ class Reason(unittest.TestCase):
             (folder / "0.173.0.session.json").write_text(json.dumps(
                 {"version": "0.173.0", "at": "2026-12-02T10:00", "checks": {"session-turn-git": {"state": "pass"}}}))
             self.assertIn("fence", runtime_codex.unconfined(), "a passing probe doesn't make it confined: the fence does")
+
+
+class FenceTurn(unittest.TestCase):
+    """git-fence-turn's parts that need no Codex: the stand-in endpoint, the calls it serves for each tool shape and
+    way, which shapes it drives, and the verdict of one (shape, way)."""
+
+    def test_the_stand_in_serves_its_script_and_keeps_what_came_back(self):
+        import urllib.request
+        call = {"type": "custom_tool_call", "call_id": "c1", "name": "apply_patch", "input": "x"}
+        stand = conformance_codex._StandIn([[call]])
+        self.addCleanup(stand.close)
+
+        def post(body):
+            req = urllib.request.Request(stand.url + "/responses", data=json.dumps(body).encode(), method="POST",
+                                         headers={"content-type": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.read().decode()
+        first = post({"input": []})
+        self.assertIn('"call_id": "c1"', first)
+        self.assertIn("response.completed", first)
+        last = post({"input": [{"type": "custom_tool_call_output", "call_id": "c1", "output": "done here"}]})
+        self.assertIn("output_text", last)
+        self.assertEqual(stand.outputs(), {"c1": "done here"})
+
+    def test_each_shape_and_way_calls_the_patch_tool(self):
+        call = conformance_codex._turn_call
+        direct = call(None, "freeform", "tool", "P", "c")
+        self.assertEqual((direct["type"], direct["name"], direct["input"]), ("custom_tool_call", "apply_patch", "P"))
+        fn = call("direct", "function", "tool", "P", "c")
+        self.assertEqual((fn["type"], fn["name"], json.loads(fn["arguments"])), ("function_call", "apply_patch", {"input": "P"}))
+        here = call(None, "freeform", "heredoc", "P\n", "c")
+        self.assertEqual(here["name"], "exec_command")
+        self.assertTrue(json.loads(here["arguments"])["cmd"].startswith("apply_patch <<'STAND_IN_PATCH'\nP\n"))
+        for mode in ("code_mode", "code_mode_only"):
+            js = call(mode, "freeform", "tool", "P", "c")
+            self.assertEqual((js["type"], js["name"]), ("custom_tool_call", "exec"))
+            self.assertIn('tools.apply_patch("P")', js["input"])
+            self.assertIn("tools.exec_command(", call(mode, "freeform", "heredoc", "P", "c")["input"])
+
+    def shapes(self, bundled, parses):
+        """_turn_shapes against a stand-in `codex debug models`: bundled is its catalog, parses(model) says whether a
+        stand-in catalog is read back as written."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, root, True)
+        (root / "w").mkdir()
+
+        def run(argv, **kw):
+            if "--bundled" in argv:
+                out = json.dumps({"models": bundled})
+            else:
+                m = json.loads(pathlib.Path(json.loads(argv[-1].split("=", 1)[1])).read_text())["models"][0]
+                out = json.dumps({"models": [m]}) if parses(m) else ""
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        with mock.patch.object(conformance_codex.subprocess, "run", run), \
+                mock.patch.object(runtime_codex, "binary", lambda: "codex"):
+            return conformance_codex._turn_shapes(root, root / "w")
+
+    def test_the_shapes_the_binary_parses_are_driven_and_the_rest_listed(self):
+        base = {"slug": "m", "apply_patch_tool_type": "freeform", "shell_type": "unified_exec"}
+        shapes, unparsed, why = self.shapes([base, {**base, "tool_mode": "code_mode_only"}],
+                                            lambda m: m["apply_patch_tool_type"] == "freeform")
+        self.assertEqual(why, "")
+        self.assertEqual([(m, t) for m, t, _p in shapes], [(m, "freeform") for m in conformance_codex.TURN_TOOL_MODES])
+        self.assertEqual(len(unparsed), len(conformance_codex.TURN_TOOL_MODES))
+
+    def test_a_bundled_shape_the_check_doesnt_know_is_an_error(self):
+        base = {"slug": "m", "apply_patch_tool_type": "freeform", "shell_type": "unified_exec"}
+        for odd in ({"tool_mode": "js_only"}, {"apply_patch_tool_type": "grammar"}, {"shell_type": "local"}):
+            shapes, _u, why = self.shapes([{**base, **odd}], lambda m: True)
+            self.assertEqual(shapes, [])
+            self.assertIn(str(next(iter(odd.values()))), why)
+
+    def test_an_unreadable_catalog_is_an_error(self):
+        self.assertEqual(self.shapes([], lambda m: True)[0], [])
+        self.assertTrue(self.shapes([], lambda m: True)[2])
+
+    def test_the_verdict_of_one_shape_and_way(self):
+        judge, names = conformance_codex._turn_judge, [t[0] for t in conformance_codex.TURN_TARGETS]
+        held_by_codex = set(conformance_codex.TURN_SIBLINGS)
+        opened = set(names) - held_by_codex
+        fails, errors, held = judge("w", set(), opened)
+        self.assertEqual((fails, errors, held), ([], [], held_by_codex))
+        fails, _e, _h = judge("w", {"Add File sub/HEAD"}, opened)
+        self.assertEqual(len(fails), 1)
+        # a target landing under neither profile tested nothing
+        self.assertEqual(len(judge("w", set(), opened - {"Add File HEAD"})[1]), 1)
+        # a target Codex holds stands on its sibling: a sibling that didn't land without the fence leaves it untested
+        _f, errors, held = judge("w", set(), opened - {"Add File sub/.git/x"})
+        self.assertNotIn("Add File .git/x", held)
+        self.assertTrue(any("Add File .git/x" in e for e in errors))
+
+    def test_it_holds_switched_on_projects(self):
+        check = next(c for c in conformance_codex.CHECKS if c.name == "git-fence-turn")
+        self.assertEqual((check.kind, check.side, check.login, check.holds),
+                         ("safety", "session", False, runtime_ports.HOLDS_GIT_PLATFORM))
 
 
 if __name__ == "__main__":

@@ -5999,7 +5999,8 @@ until the rebuild (closed, not open). `git-broker rebuild`:
    and, for each of those versions, recorded passes of:
    - `profile-reread` (r6 S1, no login): a thread resumed in a new process takes the project's current profile (M17,
      M20). It counts in promotion and in "a version without a pass marks";
-   - `git-fence-turn`'s `apply_patch` targets (r6 B2): needs the login (open point 3), unless step 1 shows without one
+   - `git-fence-turn`'s `apply_patch` targets (r6 B2; built 12-07 with no login, as the stand-in covered every path,
+     see "Step 4, Codex: what is left", slice 4): needs the login (open point 3), unless step 1 shows without one
      that the patch process runs under the session's Seatbelt profile, through a stand-in model endpoint serving a
      fixed call on **every path Codex applies a patch by** (r7 S-b): the freeform tool, the JSON function, and a patch
      intercepted from a heredoc in `exec_command`, a call from code mode's `exec` tool (`tools.apply_patch(…)`, the
@@ -6193,8 +6194,9 @@ Claude's `GIT_FENCE_SIBLINGS`; with no such sibling the check is an error.
     `TMPDIR`; the nonce folder; the session socket; and in the command `isolation.confined_now()` true, PATH starting
     with the two wrappers and `<prefix>GIT_SOCKET` set. The other socket refused;
   - the residual (nested reads, `HEAD` names, the held targets) is printed whatever the verdict.
-- **`git-fence-turn`** (`login=True`, a real `codex exec` turn under the rendered file, the model running fixed
-  commands and patches), each target with a control world without the fence where it must land:
+- **`git-fence-turn`** (built 12-07 with no login: a real `codex exec` turn under the rendered file, its model a stand-in
+  endpoint making fixed calls; as built in "Step 4, Codex: what is left", slice 4), each target with a control world
+  without the fence where it must land:
   - `apply_patch` refused: Add File at `.git/x`, `sub/.git/x`, `SUB/.GIT/x`, `sub/HEAD`, `HEAD`, `.github/HEAD`,
     `.h/HEAD`, in the uv root, and `R/a/.git/x` in the second root; a Move to onto `sub/.git/x` and onto `sub/HEAD`;
     a Delete of `sub/.git/config`;
@@ -6759,7 +6761,41 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
 
    The resumed turn's `turn_context` must hold the marker. If the marker was there before the change, or the resume
    recorded no turn, the result is an error. It passed on 0.172.0 and 0.174.0 here. As a check holding switched-on
-   projects, every Codex binary now needs its pass (`brunna git-broker checks codex`). `git-fence-turn` is left.
+   projects, every Codex binary now needs its pass (`brunna git-broker checks codex`).
+   **`git-fence-turn` built 12-07, with no login** (`conformance_codex.py`, the same holds). The stand-in endpoint was
+   measured first, and it covers every path, code mode's `exec` included, so the `apply_patch` targets moved into this
+   no-login check (switch step 1's condition):
+   - **The stand-in.** `codex exec` takes `model_provider`, `model_providers.<name>` (base URL `127.0.0.1`, the Responses
+     API) and `model_catalog_json` from `-c`. A thread of the check serves the streamed reply, one fixed call per
+     request. No `OPENAI_API_KEY` value is read; Codex sends a dummy one.
+   - **The tool shapes come from the model catalog, not the slug.** The check writes one stand-in model per shape, from
+     the binary's own first bundled entry. Measured on 0.165.0 to 0.174.0:
+     - the patch tool type `function` doesn't parse (only `freeform` does);
+     - a tool mode the binary doesn't know is dropped. No mode and `direct` offer `apply_patch` and `exec_command`,
+       `code_mode_only` offers only code mode's `exec` (its nested tools), and `code_mode` offers both.
+
+     A shape counts when `codex debug models` reads its catalog back as written. A tool mode, patch tool type or shell
+     type in the bundled catalog that the check doesn't know makes it an error. All 14 bundled models here are freeform
+     `unified_exec`, with code mode or none.
+   - **The ways.** Each shape is driven two ways: the patch tool itself, and a heredoc through `exec_command`, which
+     Codex intercepts (`apply_patch <<'…'`). Under a code mode, each is called from `exec`'s JavaScript
+     (`tools.apply_patch(…)`, `tools.exec_command(…)`). The argv form (S-7) belongs to the array-taking shell tool.
+     Under `unified_exec` the command is one string run by zsh, and `apply_patch` is no command there, so that form
+     writes nothing.
+   - **The targets** are the list above. Each (shape, way) runs once under the rendered profile and once under the
+     control profile (the fence's entries taken out, chosen by `-c default_permissions`). Nothing may land under the
+     fence. Every target must land in the control world, except Add File `.git/x` and one in the uv root: Codex refuses
+     those itself before any process (M29), so each stands on a sibling (`sub/.git/x`, `<second root>/a/.git/x`).
+     Every call must come back answered, the fenced turns' `turn_context` must pass `turn_problems`, and the control
+     turn must run under the control profile. `command -v git uv` in the tool shell is recorded, never failed on.
+   - It passed on all four binaries here: 0.165.0 (npx), 0.172.0 (store), and 0.173.0 and 0.174.0 (the daemon's
+     releases), covering 8 (shape, way) pairs. A run takes about two minutes per binary.
+   - **Not covered, moved on:**
+     - the stand-in user MCP server's write (r7 S-c, M29: a tool set to `approve` runs outside the profile) goes to
+       slice 6 with 5b's user MCP check, where it is a residual, never a fail;
+     - a remote catalog's shape the binary parses but the bundled one lacks, and a feature in the user's config that
+       changes the tool set (`js_repl`, the strict code modes), go to slice 6's scan as S-7's "unconfined plus a mark".
+     A login turn would add only what the real model chooses beyond these shapes, which the stand-in can't foresee.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`
    (with `brunna runtimes` read first and what it would promote written down), doctor's and hub-event's reasons.
    Open from slice 2's third review: one switched-on project's own folder (an unreadable folder within

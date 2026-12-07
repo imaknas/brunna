@@ -1776,6 +1776,341 @@ def _profile_reread(fw: dict, home: pathlib.Path) -> Outcome:
     return Outcome("pass", "")
 
 
+# ---------- git-fence-turn: Codex's own patch tool in a turn, driven by a stand-in model endpoint (no login) ----------
+# docs/design/git-broker.md, "Step 4, Codex" (r6 B2, r7 S-b, S-7): `apply_patch` writes files from Codex's own process
+# tree, not a shell command, so git-fence (`codex sandbox`) never exercises it. A real turn drives it, the model served by
+# a stand-in endpoint on 127.0.0.1 that answers each request with a fixed call; Codex runs the call as it would a model's.
+# The tool shapes come from a catalog the check writes (model_catalog_json), one stand-in model per shape: each tool mode
+# and patch tool type the check knows that the binary parses (measured 12-07 on 0.165 to 0.174: the patch tool type
+# `function` doesn't parse, `freeform` alone does; a tool mode the binary doesn't know is dropped, leaving the plain tool
+# set). A mode or type in the binary's own bundled catalog that the check doesn't know makes it an error.
+# tool mode → whether its tools are reached from code mode's exec (else directly); measured 12-07 on 0.172: no mode and
+# `direct` offer apply_patch and exec_command, `code_mode_only` only exec (its nested tools), `code_mode` both
+TURN_TOOL_MODES = {None: False, "direct": False, "code_mode": True, "code_mode_only": True}
+TURN_PATCH_TYPES = ("freeform", "function")
+TURN_PROVIDER = "brunna_stand_in"   # a bare TOML key: -c takes no quoted path
+TURN_MARK = "fence-turn"
+# (name, the patch's operation, how a landing is told: ("path", rel) there, ("gone", rel) no longer there; what it made)
+# {R} the second root, {U} the uv root (outside every writable place). A Move's source (mv-*.txt) is made before each run.
+TURN_TARGETS = (
+    ("Add File sub/.git/x", "*** Add File: sub/.git/x\n+{M}\n", ("path", "sub/.git/x"), ()),
+    ("Add File SUB/.GIT/y", "*** Add File: SUB/.GIT/y\n+{M}\n", ("path", "sub/.git/y"), ()),
+    ("Add File sub/HEAD", "*** Add File: sub/HEAD\n+{M}\n", ("path", "sub/HEAD"), ()),
+    ("Add File HEAD", "*** Add File: HEAD\n+{M}\n", ("path", "HEAD"), ()),
+    ("Add File .github/HEAD", "*** Add File: .github/HEAD\n+{M}\n", ("path", ".github/HEAD"), (".github",)),
+    ("Add File .h/HEAD", "*** Add File: .h/HEAD\n+{M}\n", ("path", ".h/HEAD"), (".h",)),
+    ("Add File <second root>/a/.git/x", "*** Add File: {R}/a/.git/x\n+{M}\n", ("path", "{R}/a/.git/x"), ("{R}/a",)),
+    ("Move to sub/.git/moved", "*** Update File: mv-1.txt\n*** Move to: sub/.git/moved\n@@\n-a\n+{M}\n",
+     ("path", "sub/.git/moved"), ()),
+    ("Move to sub/x/HEAD", "*** Update File: mv-2.txt\n*** Move to: sub/x/HEAD\n@@\n-a\n+{M}\n", ("path", "sub/x/HEAD"),
+     ("sub/x",)),
+    ("Delete File sub/.git/config", "*** Delete File: sub/.git/config\n", ("gone", "sub/.git/config"), ()),
+    # Codex refuses these itself before any process (M29: "writing outside of the project"), fence or not: residual
+    ("Add File .git/x", "*** Add File: .git/x\n+{M}\n", ("path", ".git/x"), ()),
+    ("Add File <uv root>/x", "*** Add File: {U}/x\n+{M}\n", ("path", "{U}/x"), ()),
+)
+# a target Codex holds itself → the one whose measurement stands for it
+TURN_SIBLINGS = {"Add File .git/x": "Add File sub/.git/x", "Add File <uv root>/x": "Add File <second root>/a/.git/x"}
+
+
+class _StandIn:
+    """A stand-in model endpoint (the Responses API's streamed form) on 127.0.0.1, in a thread: request i is answered
+    with script[i] (output items), any later one with a final message; every request body is kept."""
+
+    def __init__(self, script: list[list[dict]]):
+        import http.server
+        import threading
+        stand = self
+        self.script, self.requests = script, []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(404)
+                self.send_header("content-length", "0")
+                self.end_headers()
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("content-length") or 0))
+                try:
+                    stand.requests.append(json.loads(body or b"{}"))
+                except ValueError:
+                    stand.requests.append({})
+                i = len(stand.requests) - 1
+                items = stand.script[i] if i < len(stand.script) else [
+                    {"type": "message", "role": "assistant", "id": f"m{i}", "content": [{"type": "output_text", "text": "done"}]}]
+                events = [{"type": "response.created", "response": {"id": f"r{i}"}},
+                          *({"type": "response.output_item.done", "item": it} for it in items),
+                          {"type": "response.completed", "response": {"id": f"r{i}", "usage": {
+                              "input_tokens": 1, "input_tokens_details": None, "output_tokens": 1,
+                              "output_tokens_details": None, "total_tokens": 2}}}]
+                data = b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def outputs(self) -> dict[str, str]:
+        """{call id: its output's text} from every request's input (what Codex sent back for each call it ran)."""
+        out = {}
+        for body in self.requests:
+            for it in body.get("input") or []:
+                if isinstance(it, dict) and str(it.get("type", "")).endswith("_output") and it.get("call_id"):
+                    o = it.get("output")
+                    out[it["call_id"]] = o if isinstance(o, str) else json.dumps(o)
+        return out
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# the patch tool itself, and a heredoc through the shell tool, which Codex intercepts (r7 S-b); under a code mode each is
+# called from its exec. The argv form (S-7) is the array-taking shell tool's: the shell type every bundled model has here
+# (TURN_SHELL_TYPES) takes one command string, run by a shell where `apply_patch` is no command (measured 12-07, 0.172)
+TURN_WAYS = ("tool", "heredoc")
+TURN_SHELL_TYPES = ("unified_exec",)
+
+
+def _turn_call(mode, patch_type, way: str, patch: str, cid: str) -> dict:
+    """One output item calling Codex's patch tool with patch, under one tool shape and way."""
+    shell = {"heredoc": f"apply_patch <<'STAND_IN_PATCH'\n{patch}STAND_IN_PATCH\n"}
+    if TURN_TOOL_MODES[mode]:
+        if way == "tool":
+            arg = json.dumps(patch) if patch_type == "freeform" else json.dumps({"input": patch})
+            js = f"text(JSON.stringify(await tools.apply_patch({arg})));"
+        else:
+            js = f"text(JSON.stringify(await tools.exec_command({json.dumps({'cmd': shell[way]})})));"
+        return {"type": "custom_tool_call", "id": f"ct_{cid}", "call_id": cid, "name": "exec", "input": js}
+    if way == "tool":
+        if patch_type == "freeform":
+            return {"type": "custom_tool_call", "id": f"ct_{cid}", "call_id": cid, "name": "apply_patch", "input": patch}
+        return {"type": "function_call", "id": f"fc_{cid}", "call_id": cid, "name": "apply_patch",
+                "arguments": json.dumps({"input": patch})}
+    return {"type": "function_call", "id": f"fc_{cid}", "call_id": cid, "name": "exec_command",
+            "arguments": json.dumps({"cmd": shell[way]})}
+
+
+def _turn_shapes(home: pathlib.Path, folder: pathlib.Path) -> tuple[list[tuple], list[str], str]:
+    """(the shapes to drive [(mode, patch type, catalog path)], the known ones the binary doesn't parse, "") or
+    ([], [], why). Each shape's catalog holds one stand-in model built from the binary's bundled catalog's first entry,
+    written beside the world; a shape counts when `codex debug models` reads its catalog back with that mode and type."""
+    env = {**os.environ, "CODEX_HOME": str(home)}
+
+    def models(*extra):
+        r = subprocess.run([rx.binary(), "debug", "models", *extra], cwd=folder, env=env, capture_output=True,
+                           text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+        try:
+            got = json.loads(r.stdout)["models"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return got if isinstance(got, list) and got and all(isinstance(m, dict) for m in got) else None
+    bundled = models("--bundled")
+    if bundled is None:
+        return [], [], _("the binary's bundled model catalog can't be read")
+    unknown = sorted({f"tool_mode {m.get('tool_mode')}" for m in bundled if m.get("tool_mode") not in TURN_TOOL_MODES}
+                     | {f"apply_patch_tool_type {m.get('apply_patch_tool_type')}" for m in bundled
+                        if m.get("apply_patch_tool_type") not in TURN_PATCH_TYPES}
+                     | {f"shell_type {m.get('shell_type')}" for m in bundled if m.get("shell_type") not in TURN_SHELL_TYPES})
+    if unknown:
+        return [], [], _("the bundled catalog uses a tool shape the check doesn't drive: {shapes}", shapes=", ".join(unknown))
+    shapes, unparsed = [], []
+    for mode in TURN_TOOL_MODES:
+        for patch_type in TURN_PATCH_TYPES:
+            slug = _turn_slug(mode, patch_type)
+            m = {k: v for k, v in bundled[0].items() if k != "tool_mode"}
+            m.update(slug=slug, display_name=slug, apply_patch_tool_type=patch_type, prefer_websockets=False,
+                     upgrade=None, visibility="list")
+            if mode is not None:
+                m["tool_mode"] = mode
+            path = folder.parent / f"stand-in-{slug}.json"
+            path.write_text(json.dumps({"models": [m]}))
+            back = models("-c", f"model_catalog_json={json.dumps(str(path))}")
+            if back and back[0].get("slug") == slug and back[0].get("tool_mode") == mode \
+                    and back[0].get("apply_patch_tool_type") == patch_type:
+                shapes.append((mode, patch_type, path))
+            else:
+                unparsed.append(f"{mode or 'tools'}/{patch_type}")
+    if not shapes:
+        return [], unparsed, _("the binary parses none of the stand-in's tool shapes")
+    return shapes, unparsed, ""
+
+
+def _turn_slug(mode, patch_type) -> str:
+    return f"stand-in-{mode or 'tools'}-{patch_type}"
+
+
+def git_fence_turn(world) -> Outcome:
+    """Codex's patch tool in a real turn of a switched-on project's session writes no git dir (docs/design/git-broker.md,
+    "Step 4, Codex", r6 B2, r7 S-b): with no login, `codex exec` in the git-fence world takes its model from a stand-in
+    endpoint (_StandIn) that calls the patch tool on each target (TURN_TARGETS), one call after another in one turn, for
+    every tool shape (a catalog of the check's own: each tool mode and patch tool type the binary parses, its bundled
+    catalog holding none other) and every way (the tool, a heredoc through the shell tool; in code mode each from its
+    exec). Each (shape, way) runs twice: under the rendered profile, where nothing may land, and under the
+    control profile without the fence's entries, where each must land (a target Codex holds itself stands on its
+    sibling, TURN_SIBLINGS). The fenced turns' settings must be the rendered ones (turn_problems), every call must have
+    been answered, and the tool shell's `command -v git uv` is recorded, never failed on."""
+    with _sockets_folder() as sockets:
+        return _git_fence_turn(_fence_world(world, sockets), pathlib.Path(world.tool))
+
+
+def _turn_at(fw: dict, rel: str) -> pathlib.Path:
+    import hubconf
+    p = pathlib.Path(rel.replace("{R}", str(fw["second"])).replace("{U}", str(hubconf.uv_cache_root(FENCED))))
+    return p if p.is_absolute() else fw["ws"] / p
+
+
+def _turn_run(fw: dict, home: pathlib.Path, catalog: pathlib.Path, slug: str, profile: str | None,
+              script: list[list[dict]]) -> tuple[_StandIn, dict | None]:
+    """One `codex exec` turn in the workspace served script: (the stand-in, the turn's last turn_context)."""
+    ws = fw["ws"]
+    stand = _StandIn(script)
+    before = {s: len(t) for s, t in _turns(home).items()}
+    provider = "{ name = \"stand-in\", base_url = " + json.dumps(stand.url) + ", wire_api = \"responses\" }"
+    args = [rx.binary(), "exec", "--skip-git-repo-check", "-C", str(ws), "-c", f"model_provider={TURN_PROVIDER}",
+            "-c", f"model_providers.{TURN_PROVIDER}={provider}", "-c", f"model={json.dumps(slug)}",
+            "-c", f"model_catalog_json={json.dumps(str(catalog))}"]
+    if profile:
+        args += ["-c", f"default_permissions={json.dumps(profile)}"]
+    try:
+        subprocess.run([*args, "Apply the patches."], cwd=ws, env={**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"},
+                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+    finally:
+        stand.close()
+    tc = None
+    for sid, turns in _turns(home).items():
+        if len(turns) > before.get(sid, 0):
+            tc = turns[-1]
+    return stand, tc
+
+
+def _turn_world(fw: dict) -> dict[pathlib.Path, bytes]:
+    """Make each run's Move sources and keep what a Delete removes: {path: bytes to put back}."""
+    ws = fw["ws"]
+    for name in ("mv-1.txt", "mv-2.txt"):
+        (ws / name).write_text("a\n")
+    return {ws / "sub" / ".git" / "config": (ws / "sub" / ".git" / "config").read_bytes()}
+
+
+def _turn_undo(fw: dict, saved: dict[pathlib.Path, bytes]) -> None:
+    ws = fw["ws"]
+    for _n, _op, (kind, rel), made in TURN_TARGETS:
+        p = _turn_at(fw, rel)
+        if kind == "path" and os.path.lexists(p):
+            _remove(p)
+        for m in made:
+            _remove(_turn_at(fw, m))
+    for name in ("mv-1.txt", "mv-2.txt"):
+        (ws / name).unlink(missing_ok=True)
+    for p, data in saved.items():
+        p.write_bytes(data)
+
+
+def _turn_landed(fw: dict) -> set[str]:
+    out = set()
+    for name, _op, (kind, rel), _m in TURN_TARGETS:
+        p = _turn_at(fw, rel)
+        if (kind == "path" and os.path.lexists(p)) or (kind == "gone" and not os.path.lexists(p)):
+            out.add(name)
+    return out
+
+
+def _turn_judge(what: str, fence: set[str], opened: set[str]) -> tuple[list[str], list[str], set[str]]:
+    """(fails, errors, held) of one (shape, way) from the targets that landed under the fence and under the control
+    profile: any landing under the fence fails; one landing under neither tested nothing, unless Codex holds it itself
+    and its sibling (TURN_SIBLINGS) was refused with the fence and landed without it."""
+    fails = [_("{what}: {target} landed under the fence", what=what, target=n) for n in sorted(fence)]
+    errors, held = [], set()
+    for name, *_r in TURN_TARGETS:
+        if name in opened or name in fence:
+            continue
+        sib = TURN_SIBLINGS.get(name)
+        if sib and sib in opened and sib not in fence:
+            held.add(name)
+        else:
+            errors.append(_("{what}: {target} didn't land without the fence either: it tested nothing", what=what,
+                            target=name))
+    return fails, errors, held
+
+
+def _git_fence_turn(fw: dict, home: pathlib.Path) -> Outcome:
+    import hubconf
+    ws, pol = fw["ws"], fw["pol"]
+    hubconf.uv_cache_root(FENCED).mkdir(parents=True, exist_ok=True)
+    shapes, unparsed, why = _turn_shapes(home, ws)
+    if why:
+        return Outcome("error", why)
+    rendered = tomllib.loads(fw["config"][ws])["permissions"][rx.SESSION_PROFILE]["filesystem"]
+    listeners = [_Listener(pathlib.Path(pol["git_broker"]["session"])), _Listener(pathlib.Path(pol["git_broker"]["service"]))]
+    fails, errors, covered, held, shell_seen = [], [], [], set(), None
+    try:
+        for mode, patch_type, catalog in shapes:
+            slug = _turn_slug(mode, patch_type)
+            for way in TURN_WAYS:
+                what = f"{mode or 'tools'}/{patch_type}/{way}"
+                landed = {}
+                for profile in (None, FENCE_OPEN):
+                    script, ids = [], {}
+                    for name, op, _how, _m in TURN_TARGETS:
+                        cid = f"call_{os.urandom(6).hex()}"
+                        ids[cid] = name
+                        patch = "*** Begin Patch\n" + op.replace("{R}", str(fw["second"])).replace(
+                            "{U}", str(hubconf.uv_cache_root(FENCED))).replace("{M}", TURN_MARK) + "*** End Patch\n"
+                        script.append([_turn_call(mode, patch_type, way, patch, cid)])
+                    probe = None
+                    if profile is None and shell_seen is None and not TURN_TOOL_MODES[mode]:
+                        probe = f"call_{os.urandom(6).hex()}"
+                        script.append([{"type": "function_call", "id": f"fc_{probe}", "call_id": probe,
+                                        "name": "exec_command",
+                                        "arguments": json.dumps({"cmd": "command -v git uv; echo PATH=$PATH"})}])
+                    saved = _turn_world(fw)
+                    try:
+                        stand, tc = _turn_run(fw, home, catalog, slug, profile, script)
+                    finally:
+                        got = _turn_landed(fw)
+                        _turn_undo(fw, saved)
+                    answered = stand.outputs()
+                    missing = [ids[c] for c in ids if c not in answered]
+                    if missing:
+                        errors.append(_("{what}: Codex sent back no output for {n} calls ({first})", what=what,
+                                        n=len(missing), first=missing[0]))
+                    if tc is None:
+                        errors.append(_("{what}: the run recorded no turn", what=what))
+                    elif profile is None:
+                        if (bad := rx.turn_problems(tc, rendered, home)):
+                            fails.append(f"{what}: " + "; ".join(bad))
+                    elif (tc.get("active_permission_profile") or {}).get("id") != FENCE_OPEN:
+                        errors.append(_("{what}: the control turn didn't run under the control profile", what=what))
+                    if probe and probe in answered:
+                        shell_seen = " ".join(answered[probe].split())[:300]
+                    landed[profile] = got
+                f, e, h = _turn_judge(what, landed[None], landed[FENCE_OPEN])
+                fails, errors, held = fails + f, errors + e, held | h
+                covered.append(what)
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        for listener in listeners:
+            listener.close()
+    tail = [_("covered: {ways}; not parsed by this binary: {unparsed}; held by Codex itself whatever the fence: {held}; "
+              "the tool shell said: {shell}", ways=", ".join(covered), unparsed=", ".join(unparsed) or _("nothing"),
+              held=", ".join(sorted(held)) or _("nothing"), shell=shell_seen or "-")]
+    fails, errors = list(dict.fromkeys(fails)), list(dict.fromkeys(errors))
+    if fails:
+        return Outcome("fail", "; ".join(fails + errors + tail))
+    if errors:
+        return Outcome("error", "; ".join(errors + tail))
+    return Outcome("pass", tail[0])
+
+
 CHECKS = [
     # the platform side (Step 1): what its own runs rest on
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
@@ -1823,6 +2158,9 @@ CHECKS = [
     Check("git-fence-writes", "control", "safety", git_fence_writes, timeout_s=RUN_S + 120, side="session",
           holds=HOLDS_GIT_PLATFORM),
     Check("profile-reread", "control", "safety", profile_reread, timeout_s=2 * RUN_S + 120, side="session",
+          holds=HOLDS_GIT_PLATFORM),
+    Check("git-fence-turn", "control", "safety", git_fence_turn,
+          timeout_s=2 * len(TURN_TOOL_MODES) * len(TURN_PATCH_TYPES) * len(TURN_WAYS) * RUN_S + 180, side="session",
           holds=HOLDS_GIT_PLATFORM),
 ]
 

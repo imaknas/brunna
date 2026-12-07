@@ -96,5 +96,14 @@
  "the rendered profile has no filesystem table": "產生出來的設定檔沒有 filesystem 表",
  "the marker was there before the profile changed: it tests nothing": "設定檔改之前標記就已經在了:這樣什麼都沒測到",
  "the resumed run recorded no turn of thread {id}": "接續執行沒有記下 thread {id} 的 turn",
- "a thread resumed in a new process kept the profile it began with": "在新程序裡接續的 thread 還是用它開始時的設定檔"
+ "a thread resumed in a new process kept the profile it began with": "在新程序裡接續的 thread 還是用它開始時的設定檔",
+ "the binary's bundled model catalog can't be read": "讀不到這個執行檔內建的模型目錄",
+ "the bundled catalog uses a tool shape the check doesn't drive: {shapes}": "內建的模型目錄用了這項檢查沒有驅動的工具形式:{shapes}",
+ "the binary parses none of the stand-in's tool shapes": "這個執行檔讀不了替身端點的任何一種工具形式",
+ "{what}: Codex sent back no output for {n} calls ({first})": "{what}:有 {n} 個呼叫 Codex 沒有回傳輸出({first})",
+ "{what}: the run recorded no turn": "{what}:這次執行沒有記下任何一輪",
+ "{what}: the control turn didn't run under the control profile": "{what}:對照的那一輪沒有在對照設定檔下執行",
+ "{what}: {target} landed under the fence": "{what}:{target} 在圍欄下寫進去了",
+ "{what}: {target} didn't land without the fence either: it tested nothing": "{what}:{target} 拿掉圍欄也沒寫進去，所以什麼也沒測到",
+ "covered: {ways}; not parsed by this binary: {unparsed}; held by Codex itself whatever the fence: {held}; the tool shell said: {shell}": "涵蓋:{ways};這個執行檔讀不了:{unparsed};不論有沒有圍欄都被 Codex 自己擋下:{held};工具 shell 回報:{shell}"
 }

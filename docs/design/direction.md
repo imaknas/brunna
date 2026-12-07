@@ -136,7 +136,9 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      **12-07, git-broker.md's slices 1–3 of "Step 4, Codex: what is left" built.** Fence results are keyed by the
      native binary's digest, and every Codex install on the machine needs its own pass; all four here pass. The rebuild
      renders fenced first, then refuses while any process may be Codex or a user's Codex config could reach the
-     project's git. Left (slices 4–7): `profile-reread` and `git-fence-turn`; the fenced mark, `unconfined(project)` and
+     project's git. `profile-reread` and `git-fence-turn` are built (slice 4): the patch tool is driven with no login by a
+     stand-in model endpoint on every tool shape the binary parses, and all four binaries pass both. Left (slices 5–7):
+     the fenced mark, `unconfined(project)` and
      `HOLDS_SESSIONS_UNFENCED`; the alert, the rollout scan, the marks (the `codex-installs` job, a worktree made inside
      after the switch, one project's own installs charged to it alone) and the user MCP check; then the rules text and
      `FINISHED`.
@@ -248,8 +250,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      as a process; 5e measured (a deploy pulls its registry URL with tracking, slice d's `PullClone`). **Left before
      the owner switches a first project on:** the rest of the Codex half (git-broker.md, "Step 4, Codex: what is left, in
      slices", 12-07): results keyed by the binary's digest over every install, `codex_processes()` and the rebuild's
-     order, `profile-reread` and `git-fence-turn` with the login, confinement with the B1 checks' holds, the rollout scan
-     and alert; `git-fence` and `git-fence-writes` passed 12-07 on 0.172.0 (the second after a fix). Then
+     order, `profile-reread` and `git-fence-turn` (both built 12-07, no login), confinement with the B1 checks' holds,
+     the rollout scan and alert; `git-fence` and `git-fence-writes` passed 12-07 on 0.172.0 (the second after a fix). Then
      `git_broker.FINISHED`, until which the rebuild refuses every project. Before the first
      rebuild, restart the lease runner, the capability runner, the service proxy and the status page (format 3 of the
      index). Switching on is then the owner's (docs/commands.md): `enforce.git: platform` in the registry entry,
