@@ -7206,6 +7206,36 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    - **N1, N2.** The end events are named as above. A project that is OFF and no longer sandboxed drops all its marks
      at the next git_fence run: no scan will ever clear them, and nothing serves it.
 
+   **The third blind design review (12-08)** found two blocking points, both in the fingerprint, and eight should-fix.
+   These win where the text above says otherwise.
+   - **Every value of a key (B1).** A config finding's fingerprint covers every value of its key in the file, in
+     order. git uses the last value, and a scan keeps one finding per id, so a second `core.fsmonitor` is a new
+     finding.
+   - **What can't be read is partial (B2, S9).** A hook, a rebase todo, an alternates file, a commondir or a link that
+     can't be read is also an `unreadable` finding, and so is any folder that can't be listed. Any of them makes the
+     scan partial, and a partial scan clears nothing.
+   - **Full bytes (S3).** Fingerprints are over the full bytes read, never the shortened text shown, and
+     `rebase-exec` has one too. `index` is a count and `legacy` a name, so they have no content to compare.
+   - **The bound (S4).** When a bound moves, the lines past a file's offset are judged against the older bound as
+     well. One lock (`.state/git-broker/rollout-scan.lock`) guards the cursors, held by the job and by the rebuild's
+     scans.
+   - **Drops say so (S5).** Marks dropped because a project is OFF and no longer sandboxed raise a fresh alert to the
+     owner, naming them. It is not a recovery.
+   - **A turn's end (S6).** A turn closes on its end event once the session's thread is idle: no newer `turn_context`
+     comes, and nothing is written to the rollout for 15 minutes. The daemon serves many threads and stays up, so a
+     process can't stand for a session.
+   - **Residuals (S7), said in doctor:**
+     - a thread resumed by another binary keeps its creating `cli_version`, and only the installs job's process
+       snapshot sees the running binary;
+     - `codex exec --ephemeral` writes no rollout, so neither its turns nor its MCP calls are seen.
+   - **MCP in direct mode (S8), measured (M34b, 0.172.0, the stand-in):** a direct mode offers MCP tools behind
+     `tool_search`. A `function_call` with `namespace: "mcp__t"` and `name: "word"` ran the tool, and the rollout
+     recorded the same `item_completed` `McpToolCall` item as code mode. So the one rule covers both modes.
+   - **The baseline (S10).** Every rebuild takes it again, and that is the way to accept a standing harmless finding:
+     the owner rebuilds after looking. When the baseline scan was partial, the rebuild says so (N12).
+   - **N11.** A git dir that no entry covers stays a fault. A profile without `:root` read is no shape a Codex turn
+     shows on its own, so such a turn isn't one the checks drove.
+
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
 ### Owner-run push, built first (11-15)
