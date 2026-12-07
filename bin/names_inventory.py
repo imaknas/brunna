@@ -357,8 +357,9 @@ def _hooks_hits(p: dict, ndl) -> list[dict]:
     try:
         got = project_git.data(p["name"], p["workspace"], "hooks", p["workspace"], "pre-commit", "commit-msg",
                                "pre-push", "post-merge")
-    except project_git.Unavailable:
-        return []
+    except project_git.Unavailable as e:
+        # not read is never clean: named, for the owner to look at
+        return [hit("owner's", pathlib.Path(p["common"]) / "hooks", _("not read: {error}", error=str(e)[:200]))]
     out = []
     for name, text in ((got or {}).get("hooks") or {}).items():
         if isinstance(text, str) and find(text, ndl):

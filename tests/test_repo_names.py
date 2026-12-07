@@ -178,6 +178,13 @@ class Records(Moves):
         self.assertTrue((self.ws / f".{OLD}" / "merge-branch.lock").is_file())
         self.assertNotIn("top", out["record"]["folders"])
 
+    def test_a_live_new_folder_holding_only_caches_isnt_replaced_by_a_stale_old_one(self):
+        (self.ws / f".{NEW}" / "tmp").mkdir(parents=True)
+        out = repo_names.move(self.common, self.ws, OLD, NEW, ("workspace",), stale=True)
+        self.assertEqual(out["kept"], [str(self.ws / f".{OLD}")])
+        self.assertTrue((self.ws / f".{NEW}" / "tmp").is_dir())
+        self.assertFalse((self.ws / f".{NEW}" / "merge-branch.lock").exists())
+
     def test_the_op_takes_the_record(self):
         out = repo_names.move(self.common, self.ws, OLD, NEW)
         r = subprocess.run([sys.executable, str(ROOT / "bin" / "project-git-job.py"), "rename-platform-dirs",

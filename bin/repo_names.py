@@ -84,10 +84,10 @@ def _folder_step(src: pathlib.Path, dst: pathlib.Path, caches: set[str],
     _check_dir(dst)
     if _only(src, caches):
         return ("delete", src, dst)
+    if stale:   # the new one is the live one, even holding only caches: never replaced by the old
+        return ("keep", src, dst)
     if _only(dst, caches):
         return ("replace", src, dst)
-    if stale:
-        return ("keep", src, dst)
     raise Refused(f"both {src} and {dst} are there, and {src.name} holds more than caches: put them together by hand")
 
 

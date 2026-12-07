@@ -120,6 +120,13 @@ class Pieces(unittest.TestCase):
             inv.write_stamp("v1.0.1", "doctor")
             self.assertIsNone(inv.layout()["checkout"]["new"], "a stamp written again keeps it")
 
+    def test_hooks_that_cant_be_read_are_named(self):
+        import project_git
+        with mock.patch.object(project_git, "data", side_effect=project_git.Unavailable("no sandbox here")):
+            got = inv._hooks_hits({"name": "alpha", "workspace": "/w", "common": "/w/.git"}, self.ndl())
+        self.assertEqual(len(got), 1)
+        self.assertIn("no sandbox here", got[0]["what"])
+
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]
         self.assertEqual([h["cls"] for h in inv.blocking(hits, False)], ["unknown"])
