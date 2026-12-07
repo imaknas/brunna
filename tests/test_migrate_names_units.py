@@ -369,9 +369,7 @@ class Undo(Base):
         (self.cfg / names.new("config_file")).write_text(json.dumps(
             {"bus_dir": f"{self.new}/bus", "llm": {"points": {"librarian": "strong"}}}))   # schedulectl, after
         self.j["rewrites"]["settings"] = json.dumps({"bus_dir": f"{self.old}/bus"})       # what a restore would put
-        self.j["rewrites"]["settings_text"] = "the text before the migration"
         mn.undo_settings(self.j)
-        self.assertNotIn("settings_text", self.j["rewrites"], "a later run of the step reads the file as it is then")
         self.assertFalse((self.cfg / names.new("config_file")).exists())
         doc = json.loads((self.cfg / names.old("config_file")).read_text())
         self.assertEqual(doc, {"bus_dir": f"{self.old}/bus", "llm": {"points": {"librarian": "strong"}}})
@@ -475,7 +473,9 @@ class RollbackState(Base):
         undo, said, j = self.refused_stop(done=["stop", "repos"], doing="bus")
         undo.assert_not_called()
         self.assertIn("bus", said)
-        self.assertEqual(j["rollback"], "begun")
+        self.assertNotIn("rollback", j, "nothing undone: given up, so --resume stays open")
+        self.assertIn("--resume", said)
+        self.assertTrue(mp.mark_path().exists(), "the maintenance mark stays")
 
     def test_each_undo_is_journalled_before_it_acts(self):
         self.journal(done=["stop", "repos", "bus", "evals", "settings"], plan={"checkout": {}, "evals": {}})
@@ -577,6 +577,22 @@ class ConfigHooksPath(Base):
         self.assertEqual(self.hooks_path(), str(self.tmp / "new-co" / "githooks" / "config"))
         with mock.patch.object(hubconf, "MAIN", self.tmp / "old-co"):
             mn._git_configs(self.j, [], back=True)
+
+    def test_a_global_hooks_path_is_never_taken_for_the_repos_own(self):
+        glob = self.tmp / "gitconfig"
+        glob.write_text("[core]\n\thooksPath = /the/global/hooks\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(glob)}):
+            self.round_trip()
+            r = mn._git(self.cfg, "config", "--local", "--get", "core.hooksPath")
+        self.assertNotEqual(r.returncode, 0, "the repo had none of its own: none after")
+
+    def test_a_render_run_again_after_the_rollback_restores_it_again(self):
+        mn._git(self.cfg, "config", "core.hooksPath", "/the/owners/hooks")
+        self.round_trip()
+        mn._git(self.cfg, "config", "core.hooksPath", "/set/by/init")
+        with mock.patch.object(hubconf, "MAIN", self.tmp / "old-co"):
+            mn._git_configs(self.j, [], back=True)
+        self.assertEqual(self.hooks_path(), "/the/owners/hooks")
 
     def test_a_hooks_path_of_the_owners_comes_back(self):
         mn._git(self.cfg, "config", "core.hooksPath", "/the/owners/hooks")
@@ -944,6 +960,17 @@ class UserFiles(unittest.TestCase):
         self.assertEqual(f.read_text(), '{\n  "hooks": "/h/.inst/bin/x",\n  "mine": "/h/.inst2/own",\n  "n": 2\n}\n')
         self.assertEqual(other.read_text(), '{"mine": "/h/.inst2/other"}\n')
         self.assertEqual(j["owners"]["user_settings"], {}, "put back, so out of the journal")
+
+    def test_a_line_found_twice_is_said_and_left(self):
+        """A deleted line comes back next to the line that was beside it: with that line in the file twice, which place
+        can't be told, so the file is left as it is and named."""
+        f = self.tmp / "agent.json"
+        j = {"owners": {"user_settings": {str(f): {"blocks": [['  },\n  "hook": "/h/.inst/x",\n', '  },\n']]}}}}
+        text = '{\n  "a": {\n  },\n  "b": {\n  },\n  "n": 2\n}\n'
+        f.write_text(text)
+        why = mn.undo_user_file(f, j["owners"]["user_settings"][str(f)], [])
+        self.assertIn(str(f), why)
+        self.assertEqual(f.read_text(), text)
 
     def test_a_line_changed_since_is_said_and_left(self):
         f = self.tmp / "agent.json"

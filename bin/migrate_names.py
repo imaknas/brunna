@@ -710,7 +710,6 @@ def undo_folder(j: dict, key: str) -> None:
         if (new := mp.rewrite(text, [(e["new"], e["old"])])) != text:
             hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
     hubconf._cfg = None
-    (j.get("rewrites") or {}).pop("settings_text", None)
     save(j)
 
 
@@ -731,8 +730,6 @@ def do_settings(j: dict) -> None:
         # old file goes if it is still there, and both names are committed (a deletion not committed yet included)
         if old.exists():
             text = old.read_text()
-            j.setdefault("rewrites", {})["settings_text"] = text
-            save(j)
             if not new.exists():
                 hubconf.write_atomic(new, mp.rewrite(text, pairs), mode=os.stat(old).st_mode & 0o7777)
             stop_point("settings:written")
@@ -775,8 +772,6 @@ def undo_settings(j: dict) -> None:
     else:
         return
     hubconf._cfg = None
-    # undone: a later run of the step (a --resume after an abandoned rollback) reads the file as it is then
-    (j.get("rewrites") or {}).pop("settings_text", None)
     save(j)
     _commit_config(f"config: back to {old_name} (migrate-names --rollback)", old_name,
                    *([new.name] if s.get("new") else []))
@@ -1025,9 +1020,9 @@ def _git_configs(j: dict, pairs, back: bool = False) -> None:
     if back:
         if "hooks_path" in rw:
             was = rw["hooks_path"]
-            _git(cfg, "config", *(["core.hooksPath", was] if was is not None else ["--unset", "core.hooksPath"]))
-            rw.pop("hooks_path")
-            save(j)
+            # kept in the journal: a render run again after this (its init sets the path) restores it again
+            _git(cfg, "config", "--local",
+                 *(["core.hooksPath", was] if was is not None else ["--unset", "core.hooksPath"]))
         return
     journal_hooks_path(j)
     _git(cfg, "config", "core.hooksPath", str(hubconf.MAIN / "githooks" / "config"))
@@ -1038,7 +1033,7 @@ def journal_hooks_path(j: dict) -> None:
     cfg = hubconf.config_dir()
     rw = j.setdefault("rewrites", {})
     if (cfg / ".git").is_dir() and "hooks_path" not in rw:
-        r = _git(cfg, "config", "--get", "core.hooksPath")
+        r = _git(cfg, "config", "--local", "--get", "core.hooksPath")
         rw["hooks_path"] = r.stdout.strip() if r.returncode == 0 else None
         save(j)
 
@@ -1323,7 +1318,7 @@ def undo_user_file(f: pathlib.Path, rec: dict, pairs) -> str | None:
             return _("{file}: not put back, it can't be read", file=f)
         new, lost = text, []
         for before, after in reversed(blocks):
-            if after and after in new:
+            if after and new.count(after) == 1:   # found once: a line that is there twice can't say which
                 new = new.replace(after, before, 1)
             elif after or before:
                 lost.append((after or before).strip())
@@ -1807,11 +1802,17 @@ def cmd_rollback() -> int:
                 if not layout_runs(j):
                     # half undone, or a step of the forward run half done: a unit started now would make what the
                     # moves left behind (a fresh bus at a path the settings name already) and the next rollback would
-                    # take it for the real one. The platform stays stopped and the rollback stays begun.
-                    raise Refuse("\n".join([str(e), _(
-                        "the platform stays stopped: {state}. End what still runs, then run {cli} migrate-names "
-                        "--rollback again; it goes on from there",
-                        state=rollback_state(j), cli=names.current("cli"))])) from None
+                    # take it for the real one. The platform stays stopped. A rollback that has undone something
+                    # stays begun; one that hasn't is given up, so --resume stays open as well.
+                    if j.get("rollback_undone"):
+                        how = _("End what still runs, then run {cli} migrate-names --rollback again; it goes on "
+                                "from there", cli=names.current("cli"))
+                    else:
+                        abandon_rollback(j)
+                        how = _("End what still runs, then run {cli} migrate-names --rollback again, or --resume",
+                                cli=names.current("cli"))
+                    raise Refuse("\n".join([str(e), _("the platform stays stopped: {state}. {how}",
+                                                       state=rollback_state(j), how=how)])) from None
                 # the platform runs on as the migration left it (the links keep the old paths working); the rollback
                 # can be run again once what still runs has ended
                 undo_stop(j)

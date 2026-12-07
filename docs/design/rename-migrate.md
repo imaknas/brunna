@@ -391,14 +391,16 @@ Where the build differs from the text above, and why:
 - **A rollback whose stop is refused starts the units again only on a layout they can run on**: the forward run's,
   with no step of it left half done (`doing` other than stop: a folder moved but its settings not yet) and nothing
   undone by a rollback (`rollback_undone`, each undo journalled before it acts). Otherwise the platform stays
-  stopped, the maintenance mark and the begun rollback stay, and the refusal says what state it is in and to run
-  `--rollback` again once what runs has ended: a unit started there would make a fresh bus where the settings point
+  stopped with the maintenance mark, and the refusal says what state it is in and to run `--rollback` again once what
+  runs has ended; a rollback that has undone something stays begun (it goes on from there), one that hasn't is given
+  up, so `--resume` stays open too: a unit started there would make a fresh bus where the settings point
   while the real one sits at the other path. Before its render the rollback counts the bus's events against the
   count journalled when the migration began (`bus_events`); fewer, or no bus, is a refusal that names both paths,
   never "rolled back".
-- **The config repo's `core.hooksPath`**: the value it had before the render (whose `init` sets it too), or that it
-  had none, is journalled when the render begins (`rewrites.hooks_path`), and the rollback's render puts exactly that
-  back (or unsets it).
+- **The config repo's `core.hooksPath`**: the repo's own value (`--local`, never a global one) before the render
+  (whose `init` sets it too), or that it had none, is journalled when the render begins (`rewrites.hooks_path`), and
+  the rollback's render puts exactly that back (or unsets it), the entry kept so a render run again restores it
+  again.
 - **The maintenance mark is written again at each step and each undo**, so a run longer than its hour (a slow venv
   build) isn't taken by the watchdog for one left half done.
 - **Every undo is what the forward run journalled, nothing more.**
@@ -418,7 +420,8 @@ Where the build differs from the text above, and why:
     yes (`owners.user_settings`, each file journalled before it is touched), and in them only the lines it changed
     (the changed lines as before/after pairs, recorded once the file is written; never a copy of the whole file,
     which may hold keys of the user's own). A line changed again since is said and left; a file journalled but not yet
-    written when the run stopped has its new paths turned back. The MCP registration only for the runtimes the
+    written when the run stopped has its new paths turned back. A changed line found more than once (a deletion is
+    found by the line beside it) can't say which place is its own: the file is left and named. The MCP registration only for the runtimes the
     forward run moved (`owners.mcp`, the list journalled before the act) that are registered under the new name now;
     a runtime registered under the new name before the migration is never touched, and each runtime leaves the
     journal only once its own registration is back, so a rollback that stops partway keeps the rest. The owner's own

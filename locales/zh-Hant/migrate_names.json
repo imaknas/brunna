@@ -111,6 +111,8 @@
  "the rollback has undone {what}": "回復已經還原了 {what}",
  "the migration's step {step} was left half done": "遷移的 {step} 步驟只做了一半",
  "the bus at {path} has {n} events; it had {was} when the migration began. The platform stays stopped: find the real bus (the plan's bus path, old or new: {paths}), put it at {path}, then run {cli} migrate-names --rollback again": "{path} 的 bus 有 {n} 筆事件，但遷移開始時有 {was} 筆。平台會繼續停著：請找到真正的 bus(計畫裡的 bus 路徑，新的或舊的:{paths}),把它放到 {path},然後再執行一次 {cli} migrate-names --rollback",
- "the platform stays stopped: {state}. End what still runs, then run {cli} migrate-names --rollback again; it goes on from there": "平台會繼續停著:{state}。請先結束還在跑的東西，再執行一次 {cli} migrate-names --rollback,它會從這裡接著做",
- "  your coding agents' records of folders made under {new} after the migration (a new worktree's sessions) stay under that path: not lost, but no folder opens them now": "  遷移之後才在 {new} 底下建的資料夾(例如新的 worktree 的 session),coding agent 對它們的紀錄會留在那個路徑下：沒有遺失，只是現在沒有資料夾會打開它們"
+ "  your coding agents' records of folders made under {new} after the migration (a new worktree's sessions) stay under that path: not lost, but no folder opens them now": "  遷移之後才在 {new} 底下建的資料夾(例如新的 worktree 的 session),coding agent 對它們的紀錄會留在那個路徑下：沒有遺失，只是現在沒有資料夾會打開它們",
+ "End what still runs, then run {cli} migrate-names --rollback again; it goes on from there": "請先結束還在跑的東西，再執行一次 {cli} migrate-names --rollback,它會從這裡接著做",
+ "End what still runs, then run {cli} migrate-names --rollback again, or --resume": "請先結束還在跑的東西，再執行一次 {cli} migrate-names --rollback,或是 --resume",
+ "the platform stays stopped: {state}. {how}": "平台會繼續停著:{state}。{how}"
 }
