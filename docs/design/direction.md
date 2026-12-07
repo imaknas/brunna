@@ -133,8 +133,13 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      BASH_ENV and ENV at `bin/session-shell/` (M31: the wrappers first in every zsh, bash and sh form tried), the
      `GIT_SSH_COMMAND` Codex's sandbox sets declared by pattern, the rules text, the proxy named as the reason such a
      session isn't confined, and the `git-fence` (passes on 0.172) and `git-fence-writes` (registered, not run yet: it needs one dummy-key `codex exec`) canaries, neither run by the nightly jobs while no project is switched on; the readable form only at the session folder, git failing closed where it can't be kept, and a switch refused while a runtime can't render the fenced files.
-     Left with switch state: the fenced mark and pre-switch set, the rebuild's order, the alert, the scan,
-     `unconfined(project)` and the B1 checks' holds; also `profile-reread`, `git-fence-turn`, digest-keyed results.
+     **12-07, git-broker.md's slices 1–3 of "Step 4, Codex: what is left" built.** Fence results are keyed by the
+     native binary's digest, and every Codex install on the machine needs its own pass; all four here pass. The rebuild
+     renders fenced first, then refuses while any process may be Codex or a user's Codex config could reach the
+     project's git. Left (slices 4–7): `profile-reread` and `git-fence-turn`; the fenced mark, `unconfined(project)` and
+     `HOLDS_SESSIONS_UNFENCED`; the alert, the rollout scan, the marks (the `codex-installs` job, a worktree made inside
+     after the switch, one project's own installs charged to it alone) and the user MCP check; then the rules text and
+     `FINISHED`.
      Found while building: any deny glob refuses a folder's rename below it, so Codex sessions in a sandboxed project
      can't rename folders, fence or not. Measured 12-04 on 0.172 (M21–M30,
      four real turns with his login): the `[!/…]` class spelling broke the top `.git`, so the classes stay `[!x]`;
