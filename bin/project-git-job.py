@@ -99,6 +99,12 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           failed, then passed alone; tiers.flaky_records) at or after <since>, newest
                                           MAX_RUNS; counts and module names only, not the failure's output
   memory-remotes <ws> <branch>            JSON {remote: [urls]}: the remotes known here to have <branch>
+  rename-platform-dirs <common> <top> <from> <to> [<parts>] [--check]
+                                          brunna migrate-names: the platform's folders in the git dir (and each linked
+                                          worktree's), refs/<from>/* (loose, packed, reflogs), the exclude line and the
+                                          workspace-level .<from>/ of each checkout, moved to <to> (bin/repo_names.py:
+                                          renames only, no git run). <parts>: git,workspace (default both). JSON
+                                          {moved, deleted, refs, exclude}; --check: {steps, refused}, nothing written
   memory-sync <memdir> <bare> <branch> [--lock] [--rules=<name>,…]
                                           commit memory/ and STATE.md, merge what <bare>'s <branch> has, then stdout: a
                                           bundle of HEAD that <bare> lacks (empty: nothing to push); --lock takes
@@ -1031,7 +1037,27 @@ def op_flaky(repo: str, since: str, at: str = "") -> int:
     return emit(sorted(keep, key=lambda r: str(r.get("at")))[-MAX_RUNS:])
 
 
-OPS = {"session-folders": op_session_folders, "test-runs": op_test_runs, "flaky": op_flaky, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add,
+def op_rename_platform_dirs(common: str, top: str, src: str, dst: str, parts: str = "git,workspace",
+                            check: str = "") -> int:
+    """brunna migrate-names (docs/design/rename-migrate.md, step 3.1): the platform's folders and refs in this repo
+    moved from one spelling to the other (bin/repo_names.py; no git run). --check: JSON {steps, refused}, nothing
+    written. Otherwise JSON {moved, deleted, refs, exclude}, or exit 1 with the refusal on stderr."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import repo_names
+    if src not in names.all("repo_dir") or dst not in names.all("repo_dir") or src == dst:
+        sys.stderr.write("rename-platform-dirs: the two spellings of the platform's folder, one to the other\n")
+        return 2
+    which = tuple(x for x in parts.split(",") if x in ("git", "workspace"))
+    if check == "--check":
+        return emit(repo_names.plan(common, top or None, src, dst, which))
+    try:
+        return emit(repo_names.move(common, top or None, src, dst, which))
+    except repo_names.Refused as e:
+        sys.stderr.write(f"{e}\n")
+        return 1
+
+
+OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_session_folders, "test-runs": op_test_runs, "flaky": op_flaky, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add,
        "worktree-remove": op_worktree_remove, "worktree-plan": op_worktree_plan, "session-worktree": op_session_worktree,
        "session-worktree-undo": op_session_worktree_undo, "session-worktree-remove": op_session_worktree_remove, "branch-delete": op_branch_delete, "remove-dep": op_remove_dep,
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,

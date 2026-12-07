@@ -28,6 +28,11 @@ for a write outside the project's own job.
   code_remotes_with_notes(name, doc) → [remote]             remotes of the project's that are known here to have the memory branch and
                                                             aren't the platform's
 
+  rename_platform_dirs(name, ws, common, src, dst, parts, check) → dict
+                                                            brunna migrate-names: the project's per-repo platform
+                                                            folders and refs moved, as the project (Unavailable with
+                                                            the refusal)
+
 CLI (git-sync-memory.sh, sync-all-memory.sh):
   project_git.py sandboxed-project <name>   exit 0 when this registered project is sandboxed, 3 when not (any
                                       other exit: it couldn't tell)
@@ -86,6 +91,22 @@ class Result(NamedTuple):
     returncode: int
     stdout: bytes
     stderr: str
+
+
+def rename_platform_dirs(name: str, ws, common, src: str, dst: str, parts: str = "git,workspace",
+                        check: bool = False) -> dict:
+    """The project-git-job op of the same name, run as the project (docs/design/rename-migrate.md, step 3.1): JSON back,
+    or Unavailable with what refused it."""
+    r = job(name, ws, "rename-platform-dirs", common, ws, src, dst, parts, *(["--check"] if check else []))
+    if r.returncode != 0:
+        raise Unavailable((r.stderr or "").strip()[-600:] or f"exit {r.returncode}")
+    try:
+        got = json.loads(r.stdout)
+    except ValueError as e:
+        raise Unavailable(f"not JSON: {e}") from None
+    if not isinstance(got, dict):
+        raise Unavailable("not a JSON object")
+    return got
 
 
 def job(project: str | None, cwd, op: str, *args, **kw) -> Result:
