@@ -47,7 +47,14 @@ runpy.run_path(bin_ + "/git-broker.py", run_name="__main__")
 @unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
 class Service(unittest.TestCase):
     def setUp(self):
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="gs")).resolve()
+        # outside the temp area every sandboxed project writes, as an install's workspaces are: the broker refuses one
+        # there, and a clone that isn't an install (CI) keeps its temp folders there. HOME (the run's own) or skip
+        base = None if isolation.in_system_tmp(tempfile.gettempdir()) else tempfile.gettempdir()
+        if base is None and not isolation.in_system_tmp(pathlib.Path.home()) and pathlib.Path.home().is_dir():
+            base = str(pathlib.Path.home())
+        if base is None:
+            self.skipTest("the temp folder and HOME are both in the temp area every sandboxed project writes")
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="gs", dir=base)).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.state, self.shared, self.priv = self.tmp / "s", self.tmp / "sh", self.tmp / "p"
         self.ws = self.tmp / "a"

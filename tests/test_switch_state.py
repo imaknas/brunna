@@ -762,7 +762,12 @@ class Consumers(Base):
         self.assertIsNone(got["pc_ws"])
         self.assertFalse([l for l in got["labels"] if ".pb." in l or l.endswith(".pb")], got["labels"])
         self.assertEqual(got["jobs"], [])
-        self.assertEqual(got["overlap"], {"pa": None, "pm": None})
+        # a workspace in the temp area every sandboxed project writes (a clone's temp folders on CI) is refused for that
+        # alone; elsewhere neither record is another project's overlap
+        import isolation
+        want = {n: (f"{n} isn't served: its workspace is in the temp area every sandboxed project writes; nothing was run"
+                    if isolation.in_system_tmp(self.tmp) else None) for n in ("pa", "pm")}
+        self.assertEqual(got["overlap"], want)
         for n, v in got["policy"].items():   # no workspace: refused or empty, never another project's folder
             self.assertNotIn(str(a), v, (n, v))
         r = subprocess.run([sys.executable, str(BIN / "render-project-settings.py"), "--report"], env=self.env,

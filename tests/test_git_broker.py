@@ -1161,6 +1161,7 @@ class Bounds(Fixture):
         self.assertEqual(self.broker.backoffs, 3)
 
 
+@unittest.skipUnless(FENCED, "needs Seatbelt with git-dirs-fenced (the broker refuses elsewhere)")
 class FollowsTheRegistry(Fixture):
     """The service (git-broker.md step 6b): it binds and unbinds as the projects say, binds again a socket whose file is
     gone or replaced, keeps its set on a roster fallback, serves alone, and logs a probe as one."""
