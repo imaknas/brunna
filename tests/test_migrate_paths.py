@@ -77,6 +77,20 @@ class Watchdog(unittest.TestCase):
         self.assertIn(str(migrate_paths.journal_path()), out[0])
         self.assertEqual(self.sent(m)[1], [], "reminded only after REMIND_H hours")
 
+    def test_the_alert_names_the_command_in_the_checkout_that_holds_it(self):
+        """Stopped between the checkout's rename and its link: the command on PATH points at a folder that isn't there,
+        so the alert names the new checkout's own."""
+        old, new = self.tmp / "gone", self.tmp / "renamed"
+        (new / "bin").mkdir(parents=True)
+        (new / "bin" / "brunna").write_text("#!/bin/sh\n")
+        migrate_paths.write_atomic(migrate_paths.journal_path(), json.dumps(
+            {"plan": {"checkout": {"old": str(old), "new": str(new)}}}))
+        migrate_paths.write_atomic(migrate_paths.mark_path(), json.dumps({"until": time.time() - 1}))
+        m = self.load()
+        rc, out = self.sent(m)
+        self.assertEqual(rc, 0)
+        self.assertIn(f"{new}/bin/brunna migrate-names --resume", out[0])
+
     def test_no_mark_is_the_ordinary_check(self):
         m = self.load()
         self.assertIsNone(m.maintenance())

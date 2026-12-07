@@ -384,6 +384,9 @@ Where the build differs from the text above, and why:
   loaded is journalled (`units_off`) and neither stopped nor started again, by the start or by a rollback (in either
   spelling). `--verify` asks about every unit of the platform's there now, the watchdog included, not only those step
   2 stopped, and a failed start of the watchdog counts as any other.
+- **The watchdog's alert** for a half-done migration names the command by its full path in the checkout that holds it
+  now (the journal's plan, new or old): stopped between the checkout's rename and its link, the command on `PATH`
+  points at a folder that isn't there.
 - **The runtime ratchet.** `migrate-names`' own `--resume` flag, in `bin/migrate_names.py` and `bin/migrate_paths.py`,
   isn't a coding agent's and is left out of `tests/test_runtime_boundary.py`'s count; the baseline stays.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,

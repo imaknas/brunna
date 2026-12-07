@@ -555,6 +555,17 @@ def in_resume_grace(st: dict, tick, now: datetime.datetime) -> bool:
     return True
 
 
+def resume_cli() -> str:
+    """The command that goes on with the migration, by its full path: a stop between the checkout's rename and its link
+    leaves the command on PATH pointing at a folder that isn't there. The checkout that holds it now, new or old (the
+    journal's plan), else this one's."""
+    co = (journal().get("plan") or {}).get("checkout") or {}
+    for d in (co.get("new"), co.get("old"), str(HUB)):
+        if d and (pathlib.Path(d) / "bin" / "brunna").is_file() and not (pathlib.Path(d)).is_symlink():
+            return str(pathlib.Path(d) / "bin" / "brunna")
+    return str(HUB / "bin" / "brunna")
+
+
 def maintenance():
     """migrate-names' maintenance mark (rename-migrate.md, step 2): while it holds, a stopped scheduler is the
     migration's doing and nothing is said; past its expiry, the migration was left half-done, which is told (every
@@ -571,8 +582,8 @@ def maintenance():
         log(_("a name migration is under way (brunna migrate-names); the scheduler is stopped on purpose"))
         return 0
     where = mark.get("journal") or str(migrate_file("journal"))
-    text = _("🚨 brunna migrate-names was left half-done: the platform is stopped. Its journal is {journal}; run brunna "
-             "migrate-names --resume to finish it, or --rollback to go back.", journal=where)
+    text = _("🚨 brunna migrate-names was left half-done: the platform is stopped. Its journal is {journal}; run "
+             "{cmd} migrate-names --resume to finish it, or --rollback to go back.", journal=where, cmd=resume_cli())
     st = load_state()
     last = moment(st, "migration_alert")
     if last is not None and 0 <= now.timestamp() - last < REMIND_H * 3600:
