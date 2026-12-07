@@ -232,15 +232,19 @@ class Installs(unittest.TestCase):
                 mock.patch.object(rx, "_project_roots", roots):
             got = rx.installs()
         self.assertEqual([x.get("project") for x in got if x["path"] == str(own)], [None])
-        # a relative PATH entry names whatever folder the caller stands in: never read
+        # a relative PATH entry names whatever folder the caller stands in: never read. The folder to come back to is
+        # taken before os.getcwd is patched (taken under the patch, it was the temp folder, removed after the test:
+        # every later test in the process then stood in a folder that no longer exists)
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
         with mock.patch.dict(os.environ, {"PATH": f"{self.pathdir}:node_modules/.bin"}), \
                 mock.patch.object(rx, "_project_roots", lambda n, d: []), mock.patch("os.getcwd", lambda: str(a / "tool")):
-            cwd = os.getcwd()
             os.chdir(a / "tool")
             try:
                 got = rx.installs()
             finally:
                 os.chdir(cwd)
+        self.assertEqual(os.getcwd(), cwd)
         self.assertFalse([x for x in got if x["path"] == str(own)], "not listed through a relative PATH entry")
 
     def test_a_place_that_cant_be_read_makes_it_not_answer(self):
