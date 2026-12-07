@@ -57,10 +57,13 @@ def make_venv(folder: pathlib.Path) -> None:
 
 
 def with_terminal(argv, env, cwd, answers="y", timeout=600):
-    """argv with a terminal on stdin that answers every question with `answers`; (returncode, stdout+stderr)."""
+    """argv with a terminal on stdin that answers every question with `answers`, or, given a list, the first questions
+    with its items in order and every later one with y; (returncode, stdout+stderr)."""
     import pty
     master, slave = pty.openpty()
-    os.write(master, (answers + "\n").encode() * 40)
+    first = list(answers) if isinstance(answers, list) else []
+    rest = "y" if first else answers
+    os.write(master, "".join(a + "\n" for a in first + [rest] * (40 - len(first))).encode())
     p = subprocess.Popen(argv, env=env, cwd=cwd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     os.close(slave)
     stop = threading.Event()
@@ -269,7 +272,7 @@ class Instance:
 
     # ---------- running the command ----------
 
-    def migrate(self, *flags, stop_at: str | None = None, answers: str = "y"):
+    def migrate(self, *flags, stop_at: str | None = None, answers: str | list = "y"):
         env = dict(self.env)
         if stop_at:
             env[names.env_names("MIGRATE_STOP_AT")[1]] = stop_at
