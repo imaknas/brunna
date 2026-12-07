@@ -388,6 +388,16 @@ Where the build differs from the text above, and why:
   says so, with `--resume` and `--rollback`. The pairs are made again from `done` whenever no rollback has begun, and
   every way a rollback is given up (its stop refused) drops them with it; `--resume` drops what an abandoned one left;
   open sessions refuse a rollback before anything of it is journalled, so a refused one leaves `--resume` open.
+- **A rollback whose stop is refused starts the units again only on a layout they can run on**: the forward run's,
+  with no step of it left half done (`doing` other than stop: a folder moved but its settings not yet) and nothing
+  undone by a rollback (`rollback_undone`, each undo journalled before it acts). Otherwise the platform stays
+  stopped, the maintenance mark and the begun rollback stay, and the refusal says what state it is in and to run
+  `--rollback` again once what runs has ended: a unit started there would make a fresh bus where the settings point
+  while the real one sits at the other path. Before its render the rollback counts the bus's events against the
+  count journalled when the migration began (`bus_events`); fewer, or no bus, is a refusal that names both paths,
+  never "rolled back".
+- **The maintenance mark is written again at each step and each undo**, so a run longer than its hour (a slow venv
+  build) isn't taken by the watchdog for one left half done.
 - **Every undo is what the forward run journalled, nothing more.**
   - *The repos (3.1).* `repo_names.move` returns a record of what it moved: each folder by its place (`git:<path in the
     git dir>`, `top`, `wt:<admin name>`, the same whatever the spelling or wherever the repo now is), each ref (moved,

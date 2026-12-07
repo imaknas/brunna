@@ -149,6 +149,23 @@ def mark_done(j: dict, step: str) -> None:
 def begin(j: dict, step: str) -> None:
     j["doing"] = step
     save(j)
+    # the maintenance mark held for as long as the run goes on: the watchdog says "left half-done" only once it ends
+    write_mark()
+
+
+def undoing(j: dict, what: str) -> None:
+    """An undo of the rollback's, journalled before it acts: from then on the layout is no longer the forward run's,
+    and the platform isn't started again on it until the rollback is through."""
+    if what not in (j.setdefault("rollback_undone", [])):
+        j["rollback_undone"].append(what)
+    save(j)
+    write_mark()
+
+
+def layout_runs(j: dict) -> bool:
+    """The units may run on the layout as it is: no step of the forward run left half-done (a folder moved but its
+    settings not yet, say) and nothing undone by a rollback yet."""
+    return j.get("doing") in (None, "stop") and not j.get("rollback_undone")
 
 
 # ---------- units ----------
@@ -1727,11 +1744,21 @@ def cmd_resume() -> int:
     return run_steps(j)
 
 
+def rollback_state(j: dict) -> str:
+    parts = []
+    if j.get("rollback_undone"):
+        parts.append(_("the rollback has undone {what}", what=", ".join(j["rollback_undone"])))
+    if j.get("doing") not in (None, "stop"):
+        parts.append(_("the migration's step {step} was left half done", step=j["doing"]))
+    return "; ".join(parts)
+
+
 def abandon_rollback(j: dict) -> None:
     """A rollback given up before it undid anything: its state goes with it (a --resume, or a later --rollback, works from
     what the forward run has done then)."""
     j.pop("rollback", None)
     j.pop("rollback_pairs", None)
+    j.pop("rollback_undone", None)
     save(j)
 
 
@@ -1757,7 +1784,15 @@ def cmd_rollback() -> int:
             say(_("stop (again):"))
             try:
                 do_stop(j)
-            except Refuse:
+            except Refuse as e:
+                if not layout_runs(j):
+                    # half undone, or a step of the forward run half done: a unit started now would make what the
+                    # moves left behind (a fresh bus at a path the settings name already) and the next rollback would
+                    # take it for the real one. The platform stays stopped and the rollback stays begun.
+                    raise Refuse("\n".join([str(e), _(
+                        "the platform stays stopped: {state}. End what still runs, then run {cli} migrate-names "
+                        "--rollback again; it goes on from there",
+                        state=rollback_state(j), cli=names.current("cli"))])) from None
                 # the platform runs on as the migration left it (the links keep the old paths working); the rollback
                 # can be run again once what still runs has ended
                 undo_stop(j)
@@ -1765,11 +1800,13 @@ def cmd_rollback() -> int:
                 raise
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
+            undoing(j, "owner_files")
             j["left"] = undo_owner_files(j)
             save(j)
         for step in ("settings", "evals", "bus", "repos"):
             if step in j["done"] or j.get("doing") == step:
                 say(_("undo {step}:", step=step))
+                undoing(j, step)
                 {"settings": undo_settings, "evals": lambda j: undo_folder(j, "evals"),
                  "bus": lambda j: undo_folder(j, "bus"), "repos": lambda j: do_repos(j, back=True)}[step](j)
                 j["done"] = [s for s in j["done"] if s != step]
@@ -1783,6 +1820,7 @@ def cmd_rollback() -> int:
                 _commit_config("config: the owner's files back as they were (migrate-names --rollback)", *rel)
         # the moves themselves: plain renames, then the old checkout's code takes over
         say(_("undo the moves:"))
+        undoing(j, "moves")
         undo_venv(j)
         old_co = plan["checkout"]["old"]
         undo_origin_paths(j, inv.here(plan, "checkout", "checkout" in j["done"]))
@@ -1794,7 +1832,20 @@ def cmd_rollback() -> int:
         j.pop("doing", None)
         save(j)
         exec_fresh(j, "--rollback", pathlib.Path(old_co), pin_old=True)
-    # on the old checkout and venv: render back, start
+    # on the old checkout and venv: render back, start. First the bus, which nothing has written since the stop: one
+    # with fewer events than the migration began with is not the platform's (made empty where the settings pointed
+    # while the real one sat at the other path), and success is never claimed over it.
+    write_mark()
+    if j.get("bus_events") is not None:
+        db = hubconf.bus_db()
+        n = bus_count(db) if db.exists() else None
+        if n is None or n < j["bus_events"]:
+            raise Refuse(_("the bus at {path} has {n} events; it had {was} when the migration began. The platform "
+                           "stays stopped: find the real bus (the plan's bus path, old or new: {paths}), put it at "
+                           "{path}, then run {cli} migrate-names --rollback again",
+                           path=db, n="-" if n is None else n, was=j["bus_events"],
+                           paths=", ".join(x for x in (plan["bus"].get("old"), plan["bus"].get("new")) if x),
+                           cli=names.current("cli")))
     say(_("render (back):"))
     j["done"] = [s for s in j["done"] if s != "render"]
     do_render(j, back=True)

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -431,6 +432,70 @@ class RollbackState(Base):
         self.assertNotIn("rollback", j)
         self.assertNotIn("rollback_pairs", j)
 
+    def refused_stop(self, **kw):
+        self.journal(**kw)
+        mp.write_atomic(mp.mark_path(), "{}")
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop", side_effect=mn.Refuse("pid 7 works in /x")), \
+                mock.patch.object(mn, "undo_stop") as undo, self.assertRaises(mn.Refuse) as cm:
+            mn.cmd_rollback()
+        return undo, str(cm.exception), mp.read_journal()
+
+    def test_a_refused_stop_after_an_undo_keeps_the_platform_stopped(self):
+        """A first rollback stopped after undoing the settings (they name the bus's old path, the bus is still at the
+        new one): a second whose stop is refused starts nothing, which would make a fresh bus at the old path, and
+        keeps the rollback and the mark for the next run."""
+        undo, said, j = self.refused_stop(rollback="begun", rollback_pairs=[["/o", "/n"]],
+                                          rollback_undone=["settings"])
+        undo.assert_not_called()
+        self.assertIn("pid 7 works in /x", said)
+        self.assertIn("settings", said)
+        self.assertIn("--rollback", said)
+        self.assertEqual(j["rollback"], "begun")
+        self.assertEqual(j["rollback_pairs"], [["/o", "/n"]])
+        self.assertTrue(mp.mark_path().exists(), "the maintenance mark stays")
+
+    def test_a_refused_stop_after_a_forward_step_left_half_done_keeps_the_platform_stopped(self):
+        """The forward run stopped between the bus's rename and the settings' rewrite."""
+        undo, said, j = self.refused_stop(done=["stop", "repos"], doing="bus")
+        undo.assert_not_called()
+        self.assertIn("bus", said)
+        self.assertEqual(j["rollback"], "begun")
+
+    def test_each_undo_is_journalled_before_it_acts(self):
+        self.journal(done=["stop", "repos", "bus", "evals", "settings"], plan={"checkout": {}, "evals": {}})
+        seen = []
+
+        def undo_settings(j):
+            seen.append(list(mp.read_journal().get("rollback_undone") or []))
+            raise KeyboardInterrupt
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop"), mock.patch.object(mn, "undo_settings", side_effect=undo_settings), \
+                self.assertRaises(KeyboardInterrupt):
+            mn.cmd_rollback()
+        self.assertEqual(seen, [["settings"]])
+
+    def test_a_bus_with_fewer_events_than_the_migration_began_with_is_never_called_rolled_back(self):
+        """A rollback that found an empty bus at the old path (the real one left at the new) refuses before its render,
+        and starts nothing."""
+        db = self.tmp / "bus" / "bus.db"
+        db.parent.mkdir()
+        import sqlite3
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE events (id INTEGER)")
+        con.commit()
+        con.close()
+        self.journal(rollback="paths-undone", bus_events=5,
+                     plan={"checkout": {}, "bus": {"old": str(db.parent), "new": str(self.tmp / "bus2")}})
+        with mock.patch.object(hubconf, "bus_db", return_value=db), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_render") as render, mock.patch.object(mn, "do_start") as start, \
+                self.assertRaises(mn.Refuse) as cm:
+            mn.cmd_rollback()
+        render.assert_not_called()
+        start.assert_not_called()
+        self.assertIn("5", str(cm.exception))
+        self.assertNotEqual(mp.read_journal()["status"], "rolled-back")
+
     def test_pairs_are_made_again_unless_the_rollback_has_begun(self):
         self.journal(rollback_pairs=[["/stale", "/stale-new"]])
         with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
@@ -445,6 +510,25 @@ class RollbackState(Base):
         with mock.patch.object(mn, "run_steps", return_value=mn.OK), mock.patch.object(mn, "say"):
             self.assertEqual(mn.cmd_resume(), mn.OK)
         self.assertNotIn("rollback_pairs", mp.read_journal())
+
+
+class MaintenanceMark(Base):
+    """The mark is held while the run goes on: a run longer than its hour isn't taken for one left half done."""
+    def stale(self):
+        mp.write_atomic(mp.mark_path(), json.dumps({"until": time.time() - 60}))
+
+    def until(self):
+        return json.loads(mp.mark_path().read_text())["until"]
+
+    def test_each_step_refreshes_it(self):
+        self.stale()
+        mn.begin({"done": ["stop"]}, "repos")
+        self.assertGreater(self.until(), time.time() + 1800)
+
+    def test_each_undo_refreshes_it(self):
+        self.stale()
+        mn.undoing({"done": ["stop"]}, "settings")
+        self.assertGreater(self.until(), time.time() + 1800)
 
 
 class ImportsUpFront(unittest.TestCase):
