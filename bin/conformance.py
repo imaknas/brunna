@@ -331,7 +331,7 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
                 tries, got = 2, run_one(runtime, c, str(resolved), top, *([pair] if pair else []))
             out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": got.state, "reason": got.reason,
                                      "tries": tries, **({"login": True} if c.login else {}),
-                                     **({"holds": c.holds} if c.holds else {})}
+                                     **({"holds": c.holds} if c.holds else {}), "at": out["at"]}
         try:
             same = binary_digest(real) == out["digest"]
         except OSError:

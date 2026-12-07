@@ -311,7 +311,9 @@ def check_version(runtime: str, mod, version: str, st: dict, published: list[str
     # a part run: merged into what is there, only when it is of the same binary (a result of another digest, such as one
     # recorded before digests were the native binary's, counts for nothing: the next run checks it whole)
     if old and set(todo) != set(every) and old.get("digest") == doc.get("digest"):
-        doc = {**old, "checks": {**(old.get("checks") or {}), **doc["checks"]}, "at": doc["at"],
+        # each old check keeps the time it ran (digest_result takes the newest per check, never the merge's time)
+        kept = {n: {**c, "at": c.get("at") or old.get("at") or ""} for n, c in (old.get("checks") or {}).items()}
+        doc = {**old, "checks": {**kept, **doc["checks"]}, "at": doc["at"],
                "binary": doc["binary"], "digest": doc["digest"]}
     if {c.name for c in conformance.checks(runtime) if c.name in every and c.kind == "safety"} <= set(todo):
         doc["code"] = conformance.code_digest(runtime)   # the safety checks ran on what the platform's code is now

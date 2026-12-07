@@ -6646,7 +6646,8 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    digest), and a binary changed during its checks recorded under its old digest (`run` takes the digest again after
    the checks). The second found the result rule able to trap a pass forever (a nightly not-checkable on the current
    code outranking the owner's later pass), the shell read missing what `.zshrc` sets, walks of whole project trees
-   and caches, and Rosetta; each is fixed and tested.
+   and caches, and Rosetta; the third, a part rerun of a session version stamping its old checks with its own time
+   (each check now carries the time it ran). Each is fixed and tested.
    `conformance.run` digests the native binary; `fence_targets` lists the binaries (Codex: every install; Claude: the
    copy its sessions are counted by, as before) with their digests; `fence_gaps` reads each one's passes from
    `digest_result` (the digest file and any version-keyed result of the same digest; for each check the newest
@@ -6663,6 +6664,10 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    3), the stand-in endpoint measured first and code mode's `exec` path covered or the targets left login-only.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`
    (with `brunna runtimes` read first and what it would promote written down), doctor's and hub-event's reasons.
+   Open from slice 2's third review: one switched-on project's own folder (an unreadable folder within
+   `PROJECT_DEPTH`, a broken `codex-package.json` or a junk binary named `codex` in its `node_modules`) makes
+   `installs()` answer `None` or adds a binary that never passes, which holds every project's switch. A project's own
+   entries are to count against that project alone (its mark), not the machine's listing.
 6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 

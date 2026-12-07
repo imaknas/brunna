@@ -795,6 +795,9 @@ class Job(Instance):
         self.assertEqual([o for _v, o, _p in self.runs], [(runtime_ports.FORK_CHECK,)])
         doc = runtime_ports.session_result("claude", OLD)
         self.assertEqual((doc["current"], sorted(doc["checks"])), (NEW, sorted(conformance.session_checks("claude"))))
+        # the checks kept from before keep the time they ran, never the part run's (an old pass never looks newer)
+        self.assertEqual({n: c["at"] for n, c in doc["checks"].items() if n != runtime_ports.FORK_CHECK},
+                         {n: "x" for n in doc["checks"] if n != runtime_ports.FORK_CHECK})
         doc["checks"]["control"]["state"] = "error"
         self.full_result(checks=doc["checks"], retried="2000-01-01")
         self.assertEqual(session_versions.what_to_run("claude", OLD, NEW), ["control"])
