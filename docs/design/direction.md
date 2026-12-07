@@ -520,8 +520,9 @@ Built: steps 0–2 and step 4, the waiting report. Left:
     sandboxed project's `env` checked against a list.
 - **Budgets:** per-project model budgets (today there is one platform-wide daily budget).
 - **Config pipeline:** an applier for `sync-local-setup` (`new-user.md` 1.5).
-- **Rename:** `brunna migrate-names` (`rename-migrate.md`, designed 12-08 after four blind reviews, not built; waits
-  on the owner's two choices there: move the checkout, rename its origin), then a design of its own for dropping the old
+- **Rename:** `brunna migrate-names` (`rename-migrate.md`, built 12-08, its "As built"; left: re-registering an MCP
+  server registered under the old name, the Linux AppArmor check of the new venv; the owner runs it on the hub machine
+  with every session closed), then a design of its own for dropping the old
   names from the code (its constraints are in `rename-migrate.md` "Later"); and `brunna.v1.schema.json`.
 - **Principal Handoff:** sending 0.6 waits on the principal side reading it, then on one settings change.
 - **LLM providers:** a full nightly run on a local model in an isolated home (`llm-providers.md` step 7).

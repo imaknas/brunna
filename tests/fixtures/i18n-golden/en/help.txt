@@ -41,6 +41,10 @@ Getting started:
                         changelog first; --check stops there (exit 10 = an upgrade is there). Never moves a development
                         checkout (bin/upgrade.py)
   brunna init --scheduler-only   only (re)install the scheduler and watchdog from the templates (upgrade runs it)
+  brunna migrate-names [--apply | --resume | --rollback | --verify | --finish]
+                        an instance from before the rename moved to the new names: everything stopped, moved,
+                        rendered again and started (a few minutes, every session closed; asks first). With no flag, the
+                        plan only (bin/migrate_names.py)
   brunna user-settings [--update]   the platform's own entries in your tool settings (installed by you, such as
                         the worktree hooks): which are from an earlier version; --update rewrites only those
                         (upgrade runs it)

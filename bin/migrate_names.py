@@ -1,0 +1,1294 @@
+#!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
+"""brunna migrate-names: an instance from before the rename moved to the new names, with everything stopped
+(docs/design/rename-migrate.md). Owner-run, from a plain terminal.
+
+  brunna migrate-names              the dry run: the plan, every place that still names an old path and what happens to
+                                    it, and what refuses; changes nothing
+  brunna migrate-names --apply      stop, move, re-render, start, verify (asks first whether the checkout and its origin
+                                    move, and each change to your own files)
+  brunna migrate-names --resume     go on from where an interrupted run stopped
+  brunna migrate-names --rollback   put everything back where it was, from wherever it stopped
+  brunna migrate-names --verify     the inventory again, at the new places: nothing but history may be left
+  brunna migrate-names --finish     after a verified migration (a week, say): remove the links and the old venv
+
+The steps (each journalled in migrate_paths.journal_path(), outside every folder that moves, with the old value of what
+it changed): stop, repos, bus, evals, settings, instance, checkout, origin, venv (this process), then render, start,
+verify (a fresh process on the new checkout and venv, which this one execs). bin/agenthub calls migrate_paths.boot
+before it imports hubconf, so --resume and --rollback find the way to the instance and the checkout whatever a crash
+left, and run on the right venv.
+
+Units are stopped and started through Units: launchctl or systemctl when HOME is the account's, else (a test's HOME)
+only recorded in the user state folder, never the account's units.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+
+BIN = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import hubconf  # noqa: E402
+import i18n  # noqa: E402
+import migrate_paths as mp  # noqa: E402
+import names  # noqa: E402
+import names_inventory as inv  # noqa: E402
+
+_ = i18n.domain(__file__)
+
+STEPS = ("stop", "repos", "bus", "evals", "settings", "instance", "checkout", "origin", "venv", "render", "start",
+         "verify")
+FIRST_PROCESS = STEPS[:STEPS.index("venv") + 1]
+LOCK_WAIT_S = 600
+DETACHED_WAIT_S = 900
+TICK_WAIT_S = 1200
+OK, REFUSED, FAILED, STOPPED = 0, 1, 2, 75
+
+
+class Refuse(Exception):
+    pass
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def ask(question: str) -> bool:
+    """A yes from the owner at a terminal; no terminal is a no, and said."""
+    if not sys.stdin.isatty():
+        say(_("  (no terminal to ask in: taken as no) {question}", question=question))
+        return False
+    try:
+        return input(_("{question} [y/N] ", question=question)).strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def stop_point(point: str) -> None:
+    """A test's interruption (MIGRATE_STOP_AT), honoured only under a HOME that isn't the account's."""
+    if names.env("MIGRATE_STOP_AT") == point and not hubconf.home_is_the_accounts():
+        say(f"migrate-names: stopped at {point} (test)")
+        sys.stdout.flush()
+        os._exit(STOPPED)
+
+
+# ---------- the journal ----------
+
+def journal() -> dict:
+    j = mp.read_journal()
+    if j is None:
+        raise Refuse(_("no migration has begun ({journal} isn't there)", journal=mp.journal_path()))
+    return j
+
+
+def save(j: dict) -> None:
+    mp.write_atomic(mp.journal_path(), json.dumps(j, indent=1) + "\n")
+
+
+def mark_done(j: dict, step: str) -> None:
+    if step not in j["done"]:
+        j["done"].append(step)
+    j.pop("doing", None)
+    j.pop("sub", None)
+    save(j)
+
+
+def begin(j: dict, step: str) -> None:
+    j["doing"] = step
+    save(j)
+
+
+# ---------- units ----------
+
+class Units:
+    """The platform's units: listed from the unit folder; stopped and started through the service manager, or, under a
+    HOME that isn't the account's, only recorded (never the account's real units)."""
+
+    def __init__(self):
+        self.sim = not hubconf.home_is_the_accounts()
+        self.kind = "systemd" if sys.platform != "darwin" else "launchd"
+        self.record = mp.user_state_dir() / "units-simulated.json"
+
+    def watchdog(self) -> set[str]:
+        return {names.unit_label(names.CORE_UNITS[1], s) for s in names.all("unit")}
+
+    def platform(self) -> list[str]:
+        """The labels of the platform's unit files now in the unit folder (each label once)."""
+        rec = inv.recorded_units(hubconf.STATE)
+        return sorted({label for label, _f in inv.unit_files(hubconf.STATE) if inv.platform_label(label, rec)})
+
+    def _sim(self, label: str, state: str) -> None:
+        try:
+            doc = json.loads(self.record.read_text())
+        except (OSError, ValueError):
+            doc = {}
+        doc[label] = state
+        mp.write_atomic(self.record, json.dumps(doc, indent=1, sort_keys=True) + "\n")
+
+    def states(self) -> dict:
+        try:
+            return json.loads(self.record.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _run(self, *cmd: str) -> subprocess.CompletedProcess:
+        return subprocess.run(list(cmd), capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+
+    def _files(self, label: str) -> list[str]:
+        d = inv.unit_folder()
+        return [f.name for f in (d / f"{label}.timer", d / f"{label}.service") if f.exists()]
+
+    def stop(self, label: str) -> None:
+        if self.sim:
+            return self._sim(label, "stopped")
+        if self.kind == "launchd":
+            dom = f"gui/{os.getuid()}"
+            self._run("launchctl", "disable", f"{dom}/{label}")
+            self._run("launchctl", "bootout", f"{dom}/{label}")
+        else:
+            for name in self._files(label):
+                self._run("systemctl", "--user", "disable", "--", name)
+                self._run("systemctl", "--user", "stop", "--", name)
+
+    def start(self, label: str) -> str | None:
+        """None when started, else what the manager said."""
+        if self.sim:
+            self._sim(label, "started")
+            return None
+        if self.kind == "launchd":
+            dom = f"gui/{os.getuid()}"
+            self._run("launchctl", "enable", f"{dom}/{label}")
+            r = self._run("launchctl", "bootstrap", dom, str(inv.unit_folder() / f"{label}.plist"))
+            return None if r.returncode in (0, 37) else (r.stderr.strip() or f"exit {r.returncode}")[:200]
+        self._run("systemctl", "--user", "daemon-reload")
+        files = self._files(label)
+        name = next((f for f in files if f.endswith(".timer")), files[0] if files else f"{label}.service")
+        r = self._run("systemctl", "--user", "enable", "--now", "--", name)
+        return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[:200]
+
+    def remove(self, label: str) -> None:
+        self.stop(label)
+        for name in [f"{label}.plist", *self._files(label)]:
+            (inv.unit_folder() / name).unlink(missing_ok=True)
+
+
+# ---------- processes ----------
+
+def _ancestors() -> set[int]:
+    out, pid = {os.getpid()}, os.getpid()
+    table = _ps()
+    while pid in table and table[pid][0] not in out and pid > 1:
+        pid = table[pid][0]
+        out.add(pid)
+    return out
+
+
+def _ps() -> dict[int, tuple[int, str]]:
+    r = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True)
+    out = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            out[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) > 2 else "")
+    return out
+
+
+def _open_files() -> list[tuple[int, str]] | None:
+    """(pid, path) of every open file: lsof, else /proc. None when it can't be found out."""
+    lsof = shutil.which("lsof") or shutil.which("lsof", path="/usr/sbin:/sbin")
+    if lsof:
+        try:
+            r = subprocess.run([lsof, "-n", "-P", "-Fpn"], capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        out, pid = [], 0
+        for line in r.stdout.decode(errors="surrogateescape").split("\n"):
+            if line[:1] == "p" and line[1:].isdigit():
+                pid = int(line[1:])
+            elif line[:1] == "n" and line[1:2] == "/":
+                out.append((pid, line[1:]))
+        return out
+    proc = pathlib.Path("/proc")
+    if not proc.is_dir():
+        return None
+    out = []
+    for d in proc.iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            for fd in (d / "fd").iterdir():
+                try:
+                    out.append((int(d.name), os.readlink(fd)))
+                except OSError:
+                    pass
+        except OSError:
+            pass
+    return out
+
+
+def _under(path: str, roots: list[str]) -> bool:
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def watched_roots(plan: dict) -> list[str]:
+    """The folders no process may work in: every one that moves (at its old and new place), the workspaces, and the
+    platform's own (services_root, memory_copies, git_origin)."""
+    out = []
+    for _k, old, new in inv.moving(plan):
+        out += [old, new, os.path.realpath(old)]
+    out += [p["workspace"] for p in plan.get("projects") or []]
+    for key in ("services_root", "memory_copies", "git_origin"):
+        if (d := hubconf.p(key)):
+            out.append(str(d))
+    out.append(plan["checkout"]["old"])
+    return sorted({r for r in out if r})
+
+
+def still_running(plan: dict) -> list[str]:
+    """What still runs that the move would pull the floor from under: a process working in, running from or holding a
+    file open in a watched folder; a run the scheduler recorded. Raises Refuse when it can't be found out."""
+    mine = _ancestors()
+    roots = watched_roots(plan)
+    out = []
+    cwds = hubconf.process_cwds()
+    if cwds is None:
+        raise Refuse(_("which processes work where can't be found out on this machine (lsof or /proc)"))
+    for pid, name, cwd in cwds:
+        if pid not in mine and _under(cwd, roots):
+            out.append(_("{name} (pid {pid}) works in {cwd}", name=name, pid=pid, cwd=cwd))
+    old_py = (plan.get("venv") or {}).get("old")
+    scripts = [str(pathlib.Path(plan["checkout"]["old"]) / "bin")] + \
+              ([str(pathlib.Path(plan["checkout"]["new"]) / "bin")] if plan["checkout"].get("new") else [])
+    for pid, (_pp, cmd) in _ps().items():
+        if pid in mine:
+            continue
+        if (old_py and old_py + "/" in cmd) or any(s + "/" in cmd for s in scripts):
+            out.append(_("pid {pid} runs {command}", pid=pid, command=cmd[:160]))
+    files = _open_files()
+    if files is None:
+        raise Refuse(_("which files are open can't be found out on this machine (lsof or /proc)"))
+    held = sorted({(pid, p) for pid, p in files if pid not in mine and _under(p, roots)})
+    for pid, p in held[:20]:
+        out.append(_("pid {pid} holds {path} open", pid=pid, path=p))
+    import scheduler
+    for f in sorted((hubconf.STATE / "runs").glob("*.json")) if (hubconf.STATE / "runs").is_dir() else []:
+        try:
+            rec = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and scheduler.pid_alive(rec.get("pid")) and scheduler.still_ours(rec):
+            out.append(_("the scheduler's run {name} (pid {pid})", name=f.stem, pid=rec.get("pid")))
+    return list(dict.fromkeys(out))
+
+
+def sessions_open() -> list[str]:
+    import runtime_ports
+    try:
+        live = runtime_ports.open_sessions()
+    except runtime_ports.SessionsUnknown as e:
+        raise Refuse(_("which sessions are open can't be found out: {error}", error=e)) from None
+    return sorted(live)
+
+
+# ---------- preflight ----------
+
+def _git(cwd, *args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+
+
+def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
+    """Why it refuses (empty: it may go). fresh: before anything moved (the dry run, --apply)."""
+    import owner_terminal
+    why = []
+    if (r := owner_terminal.refusal()):
+        why.append(_("run it from a plain terminal, not from {where}", where=r))
+    if fresh:
+        co = pathlib.Path(plan["checkout"]["old"])
+        if _git(co, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+            why.append(_("the checkout {path} has uncommitted changes", path=co))
+        branch = _git(co, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+        if branch and branch != "main":
+            why.append(_("the checkout is on {branch}: only main or a release is migrated", branch=branch))
+        if not branch and _git(co, "describe", "--tags", "--exact-match").returncode != 0:
+            why.append(_("the checkout is at neither main nor a release"))
+        for key, old, new in inv.moving(plan):
+            if os.path.lexists(new):
+                why.append(_("{new} is there already ({old} would move there): put them together by hand",
+                             new=new, old=old))
+        if plan["settings"].get("new") and os.path.lexists(plan["settings"]["new"]):
+            why.append(_("both {old} and {new} are there", old=plan["settings"]["old"], new=plan["settings"]["new"]))
+        for h in inv.blocking(hits, after=False):
+            why.append(_("{where}: {what}", where=h["where"], what=h["what"]))
+        v = plan.get("venv") or {}
+        if v.get("new") and v.get("old"):
+            need = _size(v["old"])
+            free = shutil.disk_usage(pathlib.Path(v["old"]).parent).free
+            if free < need * 1.2:
+                why.append(_("{free} MB free beside the venv; the new one needs about {need} MB",
+                             free=free >> 20, need=need >> 20))
+    try:
+        if (s := sessions_open()):
+            why.append(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
+        if (p := still_running(plan)):
+            why += p
+    except Refuse as e:
+        why.append(str(e))
+    return why
+
+
+def _size(folder: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(folder):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+# ---------- step 2: stop ----------
+
+def holds_lock(j: dict) -> bool:
+    """This process holds the scheduler's lock through the fd the journal names (handed over across the exec)."""
+    fd = j.get("lock_fd")
+    if not isinstance(fd, int):
+        return False
+    try:
+        if os.fstat(fd).st_ino != os.stat(hubconf.STATE / "scheduler.lock").st_ino:
+            return False
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def fresh_process(j: dict) -> bool:
+    """This process started on the checkout and venv the moves left (steps 4 and 5 run only in one)."""
+    plan = j["plan"]
+    co = inv.here(plan, "checkout", "checkout" in j["done"])
+    v = plan["venv"].get("new")
+    return str(hubconf.MAIN) == str(co) and (not v or mp._running_on(v))
+
+
+def take_lock(j: dict) -> int:
+    """The scheduler's lock: the fd this process holds (inherited across the exec, or taken now), waiting up to
+    LOCK_WAIT_S for a tick that runs."""
+    f = hubconf.STATE / "scheduler.lock"
+    fd = j.get("lock_fd")
+    if isinstance(fd, int):
+        try:
+            if os.fstat(fd).st_ino == os.stat(f).st_ino:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+        except OSError:
+            pass
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(f, os.O_RDWR | os.O_CREAT, 0o644)
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() > end:
+                os.close(fd)
+                raise Refuse(_("a scheduler tick still runs after {minutes} minutes", minutes=LOCK_WAIT_S // 60))
+            time.sleep(2)
+    j["lock_fd"] = fd
+    save(j)
+    return fd
+
+
+def write_mark() -> None:
+    mp.write_atomic(mp.mark_path(), json.dumps({"until": time.time() + mp.MARK_HOURS * 3600,
+                                                "journal": str(mp.journal_path())}) + "\n")
+
+
+def do_stop(j: dict) -> None:
+    write_mark()
+    units = Units()
+    keep = units.watchdog()
+    stopped = [label for label in units.platform() if label not in keep]
+    for label in stopped:
+        units.stop(label)
+    j["units"] = sorted(set(j.get("units") or []) | set(stopped))
+    save(j)
+    say(_("  {n} units stopped and disabled (the watchdog keeps running)", n=len(stopped)))
+    take_lock(j)
+    end = time.monotonic() + DETACHED_WAIT_S
+    while (left := still_running(j["plan"])):
+        if time.monotonic() > end:
+            raise Refuse(_("still running after {minutes} minutes:\n  {what}", minutes=DETACHED_WAIT_S // 60,
+                           what="\n  ".join(left[:20])))
+        time.sleep(5)
+
+
+def undo_stop(j: dict) -> None:
+    units = Units()
+    for label in j.get("units") or []:
+        if (inv.unit_folder() / f"{label}.plist").exists() or units._files(label):
+            units.start(label)
+    release(j)
+
+
+def release(j: dict) -> None:
+    fd = j.pop("lock_fd", None)
+    if isinstance(fd, int):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    mp.mark_path().unlink(missing_ok=True)
+    save(j)
+
+
+# ---------- step 3: move ----------
+
+def _po_pn() -> tuple[str, str]:
+    return names.old("repo_dir"), names.new("repo_dir")
+
+
+def _repo_move(p: dict, src: str, dst: str) -> None:
+    import project_git
+    import repo_names
+    ws = p["workspace"]
+    try:
+        if p.get("fenced"):
+            # the git dir is the platform's to write (enforce.git: platform): its part is moved directly, without git
+            # and without the project's code; the workspace's part as the project
+            repo_names.move(p["common"], None, src, dst, ("git",))
+            project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "workspace")
+        else:
+            project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "git,workspace")
+    except (project_git.Unavailable, repo_names.Refused) as e:
+        raise Refuse(_("{project}: its platform folders couldn't be moved: {error}", project=p["name"], error=e)) from None
+
+
+def do_repos(j: dict, back: bool = False) -> None:
+    import repo_names
+    po, pn = _po_pn()
+    src, dst = (pn, po) if back else (po, pn)
+    plan = j["plan"]
+    for p in plan["projects"]:
+        _repo_move(p, src, dst)
+    for r in plan["platform_repos"]:
+        common = _now(j, r["common"])
+        top = _now(j, r["top"]) if r.get("top") else None
+        try:
+            repo_names.move(common, top, src, dst)
+        except repo_names.Refused as e:
+            raise Refuse(_("{repo}: its platform folders couldn't be moved: {error}", repo=r["name"], error=e)) from None
+
+
+def _now(j: dict, path: str) -> pathlib.Path:
+    """Where a path under a folder that moves is at this moment (the moves done so far)."""
+    return pathlib.Path(mp.rewrite(path, mp.pairs({**j, "doing": None})))
+
+
+def _settings_file(j: dict) -> pathlib.Path:
+    s = j["plan"]["settings"]
+    cur = pathlib.Path(s["new"]) if "settings" in j["done"] and s.get("new") else pathlib.Path(s["old"])
+    return hubconf.config_dir() / cur.name
+
+
+def _rewrite_settings(j: dict, pairs: list[tuple[str, str]]) -> None:
+    f = _settings_file(j)
+    text = f.read_text()
+    j.setdefault("rewrites", {}).setdefault("settings_text", text)
+    save(j)
+    new = mp.rewrite(text, pairs)
+    if new != text:
+        hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+    hubconf._cfg = None
+
+
+def _rename(old: str, new: str) -> None:
+    if os.path.lexists(new) and not os.path.lexists(old):
+        return   # done before an interruption
+    if os.path.islink(old) and os.path.isdir(new):
+        return
+    os.rename(old, new)
+
+
+def do_folder(j: dict, key: str) -> None:
+    e = j["plan"][key]
+    if not e.get("new") or e.get("inside"):
+        return
+    _rename(e["old"], e["new"])
+    _rewrite_settings(j, [(e["old"], e["new"])])
+
+
+def undo_folder(j: dict, key: str) -> None:
+    e = j["plan"][key]
+    if not e.get("new") or e.get("inside"):
+        return
+    if os.path.isdir(e["new"]) and not os.path.lexists(e["old"]):
+        os.rename(e["new"], e["old"])
+    f = _settings_file(j)
+    if f.exists():
+        text = f.read_text()
+        if (new := mp.rewrite(text, [(e["new"], e["old"])])) != text:
+            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+    hubconf._cfg = None
+
+
+def _commit_config(message: str, *paths: str) -> None:
+    r = subprocess.run([str(BIN / "commit-hub-files.sh"), message, *paths], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refuse(_("the config repo's commit failed: {error}", error=(r.stderr or r.stdout).strip()[-400:]))
+
+
+def do_settings(j: dict) -> None:
+    s = j["plan"]["settings"]
+    cfg = hubconf.config_dir()
+    old, new = cfg / pathlib.Path(s["old"]).name, cfg / names.new("config_file")
+    pairs = mp.pairs({**j, "doing": None})
+    if s.get("new") and old.exists() and not new.exists():
+        text = old.read_text()
+        j.setdefault("rewrites", {}).setdefault("settings_text", text)
+        save(j)
+        hubconf.write_atomic(new, mp.rewrite(text, pairs), mode=os.stat(old).st_mode & 0o7777)
+        old.unlink()
+        hubconf._cfg = None
+        _commit_config(f"config: {old.name} becomes {new.name} (migrate-names)", old.name, new.name)
+    elif not s.get("new"):
+        _rewrite_settings(j, pairs)
+        _commit_config("config: the settings name the new paths (migrate-names)", old.name)
+
+
+def settings_follow(j: dict, key: str) -> None:
+    """The settings' values under the folder that just moved, at its new place (committed in the render)."""
+    e = j["plan"][key]
+    _rewrite_settings(j, [(e["old"], e["new"])])
+
+
+def undo_settings(j: dict) -> None:
+    s = j["plan"]["settings"]
+    cfg = hubconf.config_dir()
+    old_name = pathlib.Path(s["old"]).name
+    text = (j.get("rewrites") or {}).get("settings_text")
+    if text is None:
+        return
+    new = cfg / names.new("config_file")
+    hubconf.write_atomic(cfg / old_name, text)
+    if s.get("new") and new.exists():
+        new.unlink()
+    hubconf._cfg = None
+    _commit_config(f"config: back to {old_name} (migrate-names --rollback)", old_name,
+                   *([new.name] if s.get("new") else []))
+
+
+def do_instance(j: dict) -> None:
+    e = j["plan"]["instance"]
+    if not e.get("new"):
+        return
+    _rename(e["old"], e["new"])
+    if not os.path.lexists(e["old"]):
+        os.symlink(e["new"], e["old"])
+    j["sub"] = "linked"
+    j["instance"] = e["new"]
+    save(j)
+    stop_point("instance:link")
+    pointer = pathlib.Path(j["plan"]["checkout"]["old"]) / ".hub-home"
+    if pointer.exists():
+        text = pointer.read_text()
+        if (new := mp.rewrite(text, [(e["old"], e["new"])])) != text:
+            mp.write_atomic(pointer, new)
+    settings_follow(j, "instance")
+
+
+def undo_instance_paths(j: dict, checkout: str) -> None:
+    e = j["plan"]["instance"]
+    if not e.get("new"):
+        return
+    pointer = pathlib.Path(checkout) / ".hub-home"
+    if pointer.exists():
+        text = pointer.read_text()
+        if (new := mp.rewrite(text, [(e["new"], e["old"])])) != text:
+            mp.write_atomic(pointer, new)
+    if os.path.islink(e["old"]):
+        os.unlink(e["old"])
+    if os.path.isdir(e["new"]) and not os.path.lexists(e["old"]):
+        os.rename(e["new"], e["old"])
+    j["instance"] = e["old"]
+
+
+def _worktrees(common: pathlib.Path) -> list[pathlib.Path]:
+    import repo_names
+    return [t for _a, t in repo_names.worktree_tops(common)]
+
+
+def do_checkout(j: dict) -> None:
+    e = j["plan"]["checkout"]
+    if not e.get("new") or not j["answers"].get("checkout"):
+        return
+    old, new = e["old"], e["new"]
+    tops = [str(t) for t in _worktrees(pathlib.Path(old) / ".git")]
+    _rename(old, new)
+    if not os.path.lexists(old):
+        os.symlink(new, old)
+    j["sub"] = "linked"
+    save(j)
+    moved = [mp.rewrite(t, [(old, new)]) for t in tops]
+    if moved:
+        r = _git(new, "worktree", "repair", *moved)
+        if r.returncode != 0:
+            say(_("  git worktree repair: {error}", error=r.stderr.strip()[:300]))
+    import runtime_ports
+    for o, n in [(old, new), *zip(tops, moved)]:
+        runtime_ports.folder_moved(o, n)
+    settings_follow(j, "checkout")
+
+
+def undo_checkout_paths(j: dict) -> None:
+    e = j["plan"]["checkout"]
+    if not e.get("new") or not j["answers"].get("checkout"):
+        return
+    old, new = e["old"], e["new"]
+    if os.path.islink(old):
+        os.unlink(old)
+    if os.path.isdir(new) and not os.path.lexists(old):
+        os.rename(new, old)
+    tops = [str(t) for t in _worktrees(pathlib.Path(old) / ".git")]
+    back = [mp.rewrite(t, [(new, old)]) for t in tops]
+    if back:
+        _git(old, "worktree", "repair", *back)
+
+
+def do_origin(j: dict) -> None:
+    e = j["plan"]["origin"]
+    if not e.get("new") or not j["answers"].get("origin"):
+        return
+    _rename(e["old"], e["new"])
+    if not os.path.lexists(e["old"]):
+        os.symlink(e["new"], e["old"])
+    co = inv.here(j["plan"], "checkout", "checkout" in j["done"])
+    _git(co, "remote", "set-url", "origin", e.get("url_new") or e["new"])
+    settings_follow(j, "origin")
+
+
+def undo_origin_paths(j: dict, checkout: str) -> None:
+    e = j["plan"]["origin"]
+    if not e.get("new") or not j["answers"].get("origin"):
+        return
+    if os.path.islink(e["old"]):
+        os.unlink(e["old"])
+    if os.path.isdir(e["new"]) and not os.path.lexists(e["old"]):
+        os.rename(e["new"], e["old"])
+    _git(checkout, "remote", "set-url", "origin", e["url"])
+
+
+def _building(new: str) -> str:
+    return new.rstrip("/") + ".building"
+
+
+def do_venv(j: dict) -> None:
+    e = j["plan"]["venv"]
+    if not e.get("new"):
+        return
+    if os.path.exists(os.path.join(e["new"], mp.VENV_PY)):
+        return
+    tmp = _building(e["new"])
+    shutil.rmtree(tmp, ignore_errors=True)
+    co = inv.here(j["plan"], "checkout", "checkout" in j["done"])
+    env = names.env_set(names.env_unset(dict(os.environ), "PYTHON"), "PYTHON", os.path.join(tmp, mp.VENV_PY))
+    setup = str(co / "bin" / "setup-python")
+    r = subprocess.run([setup], env=env, capture_output=True, text=True)
+    if r.returncode == 0:
+        r = subprocess.run([setup, "--check"], env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Refuse(_("building the new venv failed: {error}", error=(r.stderr or r.stdout).strip()[-400:]))
+    j["sub"] = "built"
+    save(j)
+    stop_point("venv:built")
+    os.rename(tmp, e["new"])
+
+
+def undo_venv(j: dict) -> None:
+    e = j["plan"]["venv"]
+    if not e.get("new"):
+        return
+    shutil.rmtree(_building(e["new"]), ignore_errors=True)
+    if os.path.isdir(e["new"]) and os.path.isdir(e["old"]):
+        shutil.rmtree(e["new"], ignore_errors=True)
+
+
+def exec_fresh(j: dict, flag: str, checkout: pathlib.Path, pin_old: bool) -> None:
+    """Steps 4 and 5 (or the rollback's re-render) from a fresh process on checkout: hubconf's paths and sys.executable
+    are read at start. The scheduler lock's fd goes along."""
+    fd = j.get("lock_fd")
+    if isinstance(fd, int):
+        os.set_inheritable(fd, True)
+    pairs = mp.pairs(j)
+    env = names.env_strip(os.environ)
+    env = mp.moved_env(env, [(n, o) for o, n in pairs]) if pin_old else mp.moved_env(env, pairs)
+    for k in ("MIGRATE_STOP_AT",):
+        if (v := names.env(k)):
+            names.env_set(env, k, v)
+    env[names.env_names("MIGRATE_EXEC")[1]] = "1"
+    if pin_old and (py := os.path.join(j["plan"]["venv"]["old"], mp.VENV_PY)) and os.path.exists(py):
+        names.env_set(env, "PYTHON", py)
+    os.chdir(pathlib.Path.home())
+    sys.stdout.flush()
+    entry = str(checkout / "bin" / "brunna")
+    os.execve(entry, [entry, "migrate-names", flag], env)
+
+
+# ---------- step 4: render ----------
+
+def _hub(*args: str, write_only: bool = True, pass_fds=()) -> subprocess.CompletedProcess:
+    # never the pin --rollback runs under (the renderers write the platform's variables into what they render)
+    env = names.env_unset(dict(os.environ), "PYTHON")
+    if write_only:
+        names.env_set(env, "UNITS_WRITE_ONLY", "1")
+    return subprocess.run([*hubconf.launch(BIN / "agenthub"), *args], env=env, capture_output=True, text=True,
+                          pass_fds=pass_fds)
+
+
+def repoint_links(j: dict, pairs: list[tuple[str, str]]) -> list[str]:
+    """Every link in the trees the inventory reads whose target names a moved folder, pointed at the new place."""
+    plan, out = j["plan"], []
+    co = pathlib.Path(hubconf.MAIN)
+    folders = [co, co / ".logs", co / ".state", co / ".state" / "status"]
+    folders += _worktrees(co / ".git")
+    folders += [pathlib.Path(p["workspace"]) for p in plan["projects"]]
+    for d in folders:
+        if not d.is_dir() or d.is_symlink():
+            continue
+        for e in sorted(d.iterdir()):
+            if not e.is_symlink():
+                continue
+            target = os.readlink(e)
+            if (new := mp.rewrite(target, pairs)) != target:
+                tmp = e.with_name(f".{e.name}.{os.getpid()}.link")
+                os.symlink(new, tmp)
+                os.replace(tmp, e)
+                out.append(str(e))
+    return out
+
+
+def _git_configs(j: dict, pairs) -> None:
+    """The platform-owned repos' .git/config with the old paths (the config repo's hooks path included)."""
+    for r in j["plan"]["platform_repos"]:
+        f = inv.relocate(j["plan"], r["common"], True) / "config"
+        f = f if f.is_file() else None
+        if f is None:
+            continue
+        text = f.read_text()
+        if (new := mp.rewrite(text, pairs)) != text:
+            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+    cfg = hubconf.config_dir()
+    if (cfg / ".git").is_dir():
+        _git(cfg, "config", "core.hooksPath", str(hubconf.MAIN / "githooks" / "config"))
+
+
+def owners_class(j: dict, pairs, back: bool) -> list[str]:
+    """The owner's files and the user-level ones: each change shown (a user-level file by line only) and made on its
+    own yes. Returns what was left."""
+    import difflib
+    import runtime_ports
+    left, done_ = [], j.setdefault("owners", {})
+    plan = j["plan"]
+    co = plan["checkout"]
+    if co.get("new") and j["answers"].get("checkout"):
+        o, n = (co["new"], co["old"]) if back else (co["old"], co["new"])
+        tops = [str(t) for t in _worktrees(pathlib.Path(hubconf.MAIN) / ".git")]
+        pending = runtime_ports.folder_moved(o, n, user_files=True, apply=False)
+        for t in tops:
+            pending += runtime_ports.folder_moved(mp.rewrite(t, [(n, o)]), t, user_files=True, apply=False)
+        if pending and (back and done_.get("folder_entries") or not back):
+            say(_("  your coding agents' entries for the checkout's folders ({n}):", n=len(pending)))
+            for r in pending:
+                say(f"    {r.get('runtime')}: {r.get('file', '')}  {r['from']} -> {r['to']}")
+            if ask(_("move them?")):
+                runtime_ports.folder_moved(o, n, user_files=True)
+                for t in tops:
+                    runtime_ports.folder_moved(mp.rewrite(t, [(n, o)]), t, user_files=True)
+                done_["folder_entries"] = True
+            else:
+                left.append(_("your coding agents' entries for the checkout"))
+    # the user-level files: hooks through user-settings --update; any other old path by file and line
+    hits = [h for f in runtime_ports.settings_files() for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(pairs))]
+    if hits or done_.get("user_settings"):
+        say(_("  the platform's entries in your coding agents' user settings name the old paths:"))
+        for h in hits:
+            say(f"    {h['where']}: {h['what']}")
+        if ask(_("update them?")):
+            _hub("user-settings", "--update", write_only=False)
+            for h in hits:
+                f = pathlib.Path(h["where"])
+                text = f.read_text()
+                if (new := mp.rewrite(text, pairs)) != text:
+                    hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+            done_["user_settings"] = True
+        else:
+            left.append(_("your coding agents' user settings"))
+    # the owner's own files: config (services.tsv, the registry, notes), rules files' lines outside the platform's block
+    files = []
+    cfg = hubconf.config_dir()
+    for f in sorted(cfg.rglob("*")) if cfg.is_dir() else []:
+        if ".git" in f.relative_to(cfg).parts or not f.is_file() or f.name in names.all("config_file"):
+            continue
+        files.append(f)
+    import runtime_ports as rp
+    for d in [pathlib.Path(hubconf.MAIN), *(pathlib.Path(p["workspace"]) for p in plan["projects"])]:
+        files += [d / n for n in rp.rules_file_names() if (d / n).is_file() and not (d / n).is_symlink()]
+    changed_cfg = []
+    for f in files:
+        text = inv._read_text(f)
+        if text is None:
+            continue
+        new = _env_spelling(mp.rewrite(text, pairs), back) if f.is_relative_to(cfg) else mp.rewrite(text, pairs)
+        if new == text:
+            continue
+        say("".join(difflib.unified_diff(text.splitlines(True), new.splitlines(True), str(f), str(f), n=0)))
+        if ask(_("change {file} so?", file=f)):
+            j.setdefault("rewrites", {}).setdefault("owner_files", {}).setdefault(str(f), text)
+            save(j)
+            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+            if f.is_relative_to(cfg):
+                changed_cfg.append(str(f.relative_to(cfg)))
+        else:
+            left.append(str(f))
+    if changed_cfg:
+        _commit_config("config: the owner's files name the new paths (migrate-names)", *changed_cfg)
+    save(j)
+    return left
+
+
+def _env_spelling(text: str, back: bool) -> str:
+    """The platform's variables in an owner's file in the new spelling (or back)."""
+    import re
+    olds = sorted({names.env_old(x)[:-len(x)] for x in ("ROOT", "PROJECT")})
+    if back:
+        return text
+    return re.sub(r"\b(?:" + "|".join(map(re.escape, olds)) + r")(?=[A-Z][A-Z_]*)", names.ENV_NEW, text)
+
+
+def _needles(pairs):
+    import re
+    home = str(pathlib.Path.home())
+    out = []
+    for old, _new in pairs:
+        forms = {old} | ({"~" + old[len(home):]} if old.startswith(home + "/") else set())
+        out.append((old, re.compile("(?:" + "|".join(map(re.escape, sorted(forms, key=len, reverse=True)))
+                                    + r")(?![\w.-])")))
+    return out
+
+
+def do_render(j: dict, back: bool = False) -> None:
+    fd = take_lock(j)
+    pairs = mp.pairs(j)
+    if back:
+        pairs = [(n, o) for o, n in pairs]
+    # the old command's wrapper (the new one is written by install-cli), and the units of the other spelling
+    for d in dict.fromkeys([pathlib.Path.home() / ".local" / "bin", hubconf.cli_folder()]):
+        w = d / names.old("cli")
+        if back:
+            saved = (j.get("rewrites") or {}).get("wrappers", {}).get(str(w))
+            if saved is not None and not w.exists():
+                hubconf.write_atomic(w, mp.rewrite(saved, pairs), mode=0o755)
+        elif w.is_file() and not w.is_symlink():
+            j.setdefault("rewrites", {}).setdefault("wrappers", {})[str(w)] = w.read_text()
+            save(j)
+            w.unlink()
+    units = Units()
+    cur = names.current("unit")
+    if not back:
+        for label in units.platform():
+            if not label.startswith(cur) and not label.startswith(names.unit_label("", cur)):
+                units.remove(label)
+    # the registry's index names the config folder it was built from (.shared/registry: rebuilt)
+    r = subprocess.run([*hubconf.launch(BIN / "registry.py"), "check", "--rebuild"], capture_output=True, text=True)
+    if r.returncode != 0:
+        say(_("  registry: {error}", error=(r.stderr or r.stdout).strip()[-600:]))
+    steps = [("init", "--scheduler-only"), ("config", "apply"), ("install-cli",)]
+    for args in steps:
+        r = _hub(*args, pass_fds=(fd,))
+        if r.returncode != 0:
+            say(_("  {cli} {args}: {error}", cli=names.current("cli"), args=" ".join(args),
+                  error=(r.stderr or r.stdout).strip()[-600:]))
+    if not back:
+        _rewrite_settings(j, pairs)
+        _commit_config("config: the settings name the new paths (migrate-names)", _settings_file(j).name)
+    _git_configs(j, pairs)
+    for link in repoint_links(j, pairs):
+        say(_("  link re-pointed: {link}", link=link))
+    for p in j["plan"]["projects"]:
+        ws = p["workspace"]
+        r = subprocess.run([str(BIN / "sync-local-setup.sh"), ws], cwd=ws, capture_output=True, text=True)
+        if r.returncode != 0:
+            say(_("  sync-local-setup {project}: {error}", project=p["name"],
+                  error=(r.stderr or r.stdout).strip()[-300:]))
+    left = owners_class(j, pairs, back)
+    j["left"] = left
+
+
+# ---------- step 5: start and verify ----------
+
+def do_start(j: dict) -> None:
+    units = Units()
+    keep = units.watchdog()
+    started, failed = [], []
+    for label in units.platform():
+        if label in keep:
+            continue
+        if (why := units.start(label)) is None:
+            started.append(label)
+        else:
+            failed.append(f"{label}: {why}")
+    for label in keep & set(units.platform()):
+        units.stop(label)
+        units.start(label)
+    j["started"] = started
+    save(j)
+    t0 = time.time()
+    release(j)
+    say(_("  {n} units started", n=len(started)))
+    for f in failed:
+        say(_("  ✗ {what}", what=f))
+    if units.sim:
+        return
+    tick = hubconf.STATE / "scheduler-tick.json"
+    end = time.monotonic() + TICK_WAIT_S
+    while time.monotonic() < end:
+        try:
+            if tick.stat().st_mtime > t0 and not json.loads(tick.read_text()).get("running"):
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(10)
+    say(_("  no scheduler tick came in {minutes} minutes; doctor says why", minutes=TICK_WAIT_S // 60))
+
+
+def bus_count(db: pathlib.Path) -> int | None:
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            return con.execute("SELECT count(*) FROM events").fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+
+
+def verify(j: dict | None) -> int:
+    plan = j["plan"] if j else inv.layout()
+    after = bool(j)
+    hits = inv.scan(plan, after=after)
+    bad = inv.blocking(hits, after=True) if after else [h for h in hits if h["cls"] != "history"]
+    if j and plan["venv"].get("new"):
+        old_py = plan["venv"]["old"]
+        for _l, f in inv.unit_files(hubconf.STATE):
+            text = inv._read_text(f) or ""
+            if old_py + "/" in text:
+                bad.append(inv.hit("rewritten", f, _("names the old venv's interpreter")))
+    if j and j.get("bus_events") is not None:
+        n = bus_count(hubconf.bus_db())
+        if n is None or n < j["bus_events"]:
+            bad.append(inv.hit("unknown", hubconf.bus_db(),
+                               _("the bus has {n} events; it had {was} before", n=n, was=j["bus_events"])))
+    for h in bad:
+        say(f"  ✗ [{h['cls']}] {h['where']}: {h['what']}")
+    if bad:
+        if j:
+            j["status"] = "verify-failed"
+            save(j)
+        say(_("✗ {n} {n:place|places} still use the old names; put them right and run {cli} migrate-names --verify "
+              "again, or --rollback", n=len(bad), cli=names.current("cli")))
+        return FAILED
+    import upgrade
+    inv.write_stamp(upgrade.describe(), "migrate-names")
+    if j:
+        j["status"] = "verified"
+        mark_done(j, "verify")
+    say(_("✓ nothing is found by the old names any more (the links stay until {cli} migrate-names --finish)",
+          cli=names.current("cli")))
+    return OK
+
+
+# ---------- the dry run ----------
+
+CLASS_TEXT = {
+    "moved": _("moved"), "rewritten": _("rewritten by the platform"), "rebuilt": _("rebuilt"),
+    "owner's": _("yours: shown and asked"), "foreign": _("not the platform's: left, for you to look at"),
+    "history": _("kept"), "unknown": _("refuses"),
+}
+
+
+def show_plan(plan: dict, hits: list[dict]) -> None:
+    say(_("The folders that move:"))
+    for key, old, new in inv.moving(plan):
+        say(f"  {key}: {old} -> {new}")
+    if plan["settings"].get("new"):
+        say(f"  settings: {plan['settings']['old']} -> {plan['settings']['new']}")
+    for key in ("checkout", "origin", "instance", "bus", "evals"):
+        e = plan.get(key) or {}
+        if e.get("old") and not e.get("new"):
+            say(_("  {key}: {path} keeps its name", key=key, path=e["old"]))
+    by: dict[str, list[dict]] = {}
+    for h in hits:
+        by.setdefault(h["cls"], []).append(h)
+    for cls in inv.CLASSES:
+        if by.get(cls):
+            say(f"\n{cls} ({CLASS_TEXT[cls]}):")
+            for h in by[cls]:
+                say(f"  {h['where']}: {h['what']}")
+    if (s := inv.secrets_note(plan)):
+        say("\n" + _("Secret files are never read, so a path in one can't be found; look at these yourself:"))
+        for name in s:
+            say(f"  {name}")
+
+
+# ---------- the commands ----------
+
+def run_steps(j: dict) -> int:
+    """From the first step not done, as far as this process goes."""
+    table = {
+        "stop": do_stop, "repos": do_repos,
+        "bus": lambda j: do_folder(j, "bus"), "evals": lambda j: do_folder(j, "evals"),
+        "settings": do_settings, "instance": do_instance, "checkout": do_checkout, "origin": do_origin,
+        "venv": do_venv, "render": do_render, "start": do_start,
+    }
+    for step in STEPS:
+        if step in j["done"]:
+            continue
+        if step == "render" and not fresh_process(j):
+            # steps 4 and 5 from a fresh process on the new checkout and venv
+            co = inv.here(j["plan"], "checkout", "checkout" in j["done"])
+            exec_fresh(j, "--resume", co, pin_old=False)
+        if step == "verify":
+            say(_("Verifying:"))
+            return verify(j)
+        say(_("{step}:", step=step))
+        begin(j, step)
+        table[step](j)
+        mark_done(j, step)
+        stop_point(step)
+    return OK
+
+
+def cmd_apply() -> int:
+    if mp.migration_open():
+        raise Refuse(_("a migration has begun already: {cli} migrate-names --resume, or --rollback",
+                       cli=names.current("cli")))
+    if inv.stamp():
+        say(_("this instance is migrated already"))
+        return OK
+    plan = inv.layout()
+    hits = inv.scan(plan)
+    if (why := preflight(plan, hits, fresh=True)):
+        raise Refuse("\n  ".join([_("refused:"), *why]))
+    if not inv.moving(plan) and not plan["settings"].get("new") and not [h for h in hits if h["cls"] != "history"]:
+        return verify(None)
+    show_plan(plan, hits)
+    answers = {"checkout": False, "origin": False}
+    if plan["checkout"].get("new"):
+        answers["checkout"] = ask(_("move the checkout {old} to {new}?", old=plan["checkout"]["old"],
+                                    new=plan["checkout"]["new"]))
+    if plan["origin"].get("new"):
+        answers["origin"] = ask(_("rename its origin {old} to {new}?", old=plan["origin"]["old"],
+                                  new=plan["origin"]["new"]))
+    if not answers["checkout"]:
+        plan["checkout"]["new"] = None
+    if not answers["origin"]:
+        plan["origin"]["new"] = None
+    if not ask(_("stop everything now and migrate (a few minutes)?")):
+        return REFUSED
+    j = {"status": "running", "plan": plan, "answers": answers, "done": [], "instance": plan["instance"]["old"],
+         "bus_events": bus_count(hubconf.bus_db()), "started_at": time.time()}
+    save(j)
+    os.chdir(pathlib.Path.home())
+    return run_steps(j)
+
+
+def cmd_resume() -> int:
+    j = journal()
+    if j.get("status") in ("finished", "rolled-back"):
+        raise Refuse(_("the migration is {status}; nothing to resume", status=j["status"]))
+    if j.get("rollback"):
+        raise Refuse(_("a rollback has begun: {cli} migrate-names --rollback", cli=names.current("cli")))
+    if j.get("status") == "verify-failed" or "start" in j["done"]:
+        return verify(j)
+    if "stop" in j["done"] and not holds_lock(j):
+        # an interrupted run's process is gone, and its lock with it: stop again before going on
+        if (s := sessions_open()):
+            raise Refuse(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
+        say(_("stop (again):"))
+        do_stop(j)
+    return run_steps(j)
+
+
+def cmd_rollback() -> int:
+    j = journal()
+    if j.get("status") == "finished":
+        raise Refuse(_("the migration is finished (the links and the old venv are gone): it can't be rolled back"))
+    if j.get("status") == "rolled-back":
+        say(_("rolled back already"))
+        return OK
+    plan = j["plan"]
+    if j.get("rollback") != "paths-undone":
+        j["rollback"] = "begun"
+        save(j)
+        if "stop" in j["done"] or j.get("doing") == "stop":
+            say(_("stop (again):"))
+            if (s := sessions_open()):
+                raise Refuse(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
+            do_stop(j)
+        # what needs the platform's code, at the places as they are now
+        if "render" in j["done"] or j.get("doing") == "render":
+            for f, text in ((j.get("rewrites") or {}).get("owner_files") or {}).items():
+                p = pathlib.Path(mp.rewrite(f, mp.pairs(j)))
+                if p.exists():
+                    hubconf.write_atomic(p, text, mode=os.stat(p).st_mode & 0o7777)
+        for step in ("settings", "evals", "bus", "repos"):
+            if step in j["done"] or j.get("doing") == step:
+                say(_("undo {step}:", step=step))
+                {"settings": undo_settings, "evals": lambda j: undo_folder(j, "evals"),
+                 "bus": lambda j: undo_folder(j, "bus"), "repos": lambda j: do_repos(j, back=True)}[step](j)
+                j["done"] = [s for s in j["done"] if s != step]
+                save(j)
+        if (j.get("rewrites") or {}).get("owner_files"):
+            cfg = hubconf.config_dir()
+            rel = [str(pathlib.Path(mp.rewrite(f, mp.pairs(j))).relative_to(cfg))
+                   for f in j["rewrites"]["owner_files"] if pathlib.Path(mp.rewrite(f, mp.pairs(j))).is_relative_to(cfg)]
+            if rel:
+                _commit_config("config: the owner's files back as they were (migrate-names --rollback)", *rel)
+        # the moves themselves: plain renames, then the old checkout's code takes over
+        say(_("undo the moves:"))
+        undo_venv(j)
+        old_co = plan["checkout"]["old"]
+        undo_origin_paths(j, inv.here(plan, "checkout", "checkout" in j["done"]))
+        undo_checkout_paths(j)
+        undo_instance_paths(j, old_co)
+        j["done"] = [s for s in j["done"] if s not in ("venv", "origin", "checkout", "instance", "render", "start",
+                                                        "verify")]
+        j["rollback"] = "paths-undone"
+        j.pop("doing", None)
+        save(j)
+        exec_fresh(j, "--rollback", pathlib.Path(old_co), pin_old=True)
+    # on the old checkout and venv: render back, start
+    say(_("render (back):"))
+    j["done"] = [s for s in j["done"] if s != "render"]
+    do_render(j, back=True)
+    if (folder := plan["checkout"].get("new")) and j["answers"].get("checkout"):
+        import runtime_ports
+        runtime_ports.folder_moved(folder, plan["checkout"]["old"])
+    say(_("start:"))
+    do_start(j)
+    j["status"] = "rolled-back"
+    j["done"] = []
+    save(j)
+    say(_("✓ rolled back: everything is where it was"))
+    return OK
+
+
+def cmd_finish() -> int:
+    j = journal()
+    if j.get("status") != "verified":
+        raise Refuse(_("finish only after a verified migration ({cli} migrate-names --verify)",
+                       cli=names.current("cli")))
+    if verify(j) != OK:
+        return FAILED
+    plan = j["plan"]
+    started = j.get("started_at") or 0
+    mine = _ancestors()
+    for pid, (_pp, cmd) in _ps().items():
+        if pid not in mine and any(o + "/" in cmd for o, _n in mp.pairs(j)) and _started_before(pid, started):
+            raise Refuse(_("pid {pid} started before the migration and names an old path: {command}", pid=pid,
+                           command=cmd[:160]))
+    for key, old, _new in inv.moving(plan):
+        if key != "venv" and os.path.islink(old):
+            os.unlink(old)
+            say(_("  link removed: {path}", path=old))
+    v = plan["venv"]
+    if v.get("new") and os.path.isdir(v["old"]) and not os.path.islink(v["old"]):
+        shutil.rmtree(v["old"])
+        say(_("  old venv removed: {path}", path=v["old"]))
+    # what named a link by its path (a sandbox's deny of every entry under git_origin) is rendered again
+    r = _hub("config", "apply", write_only=False)
+    if r.returncode != 0:
+        say(_("  {cli} {args}: {error}", cli=names.current("cli"), args="config apply",
+              error=(r.stderr or r.stdout).strip()[-600:]))
+    rc = verify(j)
+    if rc == OK:
+        j["status"] = "finished"
+        save(j)
+    return rc
+
+
+def _started_before(pid: int, t: float) -> bool:
+    """The process started before t (ps's elapsed time, [[dd-]hh:]mm:ss, which both systems' ps print)."""
+    r = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True)
+    text = r.stdout.strip()
+    try:
+        days, _sep, rest = text.rpartition("-")
+        secs = 0
+        for part in rest.split(":"):
+            secs = secs * 60 + int(part)
+        secs += int(days or 0) * 86400
+    except ValueError:
+        return True   # can't be told: as if it did
+    return time.time() - secs < t
+
+
+def cmd_dry_run() -> int:
+    try:
+        j = mp.read_journal()
+    except ValueError as e:
+        raise Refuse(_("the journal {journal} can't be read: {error}", journal=mp.journal_path(), error=e)) from None
+    if j and mp.migration_open():
+        say(_("a migration has begun ({status}; done: {done}): {cli} migrate-names --resume, or --rollback",
+              status=j.get("status"), done=", ".join(j.get("done") or []) or "-", cli=names.current("cli")))
+        return OK
+    plan = inv.layout()
+    hits = inv.scan(plan)
+    show_plan(plan, hits)
+    why = preflight(plan, hits, fresh=True)
+    if why:
+        say("\n" + _("It would refuse now:"))
+        for w in why:
+            say(f"  {w}")
+        return REFUSED
+    say("\n" + _("Nothing refuses: {cli} migrate-names --apply does it, with every session closed",
+                 cli=names.current("cli")))
+    return OK
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] in (["-h"], ["--help"]):
+        print(_(__doc__))
+        return 0
+    flags = {a for a in argv if a.startswith("--")}
+    known = {"--apply", "--resume", "--rollback", "--finish", "--verify"}
+    if flags - known or len(flags) > 1 or len(argv) != len(flags):
+        print(_(__doc__), file=sys.stderr)
+        return 2
+    try:
+        if "--apply" in flags:
+            return cmd_apply()
+        if "--resume" in flags:
+            return cmd_resume()
+        if "--rollback" in flags:
+            return cmd_rollback()
+        if "--finish" in flags:
+            return cmd_finish()
+        if "--verify" in flags:
+            j = mp.read_journal()
+            return verify(j if j and j.get("status") not in ("rolled-back",) else None)
+        return cmd_dry_run()
+    except Refuse as e:
+        print(f"{names.current('cli')} migrate-names: {e}", file=sys.stderr)
+        return REFUSED
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

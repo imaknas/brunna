@@ -1,7 +1,8 @@
 # Finishing the rename on an existing instance
 
-Status (12-08): design, not built; revised after four blind reviews (all their findings folded in below; the third's on dropping the readers moved that
-work out of this design, see "Later"). The
+Status (12-08): built (`bin/migrate_names.py`, `bin/migrate_paths.py`, `bin/names_inventory.py`, `bin/repo_names.py`);
+where the code differs from the text below is in "As built". Designed after four blind reviews (all their findings
+folded in below; the third's on dropping the readers moved that work out of this design, see "Later"). The
 owner asked for it on 12-08 ("can't the rename be finished at the root?"). It follows `rename-brunna.md`, whose
 releases (v0.6.0, v0.6.1, v0.7.0) are shipped.
 
@@ -285,6 +286,55 @@ there.
 
 `init` writes the migrated stamp on a fresh install, and `doctor` runs the inventory once on an instance with no stamp
 and writes it on a pass, so a clean instance has one without ever migrating.
+
+## As built (12-08)
+
+Where the build differs from the text above, and why:
+
+- **Refs and the fenced git dir (3.1).** Refs move by file operations (`bin/repo_names.py`: loose refs renamed, the
+  `packed-refs` file rewritten whole, the reflogs moved), not by `git update-ref`, which would run a repo's
+  reference-transaction hook. For a project fenced off its git dir (`enforce.git: platform`), the git-dir part is moved
+  by the migrator itself (no git, no project code, so no one-off profile, which would have been macOS only); the
+  workspace part runs as the project (`project_git.rename_platform_dirs`, the `rename-platform-dirs` op).
+- **A new folder that holds only caches gives way.** A fenced project gets `<workspace>/.brunna/tmp` from the renderers
+  since the switch, so both spellings are there on a real instance. When the new-spelling folder holds only caches
+  (`tmp` and `test` at the workspace level, `cache`, `test-output`, `tmp` in a git dir), it is deleted and the old one
+  renamed into its place; anything else in both still refuses.
+- **The settings (3.2, 3.3).** The bus and evals steps rename their folder and rewrite that one value; the settings step
+  renames the file (through `commit-hub-files.sh`); each later step that moves a folder (the instance, the checkout,
+  the origin) rewrites the values under it right after the move. The render step commits the result. The original text
+  is journalled before the first rewrite, and `--rollback` puts it back as a new commit.
+- **Units.** The write-only mode is the variable `UNITS_WRITE_ONLY` (`hubconf.units_write_only()`), read by
+  render-services, `systemd_units` and init's core-unit install; the migrator stops and starts units itself
+  (`migrate_names.Units`). Under a HOME that isn't the account's, the migrator only records what it would stop and start
+  (`units-simulated.json` in the user state folder) and doesn't wait for a tick: no test ever reaches the account's
+  units. A unit of the other spelling is removed in step 4 (its file and its load), never started.
+- **The re-render (4)** also rebuilds the registry's index (`registry.py check --rebuild`), which names the config
+  folder it was built from and otherwise refuses every `config apply` after the instance moved.
+- **The inventory.** The texts rendered for a runtime's sessions (`.state/rendered-settings/sessions/<project>.<runtime>/
+  <sha>.txt`) are history: the record a session that started under one is checked against. The sandbox policy denies
+  every entry under `git_origin` by name, the link at the origin's old path included, and that deny is wanted, so
+  `--verify` doesn't count the origin's old path while its link stands; `--finish` removes the links, runs `config
+  apply`, then verifies. The old venv isn't counted until `--finish` either. Doctor's quick look reads neither the
+  user-level files nor the projects' hooks and runs no git (the origin's URL is read from `.git/config`).
+- **The owner's class (4)** asks, each on its own terminal yes: the coding agents' per-folder entries (Claude Code's
+  `.claude.json`, Codex's trust) through `runtime_ports.folder_moved(..., user_files=True)`; the user-level settings
+  through `user-settings --update`, plus any other old path in those files (a folder marketplace) rewritten in place,
+  named by file and line only; and each of the owner's own files (config, the lines outside the platform's block of
+  every rules file) shown as a diff, with the old variable spellings in config files moved to `BRUNNA_*`. Not built:
+  re-registering an MCP server registered under the old name (the inventory lists it as the owner's), and the Linux
+  AppArmor check of the new venv's interpreter.
+- **`--resume` and `--rollback`.** `migrate_paths.boot` runs in `bin/agenthub` before hubconf is imported: it repairs
+  the link and the pointer from the journal and re-execs onto the right checkout and venv (the old venv for
+  `--rollback` and for `--resume` before step 3.7; the new ones after). A resume that doesn't hold the scheduler lock
+  (its process died) stops again first; one handed the lock across the exec goes on. `--rollback` undoes the steps that
+  need the platform's code (the owner's files, the settings, evals, bus, the repos) where everything is at that moment,
+  then the moves by plain renames, then execs the old checkout on the old venv to render back and start. Neither
+  re-runs the fresh preflight (the plan is the journal's); both check for open sessions, and the stop waits for every
+  process as in step 2.
+- **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `instance:link`, `venv:built`) ends the process
+  there, honoured only under a HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance;
+  `tests/test_migrate_names_e2e.py`, `_resume.py` and `_rollback.py` run it.
 
 ## Later: dropping the old names from the code
 

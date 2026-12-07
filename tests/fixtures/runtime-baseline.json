@@ -1,5 +1,5 @@
 {
- "bin/agenthub": 1,
+ "bin/agenthub": 3,
  "bin/backup.py": 1,
  "bin/check-claude-login.py": 2,
  "bin/check-secrets.py": 1,
@@ -11,6 +11,8 @@
  "bin/librarian.py": 4,
  "bin/llm.py": 5,
  "bin/merge-hook-settings.py": 10,
+ "bin/migrate_names.py": 7,
+ "bin/migrate_paths.py": 4,
  "bin/onboard-project.sh": 4,
  "bin/recover-project.sh": 2,
  "bin/registry.py": 2,

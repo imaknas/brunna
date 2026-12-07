@@ -37,6 +37,9 @@ brunna 的指令。`brunna --help` 列出你自己會用到的幾個;`brunna <�
                         專案登錄、config apply、排程器、hook、CLI、doctor。先列出 changelog;--check 列完就停
                         (exit 10 = 有新版)。開發用的 checkout 一律不動(bin/upgrade.py)
   brunna init --scheduler-only   只從樣板重裝排程器跟看門狗(upgrade 會跑)
+  brunna migrate-names [--apply | --resume | --rollback | --verify | --finish]
+                        把改名前的實例搬到新名稱:一切停下、搬、重新產生、再啟動(幾分鐘,所有 session
+                        都要關;會先問)。不加旗標只列出計畫(bin/migrate_names.py)
   brunna user-settings [--update]   你的工具設定裡平台自己的項目(你裝的,例如 worktree hook):
                         哪些是舊版寫的;--update 只改寫那些(upgrade 會跑)
   brunna user-settings --install --runtime <名稱>

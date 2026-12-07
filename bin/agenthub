@@ -19,6 +19,10 @@ Getting started:
                         changelog first; --check stops there (exit 10 = an upgrade is there). Never moves a development
                         checkout (bin/upgrade.py)
   brunna init --scheduler-only   only (re)install the scheduler and watchdog from the templates (upgrade runs it)
+  brunna migrate-names [--apply | --resume | --rollback | --verify | --finish]
+                        an instance from before the rename moved to the new names: everything stopped, moved,
+                        rendered again and started (a few minutes, every session closed; asks first). With no flag, the
+                        plan only (bin/migrate_names.py)
   brunna user-settings [--update]   the platform's own entries in your tool settings (installed by you, such as
                         the worktree hooks): which are from an earlier version; --update rewrites only those
                         (upgrade runs it)
@@ -168,6 +172,11 @@ import tempfile
 
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
+if __name__ == "__main__" and sys.argv[1:2] == ["migrate-names"]:
+    # before hubconf, whose paths are read at import: an interrupted migration's way to the instance and the checkout
+    # repaired, and the right checkout and venv running (docs/design/rename-migrate.md, "--rollback and --resume")
+    import migrate_paths
+    migrate_paths.boot(sys.argv[2:], __file__)
 import hubconf  # noqa: E402
 import names  # noqa: E402
 import i18n  # noqa: E402
@@ -3527,6 +3536,9 @@ COMMANDS = {
     "run": lambda argv: subprocess.run([*hubconf.launch(BIN / "schedulectl"), "run", *argv]).returncode,
     "install-cli": cmd_install_cli,
     "upgrade": passthrough("upgrade.py"),
+    # the owner moves an instance from before the rename to the new names (docs/design/rename-migrate.md); in this
+    # process, after migrate_paths.boot above
+    "migrate-names": lambda argv: __import__("migrate_names").main(argv),
     # stdio is the protocol: exec into the server process, no extra layer
     "mcp": lambda argv: os.execv(sys.executable, [sys.executable, str(BIN / "mcp_server.py"), *argv]),
     "owner": lambda argv: subprocess.run([*hubconf.launch(BIN / "owner.py"), *argv]).returncode,

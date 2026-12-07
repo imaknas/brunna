@@ -191,12 +191,16 @@ def relocate(plan: dict, path, after: bool) -> pathlib.Path:
 
 # ---------- searching ----------
 
-def needles(plan: dict) -> list[tuple[str, re.Pattern]]:
+def needles(plan: dict, after: bool = False) -> list[tuple[str, re.Pattern]]:
     """(old path, a pattern for it as a path: absolute, through its real path, and in its ~/ form), for each folder
-    that moves and the old venv. Not followed by more of a name: ~/<old> matches ~/<old>/x, not ~/<old>-bus."""
+    that moves and the old venv. Not followed by more of a name: ~/<old> matches ~/<old>/x, not ~/<old>-bus.
+    after: not the origin's while the link at its old path stands (until --finish): the sandbox policy denies every
+    entry under git_origin by name, the link included, and that deny is wanted."""
     home = str(pathlib.Path.home())
     out = []
-    for _k, old, _new in moving(plan):
+    for k, old, _new in moving(plan):
+        if after and k == "origin" and os.path.islink(old):
+            continue
         forms = {old, os.path.realpath(old) if not os.path.islink(old) else old}
         forms |= {"~" + f[len(home):] for f in list(forms) if f.startswith(home + "/")}
         rx = re.compile("(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + r")(?![\w.-])")
@@ -340,7 +344,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
     hooks through project_git, as the project (hooks False: not read, doctor's quick look)."""
     import repo_names
     import runtime_ports
-    ndl = needles(plan)
+    ndl = needles(plan, after)
     out: list[dict] = []
     po, pn = names.old("repo_dir"), names.new("repo_dir")
 
@@ -348,7 +352,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
     for key, old, new in moving(plan):
         if not after and os.path.lexists(old) and not os.path.islink(old):
             out.append(hit("moved", old, _("moves to {new}", new=new)))
-        if after and os.path.lexists(old) and not os.path.islink(old):
+        if after and key != "venv" and os.path.lexists(old) and not os.path.islink(old):   # the old venv: until --finish
             out.append(hit("moved", old, _("still there; it should have moved to {new}", new=new)))
     s = plan["settings"]
     if s.get("new"):
@@ -397,8 +401,13 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
         rs = state / "rendered-settings"
         if rs.is_dir():
             for f in sorted(rs.rglob("*")):
-                if "saved" not in f.relative_to(rs).parts:
-                    out += _file_hits(f, "rebuilt", ndl)
+                rel = f.relative_to(rs).parts
+                if "saved" in rel:
+                    continue
+                # the texts rendered for a runtime's sessions, by their sha: the record a session that started under
+                # one of them is checked against, kept
+                hist = len(rel) == 3 and rel[0] == "sessions" and f.suffix == ".txt"
+                out += _file_hits(f, "history" if hist else "rebuilt", ndl)
         for f in sorted((checkout / ".shared" / "registry").glob("*.json")) if (checkout / ".shared").is_dir() else []:
             out += _file_hits(f, "rebuilt", ndl)
 
