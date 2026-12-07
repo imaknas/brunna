@@ -426,8 +426,10 @@ Where the build differs from the text above, and why:
   checkout (`records_moved`) and each of the owner's class's answers (the per-folder entries, the user settings, the
   MCP registration) are saved before the act, so an interruption inside it (Ctrl-C at the next question) leaves what
   the rollback has to undo. The undos look before they act (a folder renamed only from where the move would have put
-  it, a record moved only if it is there). An undone settings step drops the text it journalled, so a step run again
-  (a `--resume` after an abandoned rollback) starts from the file as it is then. `--finish` journals `finishing`
+  it, a record moved only if it is there). The settings step makes the new file from the old one as it is when the
+  step runs (the step never changes the old one), never from a copy taken at an earlier step, so an edit the owner
+  made between a stop and `--resume` (`schedulectl set-model`) is kept; a step run again after an abandoned rollback
+  starts from the file as it is then too. `--finish` journals `finishing`
   before it removes the links and the old venv: from there `--rollback` refuses and `--finish` again goes on, its
   first verify skipped.
 - **Every platform module is imported when the command starts**: a step renames the running checkout away from under

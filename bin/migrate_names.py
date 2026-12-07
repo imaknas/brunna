@@ -676,8 +676,6 @@ def _settings_file(j: dict) -> pathlib.Path:
 def _rewrite_settings(j: dict, pairs: list[tuple[str, str]]) -> None:
     f = _settings_file(j)
     text = f.read_text()
-    j.setdefault("rewrites", {}).setdefault("settings_text", text)
-    save(j)
     new = mp.rewrite(text, pairs)
     if new != text:
         hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
@@ -728,14 +726,13 @@ def do_settings(j: dict) -> None:
     old, new = cfg / pathlib.Path(s["old"]).name, cfg / names.new("config_file")
     pairs = mp.pairs({**j, "doing": None})
     if s.get("new"):
-        # again after a stop anywhere in it: the text saved first is what the new file is made from, the old file goes
-        # if it is still there, and both names are committed (a deletion not committed yet included)
+        # again after a stop anywhere in it: the new file is made from the old one as it is now (the step never
+        # changes the old one, and the owner may have since: schedulectl set-model between a stop and --resume), the
+        # old file goes if it is still there, and both names are committed (a deletion not committed yet included)
         if old.exists():
-            text = (j.get("rewrites") or {}).get("settings_text")
-            if text is None:
-                text = old.read_text()
-                j.setdefault("rewrites", {})["settings_text"] = text
-                save(j)
+            text = old.read_text()
+            j.setdefault("rewrites", {})["settings_text"] = text
+            save(j)
             if not new.exists():
                 hubconf.write_atomic(new, mp.rewrite(text, pairs), mode=os.stat(old).st_mode & 0o7777)
             stop_point("settings:written")

@@ -376,6 +376,21 @@ class Undo(Base):
         doc = json.loads((self.cfg / names.old("config_file")).read_text())
         self.assertEqual(doc, {"bus_dir": f"{self.old}/bus", "llm": {"points": {"librarian": "strong"}}})
 
+    def test_the_settings_step_after_a_stop_keeps_an_edit_made_meanwhile(self):
+        """The forward run stopped after the bus step (which rewrote the old file): the owner then changed a model, and
+        the --resume's settings step makes the new file from the old one as it is, the edit with it."""
+        old = self.cfg / names.old("config_file")
+        j = {**self.j, "done": ["stop", "repos", "bus"], "rewrites": {}}
+        old.write_text(json.dumps({"bus_dir": f"{self.old}/bus"}))
+        with mock.patch.object(mn, "save"):
+            mn._rewrite_settings(j, [(f"{self.old}/bus", f"{self.new}/bus")])
+        old.write_text(json.dumps({"bus_dir": f"{self.new}/bus", "llm": {"points": {"librarian": "strong"}}}))
+        with mock.patch.object(mn, "save"), mock.patch.object(mn.mp, "pairs", return_value=[]):
+            mn.do_settings(j)
+        doc = json.loads((self.cfg / names.new("config_file")).read_text())
+        self.assertEqual(doc["llm"], {"points": {"librarian": "strong"}})
+        self.assertFalse(old.exists())
+
     def owner_file(self, written: str) -> pathlib.Path:
         f = self.new / "workspace" / "CLAUDE.local.md"
         f.parent.mkdir(parents=True)
