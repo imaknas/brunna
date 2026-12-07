@@ -201,6 +201,120 @@ class OwnersUnits(Base):
         self.assertEqual(mn.verify(j), mn.FAILED)
 
 
+class UnitsAfterRender(OwnersUnits):
+    def test_a_label_first_written_by_the_render_is_started_on_a_later_stop(self):
+        """A --resume (or --rollback) stops again after the write-only render: a label it wrote, never loaded yet,
+        is the platform's own, not one the owner had stopped."""
+        self.down.clear()
+        old = names.unit_label(names.CORE_UNITS[0], names.old("unit"))
+        if old == self.scheduler:
+            self.skipTest("one spelling")
+        (self.units_dir / f"{self.scheduler}.plist").rename(self.units_dir / f"{old}.plist")
+        j = {"plan": {"venv": {}}, "done": []}
+        mn.do_stop(j)
+        self.assertEqual(j["units_off"], [])
+        j["done"] = ["stop", "repos", "render"]
+        # the render: the old spelling's unit removed, the new one written, not loaded
+        (self.units_dir / f"{old}.plist").unlink()
+        (self.units_dir / f"{self.scheduler}.plist").write_text("x")
+        self.down.add(self.scheduler)
+        self.calls.clear()
+        mn.do_stop(j)
+        self.assertNotIn(self.scheduler, j["units_off"])
+        self.assertIn(self.scheduler, j["units"])
+        mn.do_start(j)
+        self.assertIn(self.scheduler, self.booted())
+        j["done"].append("start")
+        self.assertEqual(mn.verify(j), mn.OK)
+
+
+class Simulated(Base):
+    def test_the_simulated_manager_loads_only_what_was_there_when_it_first_looked(self):
+        (self.units_dir / "local.alpha.web.plist").write_text("x")
+        with mock.patch.object(hubconf, "home_is_the_accounts", return_value=False), \
+                mock.patch.object(sys, "platform", "darwin"):
+            u = mn.Units()
+            self.assertTrue(u.sim)
+            self.assertTrue(u.loaded("local.alpha.web"))
+            (self.units_dir / "local.alpha.tick.plist").write_text("x")   # written later (the render)
+            self.assertFalse(mn.Units().loaded("local.alpha.tick"))
+            u.start("local.alpha.tick")
+            self.assertTrue(u.loaded("local.alpha.tick"))
+            u.stop("local.alpha.web")
+            self.assertFalse(u.loaded("local.alpha.web"))
+
+
+class JournalledFirst(Base):
+    """Each act is saved in the journal before it is done: an interruption in it leaves what a rollback must undo."""
+    def setUp(self):
+        super().setUp()
+        self.o, self.n = str(self.tmp / "co-old"), str(self.tmp / "co-new")
+        os.makedirs(self.o)
+        for p in (mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True),
+                  mock.patch.object(mn, "_worktrees", return_value=[])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def j(self):
+        return {"plan": {"checkout": {"old": self.o, "new": self.n}, "projects": []}, "answers": {"checkout": True},
+                "owners": {}, "done": []}
+
+    def saved(self):
+        return mp.read_journal()
+
+    def test_the_per_folder_entries(self):
+        def moved(o, n, user_files=False, apply=True, errors=None):
+            if apply:
+                raise KeyboardInterrupt
+            return [{"runtime": "claude", "file": "f", "from": o, "to": n}]
+        with mock.patch.object(mn.runtime_ports, "folder_moved", side_effect=moved), \
+                mock.patch.object(mn.runtime_ports, "settings_files", return_value=[]), \
+                self.assertRaises(KeyboardInterrupt):
+            mn.owners_class(self.j(), [(self.o, self.n)], False)
+        self.assertTrue(self.saved()["owners"]["folder_entries"])
+
+    def test_the_user_settings(self):
+        f = self.tmp / "settings.json"
+        f.write_text(f'{{"hook": "{self.o}/bin/x"}}')
+        with mock.patch.object(mn.runtime_ports, "folder_moved", return_value=[]), \
+                mock.patch.object(mn.runtime_ports, "settings_files", return_value=[str(f)]), \
+                mock.patch.object(mn, "_hub", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            mn.owners_class(self.j(), [(self.o, self.n)], False)
+        self.assertTrue(self.saved()["owners"]["user_settings"])
+
+    def test_the_mcp_registration(self):
+        with mock.patch.object(mn.runtime_ports, "folder_moved", return_value=[]), \
+                mock.patch.object(mn.runtime_ports, "settings_files", return_value=[]), \
+                mock.patch.object(mn, "mcp_moves", return_value=["claude"]), \
+                mock.patch.object(mn, "mcp_register_again", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            mn.owners_class(self.j(), [(self.o, self.n)], False)
+        self.assertTrue(self.saved()["owners"]["mcp"])
+
+    def test_the_agents_records_of_the_checkout(self):
+        with mock.patch.object(mn.runtime_ports, "folder_moved", side_effect=KeyboardInterrupt), \
+                mock.patch.object(mn, "settings_follow"), self.assertRaises(KeyboardInterrupt):
+            mn.do_checkout(self.j())
+        self.assertEqual(self.saved()["records_moved"], [[self.o, self.n]])
+
+    def test_a_finish_that_has_begun_cant_be_rolled_back(self):
+        j = {**self.j(), "status": "verified", "done": ["stop", "start"], "plan": {
+            **self.j()["plan"], "venv": {}, "instance": {}, "bus": {}, "evals": {}, "origin": {}}}
+        mp.write_atomic(mp.journal_path(), json.dumps(j))
+        with mock.patch.object(mn, "verify", side_effect=[mn.OK, mn.FAILED]), mock.patch.object(mn, "_ps", return_value={}), \
+                mock.patch.object(mn, "_ancestors", return_value=set()), mock.patch.object(mn, "_hub") as hub:
+            hub.return_value = subprocess.CompletedProcess([], 0, "", "")
+            self.assertEqual(mn.cmd_finish(), mn.FAILED)
+        self.assertTrue(self.saved()["finishing"])
+        with self.assertRaises(mn.Refuse):
+            mn.cmd_rollback()
+        with mock.patch.object(mn, "verify", return_value=mn.OK) as v, mock.patch.object(mn, "_ps", return_value={}), \
+                mock.patch.object(mn, "_ancestors", return_value=set()), mock.patch.object(mn, "_hub") as hub:
+            hub.return_value = subprocess.CompletedProcess([], 0, "", "")
+            self.assertEqual(mn.cmd_finish(), mn.OK, "--finish again goes on")
+        self.assertEqual(v.call_count, 1, "only the verify after the removals")
+
+
 class EntryErrors(Base):
     """A coding agent's settings file that can't be read: the dry run refuses up front, verify names it."""
     def test_an_unreadable_claude_json_is_named(self):
@@ -254,7 +368,9 @@ class Undo(Base):
         (self.cfg / names.new("config_file")).write_text(json.dumps(
             {"bus_dir": f"{self.new}/bus", "llm": {"points": {"librarian": "strong"}}}))   # schedulectl, after
         self.j["rewrites"]["settings"] = json.dumps({"bus_dir": f"{self.old}/bus"})       # what a restore would put
+        self.j["rewrites"]["settings_text"] = "the text before the migration"
         mn.undo_settings(self.j)
+        self.assertNotIn("settings_text", self.j["rewrites"], "a later run of the step reads the file as it is then")
         self.assertFalse((self.cfg / names.new("config_file")).exists())
         doc = json.loads((self.cfg / names.old("config_file")).read_text())
         self.assertEqual(doc, {"bus_dir": f"{self.old}/bus", "llm": {"points": {"librarian": "strong"}}})

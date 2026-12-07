@@ -49,7 +49,9 @@ class Interrupts(e2e.Base):
                    and f.name.rsplit(".", 1)[0].endswith(".web"))
         sim = self.home / ".local" / "state" / NEW / "units-simulated.json"
         sim.parent.mkdir(parents=True, exist_ok=True)
-        sim.write_text(json.dumps({web: "stopped"}) + "\n")
+        # the service manager as the migration first finds it: every unit loaded but the one the owner stopped
+        labels = {f.name.rsplit(".", 1)[0] for f in units.iterdir() if f.suffix in (".plist", ".service", ".timer")}
+        sim.write_text(json.dumps({x: "stopped" if x == web else "started" for x in labels}) + "\n")
         rc, out = self.migrate("--apply")
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.journal()["status"], "verified", out)

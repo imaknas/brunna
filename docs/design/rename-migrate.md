@@ -300,7 +300,7 @@ Where the build differs from the text above, and why:
   since the switch, so both spellings are there on a real instance. When the new-spelling folder holds only caches
   (`tmp` and `test` at the workspace level, `cache`, `test-output`, `tmp` in a git dir), it is deleted and the old one
   renamed into its place; anything else in both still refuses, save a fenced project's workspace folder: its live one
-  is the new spelling's (`policy.platform_dir`), so an old one beside it holding more than caches is stale. It is left
+  is the new spelling's (`policy.platform_dir`), so an old one beside it holding more than caches is stale, even when the live one holds only caches. It is left
   where it is and said, and the inventory classes it *foreign* (left for the owner to look at, named by `--verify`
   until it is deleted), instead of refusing the whole migration.
 - **The settings (3.2, 3.3).** The bus and evals steps rename their folder and rewrite that one value; the settings step
@@ -322,7 +322,8 @@ Where the build differs from the text above, and why:
   folder it was built from and otherwise refuses every `config apply` after the instance moved.
 - **The inventory reads what it can't pass over.** A file is read whole whatever its size (only a binary one, NUL in
   its first 8 KiB, isn't a text the platform writes), a link is read through to its file, and a link to nothing or a
-  file that can't be read is a hit of its own ("not read"), never skipped. A project's linked worktrees are looked at
+  file that can't be read is a hit of its own ("not read"), never skipped; so are a project's git hooks the
+  project's job couldn't read. A project's linked worktrees are looked at
   like its main checkout: the coding agents' settings folders, the rules files, the links at the top. A move the owner
   declined (the checkout, the origin) is written into the migrated stamp (`kept_paths`), and `layout()` doesn't plan
   it again: after `--finish`, `--verify`, doctor and `--apply` work from the instance alone.
@@ -404,6 +405,15 @@ Where the build differs from the text above, and why:
   - The other undos rename a folder from its new path, which the preflight refused to find there before the
     migration (so whatever is there is the migration's), or rewrite links, configs and rules blocks by the journalled
     pairs, whose new paths nothing named before the migration either.
+- **Every act is journalled before it is done**, and undoing one that didn't happen does nothing: the units to stop,
+  each repo's planned record, the settings' text, the wrappers, each owner's file, the coding agents' records of the
+  checkout (`records_moved`) and each of the owner's class's answers (the per-folder entries, the user settings, the
+  MCP registration) are saved before the act, so an interruption inside it (Ctrl-C at the next question) leaves what
+  the rollback has to undo. The undos look before they act (a folder renamed only from where the move would have put
+  it, a record moved only if it is there). An undone settings step drops the text it journalled, so a step run again
+  (a `--resume` after an abandoned rollback) starts from the file as it is then. `--finish` journals `finishing`
+  before it removes the links and the old venv: from there `--rollback` refuses and `--finish` again goes on, its
+  first verify skipped.
 - **Every platform module is imported when the command starts**: a step renames the running checkout away from under
   the process (the checkout's own step; an interrupted `--rollback` run again), after which nothing can be imported
   from it (`tests/test_migrate_names_units.py` checks no function imports one).
@@ -411,9 +421,12 @@ Where the build differs from the text above, and why:
   stop the run half-way: `runtime_ports.folder_moved(..., errors=)` collects it per runtime. The dry run and `--apply`
   refuse on it up front (the checkout's entries are looked at in the preflight), and after the move it is left and
   `--verify` names it until the file is put right.
-- **The units the owner had stopped.** Step 2 asks the service manager about each unit before stopping it; one not
-  loaded is journalled (`units_off`) and neither stopped nor started again, by the start or by a rollback (in either
-  spelling). `--verify` asks about every unit of the platform's there now, the watchdog included, not only those step
+- **The units the owner had stopped.** The first stop asks the service manager about each unit before stopping it;
+  one not loaded is journalled (`units_off`) and neither stopped nor started again, by the start or by a rollback (in
+  either spelling). Only the first: a later stop (a `--resume`, a `--rollback`) finds labels the write-only render
+  wrote and nothing loaded yet, which are the platform's and are started. The test-only simulated manager keeps
+  state as one does: every unit file there when the migration first looks is loaded, one written later isn't until it
+  is started. `--verify` asks about every unit of the platform's there now, the watchdog included, not only those step
   2 stopped, and a failed start of the watchdog counts as any other.
 - **The watchdog's alert** for a half-done migration names the command by its full path in the checkout that holds it
   now (the journal's plan, new or old): stopped between the checkout's rename and its link, the command on `PATH`

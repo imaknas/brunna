@@ -161,6 +161,12 @@ class Units:
         self.sim = not hubconf.home_is_the_accounts()
         self.kind = "systemd" if sys.platform != "darwin" else "launchd"
         self.record = mp.user_state_dir() / "units-simulated.json"
+        if self.sim and not self.record.exists():
+            # as a service manager has them when the migration first looks: every unit file there then is loaded; one
+            # written later (the write-only render's) isn't, until it is started
+            labels = {label for label, _f in inv.unit_files(hubconf.STATE)}
+            mp.write_atomic(self.record, json.dumps({x: "started" for x in sorted(labels)}, indent=1,
+                                                    sort_keys=True) + "\n")
 
     def watchdog(self) -> set[str]:
         return {names.unit_label(names.CORE_UNITS[1], s) for s in names.all("unit")}
@@ -221,8 +227,8 @@ class Units:
 
     def loaded(self, label: str) -> bool:
         """The manager has the unit loaded and enabled, not failed (what a start that worked leaves)."""
-        if self.sim:   # a unit never touched counts as running, as an account's units do
-            return self.states().get(label, "started") == "started"
+        if self.sim:
+            return self.states().get(label) == "started"
         if self.kind == "launchd":
             return self._run("launchctl", "print", f"gui/{os.getuid()}/{label}").returncode == 0
         files = self._files(label)
@@ -502,12 +508,12 @@ def do_stop(j: dict) -> None:
     take_lock(j)
     units = Units()
     keep = units.watchdog()
-    known = set(j.get("units") or []) | set(j.get("units_off") or [])
     here = [label for label in units.platform() if label not in keep]
-    # one the owner had stopped or disabled stays so: recorded the first time it is seen, never started again
-    off = [label for label in here if label not in known and not units.loaded(label)]
-    j["units_off"] = sorted(set(j.get("units_off") or []) | set(off))
-    stopped = [label for label in here if label not in j["units_off"]]
+    if "units_off" not in j:
+        # the first stop only: one the owner had stopped or disabled stays so, never started again. A later stop (a
+        # --resume, a --rollback) sees labels the write-only render wrote, never loaded yet: those are the platform's
+        j["units_off"] = [label for label in here if not units.loaded(label)]
+    stopped = [label for label in here if not owner_off(j, label)]
     j["units"] = sorted(set(j.get("units") or []) | set(stopped))
     save(j)
     for label in stopped:
@@ -689,6 +695,8 @@ def undo_folder(j: dict, key: str) -> None:
         if (new := mp.rewrite(text, [(e["new"], e["old"])])) != text:
             hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
     hubconf._cfg = None
+    (j.get("rewrites") or {}).pop("settings_text", None)
+    save(j)
 
 
 def _commit_config(message: str, *paths: str) -> None:
@@ -753,6 +761,9 @@ def undo_settings(j: dict) -> None:
     else:
         return
     hubconf._cfg = None
+    # undone: a later run of the step (a --resume after an abandoned rollback) reads the file as it is then
+    (j.get("rewrites") or {}).pop("settings_text", None)
+    save(j)
     _commit_config(f"config: back to {old_name} (migrate-names --rollback)", old_name,
                    *([new.name] if s.get("new") else []))
 
@@ -836,11 +847,11 @@ def do_checkout(j: dict) -> None:
     errs: list[dict] = []
     for o, n in [(old, new), *zip(tops, moved)]:
         if o != n:   # a worktree outside the checkout keeps its path
-            if [r for r in runtime_ports.folder_moved(o, n, errors=errs) if r.get("to")]:
-                rec = j.setdefault("records_moved", [])
-                if [o, n] not in rec:
-                    rec.append([o, n])
+            rec = j.setdefault("records_moved", [])   # journalled before: undoing records never moved is a no-op
+            if [o, n] not in rec:
+                rec.append([o, n])
                 save(j)
+            runtime_ports.folder_moved(o, n, errors=errs)
     for e in errs:
         say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
               error=e["error"][:300]))
@@ -1021,6 +1032,8 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             for r in pending:
                 say(f"    {r.get('runtime')}: {r.get('file', '')}  {r['from']} -> {r['to']}")
             if ask(_("move them?")):
+                done_["folder_entries"] = True   # journalled before the act: a rollback undoes what may have begun
+                save(j)
                 errs = []
                 runtime_ports.folder_moved(o, n, user_files=True, errors=errs)
                 for t in tops:
@@ -1047,6 +1060,8 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         for h in hits:
             say(f"    {h['where']}: {h['what']}")
         if ask(_("update them?")):
+            done_["user_settings"] = True
+            save(j)
             _hub("user-settings", "--update", write_only=False)
             for f in dict.fromkeys(h["where"] for h in hits):
                 if (why := rewrite_user_file(pathlib.Path(f), pairs_for(f))):
@@ -1062,6 +1077,8 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         say(_("  the MCP server is registered as {old} in {tools}; registered again as {new}:", old=src,
               tools=", ".join(moves), new=dst))
         if ask(_("register it again?")):
+            done_["mcp"] = not back
+            save(j)
             for why in mcp_register_again(moves, src, dst):
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
@@ -1629,7 +1646,7 @@ def abandon_rollback(j: dict) -> None:
 
 def cmd_rollback() -> int:
     j = journal()
-    if j.get("status") == "finished":
+    if j.get("status") == "finished" or j.get("finishing"):
         raise Refuse(_("the migration is finished (the links and the old venv are gone): it can't be rolled back"))
     if j.get("status") == "rolled-back":
         say(_("rolled back already"))
@@ -1711,11 +1728,12 @@ def cmd_rollback() -> int:
 
 def cmd_finish() -> int:
     j = journal()
-    if j.get("status") != "verified" or "start" not in j["done"]:
-        raise Refuse(_("finish only after a verified migration ({cli} migrate-names --verify)",
-                       cli=names.current("cli")))
-    if verify(j) != OK:
-        return FAILED
+    if not j.get("finishing"):
+        if j.get("status") != "verified" or "start" not in j["done"]:
+            raise Refuse(_("finish only after a verified migration ({cli} migrate-names --verify)",
+                           cli=names.current("cli")))
+        if verify(j) != OK:
+            return FAILED
     plan = j["plan"]
     started = j.get("started_at") or 0
     mine = _ancestors()
@@ -1723,6 +1741,9 @@ def cmd_finish() -> int:
         if pid not in mine and any(o + "/" in cmd for o, _n in mp.pairs(j)) and _started_before(pid, started):
             raise Refuse(_("pid {pid} started before the migration and names an old path: {command}", pid=pid,
                            command=cmd[:160]))
+    # journalled before the links and the old venv go: past this point there is no going back, only --finish again
+    j["finishing"] = True
+    save(j)
     for key, old, _new in inv.moving(plan):
         if key != "venv" and os.path.islink(old):
             os.unlink(old)

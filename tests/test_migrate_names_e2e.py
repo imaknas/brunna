@@ -105,6 +105,10 @@ class Base(unittest.TestCase):
         sched = [n for n in units if n.split(".")[0:2] and n.rsplit(".", 1)[0].endswith(mf.names.CORE_UNITS[0])
                  and (n.endswith(".plist") or n.endswith(".service"))]
         self.assertEqual(len(sched), 1, f"exactly one scheduler unit: {sorted(units)}")
+        # the service manager runs every unit of the platform's that is there (the simulated one: started)
+        sim = json.loads((h / ".local" / "state" / NEW / "units-simulated.json").read_text())
+        there = {n.rsplit(".", 1)[0] for n in units}
+        self.assertEqual(sorted(x for x in there if sim.get(x) != "started"), [], "units the start left down")
         old_py = str(h / ".local" / "share" / mf.names.old("share_dir") / "python") + "/"
         self.assertEqual([n for n, t in units.items() if old_py in t], [], "no unit names the old venv")
         self.assertEqual([n for n, t in units.items() if str(h / OLD) + "/" in t], [], "no unit names the old checkout")

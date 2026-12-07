@@ -241,7 +241,11 @@ class Instance:
         self.git(self.cfg, "commit", "-q", "--no-verify", "-m", "projects")
 
     def _old_unit(self) -> None:
-        """A scheduler unit of the old spelling, naming the old checkout (an instance from before the switch)."""
+        """A scheduler unit of the old spelling, naming the old checkout (an instance from before the switch), in place
+        of the current spelling's: the render writes that one first (never loaded until the start)."""
+        for f in (self.home / "Library" / "LaunchAgents", self.home / ".config" / "systemd" / "user"):
+            for x in f.glob(names.unit_label(names.CORE_UNITS[0]) + ".*") if f.is_dir() else []:
+                x.unlink()
         label = names.unit_label(names.CORE_UNITS[0], names.old("unit"))
         if sys.platform == "darwin":
             import plistlib
