@@ -258,7 +258,7 @@ submodules aren't served (the owner's decision)
 <project> is in service_sandbox_exempt: its services and jobs run with no sandbox
 <project> is in service_sandbox_exempt, which doesn't apply while its switch record stands: take it out of service_sandbox_exempt first
 <project>'s session files can't be checked (<why>)
-the installs of <runtime> on this machine can't be listed: its sessions in a project switched on can't be checked to be fenced
+the installs of <runtime> on this machine can't be listed (<why>): its sessions in a project switched on can't be checked to be fenced
 the platform's git broker refuses <project>'s <kind> socket: <why>
 (the published registry doesn't have the switch on yet: run `brunna config apply`)
 the platform's git broker isn't running, or hasn't bound <project>'s sockets yet
@@ -613,7 +613,7 @@ programs run in <project>'s folders (<who>): close its sessions and stop what ru
 <path> is named HEAD (a git-dir shape the fence refuses): remove it, or accept it with --accept <path>
 <runtime>: no such runtime
 <runtime>: no check holds a switched-on project's sessions
-<runtime>: its installs on this machine can't be listed
+<runtime>: its installs on this machine can't be listed (<why>)
 <runtime> <version> (<path>): running <checks> (this may take long, and makes model runs)
 git-broker: <root> is a linked worktree of the hub; checks are recorded only from the main checkout (<main>)
 <project> can't be rebuilt now:

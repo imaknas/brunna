@@ -51,10 +51,10 @@
  "{runtime}: no such runtime": "{runtime}:沒有這個 runtime",
  "{runtime}: no check holds a switched-on project's sessions": "{runtime}:沒有哪項檢查是管開啟專案的 session 的",
  "git-broker: {root} is a linked worktree of the hub; checks are recorded only from the main checkout ({main})": "git-broker:{root} 是 hub 的 linked worktree;檢查結果只從主 checkout({main})記錄",
- "{runtime}: its installs on this machine can't be listed": "{runtime}:列不出它在這台機器上的安裝",
  "{runtime}: no copy of it can be found to check": "{runtime}:找不到可以檢查的 copy",
  "{runtime} at {path}: the binary it runs can't be found or read": "{path} 的 {runtime}:找不到或讀不了它實際執行的 binary",
  "{runtime} {version} ({path}): every check that holds switched-on projects has passed": "{runtime} {version}({path}):擋住開啟專案的檢查都通過了",
  "{runtime} {version} ({path}): running {checks} (this may take long, and makes model runs)": "{runtime} {version}({path}):正在跑 {checks}(可能會跑很久，而且會呼叫模型)",
- "the binary changed while the checks ran: not recorded": "檢查跑的時候 binary 變了，所以沒有記錄"
+ "the binary changed while the checks ran: not recorded": "檢查跑的時候 binary 變了，所以沒有記錄",
+ "{runtime}: its installs on this machine can't be listed ({why})": "{runtime}:列不出它在這台機器上的安裝({why})"
 }

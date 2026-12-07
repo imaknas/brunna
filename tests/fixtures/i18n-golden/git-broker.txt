@@ -258,7 +258,7 @@ git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的�
 <project> 在 service_sandbox_exempt 裡:它的服務和 job 沒有沙盒
 <project> 在 service_sandbox_exempt 裡,但開關紀錄還在時這個豁免不算數:先把它從 service_sandbox_exempt 拿掉
 沒辦法檢查 <project> 的 session 設定檔(<why>)
-列不出這台機器上安裝的 <runtime>,所以沒辦法確認它在開啟的專案裡的 session 有圍欄
+列不出這台機器上安裝的 <runtime>(<why>),所以沒辦法確認它在開啟的專案裡的 session 有圍欄
 平台的 git broker 拒絕了 <project> 的 <kind> socket:<why>
 (發布出去的登錄裡開關還沒打開：先跑 `brunna config apply`)
 平台的 git broker 沒在跑，或是還沒替 <project> 綁好 socket
@@ -613,7 +613,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在�
 <path> 叫做 HEAD(圍欄拒絕的 git dir 形狀):刪掉它,或用 --accept <path> 接受
 <runtime>:沒有這個 runtime
 <runtime>:沒有哪項檢查是管開啟專案的 session 的
-<runtime>:列不出它在這台機器上的安裝
+<runtime>:列不出它在這台機器上的安裝(<why>)
 <runtime> <version>(<path>):正在跑 <checks>(可能會跑很久，而且會呼叫模型)
 git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<main>)記錄
 <project> 現在不能重建:

@@ -340,7 +340,8 @@ class SwitchOn(unittest.TestCase):
         self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": sha,
                                         "checks": {"git-fence": {"state": "pass"}}})
         got = json.loads(self.conformance.digest_file("claude", sha).read_text())
-        self.assertEqual(got["checks"], {"control": {"state": "pass", "code": "code1"},
+        self.assertEqual({k: {f: x for f, x in v.items() if f != "at"} for k, v in got["checks"].items()},
+                         {"control": {"state": "pass", "code": "code1"},
                                          "git-fence": {"state": "pass", "code": "code1"}})
         self.assertFalse(self.conformance.results_file("claude", "2.1.400").exists(), "the version's result untouched")
         for bad in (None, "d1", "../" + "0" * 61):
@@ -353,21 +354,26 @@ class SwitchOn(unittest.TestCase):
         self.assertEqual({k: v for k, v in got["git-fence"].items() if k != "at"}, {"state": "pass", "code": "code1"})
         self.assertEqual({k: v for k, v in got["other"].items() if k != "at"}, {"state": "pass", "code": "old"})
 
-    def test_an_older_pass_never_hides_a_fail_on_this_code(self):
+    def test_the_newest_on_this_code_counts(self):
         sha = self.sha(self.claude)
-        self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": sha, "at": "2026-12-07T10:00",
-                                        "checks": {"git-fence": {"state": "pass"}}})
         f = self.conformance.results_file("claude", "2.1.400")
         f.parent.mkdir(parents=True, exist_ok=True)
-        for at, state, code in (("2026-12-07T09:00", "fail", "code1"), ("2026-12-08T09:00", "fail", "older")):
+
+        def version_result(at, state, code):
             f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": sha, "code": code, "at": at,
-                                     "checks": {"git-fence": {"state": state}}}))
-            got = self.conformance.digest_result("claude", sha, "code1")["git-fence"]
-            if code == "code1":
-                self.assertEqual(got["state"], "fail", "a fail on this code wins, older or not")
-            else:
-                self.assertEqual(got["state"], "pass", "a fail on older code doesn't")
-        self.assertEqual(self.conformance.digest_result("claude", sha)["git-fence"]["state"], "fail", "no code: any fail")
+                                     "checks": {"git-fence": {"state": state, "holds": runtime_ports.HOLDS_GIT_PLATFORM}}}))
+        # the nightly job's not-checkable (no project switched on yet), then the owner's checks: the pass counts
+        version_result("2026-12-07T01:00", "not-checkable", "code1")
+        self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": sha, "at": "2026-12-07T10:00",
+                                        "checks": {"git-fence": {"state": "pass"}}})
+        self.assertEqual(self.gb.fence_check_gaps(), [])
+        # a later fail of the same code on the same binary: it counts, the older pass doesn't hide it
+        version_result("2026-12-08T09:00", "fail", "code1")
+        self.assertIn("git-fence (fail)", self.gb.fence_check_gaps()[0])
+        # a later fail on older code doesn't outweigh a pass on this one
+        version_result("2026-12-09T09:00", "fail", "older")
+        self.assertEqual(self.gb.fence_check_gaps(), [])
+        self.assertEqual(self.conformance.digest_result("claude", sha)["git-fence"]["state"], "fail", "no code: newest")
 
     def test_the_checks_command_runs_only_what_lacks_a_pass_once_per_binary(self):
         import git_rebuild

@@ -419,8 +419,9 @@ def fence_check_gaps() -> list[str]:
     for rt in dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]):
         got = conformance.fence_gaps(rt)
         if got is None:
-            out.append(_("the installs of {runtime} on this machine can't be listed: its sessions in a project switched "
-                         "on can't be checked to be fenced", runtime=rt))
+            why = getattr(runtime_ports._module(rt), "installs_why", lambda: "")() or "-"
+            out.append(_("the installs of {runtime} on this machine can't be listed ({why}): its sessions in a project "
+                         "switched on can't be checked to be fenced", runtime=rt, why=why))
             continue
         for t, gaps in got:
             if not gaps:

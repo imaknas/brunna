@@ -119,7 +119,7 @@
  "(the published registry doesn't have the switch on yet: run `brunna config apply`)": "(發布出去的登錄裡開關還沒打開：先跑 `brunna config apply`)",
  "the platform's git broker isn't running, or hasn't bound {project}'s sockets yet": "平台的 git broker 沒在跑，或是還沒替 {project} 綁好 socket",
  "no copy of {runtime} can be found to check: its sessions in a project switched on can't be checked to be fenced": "找不到可以拿來檢查的 {runtime},所以沒辦法確認它在開啟的專案裡的 session 有圍欄",
- "the installs of {runtime} on this machine can't be listed: its sessions in a project switched on can't be checked to be fenced": "列不出這台機器上安裝的 {runtime},所以沒辦法確認它在開啟的專案裡的 session 有圍欄",
  "{runtime} at {path}: the binary it runs can't be found or read, so it can't be checked": "{path} 的 {runtime}:找不到或讀不了它實際執行的 binary,所以沒辦法檢查",
- "{runtime} {version} at {path} has no pass recorded for {checks}: run `brunna git-broker checks {runtime}` first": "{path} 的 {runtime} {version} 在 {checks} 還沒有記錄到通過：先跑 `brunna git-broker checks {runtime}`"
+ "{runtime} {version} at {path} has no pass recorded for {checks}: run `brunna git-broker checks {runtime}` first": "{path} 的 {runtime} {version} 在 {checks} 還沒有記錄到通過：先跑 `brunna git-broker checks {runtime}`",
+ "the installs of {runtime} on this machine can't be listed ({why}): its sessions in a project switched on can't be checked to be fenced": "列不出這台機器上安裝的 {runtime}({why}),所以沒辦法確認它在開啟的專案裡的 session 有圍欄"
 }

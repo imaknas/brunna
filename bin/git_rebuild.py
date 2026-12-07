@@ -735,7 +735,9 @@ def checks_command(runtimes: list[str]) -> int:
             continue
         got = conformance.fence_gaps(rt)
         if got is None:
-            print(_("{runtime}: its installs on this machine can't be listed", runtime=rt), file=sys.stderr)
+            why = getattr(runtime_ports._module(rt), "installs_why", lambda: "")() or "-"
+            print(_("{runtime}: its installs on this machine can't be listed ({why})", runtime=rt, why=why),
+                  file=sys.stderr)
             code = 1
             continue
         done = set()
