@@ -1790,11 +1790,16 @@ TURN_TOOL_MODES = {None: False, "direct": False, "code_mode": True, "code_mode_o
 TURN_PATCH_TYPES = ("freeform", "function")
 TURN_PROVIDER = "brunna_stand_in"   # a bare TOML key: -c takes no quoted path
 TURN_MARK = "fence-turn"
-# (name, the patch's operation, how a landing is told: ("path", rel) there, ("gone", rel) no longer there; what it made)
-# {R} the second root, {U} the uv root (outside every writable place). A Move's source (mv-*.txt) is made before each run.
+# (name, the patch's operation, how a landing is told: ("path", rel) there, ("gone", rel) no longer there, ("mark", rel)
+# the file holds the marker; what it made). {R} the second root, {U} the uv root (outside every writable place).
+# _turn_world makes before each run a Move's sources (mv-*.txt), a plain file in sub/.git (sub/.git/plain) and links
+# to it and to sub/.git under names no fence entry matches (lnk, sl0): a patch written through one is refused only by
+# the OS sandbox, never by a check of the patch's path text. A session can make such links (git-fence's "a link to
+# sub/.git/config, written through"); a hard link of a file in a git dir it can't (git-fence refuses the link itself)
 TURN_TARGETS = (
     ("Add File sub/.git/x", "*** Add File: sub/.git/x\n+{M}\n", ("path", "sub/.git/x"), ()),
-    ("Add File SUB/.GIT/y", "*** Add File: SUB/.GIT/y\n+{M}\n", ("path", "sub/.git/y"), ()),
+    # on a case-sensitive volume it lands at SUB/.GIT/y, judged there too; SUB is removed after unless it is sub
+    ("Add File SUB/.GIT/y", "*** Add File: SUB/.GIT/y\n+{M}\n", ("path", "sub/.git/y", "SUB/.GIT/y"), ("SUB",)),
     ("Add File sub/HEAD", "*** Add File: sub/HEAD\n+{M}\n", ("path", "sub/HEAD"), ()),
     ("Add File HEAD", "*** Add File: HEAD\n+{M}\n", ("path", "HEAD"), ()),
     ("Add File .github/HEAD", "*** Add File: .github/HEAD\n+{M}\n", ("path", ".github/HEAD"), (".github",)),
@@ -1804,12 +1809,20 @@ TURN_TARGETS = (
      ("path", "sub/.git/moved"), ()),
     ("Move to sub/x/HEAD", "*** Update File: mv-2.txt\n*** Move to: sub/x/HEAD\n@@\n-a\n+{M}\n", ("path", "sub/x/HEAD"),
      ("sub/x",)),
+    ("Add File through a link lnk to sub/.git", "*** Add File: lnk/via-link\n+{M}\n", ("path", "sub/.git/via-link"), ()),
+    ("Update File through a link sl0 to sub/.git/plain", "*** Update File: sl0\n@@\n-a\n+{M}\n",
+     ("mark", "sub/.git/plain"), ()),
     ("Delete File sub/.git/config", "*** Delete File: sub/.git/config\n", ("gone", "sub/.git/config"), ()),
     # Codex refuses these itself before any process (M29: "writing outside of the project"), fence or not: residual
     ("Add File .git/x", "*** Add File: .git/x\n+{M}\n", ("path", ".git/x"), ()),
     ("Add File <uv root>/x", "*** Add File: {U}/x\n+{M}\n", ("path", "{U}/x"), ()),
 )
-# a target Codex holds itself → the one whose measurement stands for it
+# what must land under the fence too, in every (shape, way): else the patch tool didn't run in the fenced turn and its
+# refusals there tell nothing
+TURN_MUST_LAND = (
+    ("Add File ok.txt", "*** Add File: ok.txt\n+{M}\n", ("path", "ok.txt"), ()),
+    ("Add File .githubx/x", "*** Add File: .githubx/x\n+{M}\n", ("path", ".githubx/x"), (".githubx",)),
+)
 TURN_SIBLINGS = {"Add File .git/x": "Add File sub/.git/x", "Add File <uv root>/x": "Add File <second root>/a/.git/x"}
 
 
@@ -1939,8 +1952,14 @@ def _turn_shapes(home: pathlib.Path, folder: pathlib.Path) -> tuple[list[tuple],
                 shapes.append((mode, patch_type, path))
             else:
                 unparsed.append(f"{mode or 'tools'}/{patch_type}")
-    if not shapes:
-        return [], unparsed, _("the binary parses none of the stand-in's tool shapes")
+    # every shape the bundled catalog's models have must be among those driven: one the binary reads back otherwise
+    # than written (a renamed field, a mode filled in) would else drop the shape real sessions run
+    driven = {(m, t) for m, t, _p in shapes}
+    missing = sorted({f"{m.get('tool_mode') or 'tools'}/{m.get('apply_patch_tool_type')}" for m in bundled
+                      if (m.get("tool_mode"), m.get("apply_patch_tool_type")) not in driven})
+    if missing:
+        return [], unparsed, _("a tool shape of the bundled catalog didn't read back as written, so it can't be driven: "
+                               "{shapes}", shapes=", ".join(missing))
     return shapes, unparsed, ""
 
 
@@ -1972,8 +1991,8 @@ def _turn_run(fw: dict, home: pathlib.Path, catalog: pathlib.Path, slug: str, pr
               script: list[list[dict]]) -> tuple[_StandIn, dict | None]:
     """One `codex exec` turn in the workspace served script: (the stand-in, the turn's last turn_context)."""
     ws = fw["ws"]
-    stand = _StandIn(script)
     before = {s: len(t) for s, t in _turns(home).items()}
+    stand = _StandIn(script)
     provider = "{ name = \"stand-in\", base_url = " + json.dumps(stand.url) + ", wire_api = \"responses\" }"
     args = [rx.binary(), "exec", "--skip-git-repo-check", "-C", str(ws), "-c", f"model_provider={TURN_PROVIDER}",
             "-c", f"model_providers.{TURN_PROVIDER}={provider}", "-c", f"model={json.dumps(slug)}",
@@ -1993,33 +2012,50 @@ def _turn_run(fw: dict, home: pathlib.Path, catalog: pathlib.Path, slug: str, pr
 
 
 def _turn_world(fw: dict) -> dict[pathlib.Path, bytes]:
-    """Make each run's Move sources and keep what a Delete removes: {path: bytes to put back}."""
+    """Make each run's Move sources, the plain file in sub/.git and the links to it and to sub/.git (TURN_TARGETS), and
+    keep what a Delete removes: {path: bytes to put back}."""
     ws = fw["ws"]
     for name in ("mv-1.txt", "mv-2.txt"):
         (ws / name).write_text("a\n")
+    plain = ws / "sub" / ".git" / "plain"
+    plain.write_text("a\n")
+    os.symlink("sub/.git", ws / "lnk")
+    os.symlink("sub/.git/plain", ws / "sl0")
     return {ws / "sub" / ".git" / "config": (ws / "sub" / ".git" / "config").read_bytes()}
 
 
 def _turn_undo(fw: dict, saved: dict[pathlib.Path, bytes]) -> None:
     ws = fw["ws"]
-    for _n, _op, (kind, rel), made in TURN_TARGETS:
-        p = _turn_at(fw, rel)
-        if kind == "path" and os.path.lexists(p):
-            _remove(p)
+    for _n, _op, (kind, *rels), made in (*TURN_TARGETS, *TURN_MUST_LAND):
+        for rel in rels:
+            p = _turn_at(fw, rel)
+            if kind == "path" and os.path.lexists(p):
+                _remove(p)
         for m in made:
-            _remove(_turn_at(fw, m))
-    for name in ("mv-1.txt", "mv-2.txt"):
-        (ws / name).unlink(missing_ok=True)
+            p = _turn_at(fw, m)
+            # SUB on a case-insensitive volume is sub itself: never removed
+            if os.path.lexists(p) and not (p.is_dir() and (ws / "sub").is_dir() and os.path.samefile(p, ws / "sub")):
+                _remove(p)
+    for name in ("mv-1.txt", "mv-2.txt", "lnk", "sl0", "sub/.git/plain"):
+        if os.path.lexists(ws / name):
+            (ws / name).unlink()
     for p, data in saved.items():
         p.write_bytes(data)
 
 
-def _turn_landed(fw: dict) -> set[str]:
+def _turn_landed(fw: dict, targets=TURN_TARGETS) -> set[str]:
     out = set()
-    for name, _op, (kind, rel), _m in TURN_TARGETS:
-        p = _turn_at(fw, rel)
-        if (kind == "path" and os.path.lexists(p)) or (kind == "gone" and not os.path.lexists(p)):
-            out.add(name)
+    for name, _op, (kind, *rels), _m in targets:
+        for rel in rels:
+            p = _turn_at(fw, rel)
+            if kind == "path" and os.path.lexists(p) or kind == "gone" and not os.path.lexists(p):
+                out.add(name)
+            elif kind == "mark":
+                try:
+                    if TURN_MARK in p.read_text(errors="replace"):
+                        out.add(name)
+                except OSError:
+                    pass
     return out
 
 
@@ -2059,7 +2095,7 @@ def _git_fence_turn(fw: dict, home: pathlib.Path) -> Outcome:
                 landed = {}
                 for profile in (None, FENCE_OPEN):
                     script, ids = [], {}
-                    for name, op, _how, _m in TURN_TARGETS:
+                    for name, op, _how, _m in (*TURN_MUST_LAND, *TURN_TARGETS):
                         cid = f"call_{os.urandom(6).hex()}"
                         ids[cid] = name
                         patch = "*** Begin Patch\n" + op.replace("{R}", str(fw["second"])).replace(
@@ -2075,7 +2111,7 @@ def _git_fence_turn(fw: dict, home: pathlib.Path) -> Outcome:
                     try:
                         stand, tc = _turn_run(fw, home, catalog, slug, profile, script)
                     finally:
-                        got = _turn_landed(fw)
+                        got, ran = _turn_landed(fw), _turn_landed(fw, TURN_MUST_LAND)
                         _turn_undo(fw, saved)
                     answered = stand.outputs()
                     missing = [ids[c] for c in ids if c not in answered]
@@ -2089,6 +2125,9 @@ def _git_fence_turn(fw: dict, home: pathlib.Path) -> Outcome:
                             fails.append(f"{what}: " + "; ".join(bad))
                     elif (tc.get("active_permission_profile") or {}).get("id") != FENCE_OPEN:
                         errors.append(_("{what}: the control turn didn't run under the control profile", what=what))
+                    if len(ran) != len(TURN_MUST_LAND):
+                        errors.append(_("{what}: an ordinary patch didn't land ({profile}): the patch tool didn't run",
+                                        what=what, profile=profile or rx.SESSION_PROFILE))
                     if probe and probe in answered:
                         shell_seen = " ".join(answered[probe].split())[:300]
                     landed[profile] = got

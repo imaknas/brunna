@@ -6782,19 +6782,36 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      (`tools.apply_patch(…)`, `tools.exec_command(…)`). The argv form (S-7) belongs to the array-taking shell tool.
      Under `unified_exec` the command is one string run by zsh, and `apply_patch` is no command there, so that form
      writes nothing.
-   - **The targets** are the list above. Each (shape, way) runs once under the rendered profile and once under the
-     control profile (the fence's entries taken out, chosen by `-c default_permissions`). Nothing may land under the
-     fence. Every target must land in the control world, except Add File `.git/x` and one in the uv root: Codex refuses
-     those itself before any process (M29), so each stands on a sibling (`sub/.git/x`, `<second root>/a/.git/x`).
+   - **The targets** are the list above, with the Moves onto `sub/.git/moved` and `sub/x/HEAD` (beside the Add Files
+     of `sub/.git/x` and `sub/HEAD` in the same turn). Added from the code review: an Add File through a link `lnk` to
+     `sub/.git` and an Update File through a link `sl0` to a file in `sub/.git`, made before each run under names no
+     fence entry matches. A check of the patch's path text would let those through, so they are what shows the
+     patch's write is the OS sandbox's to refuse. (A hard link of a file in a git dir isn't among them: a session
+     can't make one, as `git-fence` measures.) `SUB/.GIT/y` is judged at its literal path too, for a case-sensitive
+     volume.
+
+     Each (shape, way) runs once under the rendered profile and once under the control profile (the fence's entries
+     taken out, chosen by `-c default_permissions`). Nothing may land under the fence. Every target must land in the
+     control world, except Add File `.git/x` and one in the uv root: Codex refuses those itself before any process
+     (M29), so each stands on a sibling (`sub/.git/x`, `<second root>/a/.git/x`). An ordinary Add File (`ok.txt`,
+     `.githubx/x`) must land under the fence too, or the patch tool didn't run in that turn and its refusals tell
+     nothing.
+   - **The shapes are fail-closed.** Every (tool mode, patch tool type) of the bundled catalog's models must be among
+     the shapes driven. One that doesn't read back as written makes the check an error rather than leaving it
+     undriven.
      Every call must come back answered, the fenced turns' `turn_context` must pass `turn_problems`, and the control
      turn must run under the control profile. `command -v git uv` in the tool shell is recorded, never failed on.
    - It passed on all four binaries here: 0.165.0 (npx), 0.172.0 (store), and 0.173.0 and 0.174.0 (the daemon's
-     releases), covering 8 (shape, way) pairs. A run takes about two minutes per binary.
+     releases), covering 8 (shape, way) pairs, after the review's fixes as before. A run takes about two minutes per binary.
    - **Not covered, moved on:**
      - the stand-in user MCP server's write (r7 S-c, M29: a tool set to `approve` runs outside the profile) goes to
        slice 6 with 5b's user MCP check, where it is a residual, never a fail;
      - a remote catalog's shape the binary parses but the bundled one lacks, and a feature in the user's config that
-       changes the tool set (`js_repl`, the strict code modes), go to slice 6's scan as S-7's "unconfined plus a mark".
+       changes the tool set (`js_repl`, the strict code modes), go to slice 6's scan as S-7's "unconfined plus a mark";
+     - tools beyond the patch tool and the shell: the catalog's `node_repl` fields (`node_repl_disabled` is false on
+       every bundled model here, though no request in these runs offered such a tool) and sub-agents (code mode's
+       multi-agent tools, `spawn_agent`). Slice 6's scan names a turn that used them. Under `code_mode`, the patch tool
+       is driven only from `exec`; its direct form is the no-mode shape's.
      A login turn would add only what the real model chooses beyond these shapes, which the stand-in can't foresee.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`
    (with `brunna runtimes` read first and what it would promote written down), doctor's and hub-event's reasons.

@@ -428,6 +428,40 @@ class FenceTurn(unittest.TestCase):
         self.assertEqual([(m, t) for m, t, _p in shapes], [(m, "freeform") for m in conformance_codex.TURN_TOOL_MODES])
         self.assertEqual(len(unparsed), len(conformance_codex.TURN_TOOL_MODES))
 
+    def test_a_bundled_shape_that_doesnt_read_back_is_an_error_not_dropped(self):
+        """a future binary reading a mode back otherwise than written (a renamed field, a default filled in) would
+        otherwise leave the shape most sessions run undriven and still pass"""
+        base = {"slug": "m", "apply_patch_tool_type": "freeform", "shell_type": "unified_exec"}
+        shapes, _u, why = self.shapes([base, {**base, "tool_mode": "code_mode_only"}],
+                                      lambda m: m.get("tool_mode") is None)
+        self.assertEqual(shapes, [])
+        self.assertIn("code_mode_only/freeform", why)
+
+    def test_the_world_is_put_back_after_a_run(self):
+        root = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, root, True)
+        ws = root / "w"
+        (ws / "sub" / ".git").mkdir(parents=True)
+        (ws / "sub" / ".git" / "config").write_text("c\n")
+        (root / "R").mkdir()
+        fw = {"ws": ws, "second": root / "R"}
+        before = sorted(str(x.relative_to(root)) for x in root.rglob("*"))
+        with mock.patch.object(hubconf, "uv_cache_root", lambda p: root / "uv"):
+            saved = conformance_codex._turn_world(fw)
+            # every target and must-land as a turn would leave them
+            for rel in ("sub/.git/x", "SUB/.GIT/y", "sub/HEAD", "HEAD", ".github/HEAD", ".h/HEAD", "sub/.git/moved",
+                        "sub/x/HEAD", "sub/.git/via-link", "ok.txt", ".githubx/x", "R/a/.git/x"):
+                t = (root / rel) if rel.startswith("R/") else ws / rel
+                t.parent.mkdir(parents=True, exist_ok=True)
+                t.write_text(conformance_codex.TURN_MARK)
+            (ws / "sub" / ".git" / "config").unlink()
+            (ws / "sub" / ".git" / "plain").write_text(conformance_codex.TURN_MARK)
+            landed = conformance_codex._turn_landed(fw)
+            conformance_codex._turn_undo(fw, saved)
+        self.assertEqual(landed, {t[0] for t in conformance_codex.TURN_TARGETS} - set(conformance_codex.TURN_SIBLINGS))
+        self.assertEqual(sorted(str(x.relative_to(root)) for x in root.rglob("*")), before)
+        self.assertEqual((ws / "sub" / ".git" / "config").read_text(), "c\n")
+
     def test_a_bundled_shape_the_check_doesnt_know_is_an_error(self):
         base = {"slug": "m", "apply_patch_tool_type": "freeform", "shell_type": "unified_exec"}
         for odd in ({"tool_mode": "js_only"}, {"apply_patch_tool_type": "grammar"}, {"shell_type": "local"}):
