@@ -113,6 +113,26 @@ class Journal(unittest.TestCase):
             migrate_paths.read_journal()
         self.assertTrue(migrate_paths.migration_open())
 
+    def test_a_write_never_goes_through_a_file_found_at_its_temporary_name(self):
+        """What the pid-named temporary file let happen: a file left at that name (or a link there) written through."""
+        j = migrate_paths.journal_path()
+        j.parent.mkdir(parents=True)
+        other = pathlib.Path(self.home) / "other"
+        other.write_text("theirs")
+        os.symlink(other, j.with_name(f".{j.name}.{os.getpid()}.tmp"))
+        migrate_paths.write_atomic(j, '{"status": "running"}\n')
+        self.assertEqual(other.read_text(), "theirs")
+        self.assertEqual(migrate_paths.read_journal(), {"status": "running"})
+        self.assertFalse(j.is_symlink())
+
+    def test_a_failed_write_leaves_the_journal_and_nothing_beside_it(self):
+        j = migrate_paths.journal_path()
+        migrate_paths.write_atomic(j, '{"status": "running"}\n')
+        with mock.patch.object(os, "fsync", side_effect=OSError("disk")), self.assertRaises(OSError):
+            migrate_paths.write_atomic(j, '{"status": "verified"}\n')
+        self.assertEqual(migrate_paths.read_journal(), {"status": "running"})
+        self.assertEqual(sorted(f.name for f in j.parent.iterdir()), [j.name])
+
     def test_mark_states(self):
         self.assertIsNone(migrate_paths.mark_state())
         migrate_paths.write_atomic(migrate_paths.mark_path(), json.dumps({"until": 100}))

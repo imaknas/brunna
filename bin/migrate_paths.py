@@ -76,13 +76,21 @@ def mark_state(now: float | None = None) -> str | None:
 
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
+    """path's new content, never half written: a file beside it made new under a name nobody can know (never one
+    found there: the pid alone is shared by a process and the one it execs), synced, renamed over it."""
+    import secrets
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with open(tmp, "w") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 # ---------- before hubconf: the way to the instance and the checkout, and which code runs ----------
