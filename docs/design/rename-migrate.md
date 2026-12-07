@@ -306,6 +306,9 @@ part and none of it is needed for the migration. What that design must answer, f
 
 ## Decisions for the owner
 
+**Answered 12-08:** move the checkout, and rename its origin bare repo. On the owner's machine both steps run; the
+command still asks for each on its terminal (another instance's owner may choose otherwise).
+
 - **Move the checkout?** Renaming `~/agent-hub` touches the most: every session's folder, every project's hook
   commands, the user-level hooks, the mod's marketplace, the coding agents' records of the folder, every worktree.
   Without it, the checkout keeps its old folder name, which is a path the owner chose at install, not one the platform
