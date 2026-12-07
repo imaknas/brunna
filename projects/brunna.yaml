@@ -140,6 +140,14 @@ jobs:
   background: true
   run: bin/py bin/git_rebuild.py turns
   cwd: hub
+# the git broker's installs job (docs/design/git-broker.md slice 6, 6c): with any project switched on, the fence checks a
+# Codex binary on the machine lacks are run (no login), then each binary still without a pass marks the projects, and a
+# running Codex without one too until it ends. With none switched on it lists nothing
+- name: codex-installs
+  every: 1h
+  background: true
+  run: bin/py bin/git_rebuild.py installs
+  cwd: hub
 # the waiting report (docs/design/test-waiting.md B7): the last 7 days of agent sessions' waiting on tests (transcripts,
 # through the runtime's port) and the test runner's run logs (read as each project) → <data>/test-waiting/<day>.json,
 # shown on the status page; zero LLM. Its window ends at that day's midnight, so a night's 04:00 test runs are in the

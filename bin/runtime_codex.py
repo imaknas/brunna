@@ -1668,13 +1668,23 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
                 git_marks.close(p, sk, ended=stamp, state=state)
             answered.add(f"file:{key}")
     for p in targets:
-        for src, why in problems.items():
+        mine = dict(problems)
+        if p in live:   # the user's config, each tick: a problem that appears after the switch (second review B5)
+            try:
+                cfg = project_config_problems(p)
+            except Exception as e:   # noqa: BLE001 (can't be told: held until it can)
+                cfg = [f"{type(e).__name__}: {e}"[:200]]
+            if cfg:
+                mine["config"] = _("Codex's config could let a session write {project}'s git or call a server without "
+                                   "asking: {problems}", project=p, problems="; ".join(cfg[:3]))
+        for src, why in mine.items():
             git_broker.mark(p, "listing", src, why, state=state)
-        git_broker.clear_marks(p, None, answered=answered - set(problems), state=state)
+        ok = answered | ({"config"} if p in live else set())
+        git_broker.clear_marks(p, None, answered=ok - set(mine), state=state)
     tmp = cfile.with_name(f".{cfile.name}.{os.getpid()}")
     tmp.write_text(json.dumps(cursors, sort_keys=True))
     os.replace(tmp, cfile)
-    (root / "rollout-scan.json").write_text(json.dumps({"at": stamp, "files": len(files), "problems": sorted(problems)}))
+    (root / SCAN_RESULT).write_text(json.dumps({"at": stamp, "files": len(files), "problems": sorted(problems)}))
     return 0
 
 
@@ -1840,6 +1850,143 @@ def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved:
                     if judged(p):
                         _mark(p, "shape", key, _("a Codex session called the MCP server {server}, which runs with your "
                                                  "authority", server=item.get("server")), state)
+
+
+def project_config_problems(project: str) -> list[str]:
+    """config_problems for a switched-on project as its rebuild judged it: its folders, and the folders its rendered
+    profile is in (what the rollout scan checks each tick). Raises Unlistable when its folders can't be told."""
+    import hubconf
+    doc = hubconf.projects().get(project) or {}
+    roots = [str(r) for r in _project_roots(project, doc)]
+    rec = _rendered(project)
+    return config_problems(roots, list(rec.get("folders") or {}))
+
+
+INSTALLS_RESULT = "installs-scan.json"
+SCAN_RESULT = "rollout-scan.json"
+SCAN_STALE_S = 3600   # a scan or enumeration older than this is said in doctor
+
+
+def scan_installs(state=None) -> int:
+    """The installs job (git-broker.md slice 6, 6c; job brunna/codex-installs, hourly): with any project switched on,
+    each Codex binary on the machine with no pass of the fence checks marks `install` (keyed by digest; a machine install
+    every switched-on project, a project's own that project alone), each running Codex hit by location or signature whose
+    binary has no pass marks `no-pass` (open, keyed process:<digest>) on every switched-on project and is closed once it
+    no longer runs, and an enumeration that can't answer marks `listing` until it does. Name, package, unresolvable and
+    unreadable-signature hits are only recorded, for doctor. Nothing is listed when none is switched on. 0, or 1 when
+    the projects can't be listed."""
+    import conformance
+    import git_broker
+    import git_marks
+    import hubconf
+    try:
+        targets = reach_targets(state)
+    except OSError as e:
+        print(_("the projects whose git goes through the platform can't be listed ({why})", why=e.strerror or e),
+              file=sys.stderr)
+        return 1
+    if not targets:
+        return 0
+    stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    problems: dict = {}
+    own: dict = {p: {} for p in targets}   # a project's own folders that can't be listed hold that project alone
+    answered = set()
+    gaps = conformance.fence_gaps(NAME)
+    passed: set = set()
+    if gaps is None:
+        problems["installs"] = _("Codex's installs on this machine can't be listed ({why})", why=installs_why() or "-")
+    else:
+        answered.add("installs")
+        passed = {t["digest"] for t, g in gaps if not g and t.get("digest")}
+        for t, g in gaps:
+            if t.get("why"):
+                if t.get("project") in own:
+                    own[t["project"]][f"installs:{t['project']}"] = _("{project}'s folders can't be listed for Codex "
+                                                                       "installs ({why})", project=t["project"],
+                                                                       why=t["why"])
+                continue
+            if not g or t["kind"] == "none":
+                continue
+            where = t.get("path") or t.get("via") or "-"
+            why = _("Codex {version} at {path} has no pass of {checks} on the platform's code as it is now ({states})",
+                    version=t.get("version") or "?", path=where, checks=", ".join(sorted(g)),
+                    states=", ".join(sorted(set(g.values()))))
+            for p in [t["project"]] if t.get("project") else targets:
+                if p in targets:
+                    git_broker.mark(p, "install", f"install:{t.get('digest') or where}", why, state=state)
+    procs = codex_processes([t for t, _g in gaps if t["kind"] != "none"]) if gaps is not None else None
+    residual = []
+    running = None
+    if procs is None:
+        problems["processes"] = _("which processes are Codex can't be found out (the process listing failed)")
+    else:
+        answered.add("processes")
+        running = set()
+        for x in procs:
+            if x["why"] not in ("location", "signature"):
+                residual.append(f"{os.path.basename(x['exe'] or '') or x['command'][:60]} ({x['pid']}, {x['why']})")
+                continue
+            try:
+                d = conformance.binary_digest(x["exe"])
+            except OSError:
+                d = None
+            key = f"process:{d or x['exe']}"
+            running.add(key)
+            if d in passed:
+                continue
+            for p in targets:
+                git_broker.mark(p, "no-pass", key, _("a running Codex ({exe}, {pid}) has no pass of the fence checks",
+                                                    exe=x["exe"], pid=x["pid"]), open=True, state=state)
+    for p in targets:
+        if running is not None:
+            for m in git_marks.read(p, state):
+                if m["kind"] == "no-pass" and m["key"].startswith("process:") and m["open"] and m["key"] not in running:
+                    git_marks.close(p, m["key"], ended=stamp, state=state)
+        mine = {**problems, **own[p]}
+        for src, why in mine.items():
+            git_broker.mark(p, "listing", src, why, state=state)
+        git_broker.clear_marks(p, None, answered=(answered | {f"installs:{p}"}) - set(mine), state=state)
+    root = pathlib.Path(state or hubconf.STATE) / "git-broker"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    hubconf.write_atomic(root / INSTALLS_RESULT, json.dumps({"at": stamp, "problems": sorted(problems),
+                                                             "residual": residual}))
+    return 0
+
+
+def broker_doctor(projects: list[str], state=None) -> list[tuple[str, str, str | None]]:
+    """Doctor's Codex rows for the switched-on projects (git-broker.md slice 6, 6c): each project's config problems, the
+    age of the last rollout scan and installs enumeration (older than an hour is bad), the processes only listed, and
+    the residuals no scan sees. [(level, text, fix)]."""
+    import time
+
+    import hubconf
+    out = []
+    for p in projects:
+        try:
+            cfg = project_config_problems(p)
+        except Exception as e:   # noqa: BLE001 (said)
+            cfg = [f"{type(e).__name__}: {e}"[:200]]
+        for why in cfg:
+            out.append(("bad", _("{project}: Codex's config: {why}", project=p, why=why), None))
+    root = pathlib.Path(state or hubconf.STATE) / "git-broker"
+    for f, job in ((SCAN_RESULT, "brunna/codex-rollouts"), (INSTALLS_RESULT, "brunna/codex-installs")):
+        try:
+            got = json.loads((root / f).read_text())
+            import git_marks
+            at = git_marks.when(got.get("at"))
+            age = time.time() - at.timestamp() if at else None
+        except (OSError, ValueError, AttributeError):
+            got, age = {}, None
+        if age is None or age > SCAN_STALE_S:
+            out.append(("bad", _("the job {job} hasn't run in the last hour, so Codex's turns and installs aren't being "
+                                 "judged for the switched-on projects", job=job), f"brunna run {job}"))
+        for x in got.get("residual") or []:
+            out.append(("warn", _("a program that may be Codex runs and can't be judged by its binary: {who}", who=x),
+                        None))
+    out.append(("info", _("not seen by the scans: a CODEX_HOME set for one command only, codex exec --ephemeral (it "
+                          "writes no rollout), and the binary a resumed thread runs on (its rollout keeps the version "
+                          "that created it)"), None))
+    return out
 
 
 # What a turn's settings (turn_context) record of the network: on 0.172 only `network: "enabled"` and network_access, no
@@ -2074,9 +2221,13 @@ def unconfined(project: str | None = None, state: str | None = None) -> str | No
         if state == gb.REBUILT:
             import git_marks   # something may have written its git dir: what B1 runs may be planted (slice 6)
             marks = git_marks.reason(project)
-            return _("{project} is marked: {marks}; its Codex sessions count as confined again once a clean scan of its "
-                     "git dir clears the marks (brunna git-broker marks {project})", project=project,
-                     marks=marks) if marks else None
+            if marks:
+                return _("{project} is marked: {marks}; its Codex sessions count as confined again once a clean scan of "
+                         "its git dir clears the marks (brunna git-broker marks {project})", project=project,
+                         marks=marks)
+            mcp = mcp_problems()   # a server added after the switch (second review S8)
+            return _("{project}'s Codex sessions could call an MCP server that runs with your authority: {problems}",
+                     project=project, problems="; ".join(mcp[:3])) if mcp else None
         base = unconfined()
         if state == gb.NOT_REBUILT:
             return _("{why}; {project} is switched on but not rebuilt yet (brunna git-broker rebuild {project})",
@@ -4013,6 +4164,57 @@ def _profile_problems(where: str, name: str, perms: dict, roots: list[str]) -> l
     return out
 
 
+def _platform_server(name, s) -> bool:
+    """The platform's own MCP server, as `brunna init` registers it: named as the CLI, running `<cli> mcp`."""
+    import names
+    return str(name) in names.all("cli") and isinstance(s, dict) and s.get("args") == ["mcp"] \
+        and os.path.basename(str(s.get("command") or "")) in names.all("cli")
+
+
+def _mcp_problems(where: str, doc: dict, profiles: dict) -> list[str]:
+    """Each MCP server in a config layer (or one of its profiles) that a session could call without asking (M34: under
+    approval_policy never, only `prompt` refuses every tool, a read-only hint included): every server but the
+    platform's own needs default_tools_approval_mode = "prompt" and no tool set otherwise; a disabled one is left."""
+    out = []
+    sets = [(where, doc.get("mcp_servers"))] + [(f"{where} [profiles.{n}]", x.get("mcp_servers"))
+                                                for n, x in profiles.items() if "mcp_servers" in x]
+    for w, servers in sets:
+        if servers is None:
+            continue
+        if not isinstance(servers, dict):
+            out.append(_("{where}: [mcp_servers] can't be read", where=w))
+            continue
+        for name, sv in servers.items():
+            if not isinstance(sv, dict):
+                out.append(_("{where}: [mcp_servers.{server}] can't be read", where=w, server=name))
+                continue
+            if _platform_server(name, sv) or sv.get("enabled") is False:
+                continue
+            tools = sv.get("tools")
+            loose = sorted(str(t) for t, v in tools.items() if not isinstance(v, dict) or
+                           v.get("approval_mode", "prompt") != "prompt") if isinstance(tools, dict) else \
+                ([] if tools is None else ["*"])
+            if sv.get("default_tools_approval_mode") != "prompt" or loose:
+                out.append(_("{where}: the MCP server {server} runs with your authority, outside a session's profile, "
+                             "and a session could call it without asking: set default_tools_approval_mode = \"prompt\" "
+                             "on it and no tool's approval_mode otherwise{tools}", where=w, server=name,
+                             tools=f" ({', '.join(loose)})" if loose else ""))
+    return out
+
+
+def mcp_problems() -> list[str]:
+    """_mcp_problems over every user, system and managed layer (what unconfined reads for a rebuilt project, so a
+    server added after the switch holds its sessions); a layer that can't be read is one too."""
+    out = []
+    for where, doc, why in _config_layers():
+        if doc is None:
+            out.append(_("{where} can't be read ({why})", where=where, why=why))
+            continue
+        profiles = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {}
+        out += _mcp_problems(where, doc, {n: x for n, x in profiles.items() if isinstance(x, dict)})
+    return out
+
+
 def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
     """Why the user's Codex configs could let a session write a switched-on project's git dir or a fence name in its
     folders (roots: the project's folders), each said with where: a layer that can't be read; danger-full-access, or an
@@ -4070,6 +4272,7 @@ def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
             out += _settings_problems(w, st, perms, roots)
         for name in (doc.get("permissions") or {}) if isinstance(doc.get("permissions"), dict) else []:
             out += _profile_problems(where, name, perms, roots)
+        out += _mcp_problems(where, doc, profiles)
         for key, entry in (doc.get("projects") or {}).items() if isinstance(doc.get("projects"), dict) else []:
             if not isinstance(entry, dict) or entry.get("trust_level") != "trusted":
                 continue

@@ -55,11 +55,13 @@ class Base(unittest.TestCase):
         self.pol = {"workspace": self.ws, "write": [], "git_fence": self.fence}
         self.targets = {"p": {"since": SINCE, "pol": self.pol, "gits": []}}
         self.passed = (True, OFFERED, SLUGS, "")
+        self.config = []
         for p in (mock.patch.object(rx, "reach_targets", lambda state=None: self.targets),
                   mock.patch.object(rx, "_version_facts", lambda cache, cli: self.passed),
                   mock.patch.object(git_broker, "last_scan", lambda p: None),
                   mock.patch.object(git_broker, "alert_marks", lambda p, s=None: True),
-                  mock.patch.object(git_broker, "fence_check_gaps", lambda p=None: [])):
+                  mock.patch.object(git_broker, "fence_check_gaps", lambda p=None: []),
+                  mock.patch.object(rx, "project_config_problems", lambda p: list(self.config))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -333,6 +335,16 @@ class Scan(Base):
         self.scan()
         self.assertIn(("rollout", False), self.marks("q"))
 
+    def test_a_config_problem_after_the_switch_marks_listing_until_it_is_gone(self):
+        self.config = ["the MCP server t could be called without asking"]
+        self.scan()
+        got = git_marks.read("p", self.state)
+        self.assertEqual([(m["kind"], m["key"]) for m in got], [("listing", "config")])
+        self.assertIn("MCP server t", got[0]["why"])
+        self.config = []
+        self.scan()
+        self.assertEqual(self.marks(), [])
+
     def test_a_running_scan_is_skipped_by_the_job(self):
         import fcntl
         (self.state / "git-broker").mkdir(parents=True)
@@ -342,6 +354,113 @@ class Scan(Base):
         with mock.patch.object(rx, "_scan_locked", side_effect=AssertionError("ran")), mock.patch("sys.stderr"):
             self.assertEqual(rx.scan_turns(state=self.state, homes=[self.home]), 0)
             self.assertEqual(rx.scan_turns(state=self.state, homes=[self.home], wait=1), 1, "the rebuild is told")
+
+
+class Installs(Base):
+    """scan_installs (6c): the installs job's marks."""
+    def setUp(self):
+        super().setUp()
+        import conformance
+        self.q = str(self.top / "workspace" / "q")
+        os.makedirs(self.q + "/.git")
+        self.targets["q"] = {"since": SINCE, "pol": {"workspace": self.q, "write": [], "git_fence": self.fence},
+                             "gits": []}
+        self.gaps = []
+        self.procs = []
+        for p in (mock.patch.object(conformance, "fence_gaps", lambda rt, p=None: self.gaps),
+                  mock.patch.object(conformance, "binary_digest", lambda path: f"d-{os.path.basename(path)}"),
+                  mock.patch.object(rx, "codex_processes", lambda found=None: self.procs)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_(self):
+        self.assertEqual(rx.scan_installs(state=self.state), 0)
+
+    def keyed(self, p="p"):
+        return sorted((m["kind"], m["key"], m["open"]) for m in git_marks.read(p, self.state))
+
+    def test_nothing_switched_on_lists_nothing(self):
+        import conformance
+        self.targets = {}
+        with mock.patch.object(conformance, "fence_gaps", side_effect=AssertionError("listed")):
+            self.run_()
+        self.assertFalse((self.state / "git-broker" / rx.INSTALLS_RESULT).exists())
+
+    def test_a_machine_install_marks_every_project_and_a_projects_own_that_project(self):
+        self.gaps = [({"kind": "npm", "path": "/m/codex", "version": "0.173.0", "digest": "m1"}, {"git-fence": "not run"}),
+                     ({"kind": "npm", "path": "/q/codex", "version": "0.173.0", "digest": "q1", "project": "q"},
+                      {"git-fence": "fail"}),
+                     ({"kind": "npm", "path": "/ok/codex", "version": "0.172.0", "digest": "ok"}, {})]
+        self.run_()
+        self.assertEqual(self.keyed("p"), [("install", "install:m1", False)])
+        self.assertEqual(self.keyed("q"), [("install", "install:m1", False), ("install", "install:q1", False)])
+
+    def test_a_running_codex_with_no_pass_marks_until_it_ends(self):
+        self.gaps = [({"kind": "npm", "path": "/ok/codex", "version": "0.172.0", "digest": "d-codex"}, {})]
+        self.procs = [{"pid": 1, "exe": "/x/codex", "command": "codex", "why": "location"},
+                      {"pid": 2, "exe": "/y/other", "command": "other", "why": "signature"},
+                      {"pid": 3, "exe": None, "command": "codex-ish", "why": "name"}]
+        self.run_()
+        self.assertEqual(self.keyed(), [("no-pass", "process:d-other", True)], "the passed digest and a name hit aren't")
+        got = json.loads((self.state / "git-broker" / rx.INSTALLS_RESULT).read_text())
+        self.assertEqual(len(got["residual"]), 1)
+        self.procs = []
+        self.run_()
+        self.assertEqual(self.keyed(), [("no-pass", "process:d-other", False)])
+
+    def test_listings_that_fail_mark_until_they_answer(self):
+        self.gaps = None
+        self.run_()
+        self.assertEqual(self.keyed(), [("listing", "installs", False), ("listing", "processes", False)])
+        self.gaps = [({"kind": "x", "path": None, "via": "q", "version": None, "digest": None, "project": "q",
+                       "why": "denied"}, {})]
+        self.run_()
+        self.assertEqual(self.keyed("p"), [])
+        self.assertEqual(self.keyed("q"), [("listing", "installs:q", False)], "a project's own folders: that one alone")
+        self.gaps = []
+        self.run_()
+        self.assertEqual(self.keyed("q"), [])
+
+    def test_the_command_runs_the_checks_first_and_nothing_when_none_is_on(self):
+        import git_rebuild
+        import runtime_ports
+        order = []
+        with mock.patch.object(runtime_ports, "git_platform_on", lambda: False), \
+                mock.patch.object(git_rebuild, "checks_command", side_effect=AssertionError("ran")):
+            self.assertEqual(git_rebuild.installs_command(state=self.state), 0)
+        with mock.patch.object(runtime_ports, "git_platform_on", lambda: True), \
+                mock.patch.object(runtime_ports, "switch_runtimes", lambda: ["codex"]), \
+                mock.patch.object(git_rebuild, "checks_command", lambda rts: order.append(("checks", rts)) or 0), \
+                mock.patch.object(rx, "scan_installs", lambda state=None: order.append("scan") or 0):
+            self.assertEqual(git_rebuild.installs_command(state=self.state), 0)
+        self.assertEqual(order, [("checks", ["codex"]), "scan"])
+
+
+class Doctor(Base):
+    def test_config_stale_scans_and_residuals_are_said(self):
+        self.config = ["the MCP server t could be called without asking"]
+        rows = rx.broker_doctor(["p"], state=self.state)
+        self.assertIn(("bad", "p: Codex's config: the MCP server t could be called without asking", None), rows)
+        self.assertEqual(sum(1 for r in rows if "hasn't run in the last hour" in r[1]), 2)
+        self.config = []
+        self.scan()
+        root = self.state / "git-broker"
+        (root / rx.INSTALLS_RESULT).write_text(json.dumps({"at": git_marks.now(), "residual": ["x (9, name)"]}))
+        rows = rx.broker_doctor(["p"], state=self.state)
+        self.assertFalse([r for r in rows if r[0] == "bad"], rows)
+        self.assertTrue([r for r in rows if r[0] == "warn" and "x (9, name)" in r[1]])
+
+
+class Unconfined(unittest.TestCase):
+    def test_a_rebuilt_project_with_an_mcp_server_unasked_isnt_confined(self):
+        import git_marks as gm
+        gb = rx._git_broker()
+        with mock.patch.object(rx.sys, "platform", "darwin"), mock.patch.object(gm, "reason", lambda p, s=None: None), \
+                mock.patch.object(rx, "mcp_problems", lambda: ["the MCP server t …"]):
+            self.assertIn("MCP server t", rx.unconfined("p", gb.REBUILT))
+        with mock.patch.object(rx.sys, "platform", "darwin"), mock.patch.object(gm, "reason", lambda p, s=None: None), \
+                mock.patch.object(rx, "mcp_problems", lambda: []):
+            self.assertIsNone(rx.unconfined("p", gb.REBUILT))
 
 
 class Names(unittest.TestCase):

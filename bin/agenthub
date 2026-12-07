@@ -2082,6 +2082,31 @@ def doctor_switch_records(add) -> None:
                 _("brunna git-broker rebuild {project}, or brunna git-broker restore {project}", project=name))
 
 
+def doctor_git_marks(add) -> None:
+    """Each switched-on project's marks (docs/design/git-broker.md slice 6: something may have written its git dir),
+    and each runtime's own rows for them (broker_doctor: its config, the age of its scans, what they can't see)."""
+    import git_broker
+    import git_marks
+    import runtime_ports
+    import switch_state
+    try:
+        recs = sorted(switch_state.listing())
+    except OSError:
+        return   # said by doctor_switch_records
+    on = [n for n in recs if git_broker.bound(n)]
+    for name in on:
+        if (why := git_marks.reason(name)):
+            add("bad", _("{project} is marked ({marks}): don't run git in its workspace, and its Codex sessions aren't "
+                         "confined, until a clean scan of its git dir", project=name, marks=why),
+                _("brunna git-broker marks {project}", project=name))
+    if not on:
+        return
+    for rt in runtime_ports.switch_runtimes():
+        fn = getattr(runtime_ports._module(rt), "broker_doctor", None)
+        for level, text, fix in fn(on) if callable(fn) else []:
+            add(level, text, fix)
+
+
 def doctor_git_platform(add) -> None:
     """Git through the platform (docs/design/git-broker.md): the precondition, safe.bareRepository=explicit in the
     owner's global git config (r2 B2: a folder shaped like a git dir moved into a project is otherwise entered by the
@@ -2092,6 +2117,7 @@ def doctor_git_platform(add) -> None:
     import isolation
     import policy
     doctor_switch_records(add)
+    doctor_git_marks(add)
     on = [n for n, d in sorted(hubconf.projects().items()) if policy.git_platform(d)]
     held = (global_git_setting("safe.bareRepository") or "").lower() == "explicit"
     fix = "git config --global safe.bareRepository explicit"

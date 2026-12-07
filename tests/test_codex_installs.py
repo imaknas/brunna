@@ -451,8 +451,8 @@ class Configs(unittest.TestCase):
         return rx.config_problems([str(self.ws)], [str(self.ws)], worktrees)
 
     def test_a_plain_config_passes(self):
-        self.assertEqual(self.got('model = "x"\n[mcp_servers.a]\ncommand = "a"\n[projects."%s"]\ntrust_level = "trusted"\n'
-                                  % self.ws), [])
+        self.assertEqual(self.got('model = "x"\n[mcp_servers.a]\ncommand = "a"\ndefault_tools_approval_mode = "prompt"\n'
+                                  '[projects."%s"]\ntrust_level = "trusted"\n' % self.ws), [])
 
     def test_each_reach_refuses_in_any_home_and_profile(self):
         ws, up = self.ws, self.ws.parent
@@ -519,6 +519,33 @@ class Configs(unittest.TestCase):
         self.assertIn("can't be read", self.got("")[0])
         f.write_bytes(plistlib.dumps({"requirements_toml_base64": "eA=="}))
         self.assertEqual(self.got(""), [], "requirements only narrow")
+
+    def test_an_mcp_server_a_session_could_call_unasked_refuses_in_every_layer_and_profile(self):
+        """M34: under approval_policy never only `prompt` refuses every tool (a read-only hint runs under the rest)."""
+        import base64
+        import plistlib
+        for mode in (None, "auto", "writes", "approve"):
+            line = f'default_tools_approval_mode = "{mode}"\n' if mode else ""
+            for text in (f'[mcp_servers.t]\ncommand = "t"\n{line}',
+                         f'[profiles.p.mcp_servers.t]\ncommand = "t"\n{line}'):
+                got = self.got(text)
+                self.assertTrue(any("MCP server t" in w for w in got), (mode, text, got))
+            self.assertTrue(any("MCP server t" in w for w in rx.mcp_problems()), mode)
+        self.assertEqual(self.got('[mcp_servers.t]\ncommand = "t"\ndefault_tools_approval_mode = "prompt"\n'
+                                  '[mcp_servers.t.tools.w]\napproval_mode = "prompt"\n'), [])
+        got = self.got('[mcp_servers.t]\ncommand = "t"\ndefault_tools_approval_mode = "prompt"\n'
+                       '[mcp_servers.t.tools.w]\napproval_mode = "approve"\n')
+        self.assertTrue(any("(w)" in w for w in got), got)
+        self.assertEqual(self.got('[mcp_servers.t]\ncommand = "t"\nenabled = false\n'), [], "disabled")
+        self.assertEqual(self.got('[mcp_servers.brunna]\ncommand = "/x/bin/brunna"\nargs = ["mcp"]\n'), [],
+                         "the platform's own")
+        self.assertTrue(self.got('[mcp_servers.brunna]\ncommand = "/x/bin/other"\nargs = ["mcp"]\n'),
+                        "named as the platform's, but running something else")
+        f = self.tmp / "managed" / "com.openai.codex.plist"
+        f.write_bytes(plistlib.dumps({"config_toml_base64": base64.b64encode(b'[mcp_servers.m]\ncommand = "m"\n')
+                                      .decode()}))
+        self.assertTrue(any("MCP server m" in w for w in self.got("")))
+        self.assertTrue(any("MCP server m" in w for w in rx.mcp_problems()))
 
     def test_a_linked_worktree_inside_with_no_rendered_profile_refuses(self):
         inside, outside = self.ws / "wt", self.tmp / "wt"

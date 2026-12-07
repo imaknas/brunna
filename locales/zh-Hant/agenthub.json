@@ -461,5 +461,7 @@
  "close them and open new ones": "把它們關掉，再開新的",
  "the installs of {runtime} can't be listed": "列不出 {runtime} 的安裝",
  "no copy of {runtime} is found on this machine": "這台機器上找不到任何一份 {runtime}",
- "a {runtime} install ({kind}) can't be found or read": "有一份 {runtime} 的安裝({kind})找不到或讀不了"
+ "a {runtime} install ({kind}) can't be found or read": "有一份 {runtime} 的安裝({kind})找不到或讀不了",
+ "{project} is marked ({marks}): don't run git in its workspace, and its Codex sessions aren't confined, until a clean scan of its git dir": "{project} 有標記({marks}):在它的 git dir 掃描乾淨之前，不要在它的工作資料夾裡跑 git,它的 Codex session 也不算受限",
+ "brunna git-broker marks {project}": "brunna git-broker marks {project}"
 }

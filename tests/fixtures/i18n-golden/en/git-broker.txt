@@ -588,6 +588,7 @@ usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--acc
        brunna git-broker checks [<runtime>]…
        brunna git-broker marks [<project>]
        brunna git-broker turns
+       brunna git-broker installs
 <project>'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform
 <project>'s registry file can't be read as a valid entry: fix it, then run the rebuild
 <other>'s folders (its workspace, runtime folder or allow_write) are, hold or sit inside <project>'s: change <other>'s entry so they don't, then run the rebuild
@@ -629,6 +630,7 @@ programs run in <project>'s folders (<who>): close its sessions and stop what ru
 <runtime> <version> (<path>): running <checks> (this may take long, and makes model runs)
 <runtime> <version> (<path>) is <project>'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again
 git-broker: <root> is a linked worktree of the hub; the turns are judged only from the main checkout (<main>)
+git-broker: <root> is a linked worktree of the hub; the installs are judged only from the main checkout (<main>)
 git-broker: <root> is a linked worktree of the hub; checks are recorded only from the main checkout (<main>)
 note: <project> is marked (<marks>); the restore moves its current git dir aside without reading it, so don't run git in the kept rebuilt-… folder
 <project> can't be rebuilt now:

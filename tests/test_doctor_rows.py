@@ -53,6 +53,41 @@ def T(msgid: str, **kw) -> str:
     return i18n.translate("agenthub", msgid, kw)
 
 
+class GitMarks(unittest.TestCase):
+    """The git broker's marks row (docs/design/git-broker.md slice 6): each switched-on project's marks, then each
+    runtime's own rows for them; nothing for a project with no bound, and no runtime asked when none has one."""
+
+    def test_marks_and_the_runtimes_rows(self):
+        import git_broker
+        import git_marks
+        import runtime_ports
+        import switch_state
+        m = load_agenthub()
+        asked = []
+
+        class Mod:
+            @staticmethod
+            def broker_doctor(projects):
+                asked.append(list(projects))
+                return [("bad", "codex row", None)]
+        rows = []
+        with mock.patch.object(switch_state, "listing", lambda state=None: {"pa": {}, "pb": {}}), \
+                mock.patch.object(git_broker, "bound", lambda p, state=None: "2026-12-01T00:00:00+00:00"
+                                  if p == "pa" else None), \
+                mock.patch.object(git_marks, "reason", lambda p, state=None: "install (x)" if p == "pa" else None), \
+                mock.patch.object(runtime_ports, "switch_runtimes", lambda: ["codex"]), \
+                mock.patch.object(runtime_ports, "_module", lambda rt: Mod):
+            m.doctor_git_marks(lambda level, text, fix=None: rows.append((level, text)))
+        self.assertEqual(asked, [["pa"]])
+        self.assertIn(("bad", "codex row"), rows)
+        self.assertTrue([r for r in rows if r[0] == "bad" and "pa is marked (install (x))" in r[1]], rows)
+        rows.clear()
+        with mock.patch.object(switch_state, "listing", lambda state=None: {}), \
+                mock.patch.object(runtime_ports, "_module", side_effect=AssertionError("asked")):
+            m.doctor_git_marks(lambda level, text, fix=None: rows.append((level, text)))
+        self.assertEqual(rows, [])
+
+
 class ProposeOff(unittest.TestCase):
     """mailbox.handler: propose, with sandboxed projects: the doctor says which are off, and why."""
 

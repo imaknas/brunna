@@ -10,6 +10,8 @@ session command.
   brunna git-broker marks [<project>]      a switched-on project's marks (bin/git_marks.py, slice 6): read only
   brunna git-broker turns                  the agents' recorded turns judged for every switched-on project (turns_command;
                                            the job brunna/codex-rollouts), marking what could write one's git
+  brunna git-broker installs               the agents' installs and running processes judged for every switched-on
+                                           project (installs_command; the job brunna/codex-installs)
 
 The owner's two steps (open point 7): enforce.git: platform set by hand in the registry, then `rebuild`. In between the
 broker answers "switched on, not rebuilt" and git writes fail loudly. The rebuild writes the project's switch record
@@ -765,7 +767,8 @@ def usage() -> str:
              "       brunna git-broker off <project>\n"
              "       brunna git-broker checks [<runtime>]…\n"
              "       brunna git-broker marks [<project>]\n"
-             "       brunna git-broker turns")
+             "       brunna git-broker turns\n"
+             "       brunna git-broker installs")
 
 
 def checks_command(runtimes: list[str]) -> int:
@@ -923,6 +926,23 @@ def turns_command(wait: float = 0, state=None) -> int:
     return code
 
 
+def installs_command(state=None) -> int:
+    """Each runtime's installs and running processes judged for every switched-on project (git-broker.md slice 6, 6c;
+    the job brunna/codex-installs): first the fence checks a machine binary lacks are run (checks_command: no login, no
+    model call), then each runtime's scan_installs marks what still has no pass. Nothing runs when none is switched
+    on. 1 when a check or a scan couldn't run."""
+    import runtime_ports
+    if not runtime_ports.git_platform_on():
+        return 0
+    names = [rt for rt in runtime_ports.switch_runtimes()
+             if callable(getattr(runtime_ports._module(rt), "scan_installs", None))]
+    code = checks_command(names) if names else 0
+    for rt in names:
+        if runtime_ports._module(rt).scan_installs(state=state):
+            code = 1
+    return code
+
+
 def marks_command(project: str | None) -> int:
     """Each project's marks, or the one's named: what marked it and when. 1 when any stands. It clears nothing: a clean
     scan of the git dir does (brunna/git-fence), and a source that answers again clears its listing mark."""
@@ -960,6 +980,12 @@ def main(argv: list[str]) -> int:
                     "checkout ({main})", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
             return 1
         return turns_command()
+    if argv == ["installs"]:
+        if hubconf.worktree_lookup():
+            print(_("git-broker: {root} is a linked worktree of the hub; the installs are judged only from the main "
+                    "checkout ({main})", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+            return 1
+        return installs_command()
     if argv[:1] == ["checks"]:
         if any(a.startswith("-") for a in argv[1:]):
             print(usage(), file=sys.stderr)

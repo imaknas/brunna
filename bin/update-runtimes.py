@@ -281,6 +281,9 @@ def main(argv: list[str]) -> int:
             print(_("{runtime}: update-runtimes broke: {error}", runtime=runtime, error=repr(e)), file=sys.stderr)
         else:
             alert.once(f"runtime-job-{runtime}", [], _("{runtime}: back to normal ({what})", runtime=runtime, what="job"))
+    if not first and runtime_ports.git_platform_on():   # a new version on the machine: its fence checks now, not in an
+        import git_rebuild                               # hour (git-broker.md slice 6, 6c)
+        ok = git_rebuild.checks_command([r for r in used if not only or r == only]) == 0 and ok
     return 0 if ok else 1
 
 

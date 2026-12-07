@@ -588,6 +588,7 @@ git:這個程序無法證明自己是 broker 在這個 socket 上服務的專案
       brunna git-broker checks [<runtime>]…
       brunna git-broker marks [<project>]
       brunna git-broker turns
+      brunna git-broker installs
 <project> 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台
 <project> 的登錄檔讀不成有效的登記:先修好,再跑重建
 <other> 的資料夾(workspace、runtime 資料夾或 allow_write)就是、包含或位在 <project> 的資料夾裡:先改 <other> 的登記讓它們不重疊,再跑重建
@@ -629,6 +630,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在�
 <runtime> <version>(<path>):正在跑 <checks>(可能會跑很久，而且會呼叫模型)
 <runtime> <version>(<path>)是 <project> 自己裝的：不會用你的身分執行；把它從專案裡移掉，或在整台機器上裝同一個版本，再跑一次
 git-broker:<root> 是 hub 的 linked worktree;只有主 checkout(<main>)才會判斷這些輪次
+git-broker:<root> 是 hub 的 linked worktree;安裝只在主 checkout(<main>)判斷
 git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<main>)記錄
 注意:<project> 被標記了(<marks>);restore 會把現在的 git 目錄移到旁邊、不讀它，所以不要在留下來的 rebuilt-… 資料夾裡跑 git
 <project> 現在不能重建:

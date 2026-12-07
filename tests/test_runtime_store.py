@@ -285,6 +285,23 @@ class UpdateRuntimes(Temp):
             self.assertEqual(self.m.main([]), 1)
         self.assertEqual(self.m.main(["--nope"]), 2)
 
+    def test_the_fence_checks_run_after_its_work_while_a_project_is_switched_on(self):
+        """git-broker.md slice 6, 6c: a version installed tonight is checked now, not by the next hourly installs job."""
+        import git_rebuild
+        ran = []
+        for on, want in ((False, []), (True, [["claude"]])):
+            ran.clear()
+            with mock.patch.object(self.m.hubconf, "worktree_lookup", lambda: None), \
+                    mock.patch.object(self.m, "in_use", lambda: ["claude"]), \
+                    mock.patch.object(self.m, "first_or_new", lambda rt, mod, first: (True, False, "")), \
+                    mock.patch.object(self.m, "daily", lambda rt: ""), \
+                    mock.patch.object(self.m, "raise_user_copy", lambda rt, mod: ""), \
+                    mock.patch.object(self.m.runtime_store, "prune", lambda rt: []), \
+                    mock.patch.object(self.m.runtime_ports, "git_platform_on", lambda: on), \
+                    mock.patch.object(git_rebuild, "checks_command", lambda rts: ran.append(rts) or 1):
+                self.assertEqual(self.m.main([]), 1 if on else 0)
+            self.assertEqual(ran, want)
+
     def test_what_is_in_use(self):
         conf = {"runtime.default": "claude", "runtime.installed": ["claude", "acp"], "llm.points": {"x": {"runtime": "fake"}},
                 "llm.providers": {"p": {"impl": "claude"}}}

@@ -7277,6 +7277,35 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      - A gone rollout closes its session's marks in every switched-on project, including one whose policy can't be
        computed then.
 
+   **6c as built (12-08).**
+   - **The installs job** is `runtime_codex.scan_installs`, run by `brunna git-broker installs` (job
+     `brunna/codex-installs`, hourly). The command reaches each runtime's `scan_installs` through `runtime_ports`.
+     - First it runs `checks_command` for the binaries that lack a pass (S-6). The fence checks need no login and make
+       no model call. A project's own install is never run as the owner.
+     - Then any binary still with a gap marks `install`. This covers a pass made on older code: a merge that changes
+       the fence's code (the digest covers the adapter, `policy.py` and the render) holds the switched-on projects
+       until the checks run again, which this job does within the hour.
+     - A running Codex hit by location or signature whose digest has no pass marks `no-pass`, open, keyed
+       `process:<digest>`. It closes once that key no longer runs. Name, package, unresolvable and unreadable-signature
+       hits are kept in `installs-scan.json` for doctor.
+     - A project's own folders that can't be listed hold that project alone (`listing`, key `installs:<project>`).
+   - **`update-runtimes`** runs `checks_command` for the runtimes it uses after its own work, while any project is
+     switched on.
+   - **The MCP check** is `_mcp_problems`, inside `config_problems`, for every layer and profile.
+     - **The platform's own server** is the one named as the CLI that runs `<cli> mcp`. A server with the platform's
+       name that runs something else is judged like any other.
+     - **A disabled server** (`enabled = false`) is left out.
+     - **Tools:** a tool entry without `approval_mode` takes the default.
+     - **`unconfined`** reads `mcp_problems()` for a rebuilt project.
+     - **The rollout scan** runs the project's whole `config_problems` each tick (`project_config_problems`: its
+       folders and its rendered ones) and marks `listing` under the key `config` until it reads clean.
+   - **Doctor** (`doctor_git_marks`, then each runtime's `broker_doctor`):
+     - each switched-on project's marks;
+     - its Codex config problems;
+     - a rollout scan or installs enumeration older than an hour, said in red with `brunna run <job>`;
+     - the processes kept only for doctor;
+     - the residuals no scan sees.
+
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
 ### Owner-run push, built first (11-15)
