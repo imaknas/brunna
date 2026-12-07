@@ -6660,6 +6660,39 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
 3. **`codex_processes()` and the rebuild's order** (item 4): the process superset, `process_cwds`' fail-open fixed to
    refuse, the render from the plan before the process check, the user's config and trust checks, the `codex-installs`
    job.
+   **Built 12-07 (the processes and the order):**
+   - `runtime_codex.codex_processes()` is the superset over the owner's uid (`ps -axww`; the process itself excepted).
+     Its hits:
+     - an executable that is an install's binary or lies in a folder holding only Codex (`install_places`: an install's
+       package or release folder, the store's, every Codex home's `packages/`; never a bin folder on PATH, where only
+       the install's own binary is named);
+     - a program or executable whose name holds `codex`;
+     - a command naming `@openai/codex`;
+     - an executable signed `2DC432GLL2`/`codex` (macOS, off the sealed system folders);
+     - one whose executable can't be resolved (unless it ended meanwhile), or whose signature can't be read.
+
+     `None` when the installs, the listing or this process's own row is missing. Measured 12-07: it found the daemon's
+     and npm's running Codex and the two unresolvable processes of the earlier measurement, in about 2 s.
+   - The rebuild's order is `begin` → hold → render → the runtimes' own refusals → the users of the folders → the files
+     named `HEAD` → the swaps → render → `finish`.
+     - The design's "render from the plan" is reduced: with the record saying rebuilding, every root not yet the
+       broker's gets the whole deny. A session opened between that render and the swap fails its git in place (closed),
+       and the process rule leaves none running then, so the readable form from the plan bought nothing.
+     - The runtimes' own refusals are the adapter's `switch_refusals`, asked through `git_rebuild.runtime_refusals` for
+       each of `runtime_ports.switch_runtimes()` (the installed and default runtimes, and any whose `installs()` finds
+       one or can't answer). For Codex they are:
+       - its installs listed;
+       - `codex_processes()` empty;
+       - the workspace trusted;
+       - after the render, each session folder's file as recorded (`static_confinement`'s files check).
+     - The same checks, but the rendered files, run read-only in `preconditions` (so `--check` says them).
+   - `fence_check_gaps` and `render-project-settings` (for a switched-on project) take the same runtime list, so a
+     Codex found on the machine gets its fenced file and needs its passes whatever `runtime.installed` says.
+   - `hubconf.process_cwds`' fail-open was already closed (`None`, never an empty list).
+
+   Left in this slice: the user's Codex configs (every Codex home's `config.toml`, its `[profiles.*]`, the system and
+   managed layers) against the criterion above. The `codex-installs` job and its mark for a newly found install wait
+   for slice 5's marks.
 4. **`profile-reread` and `git-fence-turn`** (item 5): the first no-login; the second with the owner's login (decision
    3), the stand-in endpoint measured first and code mode's `exec` path covered or the targets left login-only.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`

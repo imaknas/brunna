@@ -243,7 +243,7 @@ class SwitchOn(unittest.TestCase):
         self.gb, self.conformance = git_broker, conformance
         self.claude = self.binary("claude", b"claude-2.1.400")
         entry = type("E", (), {"version": "2.1.400", "exe": self.claude})()
-        self.codex = None   # Codex's installs: None can't be listed, else [(kind, path, version)]
+        self.codex = []   # Codex's installs: None can't be listed, else [(kind, path, version)]
         for target, name, value in ((runtime_store, "current", lambda rt: entry if rt == "claude" else None),
                                     (conformance, "_results", lambda: self.tmp / "results"),
                                     (hubconf, "STATE", self.tmp / "state"),
@@ -306,6 +306,7 @@ class SwitchOn(unittest.TestCase):
         same = self.binary("codex-store", b"codex 0.172.0")   # another copy of npm's binary: one digest
         with mock.patch.object(runtime_ports, "installed", lambda: ["claude", "codex"]):
             self.result(**{"git-fence": {"kind": "safety", "state": "pass", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
+            self.codex = None
             got = self.gb.fence_check_gaps()
             self.assertTrue(any("installs of codex" in w and "can't be listed" in w for w in got), got)
             self.codex = []
@@ -324,6 +325,16 @@ class SwitchOn(unittest.TestCase):
             got = self.gb.fence_check_gaps()
             self.assertEqual([w for w in got if w.startswith("codex")], [w for w in got if "0.174.0" in w], got)
             self.assertEqual(len(got), 1, got)
+
+    def test_a_codex_found_counts_whatever_runtime_installed_says(self):
+        self.result(**{"git-fence": {"kind": "safety", "state": "pass", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
+        self.assertEqual(self.gb.fence_check_gaps(), [], "none found, none listed: only Claude's")
+        daemon = self.binary("codex-daemon", b"codex 0.174.0")
+        self.codex = [("daemon", daemon, "0.174.0")]
+        self.assertEqual(runtime_ports.switch_runtimes(), ["claude", "codex"])
+        self.assertTrue(any(w.startswith("codex 0.174.0 at") for w in self.gb.fence_check_gaps()))
+        self.codex = None
+        self.assertTrue(any("installs of codex" in w for w in self.gb.fence_check_gaps()), "can't list: never none")
 
     def test_not_ready_says_it(self):
         self.result(**{"git-fence": {"kind": "safety", "state": "fail", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})

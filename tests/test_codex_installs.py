@@ -248,3 +248,107 @@ class Shell(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Processes(unittest.TestCase):
+    """codex_processes(): the superset of the owner's processes that may be Codex (switch step 3, r5 S2/S3), over a
+    stand-in process table; and switch_refusals, the rebuild's Codex half."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="cp")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.pkg = self.tmp / "nm" / "@openai" / "codex"
+        self.rel = self.tmp / "home" / ".codex" / "packages" / "app-server-daemon" / "releases" / "0.174.0"
+        for d in (self.pkg, self.rel / "bin"):
+            d.mkdir(parents=True)
+        self.found = [{"kind": "npm", "path": str(self.pkg / "vendor" / "codex"), "version": "0.172.0", "via": str(self.pkg)},
+                      {"kind": "path", "path": str(self.tmp / "usrbin" / "codex-real"), "version": None,
+                       "via": str(self.tmp / "usrbin" / "codex")}]
+        me, uid = os.getpid(), os.getuid()
+        self.table = [(me, uid, "python me"), (2, uid, "/x/zsh -l"), (3, uid + 1, "/other/codex"),
+                      (4, uid, "node /x/lib/node_modules/@openai/codex/bin/codex.js"), (5, uid, "/x/Helper"),
+                      (6, uid, f"{self.rel}/bin/codex app-server"), (7, uid, "/x/gone"), (8, uid, "/x/ended"),
+                      (9, uid, "CodeX-thing --run"), (10, uid, "/usrbin/ls"), (11, uid, "/x/unsigned"),
+                      (12, uid, "/x/odd")]
+        self.exe = {me: "/x/python", 2: "/bin/zsh", 3: "/other/codex", 4: "/x/node", 5: "/Apps/Some.app/Helper",
+                    6: str(self.rel / "bin" / "codex"), 7: None, 8: None, 9: "/x/thing", 10: str(self.tmp / "usrbin" / "ls"),
+                    11: "/x/unsigned", 12: "/x/odd"}
+        self.sign = {"/Apps/Some.app/Helper": True, "/x/unsigned": False, "/x/odd": None}
+        self.ps_fails = False
+        import runtime_ports
+        for target, name, value in ((rx, "codex_homes", lambda extra=(): [self.tmp / "home" / ".codex"]),
+                                    (runtime_store, "root", lambda rt: self.tmp / "store" / rt),
+                                    (runtime_ports, "process_path", lambda pid: self.exe.get(pid)),
+                                    (runtime_ports, "process_start", lambda pid: None if pid == 8 else "s"),
+                                    (rx, "_signed_codex", lambda exe, cache: self.sign.get(exe, False)),
+                                    (rx.subprocess, "run", self.fake_ps)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_ps(self, argv, **kw):
+        if argv[0] != "/bin/ps":
+            raise AssertionError(argv)
+        if self.ps_fails:
+            raise rx.subprocess.TimeoutExpired(argv, 30)
+        out = "".join(f"{pid:>6} {uid:>5} {cmd}\n" for pid, uid, cmd in self.table)
+        return rx.subprocess.CompletedProcess(argv, 0, out, "")
+
+    def hits(self):
+        got = rx.codex_processes(self.found)
+        return None if got is None else {x["pid"]: x["why"] for x in got}
+
+    def test_each_kind_of_hit_and_nothing_else(self):
+        got = self.hits()
+        want = {4: "package", 6: "location", 7: "unresolvable", 9: "name"}
+        if sys.platform == "darwin":
+            want.update({5: "signature", 12: "unreadable-signature"})
+        self.assertEqual(got, want, "another uid's, this process, one that ended, a sealed or unsigned one: none")
+
+    def test_an_installs_binary_and_its_package_folder_are_places_never_a_bin_folder(self):
+        self.exe[10] = str(self.tmp / "usrbin" / "codex-real")
+        self.assertEqual(self.hits()[10], "location")
+        files, folders = rx.install_places(self.found)
+        self.assertIn(str(self.pkg), folders)
+        self.assertNotIn(str(self.tmp / "usrbin"), folders)
+        self.exe[2] = str(self.pkg / "vendor" / "aarch64" / "codex-other")
+        self.assertEqual(self.hits()[2], "location")
+
+    def test_a_listing_that_fails_lacks_this_process_or_installs_that_cant_be_listed_is_none(self):
+        self.ps_fails = True
+        self.assertIsNone(self.hits())
+        self.ps_fails = False
+        self.table = [r for r in self.table if r[0] != os.getpid()]
+        self.assertIsNone(self.hits())
+        with mock.patch.object(rx, "installs", lambda projects=None: None):
+            self.assertIsNone(rx.codex_processes())
+
+    def test_switch_refusals(self):
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        doc = {"paths": {"workspace": str(ws)}, "enforce": {"sandbox": True, "git": "platform"}}
+        trust = {"v": "trusted"}
+        rendered = {"workspace": str(ws), "folders": {str(ws): {".codex/config.toml": "x"}}}
+        with mock.patch.object(rx, "installs", lambda projects=None: self.found), \
+                mock.patch.object(rx, "folder_trust", lambda f: trust["v"]), \
+                mock.patch.object(rx, "_rendered", lambda project: rendered), \
+                mock.patch.object(rx, "static_confinement", lambda p, w, f, files_only=False: None), \
+                mock.patch.object(rx.sys, "platform", "darwin"), \
+                mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"}):
+            got = rx.switch_refusals("pa", doc, rendered=True)
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("may be Codex", got[0])
+            self.table = [r for r in self.table if r[0] == os.getpid()]
+            self.assertEqual(rx.switch_refusals("pa", doc, rendered=True), [])
+            trust["v"] = None
+            self.assertIn("isn't trusted", rx.switch_refusals("pa", doc)[0])
+            trust["v"] = "trusted"
+            with mock.patch.object(rx, "static_confinement", lambda p, w, f, files_only=False: "changed"):
+                self.assertEqual(rx.switch_refusals("pa", doc), [], "the rendered files only when asked")
+                self.assertIn("changed", rx.switch_refusals("pa", doc, rendered=True)[0])
+            rendered["folders"] = {}
+            self.assertIn("wasn't rendered", rx.switch_refusals("pa", doc, rendered=True)[0])
+            self.ps_fails = True
+            self.assertIn("can't be found out", rx.switch_refusals("pa", doc)[0])
+        with mock.patch.object(rx, "installs", lambda projects=None: None):
+            self.assertIn("can't be listed", rx.switch_refusals("pa", doc)[0])

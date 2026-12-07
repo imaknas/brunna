@@ -950,6 +950,12 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) ->
         return 1
     try:
         with (hold_ or hold)(project, doc):
+            # the session settings rendered fenced first (the record says rebuilding: every root not yet the broker's
+            # gets the whole deny), so a session opened from here on loads them; then nothing may still run under an
+            # older text (switch steps 2 and 3)
+            switch.render(project)
+            if (why := gr.runtime_refusals(project, doc, rendered=True)):
+                raise Refused(_("{project}: {why}; nothing was changed", project=project, why="; ".join(why)))
             if (who := gr.users(doc)) is None:
                 raise Refused(_("which programs run in {project}'s folders can't be found out (the process listing "
                                 "failed): nothing was changed", project=project))

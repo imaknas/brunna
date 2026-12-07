@@ -1364,10 +1364,13 @@ def keep_text(name: str, runtime: str, data: bytes) -> None:
     hubconf.write_atomic(d / f"{_sha(data)}.txt", data.decode())
 
 
-def session_runtimes() -> list[str]:
-    """The installed runtimes that render session files."""
+def session_runtimes(doc: dict | None = None) -> list[str]:
+    """The runtimes that render session files into the project's folders: the installed ones, and for a project switched
+    on (enforce.git: platform) any found on the machine too (runtime_ports.switch_runtimes: its fenced file is rendered
+    whatever runtime.installed says, git-broker.md r6 B1)."""
     import runtime_ports
-    return [n for n in runtime_ports.installed() if "session_files" in runtime_ports.capabilities(n)]
+    names = runtime_ports.switch_runtimes() if doc is not None and policy.git_platform(doc) else runtime_ports.installed()
+    return [n for n in names if "session_files" in runtime_ports.capabilities(n)]
 
 
 def _sha(b: bytes) -> str:
@@ -1391,7 +1394,7 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
     if not ws or not ws.is_dir():
         return []
     pol, drift = policy.policy(name, doc, index), []
-    for rname in session_runtimes():
+    for rname in session_runtimes(doc):
         rt = runtime_ports.load(rname, ports=("session_files", "control"))
         prev = _session_record(name, rname, ws)
         rec = {"workspace": str(ws), "folders": {}, "history": {}, "foreign": [], "notes": []}
@@ -1475,7 +1478,7 @@ def write_session_files(name: str, doc: dict, index: dict, report: bool) -> list
         for n in rec["notes"]:
             print(f"{name}: {n}")
     if not report:
-        remove_session_files(name, doc, keep=session_runtimes())   # said, not drift: nothing of the project's is wrong
+        remove_session_files(name, doc, keep=session_runtimes(doc))   # said, not drift: nothing of the project's is wrong
     return drift
 
 

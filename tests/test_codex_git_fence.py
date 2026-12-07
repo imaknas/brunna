@@ -418,7 +418,7 @@ class Renderer(Fenced):
         import registry
         import skills_sync
         for p in (mock.patch.object(self.rps, "RENDERED", self.state / "rendered-settings"),
-                  mock.patch.object(self.rps, "session_runtimes", lambda: ["codex"]),
+                  mock.patch.object(self.rps, "session_runtimes", lambda doc=None: ["codex"]),
                   mock.patch.object(self.rps.policy, "policy", lambda n, d, i: self.fpol()),
                   mock.patch.object(registry, "dirs", lambda doc: {"workspace": self.ws}),
                   mock.patch.object(project_git, "data", lambda *a, **k: []),
@@ -450,3 +450,23 @@ class Renderer(Fenced):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionRuntimes(unittest.TestCase):
+    """A switched-on project gets the session files of every runtime found on the machine (r6 B1), whatever
+    runtime.installed says; any other project only the installed ones'."""
+
+    def test_switched_on_takes_what_is_found(self):
+        rps = ti.load_file("rps_session_runtimes", BIN / "render-project-settings.py")
+        import runtime_codex
+        found = {"v": [{"kind": "npm", "path": "/x/codex", "version": "0.172.0", "via": "/x"}]}
+        with mock.patch.object(runtime_ports, "installed", lambda: ["claude"]), \
+                mock.patch.object(runtime_ports, "default_name", lambda: "claude"), \
+                mock.patch.object(runtime_codex, "installs", lambda projects=None: found["v"]):
+            on, off = {"enforce": {"sandbox": True, "git": "platform"}}, {"enforce": {"sandbox": True}}
+            self.assertIn("codex", rps.session_runtimes(on))
+            self.assertNotIn("codex", rps.session_runtimes(off))
+            found["v"] = None   # can't be listed: never taken as none
+            self.assertIn("codex", rps.session_runtimes(on))
+            found["v"] = []
+            self.assertNotIn("codex", rps.session_runtimes(on))

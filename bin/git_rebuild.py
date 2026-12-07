@@ -631,6 +631,19 @@ def switch_refusals(project: str, own: dict | None, projects: dict, state) -> li
     return out
 
 
+def runtime_refusals(project: str, doc: dict, rendered: bool = False) -> list[str]:
+    """Each runtime's own reasons the project can't be rebuilt now (an adapter's switch_refusals: for Codex, its
+    processes, its installs and the trust), for every runtime a switched-on project's sessions may use
+    (runtime_ports.switch_runtimes). rendered: after the rebuild's render, the rendered files checked too."""
+    import runtime_ports
+    out = []
+    for rt in runtime_ports.switch_runtimes():
+        fn = getattr(runtime_ports._module(rt), "switch_refusals", None)
+        if callable(fn):
+            out += fn(project, doc, rendered=rendered)
+    return out
+
+
 def preconditions(project: str, accepted=(), detached=(), projects=None, state=None, procs_but=None) -> Plan:
     """What the rebuild of project would do, and every reason it can't (Plan.refusals). Only reads."""
     import git_broker
@@ -661,6 +674,8 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
     for why in git_broker.not_ready(project, doc):
         say(why)
     for why in unit_refusals(project, doc) if policy.git_platform(doc) else []:
+        say(why)
+    for why in runtime_refusals(project, doc):
         say(why)
     but = service_pids(project, doc) if procs_but is None else procs_but
     if (who := users(doc, but)) is None:

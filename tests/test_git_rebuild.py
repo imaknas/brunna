@@ -566,9 +566,13 @@ class Command(unittest.TestCase):
         ws.mkdir()
         self.docs = {"pa": {"name": "pa", "paths": {"workspace": str(ws)}, "enforce": {"sandbox": True,
                                                                                       "git": "platform"}}}
+        self.runtime_why = []   # the runtimes' own refusals (Codex's processes, installs, trust, rendered files)
+        self.runtime_asked = []
         for p in (mock.patch.object(hubconf, "projects", lambda: self.docs),
                   mock.patch.object(hubconf, "worktree_lookup", lambda: None),
                   mock.patch.object(hubconf, "STATE", self.tmp / "state"),
+                  mock.patch.object(gr, "runtime_refusals", lambda project, doc, rendered=False:
+                                    self.runtime_asked.append(rendered) or list(self.runtime_why)),
                   mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})):
             p.start()
             self.addCleanup(p.stop)
@@ -635,8 +639,10 @@ class Command(unittest.TestCase):
             self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
                                        scan_=lambda p: ev.append("scan")), 0)
         self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "start ['svc']", "unlock", "scan"])
-        # the switch record: rebuilding before the hold, rebuilt after it and the session settings
-        self.assertEqual(self.sw, ["begin", "render", "finish"])
+        # the switch record: rebuilding before the hold; the session settings rendered fenced inside it, before any swap
+        # (with the runtimes' own checks after that render), again after the rebuild; rebuilt last
+        self.assertEqual(self.sw, ["begin", "render", "render", "finish"])
+        self.assertEqual(self.runtime_asked, [True])
         self.sw.clear()
         ev.clear()
 
@@ -648,8 +654,20 @@ class Command(unittest.TestCase):
             self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
                                        scan_=lambda p: ev.append("scan")), 1)
         self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "start ['svc']", "unlock"])
-        self.assertEqual(self.sw, ["begin"])   # stopped: the record stays rebuilding (fenced, not rebuilt)
+        self.assertEqual(self.sw, ["begin", "render"])   # stopped: the record stays rebuilding (fenced, not rebuilt)
         self.assertIn("stays fenced", out.getvalue())
+        self.sw.clear()
+        ev.clear()
+        # a Codex still running (or anything else of a runtime's own) after the render: nothing swapped
+        self.runtime_why = ["programs that are or may be Codex run (codex(7, name))"]
+        with users, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                mock.patch.object(w, "rebuild_repo", boom):
+            self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
+                                       scan_=lambda p: ev.append("scan")), 1)
+        self.assertEqual(ev, ["lock", "stop", "start ['svc']", "unlock"])
+        self.assertEqual(self.sw, ["begin", "render"])
+        self.assertIn("may be Codex", out.getvalue())
+        self.runtime_why = []
         self.sw.clear()
         ev.clear()
         with mock.patch.object(gr, "users", lambda doc, but=frozenset(): ev.append("users") or ["x(1)"]), \
@@ -682,6 +700,13 @@ class Command(unittest.TestCase):
                                        scan_=lambda p: None), 1)
         self.assertEqual(len(calls), 1)
         self.assertIn("appeared", out.getvalue())
+
+    def test_a_runtimes_own_refusals_are_preconditions_before_any_render(self):
+        self.runtime_why = ["programs that are or may be Codex run (codex(7, name))"]
+        with mock.patch.object(hubconf, "process_cwds", lambda: [(os.getpid(), "python", "/")]):
+            plan = gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())
+        self.assertIn(self.runtime_why[0], plan.refusals)
+        self.assertEqual(self.runtime_asked, [False], "the rendered files are checked only after the rebuild's render")
 
     def test_not_knowing_who_runs_in_its_folders_is_a_refusal(self):
         """hubconf.process_cwds() is None when lsof fails or its listing hasn't this process: never "nobody"."""

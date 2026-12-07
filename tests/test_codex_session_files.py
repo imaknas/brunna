@@ -421,7 +421,7 @@ class Render(World):
         import registry
         self.tracked = []
         for p in (mock.patch.object(self.rps, "RENDERED", self.state / "rendered-settings"),
-                  mock.patch.object(self.rps, "session_runtimes", lambda: ["codex"]),
+                  mock.patch.object(self.rps, "session_runtimes", lambda doc=None: ["codex"]),
                   mock.patch.object(self.rps.policy, "policy", lambda n, d, i: self.pol()),
                   mock.patch.object(registry, "dirs", lambda doc: {"workspace": self.ws}),
                   mock.patch.object(project_git, "data", lambda *a, **k: list(self.tracked)),

@@ -1103,6 +1103,20 @@ def installed() -> list[str]:
     return out or [default_name()]
 
 
+def switch_runtimes() -> list[str]:
+    """The runtimes a switched-on project's sessions may use (git-broker.md, "This half runs whenever any Codex is found
+    or listed", r6 B1): runtime.installed and runtime.default, and any whose adapter lists its installs on the machine
+    (installs()) and finds one, or can't list them (that can't be taken as none)."""
+    out = list(dict.fromkeys([*installed(), default_name()]))
+    for n in RUNTIMES:
+        if n in out:
+            continue
+        fn = getattr(_module(n), "installs", None)
+        if callable(fn) and fn() != []:
+            out.append(n)
+    return out
+
+
 def platform_work() -> list[str]:
     """The runtimes the platform starts its own runs with: runtime.default, a judgment point's pin (llm.points.<point>.runtime)
     and a provider whose impl is a runtime. Not runtime.installed alone: a runtime only there is one the user opens sessions

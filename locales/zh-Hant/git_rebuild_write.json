@@ -78,5 +78,6 @@
  "{path} not looked in for letters: {why}": "沒有在 {path} 裡找信:{why}",
  "{path} not moved: {dest} is there already": "{path} 沒有搬：{dest} 已經有了",
  "{path} not moved to {dest}: {why}": "{path} 沒有搬到 {dest}:{why}",
- "the old outbox's letters weren't moved ({why}): dispatch still takes them where they are": "舊 outbox 裡的信沒有搬({why}):dispatch 還是會從原來的地方把它們拿走"
+ "the old outbox's letters weren't moved ({why}): dispatch still takes them where they are": "舊 outbox 裡的信沒有搬({why}):dispatch 還是會從原來的地方把它們拿走",
+ "{project}: {why}; nothing was changed": "{project}:{why};什麼都沒改"
 }

@@ -407,8 +407,9 @@ def session_render_gaps(project: str, doc: dict) -> list[str]:
 
 def fence_check_gaps() -> list[str]:
     """Why a switched-on project's sessions can't be counted fenced (docs/design/git-broker.md step 6d, and "Step 4,
-    Codex: what is left" slice 2): for each runtime its sessions may use (runtime.installed and runtime.default) with
-    checks that hold only switched-on projects (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence), a recorded
+    Codex: what is left" slice 2): for each runtime its sessions may use with
+    checks that hold only switched-on projects (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence; the runtimes of
+    runtime_ports.switch_runtimes, so a Codex found on the machine counts whatever runtime.installed says), a recorded
     pass of each, made on the platform's code as it is now, for every binary its sessions may run, by that binary's
     digest (conformance.fence_targets: every install on the machine for an adapter that lists them, else the copy its
     sessions are counted by). No binary, a binary not found, installs that can't be listed, no result, an error or
@@ -416,7 +417,7 @@ def fence_check_gaps() -> list[str]:
     import conformance
     import runtime_ports
     out = []
-    for rt in dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]):
+    for rt in runtime_ports.switch_runtimes():
         got = conformance.fence_gaps(rt)
         if got is None:
             why = getattr(runtime_ports._module(rt), "installs_why", lambda: "")() or "-"
