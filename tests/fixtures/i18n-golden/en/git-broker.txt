@@ -589,6 +589,7 @@ the registry index can't be read, so <project>'s entry isn't known whole: run re
 git through the platform isn't supported on this system (<why>)
 which programs run in <project>'s folders can't be found out (the process listing failed): try again
 <project>'s workspace has no .git to rebuild
+<project>'s folders hold over <cap> entries: the check for repos and worktrees inside them didn't finish
 <project>'s folders hold over <cap> entries: the check for files named HEAD didn't finish
 --accept <path>: the check lists no such entry
 --accept-detached <path>: the check lists no such worktree
@@ -699,6 +700,8 @@ the worktree <wt> is gone: its admin dir wasn't carried
 <project>'s folders aren't the ones pinned when the rebuild began; nothing more was recorded (it stays fenced)
 <project>: its switch record says rebuilt, but the registry index wasn't published after it: run brunna config apply (the project stays fenced meanwhile)
 <project>: the registry index wasn't published, so its switch record stays and it stays switched on
+<project>'s folders hold over <cap> entries: nothing was changed
+<project>: <why>; nothing was changed
 which programs run in <project>'s folders can't be found out (the process listing failed): nothing was changed
 programs still run in <project>'s folders (<who>): nothing was changed
 files named HEAD appeared in <project>'s folders since the check (<paths>): nothing was changed

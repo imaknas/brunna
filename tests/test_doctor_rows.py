@@ -182,6 +182,10 @@ class Doctor(unittest.TestCase):
         self.git_global = {"safe.bareRepository": "explicit"}   # the owner's global git config (read only)
         import isolation
         self.guarantees = list(isolation.REQUIRED)
+        import runtime_codex   # no Codex found on this stand-in machine (its listing asks the owner's shells)
+        p = mock.patch.object(runtime_codex, "installs", lambda projects=None: [])
+        p.start()
+        self.addCleanup(p.stop)
 
     def run_(self, cmd, *a, **k):
         c = [str(x) for x in cmd]

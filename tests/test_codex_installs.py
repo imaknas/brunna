@@ -268,6 +268,9 @@ class Processes(unittest.TestCase):
                       (9, uid, "CodeX-thing --run"), (10, uid, "/usrbin/ls"), (11, uid, "/x/unsigned"),
                       (12, uid, "/x/odd"), (13, uid, "/x/zombie"), (14, uid, "node /x/bin/codex --yolo")]
         self.zombies = {13}
+        p = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})
+        p.start()
+        self.addCleanup(p.stop)
         self.exe = {me: "/x/python", 2: "/bin/zsh", 3: "/other/codex", 4: "/x/node", 5: "/Apps/Some.app/Helper",
                     6: str(self.rel / "bin" / "codex"), 7: None, 8: None, 9: "/x/thing", 10: str(self.tmp / "usrbin" / "ls"),
                     11: "/x/unsigned", 12: "/x/odd", 13: None, 14: "/x/node"}
