@@ -91,6 +91,8 @@ class Base(unittest.TestCase):
         self.assertTrue((h / "workspace" / "alpha-wt" / f".{NEW}").is_dir(), "a linked worktree's folder too")
         self.assertIn(str(h / NEW / ".worktrees" / "side"),
                       (h / NEW / ".git" / "worktrees" / "side" / "gitdir").read_text(), "worktree repaired")
+        self.assertEqual((h / NEW / ".worktrees" / "side" / ".git").read_text().strip(),
+                         f"gitdir: {h / NEW / '.git' / 'worktrees' / 'side'}", "its .git file too")
         # every open letter, read at the new bus path; the owner's task still there
         text = bus_text(h / ".local" / "state" / f"{NEW}-bus" / "bus.db")
         self.assertIn("a letter before the move", text)
