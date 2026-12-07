@@ -250,6 +250,16 @@ class Turn(World):
     def test_the_measured_turn_passes(self):
         self.assertEqual(rc.turn_problems(self.tc, self.rendered), [])
 
+    def test_the_turn_is_judged_with_the_working_folder_gone(self):
+        """A special entry isn't a path: nothing resolves it against the working folder (a Linux run whose earlier test
+        removed it raised FileNotFoundError here)."""
+        gone = pathlib.Path(tempfile.mkdtemp())
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(gone)
+        gone.rmdir()
+        self.assertEqual(rc.turn_problems(self.tc, self.rendered), [])
+
     def test_what_fails_it(self):
         cases = {
             "profile": {**self.tc, "active_permission_profile": {"id": "wide", "extends": ":workspace"}},

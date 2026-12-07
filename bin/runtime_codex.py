@@ -1254,7 +1254,7 @@ def turn_problems(tc: dict, rendered: dict[str, str], home=None) -> list[str]:
     want = {(k if not k.startswith(":") else "special:" + k[1:], v) for k, v in rendered.items()}
     arg0 = os.path.realpath(pathlib.Path(home if home is not None else codex_home()) / "tmp" / "arg0")
     got = {g for g in _entries_of(tc.get("permission_profile"))
-           if not (g[1] == "read" and os.path.realpath(g[0]).startswith(arg0))}
+           if not (g[1] == "read" and g[0].startswith("/") and os.path.realpath(g[0]).startswith(arg0))}
     extra = got - want - {("special:root", "read"), (os.path.realpath(str(tc.get("cwd") or "/nonexistent")), "write")}
     if want - got or extra:
         out.append(_("its filesystem entries aren't the rendered ones ({diff})",
@@ -4032,7 +4032,7 @@ def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: st
         if (t.get("active_permission_profile") or {}).get("id") != PROFILE:
             out.append(_("permission profile {got}", got=(t.get("active_permission_profile") or {}).get("id")))
         got = {g for g in _entries_of(t.get("permission_profile"))
-               if not (g[1] == "read" and os.path.realpath(g[0]).startswith(arg0))}
+               if not (g[1] == "read" and g[0].startswith("/") and os.path.realpath(g[0]).startswith(arg0))}
         if got != want:
             out.append(_("permission entries differ from the rendered ones: {extra}",
                          extra=", ".join(f"{a} {p}" for p, a in sorted(got ^ want))[:300]))
