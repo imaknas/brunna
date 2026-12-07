@@ -505,10 +505,20 @@ def render_plist(label: str) -> bytes:
     return text.replace("{{hub}}", str(ROOT)).encode()
 
 
+def launchctl(*args: str, text: bool = False) -> subprocess.CompletedProcess:
+    """launchd, or its answer in the renderers' write-only mode (hubconf.units_write_only: never called)."""
+    if hubconf.units_write_only():
+        return hubconf.write_only_answer("launchd", args)
+    return subprocess.run(["/bin/launchctl", *args], capture_output=True, text=text)
+
+
 def remove_other_core_units(dry: bool) -> list[str]:
     """The pairwise half of the core install: the other spelling's scheduler and watchdog (left by a release on the
     other side of the rename) are removed once this release's are in, and only when they run this hub. Under the
-    scheduler's lock, so no tick is cut off midway; a held lock leaves them for the next run."""
+    scheduler's lock, so no tick is cut off midway; a held lock leaves them for the next run. Not in the write-only
+    mode: removing a unit is the manager's work (brunna migrate-names removes them itself)."""
+    if hubconf.units_write_only():
+        return []
     other = [names.unit_label(s, names.other("unit")) for s in names.CORE_UNITS]
     mine = str(BIN)
     found = []
@@ -538,7 +548,7 @@ def remove_other_core_units(dry: bool) -> list[str]:
                 import systemd_units
                 systemd_units.remove(label)
             else:
-                subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+                launchctl("bootout", f"gui/{os.getuid()}/{label}")
                 (AGENTS / f"{label}.plist").unlink(missing_ok=True)
     finally:
         os.close(fd)
@@ -564,7 +574,8 @@ def install_core_plists(dry: bool, failed: list[str] | None = None) -> list[str]
         done = []
         for label in CORE_PLISTS:
             plist = plistlib.loads(render_plist(label))
-            if systemd_units.installed(label) == systemd_units.files(plist) and systemd_units.state(label) == "running":
+            if systemd_units.installed(label) == systemd_units.files(plist) and (
+                    hubconf.units_write_only() or systemd_units.state(label) == "running"):
                 continue
             done.append(_("{dry}{label}: {action} (systemd)", dry="(dry-run) " if dry else "", label=label,
                            action=_("update") if systemd_units.installed(label) else _("install")))
@@ -581,8 +592,8 @@ def install_core_plists(dry: bool, failed: list[str] | None = None) -> list[str]
         want = render_plist(label)
         path = AGENTS / f"{label}.plist"
         cur = path.read_bytes() if path.exists() else None
-        loaded = subprocess.run(["/bin/launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True).returncode == 0
-        if cur is not None and plistlib.loads(cur) == plistlib.loads(want) and loaded:
+        loaded = launchctl("print", f"gui/{os.getuid()}/{label}").returncode == 0
+        if cur is not None and plistlib.loads(cur) == plistlib.loads(want) and (loaded or hubconf.units_write_only()):
             continue
         done.append(_("{dry}{label}: {action}", dry="(dry-run) " if dry else "", label=label,
                        action=_("install") if cur is None else _("update") if cur else _("load")))
@@ -590,9 +601,9 @@ def install_core_plists(dry: bool, failed: list[str] | None = None) -> list[str]
             continue
         AGENTS.mkdir(parents=True, exist_ok=True)
         if loaded:
-            subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+            launchctl("bootout", f"gui/{os.getuid()}/{label}")
         path.write_bytes(want)
-        r = subprocess.run(["/bin/launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True, text=True)
+        r = launchctl("bootstrap", f"gui/{os.getuid()}", str(path), text=True)
         if r.returncode != 0:
             failed.append(label)
             done.append(_("  ⚠️ bootstrap failed: {error}", error=r.stderr.strip()[:200]))

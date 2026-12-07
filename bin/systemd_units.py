@@ -126,6 +126,8 @@ def installed(label: str) -> dict[str, str]:
 
 
 def systemctl(*args: str) -> subprocess.CompletedProcess:
+    if hubconf.units_write_only():   # the renderers' write-only mode: files only, systemd never called
+        return hubconf.write_only_answer("systemd", args)
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
 
 

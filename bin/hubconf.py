@@ -1452,12 +1452,33 @@ def home_is_the_accounts() -> bool:
         return True   # no account record to compare with: as before
 
 
+def units_write_only() -> bool:
+    """The renderers' write-only mode (docs/design/rename-migrate.md, step 4): unit files, settings and hooks are written,
+    and the service manager is never called, so nothing is loaded, started, stopped or unloaded. brunna migrate-names
+    sets it for the renderers it runs while every unit is stopped; step 5 loads them."""
+    return names.env("UNITS_WRITE_ONLY") == "1"
+
+
+def write_only_answer(manager: str, args):
+    """What a service manager call answers in write-only mode, without being made: it has no unit (launchctl print:
+    113, systemctl is-active: inactive, show: not found), and anything else succeeded."""
+    import subprocess
+    args = [str(a) for a in args]
+    if manager == "launchd":
+        return subprocess.CompletedProcess(["launchctl", *args], 113 if args[:1] == ["print"] else 0, "", "")
+    out = {"is-active": "inactive\n", "show": "LoadState=not-found\nFragmentPath=\n"}.get(args[0] if args else "", "")
+    return subprocess.CompletedProcess(["systemctl", "--user", *args], 0, out, "")
+
+
 def service_manager() -> str | None:
     """Which service manager this machine uses for the scheduler, the watchdog and projects' long-running services:
     macOS = launchd; Linux with a systemd user level (`systemctl --user` works) = systemd (bin/systemd_units.py).
     Neither (e.g. a container) = None: install, status and reload all say plainly "this system has no service
     manager" instead of pretending it is running. None as well when HOME is not the account's (home_is_the_accounts):
-    the platform then never touches the account's units."""
+    the platform then never touches the account's units. In write-only mode (units_write_only) the manager is never
+    called, so it is the system's kind whatever HOME is: the files go into HOME's unit folder and nothing loads them."""
+    if units_write_only():
+        return "launchd" if sys.platform == "darwin" else "systemd" if sys.platform.startswith("linux") else None
     if not _SERVICE_MANAGER:
         if not home_is_the_accounts():
             _SERVICE_MANAGER.append(None)

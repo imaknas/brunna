@@ -72,6 +72,9 @@ is while it has some, by the record it keeps in the platform's state while it ru
 has none, or after two hours beyond the longest agent call (three by default). A change that waits doesn't show in plan either, so a job ending between
 `config apply`'s apply and its plan again can show it there once.
 
+In the write-only mode (hubconf.units_write_only, brunna migrate-names) the unit files are written and the service
+manager is never called: nothing is loaded or unloaded, and a file that is right is a match whether it runs or not.
+
 Usage: render-services.py [--dry-run] [--only <label>]
        render-services.py --adopt <label>     take a unit file this script didn't write over (the owner, at a terminal)
 Also an applier (appliers.py): plan()/apply(), used by `bin/hub config plan/apply`.
@@ -770,6 +773,8 @@ def manager_pid(uid: int, label: str) -> int | None:
 
 
 def launchctl(*args: str) -> subprocess.CompletedProcess:
+    if hubconf.units_write_only():   # the renderers' write-only mode: files only, launchd never called
+        return hubconf.write_only_answer("launchd", args)
     return subprocess.run(["/bin/launchctl", *args], capture_output=True, text=True)
 
 
@@ -892,8 +897,9 @@ def _changes(want: dict, keep: set[str], only: str | None = None, problems: list
                 continue
             if says(files, plist) and not entry.get("loading"):
                 # the file is right but the service manager isn't running it (11-02: unloaded by something else for 14
-                # hours while every check said "matches"): loading it again is the same change as writing it
-                if _systemd() or running(uid, label) is not None:
+                # hours while every check said "matches"): loading it again is the same change as writing it. In
+                # write-only mode nothing is loaded: the file is all there is to compare
+                if _systemd() or hubconf.units_write_only() or running(uid, label) is not None:
                     continue
                 detail = _(" not loaded")
             elif _systemd():
