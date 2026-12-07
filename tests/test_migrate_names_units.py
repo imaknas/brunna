@@ -365,6 +365,34 @@ class Undo(Base):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_a_folder_made_again_at_the_old_path_refuses_the_move_back(self):
+        """The evals (or the bus) moved; something made at the old path since is never taken for it, and the settings
+        aren't pointed at it."""
+        old, new = self.tmp / "evals", self.tmp / "evals2"
+        old.mkdir()
+        new.mkdir()
+        (new / "kept").write_text("x")
+        settings = self.cfg / names.old("config_file")
+        settings.write_text(json.dumps({"evals_dir": str(new)}))
+        j = {**self.j, "plan": {**self.j["plan"], "checkout": {"old": "/h/co"},
+                                "evals": {"old": str(old), "new": str(new)}}, "done": ["settings"]}
+        j["plan"]["settings"] = {"old": str(settings), "new": None}
+        with self.assertRaises(mn.Refuse) as cm:
+            mn.undo_folder(j, "evals")
+        self.assertIn(str(old), str(cm.exception))
+        self.assertTrue((new / "kept").exists())
+        self.assertEqual(json.loads(settings.read_text()), {"evals_dir": str(new)})
+
+    def test_a_link_left_at_the_old_path_gives_way_to_the_folder(self):
+        old, new = self.tmp / "evals", self.tmp / "evals2"
+        new.mkdir()
+        old.symlink_to(new)
+        j = {**self.j, "plan": {**self.j["plan"], "evals": {"old": str(old), "new": str(new)}}, "done": ["settings"]}
+        j["plan"]["settings"] = {"old": str(self.cfg / names.old("config_file")), "new": None}
+        mn.undo_folder(j, "evals")
+        self.assertTrue(old.is_dir() and not old.is_symlink())
+        self.assertFalse(new.exists())
+
     def test_the_settings_keep_an_edit_made_after_the_migration(self):
         (self.cfg / names.new("config_file")).write_text(json.dumps(
             {"bus_dir": f"{self.new}/bus", "llm": {"points": {"librarian": "strong"}}}))   # schedulectl, after
@@ -422,7 +450,8 @@ class Undo(Base):
 class RollbackState(Base):
     """What a rollback keeps in the journal of itself: nothing once it is given up, and nothing before its refusals."""
     def journal(self, **kw) -> dict:
-        j = {"status": "running", "plan": {"checkout": {}}, "done": ["stop", "repos", "bus"], "answers": {}, **kw}
+        j = {"status": "running", "plan": {"checkout": {"old": "/h/co"}}, "done": ["stop", "repos", "bus"],
+             "answers": {}, **kw}
         mp.write_atomic(mp.journal_path(), json.dumps(j))
         return j
 
@@ -463,7 +492,8 @@ class RollbackState(Base):
         undo.assert_not_called()
         self.assertIn("pid 7 works in /x", said)
         self.assertIn("settings", said)
-        self.assertIn("--rollback", said)
+        self.assertIn(f"/h/co/bin/{names.current('cli')} migrate-names --rollback", said,
+                      "a command that works before the old checkout's code runs again: by its path")
         self.assertEqual(j["rollback"], "begun")
         self.assertEqual(j["rollback_pairs"], [["/o", "/n"]])
         self.assertTrue(mp.mark_path().exists(), "the maintenance mark stays")
@@ -478,7 +508,7 @@ class RollbackState(Base):
         self.assertTrue(mp.mark_path().exists(), "the maintenance mark stays")
 
     def test_each_undo_is_journalled_before_it_acts(self):
-        self.journal(done=["stop", "repos", "bus", "evals", "settings"], plan={"checkout": {}, "evals": {}})
+        self.journal(done=["stop", "repos", "bus", "evals", "settings"], plan={"checkout": {"old": "/h/co"}, "evals": {}})
         seen = []
 
         def undo_settings(j):
@@ -501,7 +531,7 @@ class RollbackState(Base):
         con.commit()
         con.close()
         self.journal(rollback="paths-undone", bus_events=5,
-                     plan={"checkout": {}, "bus": {"old": str(db.parent), "new": str(self.tmp / "bus2")}})
+                     plan={"checkout": {"old": "/h/co"}, "bus": {"old": str(db.parent), "new": str(self.tmp / "bus2")}})
         with mock.patch.object(hubconf, "bus_db", return_value=db), mock.patch.object(mn, "say"), \
                 mock.patch.object(mn, "do_render") as render, mock.patch.object(mn, "do_start") as start, \
                 self.assertRaises(mn.Refuse) as cm:
@@ -509,6 +539,7 @@ class RollbackState(Base):
         render.assert_not_called()
         start.assert_not_called()
         self.assertIn("5", str(cm.exception))
+        self.assertIn("/h/co/bin/", str(cm.exception))
         self.assertNotEqual(mp.read_journal()["status"], "rolled-back")
 
     def test_the_records_of_folders_made_after_the_migration_are_said_to_stay(self):
@@ -519,6 +550,39 @@ class RollbackState(Base):
                 mock.patch.object(mn, "do_start"), mock.patch("runtime_ports.folder_moved", return_value=[]):
             self.assertEqual(mn.cmd_rollback(), mn.OK)
         self.assertTrue(any("/h/co2" in str(x) and "worktree" in str(x) for x in said), said)
+
+    def test_what_was_left_is_never_called_rolled_back(self):
+        self.journal(rollback="paths-undone", rollback_left=["/h/co/CLAUDE.local.md"],
+                     plan={"checkout": {"old": "/h/co"}, "bus": {}})
+
+        def render(j, back):
+            j["left"] = list(dict.fromkeys([*(j.get("rollback_left") or []), "settings.json: not put back"]))
+        said = []
+        with mock.patch.object(mn, "say", side_effect=said.append), \
+                mock.patch.object(mn, "do_render", side_effect=render), mock.patch.object(mn, "do_start"), \
+                mock.patch.object(hubconf, "migrated_stamp", return_value=self.tmp / "stamp"):
+            self.assertEqual(mn.cmd_rollback(), mn.FAILED)
+        j = mp.read_journal()
+        self.assertEqual(j["status"], "rolled-back-except")
+        self.assertFalse(any("✓" in str(x) for x in said), said)
+        self.assertTrue(any("settings.json" in str(x) for x in said) and any("CLAUDE.local.md" in str(x) for x in said))
+        self.assertFalse(mp.migration_open(), "the instance runs on the old names again")
+        for again in (mn.cmd_rollback, lambda: mn.main(["--verify"])):
+            said.clear()
+            with mock.patch.object(mn, "say", side_effect=said.append), mock.patch.object(mn, "terminal_check"):
+                self.assertEqual(again(), mn.FAILED)
+            self.assertTrue(any("settings.json" in str(x) for x in said), said)
+
+    def test_the_first_parts_leftovers_reach_the_end(self):
+        """The owner's files left in the rollback's first part are kept for its render's list, never overwritten."""
+        j = {"rollback_left": ["/h/co/CLAUDE.local.md"], "plan": {"projects": []}, "done": []}
+        with mock.patch.object(mn, "take_lock", return_value=None), mock.patch.object(mn, "_render"), \
+                mock.patch.object(mn, "Units"), mock.patch.object(mn, "_git_configs"), \
+                mock.patch.object(mn, "repoint_links", return_value=[]), \
+                mock.patch.object(mn, "rollback_pairs", return_value=[]), \
+                mock.patch.object(mn, "owners_class", return_value=(["mcp"], [])), mock.patch.object(mn, "say"):
+            mn.do_render(j, back=True)
+        self.assertEqual(j["left"], ["/h/co/CLAUDE.local.md", "mcp"])
 
     def test_pairs_are_made_again_unless_the_rollback_has_begun(self):
         self.journal(rollback_pairs=[["/stale", "/stale-new"]])
@@ -930,58 +994,121 @@ class UserFiles(unittest.TestCase):
             self.assertIsNone(mn.rewrite_user_file(f, [("/h/old-inst", "/h/new-inst")]))
         self.assertEqual(json.loads(f.read_text()), {"hooks": "/h/new-inst/x", "theirs": 1})
 
-    def owners(self, f, j, pairs, back, answer=True):
+    def owners(self, f, j, pairs, back, answer=True, hub=None, files=None):
         cfg = self.tmp / "config"
         cfg.mkdir(exist_ok=True)
+        self.said = []
+        hub = hub or (lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
         with mock.patch("runtime_ports.folder_moved", return_value=[]), \
-                mock.patch("runtime_ports.settings_files", return_value=[str(f)]), \
+                mock.patch("runtime_ports.settings_files", return_value=[str(x) for x in (files or [f])]), \
                 mock.patch("runtime_ports.mcp_registrations", return_value={}), \
                 mock.patch.object(mn, "ask", return_value=answer), \
-                mock.patch.object(mn, "say"), mock.patch.object(mn, "_hub"), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn, "say", side_effect=self.said.append), \
+                mock.patch.object(mn, "_hub", side_effect=hub), mock.patch.object(mn, "save"), \
                 mock.patch.object(mn, "_worktrees", return_value=[]), \
                 mock.patch.object(hubconf, "config_dir", return_value=cfg), \
                 mock.patch.object(hubconf, "MAIN", self.tmp / "co"):
             return mn.owners_class(j, pairs, back=back)
 
-    def test_the_rollback_puts_back_only_the_lines_the_forward_run_changed(self):
-        """A user-level file that named the new paths before the migration keeps them; a file the forward run never
-        changed isn't touched; an edit made since, on another line, is kept."""
-        f, other = self.tmp / "agent.json", self.tmp / "other.json"
-        old, new = "/h/.inst", "/h/.inst2"
-        f.write_text('{\n  "hooks": "/h/.inst/bin/x",\n  "mine": "/h/.inst2/own",\n  "n": 1\n}\n')
-        other.write_text('{"mine": "/h/.inst2/other"}\n')
-        j = {"plan": {"checkout": {"old": "/h/co", "new": None}, "projects": []}, "answers": {}, "done": []}
+    @staticmethod
+    def claude_settings(hub: str) -> str:
+        """The platform's worktree hooks as Claude Code's settings hold them: SessionEnd and PreCompact run the same
+        command."""
+        s = f"{hub}/bin/worktree-memory.sh"
+        wt = f"[ -x {s} ] && {s}"
+        hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": f"{wt} start || true"}]}],
+                 "SessionEnd": [{"hooks": [{"type": "command", "command": f"{wt} end || true"}]}],
+                 "PreCompact": [{"hooks": [{"type": "command", "command": f"{wt} end || true"}]}]}
+        return json.dumps({"model": "opus", "hooks": hooks}, indent=2) + "\n"
+
+    def plan(self):
+        return {"plan": {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}, "projects": []},
+                "answers": {"checkout": True}, "done": []}
+
+    def test_the_same_hook_command_twice_is_put_back(self):
+        old, new = "/h/agent-hub", "/h/brunna"
+        f = self.tmp / "settings.json"
+        f.write_text(self.claude_settings(old))
+        j = self.plan()
         self.owners(f, j, [(old, new)], back=False)
-        self.assertIn('"hooks": "/h/.inst2/bin/x"', f.read_text())
-        self.assertEqual(list(j["owners"]["user_settings"]), [str(f)])
-        f.write_text(f.read_text().replace('"n": 1', '"n": 2'))
-        with mock.patch("runtime_ports.settings_files", return_value=[str(f), str(other)]):
-            self.owners(f, j, [(new, old)], back=True)
-        self.assertEqual(f.read_text(), '{\n  "hooks": "/h/.inst/bin/x",\n  "mine": "/h/.inst2/own",\n  "n": 2\n}\n')
-        self.assertEqual(other.read_text(), '{"mine": "/h/.inst2/other"}\n')
+        self.assertEqual(f.read_text(), self.claude_settings(new))
+        left, _c = self.owners(f, j, [(new, old)], back=True)
+        self.assertEqual(left, [])
+        self.assertEqual(f.read_text(), self.claude_settings(old))
         self.assertEqual(j["owners"]["user_settings"], {}, "put back, so out of the journal")
 
-    def test_a_line_found_twice_is_said_and_left(self):
-        """A deleted line comes back next to the line that was beside it: with that line in the file twice, which place
-        can't be told, so the file is left as it is and named."""
-        f = self.tmp / "agent.json"
-        j = {"owners": {"user_settings": {str(f): {"blocks": [['  },\n  "hook": "/h/.inst/x",\n', '  },\n']]}}}}
-        text = '{\n  "a": {\n  },\n  "b": {\n  },\n  "n": 2\n}\n'
-        f.write_text(text)
-        why = mn.undo_user_file(f, j["owners"]["user_settings"][str(f)], [])
-        self.assertIn(str(f), why)
-        self.assertEqual(f.read_text(), text)
+    def test_a_run_stopped_inside_the_update_is_put_back_whole(self):
+        """Stopped after --update had changed the file, before its hash after was journalled: the resumed pass keeps the
+        first hash, and the rollback turns every new path back, --update's included."""
+        old, new = "/h/agent-hub", "/h/brunna"
+        f = self.tmp / "settings.json"
+        f.write_text(self.claude_settings(old).replace('"model": "opus"', f'"model": "opus",\n  "mk": "{old}/mk"'))
+        first = mn._sha_file(f)
+        f.write_text(self.claude_settings(new).replace('"model": "opus"', f'"model": "opus",\n  "mk": "{old}/mk"'))
+        j = {**self.plan(), "owners": {"user_settings": {str(f): {"before": first}}}}
+        self.owners(f, j, [(old, new)], back=False)
+        self.assertEqual(j["owners"]["user_settings"][str(f)]["before"], first)
+        self.owners(f, j, [(new, old)], back=True)
+        self.assertNotIn(new, f.read_text())
+        self.assertIn(f"{old}/bin/worktree-memory.sh", f.read_text())
 
-    def test_a_line_changed_since_is_said_and_left(self):
+    def test_the_journal_holds_no_text_of_the_users_files(self):
+        """Only hashes: a key in the file beside a changed line, or a file --update writes again whole (another
+        indent), never reaches the journal."""
+        old, new = "/h/agent-hub", "/h/brunna"
+        f, cfg = self.tmp / "settings.json", self.tmp / "config.toml"
+        f.write_text(json.dumps({"env": {"ANTHROPIC_API_KEY": "sk-ant-SECRET"}, "hooks": f"{old}/bin/x"}, indent=4))
+        cfg.write_text('[mcp_servers.x.env]\nAPI_TOKEN = "sk-live-SECRET"\n')
+
+        def update(*a, **k):   # --update: settings.json written again at another indent, a trust table appended
+            f.write_text(json.dumps(json.loads(f.read_text()), indent=2) + "\n")
+            cfg.write_text(cfg.read_text() + '\n[hooks.state."k"]\ntrusted_hash = "h"\n')
+            return subprocess.CompletedProcess(a, 0, "", "")
+        j = self.plan()
+        self.owners(f, j, [(old, new)], back=False, hub=update, files=[f, cfg])
+        self.assertEqual(sorted(j["owners"]["user_settings"]), sorted([str(f), str(cfg)]))
+        self.assertNotIn("SECRET", json.dumps(j))
+
+    def test_a_file_changed_since_is_put_back_all_the_same_and_named(self):
         f = self.tmp / "agent.json"
-        f.write_text('{"hooks": "/h/.inst/bin/x"}\n')
-        j = {"plan": {"checkout": {"old": "/h/co", "new": None}, "projects": []}, "answers": {}, "done": []}
-        self.owners(f, j, [("/h/.inst", "/h/.inst2")], back=False)
-        f.write_text('{"hooks": "/h/.inst2/bin/y"}\n')
-        left, _cfg = self.owners(f, j, [("/h/.inst2", "/h/.inst")], back=True)
-        self.assertEqual(f.read_text(), '{"hooks": "/h/.inst2/bin/y"}\n')
-        self.assertTrue(any(str(f) in x for x in left), left)
-        self.assertIn(str(f), j["owners"]["user_settings"], "still to put back")
+        f.write_text('{"hooks": "/h/agent-hub/bin/x"}\n')
+        j = self.plan()
+        self.owners(f, j, [("/h/agent-hub", "/h/brunna")], back=False)
+        f.write_text('{"hooks": "/h/brunna/bin/y"}\n')
+        left, _cfg = self.owners(f, j, [("/h/brunna", "/h/agent-hub")], back=True)
+        self.assertEqual(f.read_text(), '{"hooks": "/h/agent-hub/bin/y"}\n')
+        self.assertEqual(left, [])
+        named = [x for x in self.said if str(f) in str(x) and str(x).strip() != str(f)]
+        self.assertTrue(named, f"the file is named as changed since: {self.said}")
+
+    def test_codex_trusts_its_hooks_again_after_the_rollback(self):
+        """Codex trusts a hook by a hash of its command: after the paths are turned back, the rollback's --update (from
+        the old checkout) makes the trust again."""
+        import runtime_codex
+        home = self.tmp / "codex"
+        home.mkdir()
+        old, new = self.tmp / "agent-hub", self.tmp / "brunna"
+        hooks, cfg = home / "hooks.json", home / "config.toml"
+
+        def update(main):
+            def run(*a, **k):
+                with mock.patch.object(hubconf, "MAIN", main):
+                    runtime_codex.user_refresh(True)
+                return subprocess.CompletedProcess(a, 0, "", "")
+            return run
+        with mock.patch.object(runtime_codex, "codex_home", lambda: home):
+            with mock.patch.object(hubconf, "MAIN", old):
+                runtime_codex.user_install(True)
+            j = {"plan": {"checkout": {"old": str(old), "new": str(new)}, "projects": []}, "answers": {"checkout": True},
+                 "done": []}
+            self.owners(hooks, j, [(str(old), str(new))], back=False, hub=update(new), files=[cfg, hooks])
+            self.assertIn(str(new), hooks.read_text())
+            self.owners(hooks, j, [(str(new), str(old))], back=True, hub=update(old), files=[cfg, hooks])
+            self.assertNotIn(str(new), hooks.read_text())
+            with mock.patch.object(hubconf, "MAIN", old):
+                plan = runtime_codex._plan()
+        self.assertEqual(plan[0], plan[1], "the hooks are this checkout's")
+        self.assertEqual(plan[2], plan[3], "and every one of them trusted")
 
     def test_a_no_to_the_per_folder_entries_holds_in_the_settings_rewrite(self):
         """The per-folder entries are their own question: its no isn't overridden by the user settings' yes."""

@@ -417,20 +417,34 @@ Where the build differs from the text above, and why:
     after the migration (a worktree made there since, its sessions) were never journalled and stay under their new
     paths, which no folder has after the rollback: orphaned, not lost; the rollback says so.
   - *The owner's class* when rolling back: the user-level settings only in the files the forward run changed on a
-    yes (`owners.user_settings`, each file journalled before it is touched), and in them only the lines it changed
-    (the changed lines as before/after pairs, recorded once the file is written; never a copy of the whole file,
-    which may hold keys of the user's own). A line changed again since is said and left; a file journalled but not yet
-    written when the run stopped has its new paths turned back. A changed line found more than once (a deletion is
-    found by the line beside it) can't say which place is its own: the file is left and named. The MCP registration only for the runtimes the
+    yes (`owners.user_settings`). Before `user-settings --update` or a rewrite touches them, every user-level file the
+    platform knows is journalled by the sha256 of its content (never its text: these files hold the user's own keys;
+    Codex's `config.toml` is among them, since `--update` writes the hooks' trust there), and by the hash of the
+    result after; a file the run didn't change leaves the journal, and a run stopped inside this keeps the first hash.
+    The rollback turns the new paths back to the old ones throughout each journalled file, the exact inverse of the
+    forward rewrite (the preflight found no new path anywhere before the migration); a file whose hash isn't the one
+    journalled after is turned back all the same and named. Then `user-settings --update` from the old checkout
+    brings the hooks to it and makes their trust again (Codex hashes each hook's command). (Recording the changed
+    lines instead was tried and dropped: the same hook command in two places, SessionEnd and PreCompact, can't be told
+    apart, and a line beside a change can be a key.) The MCP registration only for the runtimes the
     forward run moved (`owners.mcp`, the list journalled before the act) that are registered under the new name now;
     a runtime registered under the new name before the migration is never touched, and each runtime leaves the
     journal only once its own registration is back, so a rollback that stops partway keeps the rest. The owner's own
     files only through `undo_owner_files` (from the journal), never by looking for the new paths in every file.
   - The other undos rename a folder from its new path, which the preflight refused to find there before the
     migration (so whatever is there is the migration's), or rewrite links, configs and rules blocks by the journalled
-    pairs, whose new paths nothing named before the migration either.
+    pairs, whose new paths nothing named before the migration either. The bus and the evals folder go back only to an
+    old path that is free (or a link to the moved folder, which gives way): something made there since is a refusal
+    that names both paths, and the settings aren't pointed at it.
+- **A rollback never says "rolled back" over what it left.** What its first part left (an owner's file it was told
+  no for, `rollback_left`) and what its render left go into one list; with anything on it the status is
+  `rolled-back-except`, the run ends with "rolled back, except" and the list, and `--rollback` and `--verify` say the
+  same and exit 1. The instance runs on the old names again, so no migration counts as open (`migrate_paths.CLOSED`).
+- **A refusal before the rollback's render names the command to run again by its path**, the old checkout's
+  `bin/<cli> migrate-names --rollback` (the move's link keeps it working before the checkout is back; the bare name
+  may not be on PATH then).
 - **Every act is journalled before it is done**, and undoing one that didn't happen does nothing: the units to stop,
-  each repo's planned record, the settings' text, the wrappers, each owner's file, the coding agents' records of the
+  each repo's planned record, the wrappers, the user-level files' hashes, each owner's file, the coding agents' records of the
   checkout (`records_moved`) and each of the owner's class's answers (the per-folder entries, the user settings, the
   MCP registration) are saved before the act, so an interruption inside it (Ctrl-C at the next question) leaves what
   the rollback has to undo. The undos look before they act (a folder renamed only from where the move would have put

@@ -26,6 +26,8 @@ import names
 JOURNAL = "migrate-names.json"
 MARK = "maintenance.json"
 MARK_HOURS = 1
+# a journal in one of these is no migration open (rolled back with what was left said: the instance runs on the old names)
+CLOSED = ("finished", "rolled-back", "rolled-back-except", "planned")
 VENV_PY = "bin/python3"   # a venv's interpreter, relative to the venv (bin/py looks for the same)
 
 
@@ -61,7 +63,7 @@ def migration_open() -> bool:
         doc = read_journal()
     except (OSError, ValueError):
         return True
-    return doc is not None and doc.get("status") not in ("finished", "rolled-back", "planned")
+    return doc is not None and doc.get("status") not in CLOSED
 
 
 def mark_state(now: float | None = None) -> str | None:
@@ -182,7 +184,7 @@ def boot(argv: list[str], entry: str) -> None:
         journal = read_journal()
     except (OSError, ValueError):
         return   # said by the command itself
-    if not journal or journal.get("status") in ("finished", "rolled-back", "planned"):
+    if not journal or journal.get("status") in CLOSED:
         return
     for line in repair(journal):
         print(f"migrate-names: {line}", file=sys.stderr)
