@@ -52,5 +52,11 @@
  "the git config fence's scan (a best-effort check) finds no known problem any more": "git config 圍欄的掃描(盡力而為的檢查)已經找不到已知問題",
  "not a pointer git reads": "不是 git 會讀的指標",
  "empty": "是空的",
- "missing": "不見了"
+ "missing": "不見了",
+ "{project}: its marks couldn't be brought up to date ({why})": "{project}:沒辦法更新它的標記({why})",
+ "when its rebuild began can't be read from its switch record": "從它的切換紀錄讀不出 rebuild 是什麼時候開始的",
+ "{project}: switched off, mark dropped ({kind}: {why})": "{project}:已經關掉切換，所以拿掉這個標記({kind}:{why})",
+ "the git config fence's scan found {what}": "git 設定圍欄的掃描找到:{what}",
+ "{project}: no longer sandboxed, mark dropped ({kind}: {why})": "{project}:已經不在沙盒裡，所以拿掉這個標記({kind}:{why})",
+ "{project} is no longer sandboxed, so its git dir won't be scanned any more, and its marks were dropped unresolved ({marks}). Something may have written its git dir: look at {project}'s .git (config, hooks) yourself before you run git there": "{project} 已經不在沙盒裡，之後不會再掃描它的 git 目錄，所以它的標記在還沒解決的情況下被拿掉了({marks})。它的 git 目錄可能被寫過：在那裡跑 git 之前，請自己先看過 {project} 的 .git(config、hooks)"
 }

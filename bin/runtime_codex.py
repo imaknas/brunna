@@ -1262,6 +1262,76 @@ def turn_problems(tc: dict, rendered: dict[str, str], home=None) -> list[str]:
     return out
 
 
+# Special entries a turn may hold whatever project it reaches (git-broker.md slice 6, git_reach): what each may grant.
+# The temp folders never hold a project's folder (the registry refuses one there); :workspace is the cwd, written as
+# such in the turn's resolved entries
+REACH_SPECIAL = {"special:root": {"read"}, "special:minimal": {"read"}, "special:tmpdir": {"read", "write"},
+                 "special:slash_tmp": {"read", "write"}}
+
+
+def git_reach(tc: dict, pol: dict, gits=()) -> list[str]:
+    """What in one turn's effective access could write a switched-on project's git (docs/design/git-broker.md, slice 6:
+    the alert and the rollout scan), whatever folder the turn ran in; [] when nothing. pol: the project's policy (its
+    workspace and write places are the roots, its git_fence the names); gits: the git dirs the broker recorded, beside
+    each root's .git. It faults:
+    - a sandbox other than workspace-write or read-only (danger-full-access, an external one, one it doesn't know);
+    - a turn with no permission profile, or entries it can't read, or a special entry beyond REACH_SPECIAL's;
+    - a git dir no path entry covers (special:root covers / for reads), or whose most specific path entry, or any path
+      entry inside it, grants write;
+    - a write entry at, above or inside a root, when the turn lacks that root's whole or readable fence (the entries a
+      platform's profile holds for it: nested git names and HEAD denied in effect);
+    - for a turn whose cwd is inside a root, a write entry outside the roots and the platform folder."""
+    fence = pol.get("git_fence") or {}
+    sp = tc.get("sandbox_policy")
+    kind = sp.get("type") if isinstance(sp, dict) else sp
+    if kind not in ("workspace-write", "read-only"):
+        return [_("the turn ran under sandbox {kind}", kind=kind)]
+    prof = tc.get("permission_profile")
+    raw = ((prof or {}).get("file_system") or {}).get("entries") if isinstance(prof, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return [_("the turn records no permission profile")]
+    try:
+        entries = _entries_of(prof)
+    except (AttributeError, TypeError):
+        return [_("the turn's permission entries can't be read")]
+    out = []
+    paths: dict[str, set] = {}
+    for key, access in entries:
+        if key.startswith("special:"):
+            if access not in REACH_SPECIAL.get(key, set()):
+                out.append(_("the turn holds {entry} {access}", entry=key, access=access))
+            if key == "special:root":
+                paths.setdefault("/", set()).add(access)
+        elif key.startswith("/") and not any(c in key for c in "*?["):
+            paths.setdefault(os.path.realpath(key), set()).add(access)
+    roots = list(dict.fromkeys(os.path.realpath(r) for r in [pol.get("workspace"), *(pol.get("write") or [])] if r))
+    have = set(entries)
+    fenced = [r for r in roots if any(f and set(f.items()) <= have for f in (
+        whole_fence(r, fence), readable_fence(r, fence, True), readable_fence(r, fence, False)))]
+    writes = [k for k, a in paths.items() if "write" in a]
+    dirs = list(dict.fromkeys([*(os.path.join(r, ".git") for r in roots), *(os.path.realpath(g) for g in gits)]))
+    for g in dirs:
+        out += [_("{entry} grants write inside {git}", entry=k, git=g) for k in writes if k.startswith(g + "/")]
+        if any(g.startswith(r + "/") for r in fenced):   # its fence's entries deny or keep it read in effect
+            continue
+        over = [k for k in paths if g == k or g.startswith(k.rstrip("/") + "/")]
+        if not over:
+            out.append(_("no entry covers {git}", git=g))
+        elif "write" in paths[max(over, key=len)]:
+            out.append(_("{entry} grants write over {git}", entry=max(over, key=len), git=g))
+    for r in roots:
+        if r not in fenced and any(r == w or r.startswith(w.rstrip("/") + "/") or w.startswith(r + "/")
+                                   for w in writes):
+            out.append(_("the turn may write {root} without its git fence (nested git names and HEAD aren't denied)",
+                         root=r))
+    cwd = os.path.realpath(str(tc.get("cwd") or "/nonexistent"))
+    own = os.path.realpath(fence["platform_dir"]) if fence.get("platform_dir") else None
+    if any(cwd == r or cwd.startswith(r + "/") for r in roots):
+        out += [_("{entry} is written outside the project's folders", entry=w) for w in writes
+                if not any(w == r or w.startswith(r + "/") for r in roots + ([own] if own else []))]
+    return out
+
+
 # What a turn's settings (turn_context) record of the network: on 0.172 only `network: "enabled"` and network_access, no
 # field that shows the proxy on, the unix_sockets entry or the domains (docs/design/git-broker.md, M29). With the proxy
 # off a session reaches every socket and the whole network (M14), and the git fence of a project whose git goes through
@@ -1491,7 +1561,11 @@ def unconfined(project: str | None = None, state: str | None = None) -> str | No
         gb = _git_broker()
         state = state if state is not None else _switch(project)
         if state == gb.REBUILT:
-            return None
+            import git_marks   # something may have written its git dir: what B1 runs may be planted (slice 6)
+            marks = git_marks.reason(project)
+            return _("{project} is marked: {marks}; its Codex sessions count as confined again once a clean scan of its "
+                     "git dir clears the marks (brunna git-broker marks {project})", project=project,
+                     marks=marks) if marks else None
         base = unconfined()
         if state == gb.NOT_REBUILT:
             return _("{why}; {project} is switched on but not rebuilt yet (brunna git-broker rebuild {project})",

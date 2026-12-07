@@ -7,6 +7,7 @@ session command.
   brunna git-broker restore <project> --at <time>
   brunna git-broker off <project>
   brunna git-broker checks [<runtime>]…    the fence checks switching on needs a pass of (checks_command; step 6d)
+  brunna git-broker marks [<project>]      a switched-on project's marks (bin/git_marks.py, slice 6): read only
 
 The owner's two steps (open point 7): enforce.git: platform set by hand in the registry, then `rebuild`. In between the
 broker answers "switched on, not rebuilt" and git writes fail loudly. The rebuild writes the project's switch record
@@ -760,7 +761,8 @@ def usage() -> str:
     return _("usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n"
              "       brunna git-broker restore <project> --at <time>\n"
              "       brunna git-broker off <project>\n"
-             "       brunna git-broker checks [<runtime>]…")
+             "       brunna git-broker checks [<runtime>]…\n"
+             "       brunna git-broker marks [<project>]")
 
 
 def checks_command(runtimes: list[str]) -> int:
@@ -904,10 +906,37 @@ def show(plan: Plan) -> None:
         print("  - " + why)
 
 
+def marks_command(project: str | None) -> int:
+    """Each project's marks, or the one's named: what marked it and when. 1 when any stands. It clears nothing: a clean
+    scan of the git dir does (brunna/git-fence), and a source that answers again clears its listing mark."""
+    import git_marks
+    names = [project] if project else sorted(n for n in hubconf.projects() if git_marks.path(n).parent.is_dir())
+    found = False
+    for name in names:
+        marks = git_marks.read(name)
+        if not marks:
+            if project:
+                print(_("{project}: no marks", project=name))
+            continue
+        found = True
+        print(_("{project} is marked: until a clean scan of its git dir, don't run git in it, and its Codex sessions "
+                "aren't confined:", project=name))
+        for m in marks:
+            print(f"  {m['at'] or '?'}  {m['kind']}  {m['why']}  [{m['key']}]")
+    if not found and not project:
+        print(_("no project is marked"))
+    return 1 if found else 0
+
+
 def main(argv: list[str]) -> int:
     if argv in (["-h"], ["--help"]):
         print(usage())
         return 0
+    if argv[:1] == ["marks"]:
+        if len(argv) > 2 or any(a.startswith("-") for a in argv[1:]):
+            print(usage(), file=sys.stderr)
+            return 2
+        return marks_command(argv[1] if len(argv) == 2 else None)
     if argv[:1] == ["checks"]:
         if any(a.startswith("-") for a in argv[1:]):
             print(usage(), file=sys.stderr)
@@ -930,6 +959,10 @@ def main(argv: list[str]) -> int:
         import git_rebuild_write
         return git_rebuild_write.off_command(project)
     if cmd == "restore":
+        import git_marks   # said, never refused: the restore moves the marked git dir aside unread (slice 6)
+        if (marks := git_marks.reason(project)):
+            print(_("note: {project} is marked ({marks}); the restore moves its current git dir aside without reading "
+                    "it, so don't run git in the kept rebuilt-… folder", project=project, marks=marks), file=sys.stderr)
         import git_rebuild_write
         return git_rebuild_write.restore_command(project, opts["at"])
     plan = preconditions(project, opts["accept"], opts["detached"])

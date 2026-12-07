@@ -421,6 +421,35 @@ def read_index(data: bytes, hash_len: int = 20) -> tuple[list[tuple[bytes, int]]
 
 # ---------- findings ----------
 
+_FP_KEY: bytes | None = None
+
+
+def fingerprint(data) -> str:
+    """A finding's content (a config value, a hook's body, a pointer's target) as a keyed hash: what the marks compare
+    beside the id (git-broker.md slice 6, second review B1: a value rewritten under a standing id is a new finding). Keyed
+    with a key of the platform's own (.state/git-fence/fingerprint-key, made once, 0600), so a credential in a value
+    can't be guessed back from it."""
+    global _FP_KEY
+    if _FP_KEY is None:
+        f = hubconf.STATE / "git-fence" / "fingerprint-key"
+        try:
+            _FP_KEY = f.read_bytes()[:64]
+        except FileNotFoundError:
+            f.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            key = os.urandom(32)
+            try:
+                fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "wb") as out:
+                    out.write(key)
+                _FP_KEY = key
+            except FileExistsError:   # another run made it meanwhile
+                _FP_KEY = f.read_bytes()[:64]
+        if len(_FP_KEY) < 16:
+            raise OSError(f"{f}: the fingerprint key is too short")
+    raw = data if isinstance(data, bytes) else str(data).encode("utf-8", "surrogateescape")
+    return hashlib.blake2b(raw, key=_FP_KEY, digest_size=16).hexdigest()
+
+
 def finding(kind: str, where: str, **detail) -> dict:
     detail = {k: no_creds(v) if isinstance(v, str) else v for k, v in detail.items()}
     key = detail.get("key") or detail.get("name") or detail.get("path") or ""
@@ -635,7 +664,7 @@ class Scan:
             return
         real = os.path.realpath(entry.parent / target)
         if real not in self.inspected:
-            self.add(finding("gitfile", w, value=short(target, 160)))
+            self.add(finding("gitfile", w, value=short(target, 160), sha=fingerprint(target)))
 
     # --- one git dir ---
     def git_dir(self, gd: pathlib.Path, kind: str, hash_len: int | None = None) -> None:
@@ -656,19 +685,29 @@ class Scan:
         if kind == "worktree":
             self.worktree_admin(gd)
         elif lexists(gd / "commondir"):
-            self.add(finding("commondir", w, value=short(self.text(gd / "commondir"), 160)))
+            try:
+                full = read_capped(gd / "commondir")
+            except Unreadable as err:
+                full = b""
+                self.add(finding("unreadable", w, path="commondir", why=str(err)))
+            self.add(finding("commondir", w, value=short(self.text(gd / "commondir"), 160), sha=fingerprint(full)))
         if kind != "worktree":
             self.hooks(gd)
             attrs = gd / "info" / "attributes"
             if lexists(attrs):
                 try:
-                    if read_capped(attrs).strip():
-                        self.add(finding("attributes", w))
+                    if (body := read_capped(attrs)).strip():
+                        self.add(finding("attributes", w, sha=fingerprint(body)))
                 except Unreadable as e:
                     self.add(finding("unreadable", w, path="info/attributes", why=str(e)))
             for alt in ("alternates", "http-alternates"):
                 if lexists(gd / "objects" / "info" / alt):
-                    self.add(finding("alternates", w, name=f"objects/info/{alt}"))
+                    try:
+                        body = read_capped(gd / "objects" / "info" / alt)
+                    except Unreadable as err:
+                        body = b""
+                        self.add(finding("unreadable", w, path=f"objects/info/{alt}", why=str(err)))
+                    self.add(finding("alternates", w, name=f"objects/info/{alt}", sha=fingerprint(body)))
             for legacy in ("remotes", "branches"):
                 if lexists(gd / legacy) and not is_dir(gd / legacy):
                     self.add(finding("legacy", w, name=legacy))
@@ -685,10 +724,11 @@ class Scan:
         if lexists(todo):
             try:
                 lines = read_capped(todo).decode(errors="replace").splitlines()
-            except Unreadable:
+            except Unreadable as err:
                 lines = []
+                self.add(finding("unreadable", w, path="rebase-merge/git-rebase-todo", why=str(err)))
             if any(re.match(r"\s*(x|exec)\s", ln) for ln in lines):
-                self.add(finding("rebase-exec", w))
+                self.add(finding("rebase-exec", w, sha=fingerprint("\n".join(lines))))
         if is_dir(gd / "modules"):
             self.module_tree(gd / "modules")
 
@@ -726,14 +766,22 @@ class Scan:
         remotes = {k.split(".", 1)[1].rsplit(".", 1)[0] for k, _v in pairs
                    if k.lower().startswith("remote.") and k.count(".") >= 2}
         rule = (lambda v: self.module_worktree_ok(module, v)) if module is not None else None
+        # each key's every value in order: git uses the last, and a second value under a standing key is a new finding
+        # (slice 6, third review B1); one finding per key, its fingerprint over them all
+        values: dict[str, list[str]] = {}
+        for k, v in pairs:
+            values.setdefault(k.lower(), []).append("" if v is None else str(v))
+
+        def sha(k: str) -> str:
+            return fingerprint("\0".join(values.get(k.lower(), [])))
         for k, v in pairs:
             low = k.lower()
             if low.startswith(("include.", "includeif.")):
-                self.add(finding("include", w, key=k))
+                self.add(finding("include", w, key=k, sha=sha(k)))
             elif low == "core.hookspath":
-                self.add(finding("hookspath", w, key=k, value=short(v, 160)))
+                self.add(finding("hookspath", w, key=k, value=short(v, 160), sha=sha(k)))
             elif (why := check_key(k, v, remotes, self.own, rule)):
-                self.add(finding(why, w, key=k, **({"value": short(v, 120)} if why == "value" else {})))
+                self.add(finding(why, w, key=k, sha=sha(k), **({"value": short(v, 120)} if why == "value" else {})))
         return pairs
 
     def module_worktree_ok(self, module: pathlib.Path, v: str) -> bool:
@@ -758,10 +806,12 @@ class Scan:
                 continue
             try:
                 body = read_capped(e.path).decode(errors="replace")
-            except Unreadable:
+            except Unreadable as err:   # no content to compare: the scan is partial (third review B2)
                 body = None
+                self.add(finding("unreadable", self.where(gd), path=f"hooks/{shown(e.name)}", why=str(err)))
             if body is None or body not in self.wanted_hooks.get(e.name, ()):
-                self.add(finding("hook", self.where(gd), name=shown(e.name)))
+                self.add(finding("hook", self.where(gd), name=shown(e.name),
+                                 sha=fingerprint(body if body is not None else "\0unreadable")))
 
     def worktree_admin(self, wt: pathlib.Path) -> None:
         """A worktree's admin dir: its commondir must lead to its repo's git dir (`../..`, read as git reads it), and its
@@ -774,7 +824,7 @@ class Scan:
         if odd:
             self.add(finding("pointer", w, name="commondir", why=odd))
         elif common not in ("../..", "../../"):
-            self.add(finding("commondir", w, value=short(common or "-", 160)))
+            self.add(finding("commondir", w, value=short(common or "-", 160), sha=fingerprint(common or "-")))
         if not lexists(wt / "gitdir"):
             return
         try:
@@ -794,7 +844,7 @@ class Scan:
         except Unreadable:
             ok = False
         if not ok:
-            self.add(finding("gitdir", w, value=short(target, 160)))
+            self.add(finding("gitdir", w, value=short(target, 160), sha=fingerprint(target)))
 
     def links(self, gd: pathlib.Path) -> None:
         """Every entry of a repo's git dir (its worktrees' and modules' included): a symbolic link, or a file with more
@@ -810,7 +860,12 @@ class Scan:
                     continue
                 r = shown("/".join(parts))
                 if e.is_symlink():
-                    self.add(finding("link", self.where(gd), path=r))
+                    try:
+                        target = os.readlink(e.path)
+                    except OSError as err:
+                        target = ""
+                        self.add(finding("unreadable", self.where(gd), path=r, why=str(err)))
+                    self.add(finding("link", self.where(gd), path=r, sha=fingerprint(target)))
                 elif e.is_dir(follow_symlinks=False):
                     stack.append((e.path, parts))
                 elif not any(e.path.startswith(o) for o in self.objects):
@@ -1079,6 +1134,87 @@ def problems(rep: dict) -> tuple[list[str], list[str]]:
     return lines, ids
 
 
+BASELINE = "finding-baseline.json"   # beside a project's switch record: what the rebuild's own scan found (slice 6)
+
+
+def finding_keys(res: dict) -> list[str]:
+    """A project's findings as the marks compare them: each id with its content's fingerprint (id#sha)."""
+    return sorted({f"{f['id']}#{f['sha']}" if f.get("sha") else f["id"] for f in res.get("findings") or []})
+
+
+def partial(res: dict) -> bool:
+    """Whether a project's scan didn't see everything: a finding that it stopped (incomplete) or couldn't read a place
+    (unreadable). Such a scan clears no mark (second review B2)."""
+    return any(f.get("kind") in ("incomplete", "unreadable") for f in res.get("findings") or [])
+
+
+def write_baseline(project: str, since: str, res: dict) -> None:
+    """The rebuild's own scan, after its swap and under its lock (second review B3): the only one that sets it."""
+    import git_marks
+    f = git_marks.path(project).parent / BASELINE
+    f.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    hubconf.write_atomic(f, json.dumps({"since": since, "ids": finding_keys(res), "partial": partial(res)}))
+
+
+def clear_marks(rep: dict) -> None:
+    """The marks of a project whose git goes through the platform (bin/git_marks.py; git-broker.md slice 6), after this
+    scan: a finding not in the baseline the rebuild took (none taken: every finding) marks it; a project OFF drops the
+    marks only the stopped jobs could clear, and all of them once it isn't sandboxed any more; then what this scan makes
+    clean clears, unless it was partial. One project's trouble doesn't stop the next."""
+    import git_broker
+    import git_marks
+    for name, res in rep.get("projects", {}).items():
+        try:
+            keys = finding_keys(res)
+            scan = None if partial(res) else {"at": rep["at"], "ids": keys}
+            answered = []
+            if git_broker.switch_state(name) != git_broker.OFF:
+                since = git_broker.bound(name)
+                if not since:
+                    git_broker.mark(name, "listing", "switch-record", _("when its rebuild began can't be read from "
+                                                                        "its switch record"))
+                else:
+                    answered.append("switch-record")
+                    try:
+                        base = json.loads((git_marks.path(name).parent / BASELINE).read_text())
+                    except (OSError, ValueError):
+                        base = None
+                    known = set(base.get("ids") or []) if isinstance(base, dict) and base.get("since") == since \
+                        else set()
+                    by_key = {(f"{f['id']}#{f['sha']}" if f.get("sha") else f["id"]): f for f in res.get("findings") or []}
+                    for k in sorted(set(keys) - known):
+                        git_broker.mark(name, "finding", k, _("the git config fence's scan found {what}",
+                                                               what=describe(by_key[k])))
+            elif git_marks.path(name).parent.is_dir():
+                for m in git_marks.drop(name, git_marks.off_drops):
+                    print(_("{project}: switched off, mark dropped ({kind}: {why})", project=name, kind=m["kind"],
+                            why=m["why"]))
+            if git_marks.path(name).parent.is_dir():
+                git_broker.clear_marks(name, scan, answered=answered)
+        except Exception as e:   # noqa: BLE001 (said; the marks stay)
+            print(_("{project}: its marks couldn't be brought up to date ({why})", project=name,
+                    why=f"{type(e).__name__}: {e}"), file=sys.stderr)
+    # a project with marks that is OFF and no longer sandboxed: no scan will clear them, and nothing serves it (N2)
+    import git_marks as _gm
+    try:
+        held = [d.name for d in (hubconf.STATE / "git-broker").iterdir() if (d / _gm.FILE).exists()]
+    except OSError:
+        held = []
+    for name in held:
+        if name not in rep.get("projects", {}) and git_broker.switch_state(name) == git_broker.OFF:
+            gone = _gm.drop(name, lambda m: True)
+            for m in gone:
+                print(_("{project}: no longer sandboxed, mark dropped ({kind}: {why})", project=name, kind=m["kind"],
+                        why=m["why"]))
+            git_broker.alert_marks(name)
+            if gone:   # not a recovery: what they stood for was never found clean (third review S5)
+                import alert
+                alert.send(_("{project} is no longer sandboxed, so its git dir won't be scanned any more, and its marks "
+                             "were dropped unresolved ({marks}). Something may have written its git dir: look at "
+                             "{project}'s .git (config, hooks) yourself before you run git there",
+                             project=name, marks="; ".join(f"{m['kind']} ({m['why']})" for m in gone[:4])))
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="git_fence.py")
     mode = ap.add_mutually_exclusive_group(required=True)
@@ -1100,6 +1236,7 @@ def main(argv: list[str]) -> int:
         if not due and last:
             rep.update({k: last[k] for k in ("temp", "temp_at", "temp_count") if k in last})
         hubconf.write_atomic(result_path(), json.dumps(rep, ensure_ascii=False, indent=1))
+        clear_marks(rep)
         import alert
         lines, ids = problems(rep)
         alert.once("git-fence", lines, _("the git config fence's scan (a best-effort check) finds no known problem "

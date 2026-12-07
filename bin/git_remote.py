@@ -845,6 +845,11 @@ def flag_lines(found, vis: str) -> list[str]:
 def owner_push(project: str, args: list[str]) -> int:
     branch, yes = branch_arg(args)
     doc = registered(project)
+    import git_marks   # said, never refused: the push runs your git only in the platform's own repo (slice 6)
+    if (marks := git_marks.reason(project)):
+        print(_("note: {project} is marked ({marks}); the push reads its commits through a bundle made as the project, "
+                "but don't run git in its workspace until the marks clear (brunna git-broker marks {project})",
+                project=project, marks=marks), file=sys.stderr)
     if not can_write_platform(project):
         raise Refused(_("the platform's folder for {project} can't be written from here (a sandbox?): run it in your own "
                         "terminal, outside the project's sandbox", project=project))

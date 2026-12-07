@@ -5,8 +5,10 @@ off` removes it, both under the registry's refresh lock and followed by a publis
 (registry.switch_lock, registry.publish_switch).
 
 Its states:
-  {"state": "rebuilding", "workspace", "runtime", "ids"}             the rebuild under way: fenced, not rebuilt
-  {"state": "rebuilt", "at", "workspace", "runtime", "ids", "git"}   written last
+  {"state": "rebuilding", "workspace", "runtime", "ids", "since"}            the rebuild under way: fenced, not rebuilt
+  {"state": "rebuilt", "at", "workspace", "runtime", "ids", "git", "since"}   written last
+since: when the rebuild began (ISO with its offset), kept by the rebuilt record; what the marks judge starts there
+(git-broker.md, slice 6). A record from before it has none.
 workspace and runtime are real paths (runtime may be null); ids holds each one's identity (identity() below), and git
 the identity of the workspace's .git the rebuild made.
 
@@ -264,13 +266,16 @@ def same(p, rpath: str, rid: str | None) -> bool:
 
 # ---------- writing (the two commands only, under the registry lock) ----------
 
-def record(state_: str, workspace, runtime=None, git: str | None = None, at: str | None = None) -> dict:
+def record(state_: str, workspace, runtime=None, git: str | None = None, at: str | None = None,
+           since: str | None = None) -> dict:
     ws = os.path.realpath(os.path.expanduser(str(workspace)))
     rt = os.path.realpath(os.path.expanduser(str(runtime))) if runtime else None
     rec = {"state": state_, "workspace": ws, "runtime": rt,
            "ids": {"workspace": identity(ws), **({"runtime": identity(rt)} if rt else {})}}
     if at:
         rec["at"] = at
+    if since:   # when the rebuild began (ISO, with its offset): the bound of what the marks judge (git-broker.md slice 6)
+        rec["since"] = since
     if git is not None:
         rec["git"] = git
     return rec

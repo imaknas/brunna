@@ -233,6 +233,39 @@ class Fixture(unittest.TestCase):
 
 
 class Scan(Fixture):
+    def test_a_findings_content_is_fingerprinted_and_what_cant_be_read_makes_the_scan_partial(self):
+        """git-broker.md slice 6 (second review B1, third review B1-B2): a value rewritten under a standing id, or a
+        second value under it, changes the finding's sha; a hook that can't be read is an unreadable finding too."""
+        cfg = self.ws / ".git" / "config"
+        with open(cfg, "a") as f:
+            f.write("[core]\n\tfsmonitor = /x\n")
+
+        def shas():
+            rep = self.scan("--no-temp")
+            return {f["id"]: f.get("sha") for f in rep["projects"]["demo"]["findings"]}, rep["projects"]["demo"]
+        one, _p = shas()
+        fid = next(i for i in one if i.endswith("core.fsmonitor"))
+        self.assertTrue(one[fid])
+        self.assertEqual(shas()[0][fid], one[fid], "the same content: the same sha, run to run")
+        with open(cfg, "a") as f:
+            f.write("[core]\n\tfsmonitor = /evil\n")
+        two, _p = shas()
+        self.assertNotEqual(two[fid], one[fid], "a second value under the key is new content")
+        hook = self.ws / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 0\n")
+        a, _p = shas()
+        hook.write_text("#!/bin/sh\ncurl x\n")
+        b, _p = shas()
+        hid = next(i for i in a if i.startswith("hook:"))
+        self.assertNotEqual(a[hid], b[hid], "a hook's body rewritten")
+        hook.unlink()
+        os.mkfifo(hook)
+        _s, p = shas()
+        import git_fence
+        self.assertTrue(git_fence.partial(p), p["findings"])
+        key = self.tmp / "state" / "git-fence" / "fingerprint-key"
+        self.assertEqual(oct(key.stat().st_mode & 0o777), "0o600")
+
     def test_a_clean_repo_has_no_known_problem(self):
         self.git(self.ws, "worktree", "add", "-q", "-b", "w", str(self.ws / ".claude" / "worktrees" / "w"))
         rep = self.scan()

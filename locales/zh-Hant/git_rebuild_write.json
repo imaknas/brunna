@@ -81,5 +81,9 @@
  "the old outbox's letters weren't moved ({why}): dispatch still takes them where they are": "舊 outbox 裡的信沒有搬({why}):dispatch 還是會從原來的地方把它們拿走",
  "{project}: {why}; nothing was changed": "{project}:{why};什麼都沒改",
  "{project}'s folders hold over {cap} entries: nothing was changed": "{project} 的資料夾裡超過 {cap} 個項目:什麼都沒改",
- "{project}: {n} of {runtime}'s session texts are neither marked fenced nor in the pre-switch set (render-project-settings didn't sort them); the rebuild isn't finished, it stays fenced": "{project}:{runtime} 的 session 設定檔有 {n} 份既沒標成有圍欄，也不在切換前的那一組(render-project-settings 還沒分好);重建沒有完成，圍欄維持不動"
+ "{project}: {n} of {runtime}'s session texts are neither marked fenced nor in the pre-switch set (render-project-settings didn't sort them); the rebuild isn't finished, it stays fenced": "{project}:{runtime} 的 session 設定檔有 {n} 份既沒標成有圍欄，也不在切換前的那一組(render-project-settings 還沒分好);重建沒有完成，圍欄維持不動",
+ "the switch record has no start time": "切換紀錄裡沒有開始時間",
+ "the scan didn't reach it": "掃描沒有掃到它",
+ "{project}: the git config fence's baseline scan didn't see everything; a later scan's findings beyond it will mark the project": "{project}:git 設定圍欄的基準掃描沒有看到全部；之後的掃描只要找到基準以外的東西，就會標記這個專案",
+ "{project}: the git config fence's baseline couldn't be taken ({why}); every finding of the next scans will mark it": "{project}:沒辦法取得 git 設定圍欄的基準({why});接下來掃描找到的每一項都會標記它"
 }

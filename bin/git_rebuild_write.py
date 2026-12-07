@@ -869,7 +869,8 @@ class Switch:
                 raise Refused(_("{project}'s switch record can't be read: run brunna git-broker off {project}, then the "
                                 "rebuild", project=project))
             ws, rt = self._checked(project, cur if cur is not None and cur["state"] == "rebuilt" else None)
-            rec = switch_state.record("rebuilding", ws, rt)
+            rec = switch_state.record("rebuilding", ws, rt,
+                                      since=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
             switch_state.write(project, rec, self.state)
             try:
                 published = registry.publish_switch() is not None
@@ -896,7 +897,8 @@ class Switch:
                 raise Refused(_("{project}'s switch record changed during the rebuild; nothing more was recorded "
                                 "(it stays fenced)", project=project))
             ws, rt = self._checked(project, pinned)
-            rec = switch_state.record("rebuilt", ws, rt, git=switch_state.git_identity(ws), at=at)
+            rec = switch_state.record("rebuilt", ws, rt, git=switch_state.git_identity(ws), at=at,
+                                      since=pinned.get("since"))
             same_rt = pinned["ids"].get("runtime") is None or rec["ids"].get("runtime") == pinned["ids"]["runtime"]
             if (rec["workspace"], rec["runtime"], rec["ids"]["workspace"]) != \
                     (pinned["workspace"], pinned["runtime"], pinned["ids"]["workspace"]) or not same_rt:
@@ -957,6 +959,27 @@ def scan(project: str) -> int:
 
 # ---------- the commands ----------
 
+def baseline(project: str, pinned: dict) -> None:
+    """The git config fence's scan of the rebuilt repos, still under the hold (nothing of the project's running), kept
+    as what the marks compare later scans with (git-broker.md slice 6, second review B3): the only scan that sets it.
+    One that can't be taken is said; then every finding of a later scan marks the project, until scans find it gone."""
+    import git_fence
+    since = pinned.get("since")
+    try:
+        if not since:
+            raise ValueError(_("the switch record has no start time"))
+        res = git_fence.scan(only=project, temp=False)["projects"].get(project)
+        if res is None:
+            raise ValueError(_("the scan didn't reach it"))
+        git_fence.write_baseline(project, since, res)
+        if git_fence.partial(res):
+            print(_("{project}: the git config fence's baseline scan didn't see everything; a later scan's findings "
+                    "beyond it will mark the project", project=project), file=sys.stderr)
+    except Exception as e:   # noqa: BLE001 (said; the marks fail closed without it)
+        print(_("{project}: the git config fence's baseline couldn't be taken ({why}); every finding of the next scans "
+                "will mark it", project=project, why=f"{type(e).__name__}: {e}"), file=sys.stderr)
+
+
 def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) -> int:
     """The rebuild of every repo of the plan (preconditions found nothing), in the slice's order, between the switch
     record's two writes."""
@@ -999,6 +1022,7 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) ->
             for rep in plan.repos:
                 done.append(rebuild_repo(broker, project, rep.root, accepted, [str(p) for p in plan.detached], at,
                                          say=print))
+            baseline(project, pinned)
     except LeftStopped as e:   # every repo was rebuilt: said below, the scan run, and the command fails
         stopped = e
     except (Refused, gb.Answer, OSError, RuntimeError, RecursionError) as e:

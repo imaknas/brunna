@@ -123,5 +123,10 @@
  "{runtime} {version} at {path} has no pass recorded for {checks}: run `brunna git-broker checks {runtime}` first": "{path} 的 {runtime} {version} 在 {checks} 還沒有記錄到通過：先跑 `brunna git-broker checks {runtime}`",
  "the installs of {runtime} on this machine can't be listed ({why}): its sessions in a project switched on can't be checked to be fenced": "列不出這台機器上安裝的 {runtime}({why}),所以沒辦法確認它在開啟的專案裡的 session 有圍欄",
  "{project}'s own {runtime} install ({path}) has no pass recorded for its binary, and the platform never runs a project's binary as you: remove it from the project, or install the same version machine-wide and run `brunna git-broker checks {runtime}`": "{project} 自己裝的 {runtime}({path})沒有通過的紀錄，而平台從不用你的身分執行專案的執行檔：把它從專案裡移掉，或在整台機器上裝同一個版本，再跑 `brunna git-broker checks {runtime}`",
- "{project}'s folders can't be listed for {runtime} installs ({why}): its sessions can't be checked to be fenced": "列不出 {project} 資料夾裡的 {runtime} 安裝({why}):沒辦法確認它的 session 有在圍欄裡"
+ "{project}'s folders can't be listed for {runtime} installs ({why}): its sessions can't be checked to be fenced": "列不出 {project} 資料夾裡的 {runtime} 安裝({why}):沒辦法確認它的 session 有在圍欄裡",
+ "{what} refused: {project} is marked ({marks}), so something may have written its git dir; don't run git in it until the scan every 15 minutes (brunna/git-fence) finds it clean (brunna git-broker marks {project})": "{what}被拒絕:{project} 被標記了({marks}),所以它的 git 目錄可能被寫過；在每 15 分鐘一次的掃描(brunna/git-fence)確認乾淨之前，不要在裡面跑 git(brunna git-broker marks {project})",
+ "{project} is marked ({kind}, {at}): {why}. Don't run git in its workspace, and don't land, push or restore it, until the scan every 15 minutes finds its git dir clean (brunna git-broker marks {project})": "{project} 被標記了({kind},{at}):{why}。在每 15 分鐘一次的掃描確認它的 git 目錄乾淨之前，不要在它的工作資料夾裡跑 git,也不要 land、push 或 restore 它(brunna git-broker marks {project})",
+ "{project}'s marks are cleared: a clean scan of its git dir": "{project} 的標記已經清掉了：它的 git 目錄掃描結果是乾淨的",
+ "{project}: mark cleared ({kind}, {at}: {why})": "{project}:標記已清掉({kind},{at}:{why})",
+ "; nothing was run": ";什麼都沒有執行"
 }

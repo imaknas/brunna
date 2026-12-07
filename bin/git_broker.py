@@ -567,6 +567,82 @@ def switch_state(project: str, doc: dict | None = None, state: pathlib.Path | No
     return REBUILT
 
 
+def marked(project: str, what: str, state: pathlib.Path | None = None) -> str | None:
+    """Why `what` (land: the one owner-side operation that reads the project's git dir as the owner; slice 6) refuses
+    now: the project's marks (git_marks), which stand until a clean scan of its git dir; None when there are none."""
+    import git_marks
+    marks = git_marks.reason(project, state)
+    if not marks:
+        return None
+    return _("{what} refused: {project} is marked ({marks}), so something may have written its git dir; don't run git "
+             "in it until the scan every 15 minutes (brunna/git-fence) finds it clean (brunna git-broker marks "
+             "{project})", what=what, project=project, marks=marks)
+
+
+def alert_marks(project: str, state: pathlib.Path | None = None) -> bool:
+    """Tell the owner what marks the project now (alert.once, keyed per project, each mark's kind and key its id: a mark
+    set again by the next tick isn't news), and that they are gone once they are. Routed to the owner: it is the owner
+    who must not run git in that workspace (N3), and no agent can clear it."""
+    import alert
+    import git_marks
+    marks = git_marks.read(project, state)
+    lines = [_("{project} is marked ({kind}, {at}): {why}. Don't run git in its workspace, and don't land, push or "
+               "restore it, until the scan every 15 minutes finds its git dir clean (brunna git-broker marks {project})",
+               project=project, kind=m["kind"], at=m["at"] or "?", why=m["why"]) for m in marks]
+    return alert.once(f"git-broker-mark:{project}", lines,
+                      _("{project}'s marks are cleared: a clean scan of its git dir", project=project),
+                      ids=[f"{m['kind']}:{m['key']}" for m in marks])
+
+
+def bound(project: str, state: pathlib.Path | None = None) -> str | None:
+    """When what the marks judge starts for this project (git-broker.md slice 6): the time its rebuild began, from its
+    switch record (rebuilding or rebuilt); None when it is OFF, has no record yet (no git dir of the platform's exists),
+    or the record has no such time or can't be read (a caller marks that it can't tell)."""
+    import switch_state
+    rec = switch_state.read(project, state)
+    if not switch_state.valid(rec):
+        return None
+    since = rec.get("since")
+    return since if isinstance(since, str) and since else None
+
+
+def last_scan(project: str) -> dict | None:
+    """git_fence's last scan of the project: {"at": when it started, "ids": its findings as id#fingerprint}; None when
+    there is none or it can't be read."""
+    import git_fence
+    try:
+        rep = json.loads(git_fence.result_path().read_text())
+        return {"at": rep["at"], "ids": git_fence.finding_keys(rep["projects"][project])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def mark(project: str, kind: str, key: str, why: str, open: bool = False,
+         state: pathlib.Path | None = None) -> bool:
+    """Mark the project (git_marks.add) with the finding ids of git_fence's last scan of it as `known` (a clean scan
+    for the mark is one with nothing outside them), and alert the owner when it is new or opened again."""
+    import git_marks
+    known = (last_scan(project) or {}).get("ids") or []
+    before = {(m["kind"], m["key"], m["open"]) for m in git_marks.read(project, state)}
+    new = git_marks.add(project, kind, key, why, open=open, known=known, state=state)
+    if new or (kind, key, open) not in before:
+        alert_marks(project, state)
+    return new
+
+
+def clear_marks(project: str, scan: dict | None, answered=(), state: pathlib.Path | None = None) -> list[dict]:
+    """git_marks.clear with the project's gaps asked as git_marks needs them (an install mark), the clearing logged and
+    the alert brought up to date."""
+    import git_marks
+    gone = git_marks.clear(project, scan, answered, gaps=lambda: bool(fence_check_gaps(project)), state=state)
+    for m in gone:
+        print(_("{project}: mark cleared ({kind}, {at}: {why})", project=project, kind=m["kind"], at=m["at"],
+                why=m["why"]))
+    if gone or git_marks.read(project, state):
+        alert_marks(project, state)
+    return gone
+
+
 def rebuilt_at(project: str, state: pathlib.Path | None = None) -> str | None:
     """When the project was rebuilt, while switch_state says REBUILT; else None."""
     if switch_state(project, {}, state) != REBUILT:
@@ -1215,6 +1291,8 @@ class Broker:
         import memory_paths
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
             raise Answer(_("land takes the commit's full id; nothing was run"))
+        if (why := marked(project, "land", self.state)):
+            raise Answer(why + _("; nothing was run"))
         call = git_allow.Call(git_allow.CONFIG, sub="land")
         ctx = self.context(project, doc, projects, cwd, call)
         if not self.own_repo(ctx):

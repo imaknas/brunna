@@ -195,5 +195,15 @@
  "this session's turn ran under no profile holding {project}'s git fence": "這個 session 的這一輪不是在帶有 {project} git 圍欄的 profile 下跑的",
  "the Codex binary at {path} changed after this session started (or its start can't be read), so what it passed doesn't tell what the session runs: start a new session": "{path} 的 Codex 執行檔在這個 session 開始之後改過(或讀不到它的開始時間),所以它通過的檢查說明不了 session 實際跑的是什麼：請開一個新的 session",
  "{project}'s session files haven't been rendered with the fence mark yet (render-project-settings)": "{project} 的 session 設定檔還沒帶著圍欄標記重新產生過(render-project-settings)",
- "this session's turn ran in {folder}, which isn't {project}'s rendered folder or plainly below it": "這個 session 的這一輪是在 {folder} 跑的，它不是 {project} 產生設定檔的資料夾，也不是直接在它底下"
+ "this session's turn ran in {folder}, which isn't {project}'s rendered folder or plainly below it": "這個 session 的這一輪是在 {folder} 跑的，它不是 {project} 產生設定檔的資料夾，也不是直接在它底下",
+ "{project} is marked: {marks}; its Codex sessions count as confined again once a clean scan of its git dir clears the marks (brunna git-broker marks {project})": "{project} 被標記了:{marks};要等它的 git 目錄掃描乾淨、標記清掉之後，它的 Codex session 才會再算是在圍欄裡(brunna git-broker marks {project})",
+ "the turn ran under sandbox {kind}": "這一輪是在沙盒 {kind} 底下跑的",
+ "the turn records no permission profile": "這一輪沒有記錄權限設定檔",
+ "{entry} grants write inside {git}": "{entry} 允許寫入 {git} 裡面",
+ "{entry} is written outside the project's folders": "{entry} 在專案資料夾以外被允許寫入",
+ "the turn's permission entries can't be read": "讀不出這一輪的權限項目",
+ "no entry covers {git}": "沒有任何項目涵蓋 {git}",
+ "the turn may write {root} without its git fence (nested git names and HEAD aren't denied)": "這一輪可以寫 {root},卻沒有它的 git 圍欄(巢狀的 git 名稱和 HEAD 沒有被擋)",
+ "the turn holds {entry} {access}": "這一輪有 {entry} {access}",
+ "{entry} grants write over {git}": "{entry} 允許寫入 {git}"
 }
