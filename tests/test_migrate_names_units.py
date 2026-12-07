@@ -96,7 +96,8 @@ class Launchd(Base):
                 return subprocess.CompletedProcess(list(argv), 113 if bad else 0, "", "")
             return subprocess.CompletedProcess(list(argv), 0, "", "")
         j = {"plan": {"venv": {}}, "units": [self.scheduler, "local.alpha.web"], "done": ["start"]}
-        with mock.patch.object(mn.Units, "_run", side_effect=run_), mock.patch.object(mn, "say") as say, \
+        with mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(mn.Units, "_run", side_effect=run_), mock.patch.object(mn, "say") as say, \
                 mock.patch.object(mn, "release"), mock.patch.object(mn, "TICK_WAIT_S", 0), \
                 mock.patch.object(mn, "save"), mock.patch.object(mn.inv, "scan", return_value=[]), \
                 mock.patch.object(mn.inv, "blocking", return_value=[]):
