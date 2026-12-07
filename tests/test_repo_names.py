@@ -80,6 +80,16 @@ class Moves(unittest.TestCase):
         self.assertIn(str(self.common / OLD), out["deleted"])
         self.assertTrue((self.common / NEW / "outbox").is_dir())
 
+    def test_a_new_folder_holding_only_caches_gives_way(self):
+        """A renderer of the new spelling made <workspace>/.brunna/tmp since the switch (a fenced project): the old
+        folder, which holds the state, takes its place."""
+        (self.ws / f".{NEW}" / "tmp").mkdir(parents=True)
+        out = repo_names.move(self.common, self.ws, OLD, NEW)
+        self.assertIn(str(self.ws / f".{NEW}"), out["deleted"])
+        self.assertTrue((self.ws / f".{NEW}" / "merge-branch.lock").is_file())
+        self.assertFalse((self.ws / f".{NEW}" / "tmp").exists())
+        self.assertFalse((self.ws / f".{OLD}").exists())
+
     def test_both_holding_state_refuses_and_writes_nothing(self):
         (self.common / NEW / "outbox").mkdir(parents=True)
         p = repo_names.plan(self.common, self.ws, OLD, NEW)

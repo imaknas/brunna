@@ -12,8 +12,9 @@ never through a link: a link where one of these folders should be is refused, ne
   move(common, top, src, dst, parts) -> {"moved": [...], "deleted": [...], "refs": n, "exclude": bool}
                        raises Refused; parts: "git" (the git dir's), "workspace" (the folders at the tops), or both
 
-A folder in the old spelling that holds only caches (rebuilt on their own) beside the new one is deleted; a ref in both
-spellings with the same value loses the old one. Anything else present in both refuses, with both paths.
+A folder in the old spelling that holds only caches (rebuilt on their own) beside the new one is deleted, and a new one
+that holds only caches gives way to the old one; a ref in both spellings with the same value loses the old one. Anything
+else present in both refuses, with both paths.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import stat
 
 # what a per-repo platform folder holds that rebuilds itself (rename-brunna.md: "one holding only cache is a stray")
 GIT_CACHES = {"cache", "test-output", "tmp"}
-WORKSPACE_CACHES = {"test"}
+WORKSPACE_CACHES = {"test", "tmp"}
 
 
 class Refused(Exception):
@@ -67,7 +68,9 @@ def worktree_tops(common: pathlib.Path) -> list[tuple[pathlib.Path, pathlib.Path
 
 
 def _folder_step(src: pathlib.Path, dst: pathlib.Path, caches: set[str]) -> tuple[str, pathlib.Path, pathlib.Path] | None:
-    """("rename" | "delete", src, dst) for one folder, None when there is nothing in the old spelling. Raises Refused."""
+    """("rename" | "delete" | "replace", src, dst) for one folder, None when there is nothing in the old spelling: the
+    old one renamed; deleted when it holds only caches beside the new one; or put in place of a new one that holds only
+    caches (what a renderer of the new spelling made since the switch, a fenced project's tmp). Raises Refused."""
     if not _lexists(src):
         return None
     _check_dir(src)
@@ -76,6 +79,8 @@ def _folder_step(src: pathlib.Path, dst: pathlib.Path, caches: set[str]) -> tupl
     _check_dir(dst)
     if _only(src, caches):
         return ("delete", src, dst)
+    if _only(dst, caches):
+        return ("replace", src, dst)
     raise Refused(f"both {src} and {dst} are there, and {src.name} holds more than caches: put them together by hand")
 
 
@@ -200,7 +205,10 @@ def _do_folder(step, out: dict) -> None:
     if step is None:
         return
     what, src, dst = step
-    if what == "rename":
+    if what == "replace":
+        shutil.rmtree(dst)
+        out["deleted"].append(str(dst))
+    if what in ("rename", "replace"):
         os.rename(src, dst)
         out["moved"].append(f"{src} -> {dst}")
     else:
