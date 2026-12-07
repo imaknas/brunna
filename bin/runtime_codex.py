@@ -1866,7 +1866,8 @@ def project_config_problems(project: str) -> list[str]:
 
 INSTALLS_RESULT = "installs-scan.json"
 SCAN_RESULT = "rollout-scan.json"
-SCAN_STALE_S = 3600   # a scan or enumeration older than this is said in doctor
+STALE_S = {"rollout-scan.json": 3600, "installs-scan.json": 3 * 3600}   # said in doctor past these: the rollout
+# job runs every 15 minutes; the installs job hourly, after checks that may run for many minutes
 
 
 def scan_installs(state=None) -> int:
@@ -1918,12 +1919,23 @@ def scan_installs(state=None) -> int:
                     git_broker.mark(p, "install", f"install:{t.get('digest') or where}", why, state=state)
     procs = codex_processes([t for t, _g in gaps if t["kind"] != "none"]) if gaps is not None else None
     residual = []
-    running = None
+    running = None   # {process key: [pids]}: a key stays while any pid that produced it still runs, whatever it is seen
+    root = pathlib.Path(state or hubconf.STATE) / "git-broker"   # as now (replaced while it ran: unresolvable)
+    try:
+        before = json.loads((root / INSTALLS_RESULT).read_text()).get("running") or {}
+        before = before if isinstance(before, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        before = {}
     if procs is None:
         problems["processes"] = _("which processes are Codex can't be found out (the process listing failed)")
     else:
         answered.add("processes")
-        running = set()
+        running = {}
+        alive = {x["pid"] for x in procs}
+        for key, pids in before.items():
+            still = [q for q in pids if isinstance(q, int) and q in alive] if isinstance(pids, list) else []
+            if still:
+                running[key] = still
         for x in procs:
             if x["why"] not in ("location", "signature"):
                 residual.append(f"{os.path.basename(x['exe'] or '') or x['command'][:60]} ({x['pid']}, {x['why']})")
@@ -1933,14 +1945,14 @@ def scan_installs(state=None) -> int:
             except OSError:
                 d = None
             key = f"process:{d or x['exe']}"
-            running.add(key)
+            running[key] = sorted({*running.get(key, []), x["pid"]})
             if d in passed:
                 continue
             for p in targets:
                 git_broker.mark(p, "no-pass", key, _("a running Codex ({exe}, {pid}) has no pass of the fence checks",
                                                     exe=x["exe"], pid=x["pid"]), open=True, state=state)
     for p in targets:
-        if running is not None and not residual:   # a residual hit may be a marked one seen differently this time
+        if running is not None:
             for m in git_marks.read(p, state):
                 if m["kind"] == "no-pass" and m["key"].startswith("process:") and m["open"] and m["key"] not in running:
                     git_marks.close(p, m["key"], ended=stamp, state=state)
@@ -1948,10 +1960,10 @@ def scan_installs(state=None) -> int:
         for src, why in mine.items():
             git_broker.mark(p, "listing", src, why, state=state)
         git_broker.clear_marks(p, None, answered=(answered | {f"installs:{p}"}) - set(mine), state=state)
-    root = pathlib.Path(state or hubconf.STATE) / "git-broker"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     hubconf.write_atomic(root / INSTALLS_RESULT, json.dumps({"at": stamp, "problems": sorted(problems),
-                                                             "residual": residual}))
+                                                             "residual": residual,
+                                                             "running": running if running is not None else before}))
     return 0
 
 
@@ -1979,9 +1991,10 @@ def broker_doctor(projects: list[str], state=None) -> list[tuple[str, str, str |
             age = time.time() - at.timestamp() if at else None
         except (OSError, ValueError, AttributeError):
             got, age = {}, None
-        if age is None or age > SCAN_STALE_S:
-            out.append(("bad", _("the job {job} hasn't run in the last hour, so Codex's turns and installs aren't being "
-                                 "judged for the switched-on projects", job=job), f"brunna run {job}"))
+        if age is None or age > STALE_S[f]:
+            out.append(("bad", _("the job {job} hasn't finished a run in {hours}h, so Codex's turns and installs aren't "
+                                 "being judged for the switched-on projects", job=job, hours=STALE_S[f] // 3600),
+                        f"brunna run {job}"))
         for x in got.get("residual") or []:
             out.append(("warn", _("a program that may be Codex runs and can't be judged by its binary: {who}", who=x),
                         None))

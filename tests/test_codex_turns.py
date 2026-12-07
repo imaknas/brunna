@@ -408,14 +408,19 @@ class Installs(Base):
         self.run_()
         self.assertEqual(self.keyed(), [("no-pass", "process:d-other", False)])
 
-    def test_a_marked_process_seen_only_as_a_residual_hit_stays_open(self):
-        """Replaced while it ran it is unresolvable; a signature read that timed out is unreadable: either may be the
-        unpassed binary still running."""
+    def test_a_marked_process_stays_open_while_its_pid_runs_however_it_is_seen(self):
+        """Replaced while it ran it is unresolvable; a signature read that timed out is unreadable: the pid that
+        produced the mark still runs. Another standing residual hit (a program updated while it ran) holds nothing."""
         self.procs = [{"pid": 2, "exe": "/y/other", "command": "other", "why": "signature"}]
         self.run_()
-        self.procs = [{"pid": 2, "exe": None, "command": "other", "why": "unresolvable"}]
+        self.procs = [{"pid": 2, "exe": None, "command": "other", "why": "unresolvable"},
+                      {"pid": 7, "exe": None, "command": "ollama serve", "why": "unresolvable"}]
+        self.run_()
         self.run_()
         self.assertEqual(self.keyed(), [("no-pass", "process:d-other", True)])
+        self.procs = [{"pid": 7, "exe": None, "command": "ollama serve", "why": "unresolvable"}]
+        self.run_()
+        self.assertEqual(self.keyed(), [("no-pass", "process:d-other", False)], "its pid is gone")
 
     def test_listings_that_fail_mark_until_they_answer(self):
         self.gaps = None
@@ -450,7 +455,7 @@ class Doctor(Base):
         self.config = ["the MCP server t could be called without asking"]
         rows = rx.broker_doctor(["p"], state=self.state)
         self.assertIn(("bad", "p: Codex's config: the MCP server t could be called without asking", None), rows)
-        self.assertEqual(sum(1 for r in rows if "hasn't run in the last hour" in r[1]), 2)
+        self.assertEqual(sum(1 for r in rows if "hasn't finished a run" in r[1]), 2)
         self.config = []
         self.scan()
         root = self.state / "git-broker"

@@ -289,7 +289,7 @@ class UpdateRuntimes(Temp):
         """git-broker.md slice 6, 6c: a version installed tonight is checked now, not by the next hourly installs job."""
         import git_rebuild
         ran = []
-        for on, want in ((False, []), (True, [["claude"]])):
+        for on, want in ((False, []), (True, [["claude", "codex"]])):
             ran.clear()
             with mock.patch.object(self.m.hubconf, "worktree_lookup", lambda: None), \
                     mock.patch.object(self.m, "in_use", lambda: ["claude"]), \
@@ -298,6 +298,7 @@ class UpdateRuntimes(Temp):
                     mock.patch.object(self.m, "raise_user_copy", lambda rt, mod: ""), \
                     mock.patch.object(self.m.runtime_store, "prune", lambda rt: []), \
                     mock.patch.object(self.m.runtime_ports, "git_platform_on", lambda: on), \
+                    mock.patch.object(self.m.runtime_ports, "switch_runtimes", lambda: ["claude", "codex"]), \
                     mock.patch.object(git_rebuild, "checks_command", lambda rts: ran.append(rts) or 1):
                 self.assertEqual(self.m.main([]), 1 if on else 0)
             self.assertEqual(ran, want)

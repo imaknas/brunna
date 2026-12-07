@@ -238,9 +238,9 @@
  "{project}'s folders can't be listed for Codex installs ({why})": "列不出 {project} 資料夾裡的 Codex 安裝({why})",
  "a running Codex ({exe}, {pid}) has no pass of the fence checks": "正在執行的 Codex({exe},{pid})沒有通過 fence 檢查",
  "{project}: Codex's config: {why}": "{project}:Codex 的設定:{why}",
- "the job {job} hasn't run in the last hour, so Codex's turns and installs aren't being judged for the switched-on projects": "{job} 這個 job 最近一小時沒有跑，所以切換專案的 Codex turn 與安裝都沒有被判斷",
  "a program that may be Codex runs and can't be judged by its binary: {who}": "有個可能是 Codex 的程式在跑，但沒辦法從它的 binary 判斷:{who}",
  "{where}: [mcp_servers.{server}] can't be read": "{where}:讀不了 [mcp_servers.{server}]",
  "{where}: the MCP server {server} runs with your authority, outside a session's profile, and a session could call it without asking: set default_tools_approval_mode = \"prompt\" on it and no tool's approval_mode otherwise{tools}": "{where}:MCP server {server} 以你的權限在 session 的 profile 之外執行,session 可以不經詢問就呼叫它：在它上面設 default_tools_approval_mode = \"prompt\",也不要把任何工具的 approval_mode 設成別的{tools}",
- "Codex's config can't be read ({why})": "讀不了 Codex 的設定({why})"
+ "Codex's config can't be read ({why})": "讀不了 Codex 的設定({why})",
+ "the job {job} hasn't finished a run in {hours}h, so Codex's turns and installs aren't being judged for the switched-on projects": "{job} 這個 job 已經 {hours} 小時沒有跑完，所以切換專案的 Codex turn 與安裝都沒有被判斷"
 }

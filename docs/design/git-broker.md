@@ -7311,6 +7311,21 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
        disables it.
      - A config that isn't UTF-8 is one that can't be read. On the hook path, an error in the check is a reason, never
        a raise.
+   - **Before `FINISHED` (12-08), checked on this machine.**
+     - **A process mark is tied to its pids.** A `process:` key stays open while any pid that produced it still runs,
+       however that pid is seen now. Replaced while it ran it is unresolvable, and a timed-out signature read is
+       unreadable. Other residual hits hold nothing. Here `ollama` (updated while it ran) and a `grep` stand as
+       unresolvable, so a rule holding every mark while any residual hit stands would never have closed one.
+     - **`update-runtimes` checks every runtime sessions may use** (`switch_runtimes`), not only those it installs.
+       Here it installs `claude` alone, while the user's Codex is on the machine.
+     - **Doctor's threshold for the installs job is three hours.** It runs hourly, after checks that may take many
+       minutes. The rollout scan's stays one hour.
+     - **The live config** answers `mcp_problems() == []`: the platform's own server is recognised where it runs.
+     - **What is made inside a root after the switch.** A nested repo is a `nested` finding of git_fence, outside the
+       rebuild's baseline, so it marks `finding`. A linked worktree is no finding, since its gitfile leads to the
+       repo's admin dir. But a Codex session started in it has no rendered file, so the hook doesn't confine it, and
+       its turns are judged by `turn_reach` and the rollout scan, which mark the project when a turn could write its
+       git.
    - **Doctor** (`doctor_git_marks`, then each runtime's `broker_doctor`):
      - each switched-on project's marks;
      - its Codex config problems;
