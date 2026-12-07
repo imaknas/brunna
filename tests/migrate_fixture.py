@@ -161,7 +161,7 @@ class Instance:
         self.git(h, "add", "-A")
         self.git(h, "commit", "-q", "-m", "v0.7")
         self.origin.parent.mkdir(parents=True)
-        self.git(self.home, "clone", "-q", "--bare", str(h), str(self.origin))
+        self.git(self.home, "clone", "-q", "--bare", "--no-local", str(h), str(self.origin))
         self.git(h, "remote", "add", "origin", str(self.origin))
         self.git(h, "fetch", "-q", "origin")
         # a linked worktree of the hub, with its own platform folder
