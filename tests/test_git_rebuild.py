@@ -579,11 +579,13 @@ class Command(unittest.TestCase):
                                                                                       "git": "platform"}}}
         self.runtime_why = []   # the runtimes' own refusals (Codex's processes, installs, trust, rendered files)
         self.runtime_asked = []
+        self.runtime_inner = []   # the folders inside that are a project of their own, as passed
         for p in (mock.patch.object(hubconf, "projects", lambda: self.docs),
                   mock.patch.object(hubconf, "worktree_lookup", lambda: None),
                   mock.patch.object(hubconf, "STATE", self.tmp / "state"),
                   mock.patch.object(gr, "runtime_refusals", lambda project, doc, rendered=False, worktrees=():
-                                    self.runtime_asked.append(rendered) or list(self.runtime_why)),
+                                    self.runtime_asked.append(rendered) or self.runtime_inner.append(list(worktrees))
+                                    or list(self.runtime_why)),
                   mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})):
             p.start()
             self.addCleanup(p.stop)
@@ -718,6 +720,15 @@ class Command(unittest.TestCase):
             plan = gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())
         self.assertIn(self.runtime_why[0], plan.refusals)
         self.assertEqual(self.runtime_asked, [False], "the rendered files are checked only after the rebuild's render")
+        # a nested repo (or a worktree, a submodule) inside is passed to the runtimes, the workspace's own .git isn't
+        ws = pathlib.Path(self.docs["pa"]["paths"]["workspace"])
+        (ws / ".git").mkdir()
+        (ws / "deep" / "sub").mkdir(parents=True)
+        (ws / "deep" / "sub" / ".git").write_text("gitdir: elsewhere\n")
+        self.runtime_inner.clear()
+        with mock.patch.object(hubconf, "process_cwds", lambda: [(os.getpid(), "python", "/")]):
+            gr.preconditions("pa", projects=self.docs, state=self.tmp / "state", procs_but=set())
+        self.assertEqual(self.runtime_inner, [[str(ws / "deep" / "sub")]])
 
     def test_not_knowing_who_runs_in_its_folders_is_a_refusal(self):
         """hubconf.process_cwds() is None when lsof fails or its listing hasn't this process: never "nobody"."""

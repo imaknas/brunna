@@ -427,11 +427,35 @@ class Configs(unittest.TestCase):
                 self.assertTrue(self.got(text, home=1), text)
                 (self.homes[1] / "config.toml").unlink()
         for text in (f'[sandbox_workspace_write]\nwritable_roots = ["{self.tmp}/elsewhere"]\n',
-                     f'[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n"{ws}" = "read"\n'
-                     f'"{self.tmp}/else" = "write"\ndefault_permissions = "mine"\n',
+                     f'default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n'
+                     f'[permissions.mine.filesystem]\n"{ws}" = "read"\n"{self.tmp}/else" = "write"\n',
                      f'[projects."{up}"]\ntrust_level = "untrusted"\n'):
             with self.subTest(text):
                 self.assertEqual(self.got(text), [], text)
+
+    def test_a_profile_defined_harmlessly_in_another_home_hides_nothing(self):
+        (self.homes[1] / "config.toml").write_text('[permissions.mine]\nextends = ":workspace"\n')
+        got = self.got('default_permissions = "mine"\n[permissions.mine.filesystem]\n":root" = "write"\n')
+        self.assertTrue(any(":root" in w for w in got), got)
+
+    def test_globs_case_values_and_a_profiles_own_permissions(self):
+        ws = self.ws
+        for text in ('[permissions.mine.filesystem]\n"/**" = "write"\n',
+                     f'[permissions.mine.filesystem]\n"{ws.parent.parent}/*/proj/**" = "write"\n',
+                     f'[permissions.mine.filesystem]\n"{self.tmp}/x" = "readwrite"\n',
+                     '[profiles.p.permissions.x.filesystem]\n"/tmp/y" = "read"\n'):
+            with self.subTest(text):
+                self.assertTrue(self.got(text), text)
+        upper = f'[sandbox_workspace_write]\nwritable_roots = ["{str(ws).upper()}"]\n'
+        self.assertEqual(bool(self.got(upper)), sys.platform == "darwin", "a case-insensitive volume reaches it")
+
+    def test_a_trusted_folder_elsewhere_is_a_layer_with_its_own_config(self):
+        other = self.tmp / "other"
+        (other / ".codex").mkdir(parents=True)
+        (other / ".codex" / "config.toml").write_text('sandbox_mode = "danger-full-access"\n')
+        self.assertEqual(self.got(f'[projects."{other}"]\ntrust_level = "untrusted"\n'), [], "untrusted: not loaded")
+        got = self.got(f'[projects."{other}"]\ntrust_level = "trusted"\n')
+        self.assertTrue(any("danger-full-access" in w and str(other) in w for w in got), got)
 
     def test_the_system_and_managed_layers_are_read(self):
         (self.tmp / "etc.toml").write_text('sandbox_mode = "danger-full-access"\n')
@@ -450,7 +474,7 @@ class Configs(unittest.TestCase):
 
     def test_a_linked_worktree_inside_with_no_rendered_profile_refuses(self):
         inside, outside = self.ws / "wt", self.tmp / "wt"
-        self.assertIn("linked worktree", self.got("", worktrees=[str(inside)])[0])
+        self.assertIn("linked worktree of its own", self.got("", worktrees=[str(inside)])[0])
         self.assertEqual(self.got("", worktrees=[str(outside)]), [])
         self.assertEqual(rx.config_problems([str(self.ws)], [str(self.ws), str(inside)], [str(inside)]), [])
 

@@ -954,7 +954,13 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) ->
             # gets the whole deny), so a session opened from here on loads them; then nothing may still run under an
             # older text (switch steps 2 and 3)
             switch.render(project)
-            if (why := gr.runtime_refusals(project, doc, rendered=True, worktrees=gr.worktree_paths(plan))):
+            # the repos and worktrees inside looked at again, with nothing of the project's running
+            inner, capped = gr.own_projects(gr.Plan(project, doc, [gr.repo_facts(project, doc, r.root, r.workspace)
+                                                                   for r in plan.repos], [], [], []), doc)
+            if capped:
+                raise Refused(_("{project}'s folders hold over {cap} entries: nothing was changed", project=project,
+                                cap=gr.WALK_CAP))
+            if (why := gr.runtime_refusals(project, doc, rendered=True, worktrees=inner)):
                 raise Refused(_("{project}: {why}; nothing was changed", project=project, why="; ".join(why)))
             if (who := gr.users(doc)) is None:
                 raise Refused(_("which programs run in {project}'s folders can't be found out (the process listing "

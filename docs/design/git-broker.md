@@ -6723,8 +6723,24 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      - a trusted `[projects]` entry above a root (M25);
      - a trusted entry inside a root at a folder with no rendered profile;
      - each linked worktree inside a root with no rendered profile (the rebuild passes its repos' worktrees, M22).
+   - **The blind code review found three fail-opens:**
+     - a profile name defined harmlessly in one Codex home hid another home's write entry (now every definition of a
+       name in any layer counts, with every `extends`);
+     - a glob key (`"/**" = "write"`) passed as a literal path (now any key with `*?[{` and `write` refuses);
+     - a path differing only in case passed (macOS's volumes are taken as case-insensitive: compared casefolded).
+
+     It also found: a value other than `read`, `write` or `deny`, and a `[profiles.*]` holding its own `[permissions]`,
+     weren't refused; a trusted folder elsewhere loads its own `.codex/config.toml`, which is now a layer too; the
+     user's own preferences domain may carry `config_toml_base64` (read too); and a nested repo or submodule inside
+     is as much a project of its own as a linked worktree. So every folder below a root holding a `.git` refuses
+     (`git_rebuild.own_projects`, walked again inside the hold). Each is fixed and tested.
    - On this machine it found nothing for a workspace under `~/workspace`.
-   - **Not seen:** the cloud-managed config, which can't be read without a login (doctor says so).
+   - **Not seen, and why:**
+     - the cloud-managed config can't be read without a login (doctor says so);
+     - an explicit `sandbox_mode = "workspace-write"` or `default_permissions = ":workspace"` passes. Under it, a
+       session in an untrusted folder above the project may run writable there (M25 measured `:read-only` only with no
+       mode set). That is the session started above a project, outside the guarantee by the owner's decision of 12-04
+       (point 6), and the rollout scan of slice 6 is what catches it.
    - **Left for slice 5's marks:** a worktree made inside a root after the switch, and the `codex-installs` job with its
      mark for a newly found install.
 4. **`profile-reread` and `git-fence-turn`** (item 5): the first no-login; the second with the owner's login (decision

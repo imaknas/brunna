@@ -457,10 +457,13 @@ def worktree_facts(project, doc, fd, common, rep: Repo, accepted, detached, say)
         os.close(wfd)
 
 
-def head_entries(roots, cap: int = WALK_CAP) -> tuple[list[pathlib.Path], bool]:
+def head_entries(roots, cap: int = WALK_CAP, gits: bool = False) -> tuple[list[pathlib.Path], bool]:
     """Every entry whose name folds to HEAD, other than a folder, outside a .git, below these folders; no link
-    followed (a link is listed when its own name folds to HEAD, never entered). (found, whether the walk hit its cap)."""
+    followed (a link is listed when its own name folds to HEAD, never entered). (found, whether the walk hit its cap).
+    gits: instead, every folder below them (not a root itself) holding an entry named .git in any case, a gitfile or a
+    folder: a repo or linked worktree of its own there."""
     found, seen, todo, done = [], 0, [], set()
+    tops = {pathlib.Path(r) for r in roots}
     for r in roots:
         try:
             todo.append((os.open(r, DIRF), pathlib.Path(r)))
@@ -481,12 +484,14 @@ def head_entries(roots, cap: int = WALK_CAP) -> tuple[list[pathlib.Path], bool]:
                     return found, True
                 name = e.name
                 if name.casefold() == ".git":
+                    if gits and at not in tops:
+                        found.append(at)
                     continue
                 try:
                     is_dir = e.is_dir(follow_symlinks=False)
                 except OSError:
                     is_dir = False
-                if folds_to_head(os.fsencode(name)) and not is_dir:
+                if not gits and folds_to_head(os.fsencode(name)) and not is_dir:
                     found.append(at / name)
                 if is_dir:
                     try:
@@ -631,16 +636,21 @@ def switch_refusals(project: str, own: dict | None, projects: dict, state) -> li
     return out
 
 
-def worktree_paths(plan) -> list[str]:
-    """The linked worktrees of the plan's repos that are there (known to the broker or not)."""
-    return [str(w.path) for rep in plan.repos for w in rep.worktrees if not w.gone]
+def own_projects(plan, doc: dict) -> tuple[list[str], bool]:
+    """The folders inside the project's that are a project of their own to a coding agent (a linked worktree of its
+    repos, wherever its admin dir names it, and every folder below holding a .git: a nested repo, a submodule, a
+    worktree). (folders, whether the walk hit its cap)."""
+    nested, capped = head_entries(roots_of(doc), gits=True)
+    wts = [str(w.path) for rep in plan.repos for w in rep.worktrees if not w.gone]
+    return sorted(set(wts) | {str(n) for n in nested}), capped
 
 
 def runtime_refusals(project: str, doc: dict, rendered: bool = False, worktrees=()) -> list[str]:
     """Each runtime's own reasons the project can't be rebuilt now (an adapter's switch_refusals: for Codex, its
     processes, its installs and the trust), for every runtime that has them; found: whether a switched-on project's
     sessions may use it (runtime_ports.switch_runtimes). rendered: after the rebuild's render, the rendered files checked
-    too. worktrees: the linked worktrees of the project's repos (a runtime may refuse one it renders nothing into)."""
+    too. worktrees: the folders inside that are a project of their own (own_projects: a runtime may refuse one it renders
+    nothing into)."""
     import runtime_ports
     out = []
     found = runtime_ports.switch_runtimes()
@@ -705,7 +715,11 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
                       path=root / ".git"))
         except OSError as e:
             say(_("the platform's state can't be compared with {path} ({why})", path=root / ".git", why=e.strerror))
-    for why in runtime_refusals(project, doc, worktrees=worktree_paths(plan)):
+    inner, capped = own_projects(plan, doc)
+    if capped:
+        say(_("{project}'s folders hold over {cap} entries: the check for repos and worktrees inside them didn't "
+              "finish", project=project, cap=WALK_CAP))
+    for why in runtime_refusals(project, doc, worktrees=inner):
         say(why)
     heads, capped = head_entries(roots_of(doc))
     plan.heads = heads

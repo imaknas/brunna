@@ -168,17 +168,20 @@
  "programs run whose executable can't be read, so they can't be told from Codex ({who}): restart or close them (a program updated while it ran is one), then run the rebuild": "有程式的執行檔讀不到，所以分不出它們是不是 Codex({who}):把它們重新啟動或關掉(執行中被更新過的程式就是這種),再跑重建",
  "{where}: sandbox_mode = \"danger-full-access\" lets a session write anywhere": "{where}:sandbox_mode = \"danger-full-access\" 讓 session 可以寫任何地方",
  "{where}: sandbox_mode = {mode} isn't a mode whose reach is known": "{where}:sandbox_mode = {mode} 不是已知可寫範圍的模式",
- "{where}: writable_roots holds {root}, which reaches into a switched-on project's folders (or can't be told)": "{where}:writable_roots 裡有 {root},它碰得到已切換專案的資料夾(或是判斷不出來)",
  "{where}: default_permissions = {name} isn't a profile whose reach is known": "{where}:default_permissions = {name} 不是已知可寫範圍的權限設定",
  "{where}: default_permissions names {name}, which no layer defines": "{where}:default_permissions 指定了 {name},但沒有任何一層定義它",
  "{where}: the permission profile {name} can't be followed": "{where}:權限設定 {name} 追不下去",
  "{where}: the permission profile {name} can't be read": "{where}:權限設定 {name} 讀不出來",
  "{where}: [permissions.{name}.filesystem] {key} isn't an entry whose reach is known": "{where}:[permissions.{name}.filesystem] {key} 不是已知可寫範圍的項目",
- "{where}: [permissions.{name}.filesystem] {key} = \"write\" reaches into a switched-on project's folders (or can't be told)": "{where}:[permissions.{name}.filesystem] {key} = \"write\" 碰得到已切換專案的資料夾(或是判斷不出來)",
  "{where}: a permission profile extends {name}, whose reach isn't known": "{where}:有權限設定延伸自 {name},而它的可寫範圍不明",
  "{where} can't be read ({why})": "{where} 讀不出來({why})",
  "{where}: [profiles] can't be read": "{where}:[profiles] 讀不出來",
  "{where}: {folder} is trusted and holds a switched-on project's folder, so a Codex session there could write its .git: untrust it": "{where}:{folder} 被信任，而且包含已切換專案的資料夾，所以在那裡開的 Codex session 可以寫它的 .git:取消信任",
  "{where}: {folder} is trusted but has no rendered profile, so a Codex session there runs under the user's config: untrust it": "{where}:{folder} 被信任，但沒有平台產生的設定檔，所以在那裡開的 Codex session 是照使用者的設定跑:取消信任",
- "{folder} is a linked worktree inside a switched-on project's folders with no rendered Codex profile: a Codex session there loads none (remove it for the switch)": "{folder} 是已切換專案資料夾裡的 linked worktree,沒有平台產生的 Codex 設定檔:在那裡開的 Codex session 什麼都不會載入(切換前把它移掉)"
+ "{where}: writable_roots holds {root}, whose reach can't be told": "{where}:writable_roots 裡有 {root},判斷不出它碰得到哪裡",
+ "{where}: writable_roots holds {root}, which reaches into a switched-on project's folders": "{where}:writable_roots 裡有 {root},它碰得到已切換專案的資料夾",
+ "{where}: [permissions.{name}.filesystem] {key} = \"write\", whose reach can't be told": "{where}:[permissions.{name}.filesystem] {key} = \"write\",判斷不出它碰得到哪裡",
+ "{where}: [permissions.{name}.filesystem] {key} = \"write\" reaches into a switched-on project's folders": "{where}:[permissions.{name}.filesystem] {key} = \"write\" 碰得到已切換專案的資料夾",
+ "{where}: [profiles.{name}] holds its own [permissions], whose effect isn't measured": "{where}:[profiles.{name}] 帶有自己的 [permissions],它的效果沒量測過",
+ "{folder} is a repo or linked worktree of its own inside a switched-on project's folders with no rendered Codex profile: a Codex session there loads none (remove it for the switch)": "{folder} 是已切換專案資料夾裡自成一個專案的 repo 或 linked worktree,沒有平台產生的 Codex 設定檔:在那裡開的 Codex session 什麼都不會載入(切換前把它移掉)"
 }

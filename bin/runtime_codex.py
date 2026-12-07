@@ -3144,7 +3144,10 @@ def _config_layers() -> list[tuple[str, dict | None, str | None]]:
         toml(str(f), text)
     if sys.platform == "darwin":
         base = pathlib.Path(MANAGED_DIR)
-        for f in (base / f"{MANAGED_PREFS}.plist", base / pathlib.Path.home().name / f"{MANAGED_PREFS}.plist"):
+        import pwd
+        user = pwd.getpwuid(os.getuid()).pw_name
+        for f in (base / f"{MANAGED_PREFS}.plist", base / user / f"{MANAGED_PREFS}.plist",
+                  pathlib.Path.home() / "Library" / "Preferences" / f"{MANAGED_PREFS}.plist"):
             try:
                 prefs = plistlib.loads(f.read_bytes())
             except FileNotFoundError:
@@ -3164,13 +3167,20 @@ def _config_layers() -> list[tuple[str, dict | None, str | None]]:
     return out
 
 
+def _fold(p: str) -> str:
+    """A real path compared as the volume would: macOS's volumes are taken as case-insensitive (a path differing only
+    in case reaches the same folder), so it is compared casefolded there."""
+    p = os.path.realpath(p)
+    return p.casefold() if sys.platform == "darwin" else p
+
+
 def _under(a: str, b: str) -> bool:
-    """Whether real path a is b or inside it (b may be /)."""
+    """Whether path a is b or inside it (b may be /), both _fold-ed."""
     return a == b or a.startswith(b.rstrip("/") + "/")
 
 
 def _overlaps(path: str, roots: list[str]) -> bool:
-    p = os.path.realpath(path)
+    p = _fold(path)
     return any(_under(p, r) or _under(r, p) for r in roots)
 
 
@@ -3182,6 +3192,8 @@ def _entry_path(key: str) -> str | None:
     if key in special:
         return special[key]
     key = os.path.expanduser(key)
+    if any(c in key for c in "*?[{"):   # a glob: its reach isn't told by a path
+        return None
     return key if os.path.isabs(key) else None
 
 
@@ -3195,9 +3207,11 @@ def _settings_problems(where: str, s: dict, perms: dict, roots: list[str]) -> li
     ww = s.get("sandbox_workspace_write") or {}
     for r in (ww.get("writable_roots") or []) if isinstance(ww, dict) else [None]:
         p = _entry_path(r) if isinstance(r, str) else None
-        if p is None or _overlaps(p, roots):
-            out.append(_("{where}: writable_roots holds {root}, which reaches into a switched-on project's folders "
-                         "(or can't be told)", where=where, root=r))
+        if p is None:
+            out.append(_("{where}: writable_roots holds {root}, whose reach can't be told", where=where, root=r))
+        elif _overlaps(p, roots):
+            out.append(_("{where}: writable_roots holds {root}, which reaches into a switched-on project's folders",
+                         where=where, root=r))
     dp = s.get("default_permissions")
     if dp is not None and (not isinstance(dp, str) or (dp.startswith(":") and dp not in _SAFE_BUILTINS)):
         out.append(_("{where}: default_permissions = {name} isn't a profile whose reach is known", where=where, name=dp))
@@ -3207,43 +3221,85 @@ def _settings_problems(where: str, s: dict, perms: dict, roots: list[str]) -> li
 
 
 def _profile_problems(where: str, name: str, perms: dict, roots: list[str]) -> list[str]:
-    """A [permissions.<name>] profile, with what it extends: any write entry reaching into a root refuses."""
-    seen, out = set(), []
-    while isinstance(name, str) and not name.startswith(":"):
-        if name in seen or name not in perms or not isinstance(perms[name], dict):
-            return out + [_("{where}: the permission profile {name} can't be followed", where=where, name=name)]
+    """A [permissions.<name>] profile, with what it extends, over every definition of each name in any layer or home
+    (perms: {name: [definitions]}; how Codex merges them isn't measured, so each one counts): any write entry reaching
+    into a root, or whose reach can't be told, refuses; an entry other than read, write or deny refuses."""
+    seen, out, todo = set(), [], [name]
+    while todo:
+        name = todo.pop()
+        if name is None or name in seen:
+            continue
         seen.add(name)
-        fs = perms[name].get("filesystem") or {}
-        if not isinstance(fs, dict):
-            return out + [_("{where}: the permission profile {name} can't be read", where=where, name=name)]
-        for key, val in fs.items():
-            if not isinstance(val, str):
-                out.append(_("{where}: [permissions.{name}.filesystem] {key} isn't an entry whose reach is known",
-                             where=where, name=name, key=key))
-            elif val == "write" and ((p := _entry_path(key)) is None or _overlaps(p, roots)):
-                out.append(_("{where}: [permissions.{name}.filesystem] {key} = \"write\" reaches into a switched-on "
-                             "project's folders (or can't be told)", where=where, name=name, key=key))
-        name = perms[name].get("extends")
-    if name is not None and name not in _SAFE_BUILTINS:
-        out.append(_("{where}: a permission profile extends {name}, whose reach isn't known", where=where, name=name))
+        if not isinstance(name, str):
+            out.append(_("{where}: the permission profile {name} can't be followed", where=where, name=name))
+            continue
+        if name.startswith(":"):
+            if name not in _SAFE_BUILTINS:
+                out.append(_("{where}: a permission profile extends {name}, whose reach isn't known", where=where,
+                             name=name))
+            continue
+        if not perms.get(name):
+            out.append(_("{where}: the permission profile {name} can't be followed", where=where, name=name))
+            continue
+        for d in perms[name]:
+            fs = d.get("filesystem") or {} if isinstance(d, dict) else None
+            if not isinstance(fs, dict):
+                out.append(_("{where}: the permission profile {name} can't be read", where=where, name=name))
+                continue
+            for key, val in fs.items():
+                if val not in ("read", "write", "deny"):
+                    out.append(_("{where}: [permissions.{name}.filesystem] {key} isn't an entry whose reach is known",
+                                 where=where, name=name, key=key))
+                elif val == "write" and (p := _entry_path(key)) is None:
+                    out.append(_("{where}: [permissions.{name}.filesystem] {key} = \"write\", whose reach can't be "
+                                 "told", where=where, name=name, key=key))
+                elif val == "write" and _overlaps(p, roots):
+                    out.append(_("{where}: [permissions.{name}.filesystem] {key} = \"write\" reaches into a "
+                                 "switched-on project's folders", where=where, name=name, key=key))
+            todo.append(d.get("extends"))
     return out
 
 
 def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
     """Why the user's Codex configs could let a session write a switched-on project's git dir or a fence name in its
     folders (roots: the project's folders), each said with where: a layer that can't be read; danger-full-access, or an
-    unknown mode or built-in profile; writable_roots or a permission profile's write entry over, at or inside a root;
-    a trusted [projects] entry above a root (a session there writes the root's .git, M25), or inside one at a folder
-    with no rendered file (rendered: the folders that have one); and each linked worktree inside a root with no rendered
-    file (worktrees: a project of its own, it loads none, M22). Only reads."""
-    roots = [os.path.realpath(r) for r in roots]
-    done = {os.path.realpath(f) for f in rendered}
+    unknown mode or built-in profile; writable_roots or a permission profile's write entry over, at or inside a root,
+    or one whose reach can't be told (a glob, a relative path); a profile holding its own [permissions]; a trusted
+    [projects] entry above a root (a session there writes the root's .git, M25), or inside one at a folder with no
+    rendered file (rendered: the folders that have one); and each folder inside a root that is a project of its own to
+    Codex (worktrees: a linked worktree or nested repo, M22) with no rendered file. A trusted folder elsewhere is a
+    layer too: its own .codex/config.toml is read. Paths are compared as the volume would (_fold). Only reads."""
+    roots = [_fold(r) for r in roots]
+    done = {_fold(f) for f in rendered}
     out = []
     layers = _config_layers()
+    trusted = []
+    for _where, doc, _why in list(layers):
+        for key, entry in (doc.get("projects") or {}).items() if isinstance(doc, dict) and \
+                isinstance(doc.get("projects"), dict) else []:
+            if isinstance(entry, dict) and entry.get("trust_level") == "trusted":
+                trusted.append((_where, str(key)))
+    for _where, key in trusted:   # a session there loads the folder's own config (the platform's rendered ones aside)
+        f = pathlib.Path(os.path.expanduser(key)) / TOOL_FOLDER / "config.toml"
+        if _fold(str(f.parent.parent)) in done:
+            continue
+        try:
+            text = f.read_text()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            layers.append((str(f), None, e.strerror or type(e).__name__))
+            continue
+        import tomllib
+        try:
+            layers.append((str(f), tomllib.loads(text), None))
+        except ValueError as e:
+            layers.append((str(f), None, str(e)[:200]))
     perms: dict = {}
     for _where, doc, _why in layers:
         if isinstance(doc, dict) and isinstance(doc.get("permissions"), dict):
-            perms.update(doc["permissions"])
+            for n, d in doc["permissions"].items():
+                perms.setdefault(n, []).append(d)
     for where, doc, why in layers:
         if doc is None:
             out.append(_("{where} can't be read ({why})", where=where, why=why))
@@ -3252,15 +3308,19 @@ def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
         if not isinstance(profiles, dict) or not all(isinstance(x, dict) for x in profiles.values()):
             out.append(_("{where}: [profiles] can't be read", where=where))
             profiles = {}
+        for n, x in profiles.items():
+            if "permissions" in x:
+                out.append(_("{where}: [profiles.{name}] holds its own [permissions], whose effect isn't measured",
+                             where=where, name=n))
         sets = [(where, doc)] + [(f"{where} [profiles.{n}]", {**doc, **x}) for n, x in profiles.items()]
-        for w, s in sets:
-            out += _settings_problems(w, s, perms, roots)
+        for w, st in sets:
+            out += _settings_problems(w, st, perms, roots)
         for name in (doc.get("permissions") or {}) if isinstance(doc.get("permissions"), dict) else []:
             out += _profile_problems(where, name, perms, roots)
         for key, entry in (doc.get("projects") or {}).items() if isinstance(doc.get("projects"), dict) else []:
             if not isinstance(entry, dict) or entry.get("trust_level") != "trusted":
                 continue
-            p = os.path.realpath(os.path.expanduser(str(key)))
+            p = _fold(os.path.expanduser(str(key)))
             if any(_under(r, p) and p != r for r in roots):
                 out.append(_("{where}: {folder} is trusted and holds a switched-on project's folder, so a Codex session "
                              "there could write its .git: untrust it", where=where, folder=key))
@@ -3268,10 +3328,11 @@ def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
                 out.append(_("{where}: {folder} is trusted but has no rendered profile, so a Codex session there runs "
                              "under the user's config: untrust it", where=where, folder=key))
     for wt in worktrees:
-        p = os.path.realpath(wt)
+        p = _fold(wt)
         if any(_under(p, r) and p != r for r in roots) and p not in done:
-            out.append(_("{folder} is a linked worktree inside a switched-on project's folders with no rendered Codex "
-                         "profile: a Codex session there loads none (remove it for the switch)", folder=wt))
+            out.append(_("{folder} is a repo or linked worktree of its own inside a switched-on project's folders with "
+                         "no rendered Codex profile: a Codex session there loads none (remove it for the switch)",
+                         folder=wt))
     return out
 
 
