@@ -629,6 +629,29 @@ class Command(unittest.TestCase):
                 self.assertEqual(self.main(["rebuild", "pa"])[0], 0)
             self.assertEqual(len(calls), 1)
 
+    def test_turns_that_cant_be_judged_refuse_before_the_record_and_before_rebuilt(self):
+        import git_rebuild_write as w
+        plan = gr.Plan("pa", self.docs["pa"], [gr.Repo(root=self.tmp / "a", workspace=True)], [], [], [])
+        calls = []
+
+        def turns(project, state):
+            calls.append(state)
+            if len(calls) == fail_at:
+                raise w.Refused("the agents' recorded turns couldn't be judged up to now")
+        out = io.StringIO()
+        nohold = mock.MagicMock()
+        users = mock.patch.object(gr, "users", lambda doc, but=frozenset(): [])
+        for fail_at, want in ((1, []), (2, ["begin", "render", "baseline", "render"])):
+            calls.clear()
+            self.sw.clear()
+            with users, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                    mock.patch.object(w, "rebuild_repo", lambda *a, **k: {"git": "g", "before": "b"}):
+                self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw),
+                                           hold_=lambda p, d: nohold, scan_=lambda p: None,
+                                           baseline_=lambda p, pin, st: self.sw.append("baseline"), turns_=turns), 1)
+            self.assertEqual(self.sw, want, "nothing begun, or never recorded rebuilt")
+            self.assertEqual(calls[0], self.tmp, "the broker's state")
+
     def test_the_order_and_the_services_started_again_whatever_happens(self):
         import git_rebuild_write as w
         ev = []
@@ -656,12 +679,14 @@ class Command(unittest.TestCase):
         with users, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(w, "rebuild_repo", lambda *a, **k: ev.append("rebuild") or {"git": "g", "before": "b"}):
             self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
-                                       scan_=lambda p: ev.append("scan"), baseline_=baseline), 0)
+                                       scan_=lambda p: ev.append("scan"), baseline_=baseline,
+                                       turns_=lambda p, st: self.sw.append("turns")), 0)
         self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "baseline", "start ['svc']", "unlock", "scan"])
         # the switch record: rebuilding before the hold; the session settings rendered fenced inside it, before any swap
         # (with the runtimes' own checks after that render), again after the rebuild; the baseline after every swap and
-        # before the rebuilt record (second review B3), in the broker's state; rebuilt last
-        self.assertEqual(self.sw, ["begin", "render", "baseline", "render", "finish"])
+        # before the rebuilt record (second review B3), in the broker's state; rebuilt last. The recorded turns judged
+        # before each record (second review S8: the bound moves only past what was read)
+        self.assertEqual(self.sw, ["turns", "begin", "render", "baseline", "render", "turns", "finish"])
         self.assertEqual(based, [("pa", {"state": "rebuilding"}, self.tmp)])
         self.assertEqual(self.runtime_asked, [True])
         self.sw.clear()

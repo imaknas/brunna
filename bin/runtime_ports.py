@@ -713,6 +713,26 @@ OPTIONAL = ("wake", "session_status", "session_summary", "distribution", "worktr
 class Outcome(NamedTuple):
     state: str          # one of CHECK_STATES
     reason: str = ""    # why, in a few words: never the tool's output or a file's contents
+    # names the check recorded beside its state, {key: [str]} (a tool's offered names, its catalog's slugs), kept in the
+    # check's entry for the platform to read back (outcome_data); never output or a file's contents
+    data: dict | None = None
+
+
+DATA_KEYS, DATA_ITEMS, DATA_LEN = 8, 256, 128
+
+
+def outcome_data(data) -> dict | None:
+    """A check's data as it is kept: {str: sorted unique [str]}, at most DATA_KEYS keys of DATA_ITEMS names of DATA_LEN
+    characters; None when there is none or it isn't that shape (nothing partial is kept)."""
+    if not isinstance(data, dict) or not data or len(data) > DATA_KEYS:
+        return None
+    out = {}
+    for k, v in data.items():
+        if not isinstance(k, str) or not isinstance(v, (list, tuple)) or len(v) > DATA_ITEMS \
+                or not all(isinstance(x, str) and 0 < len(x) <= DATA_LEN for x in v):
+            return None
+        out[k] = sorted(set(v))
+    return out
 
 
 class Check(NamedTuple):

@@ -980,16 +980,29 @@ def baseline(project: str, pinned: dict, state=None) -> None:
                 "will mark it", project=project, why=f"{type(e).__name__}: {e}"), file=sys.stderr)
 
 
-def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None, baseline_=None) -> int:
+def turns(project: str, state) -> None:
+    """The recorded turns judged up to now (git_rebuild.turns_command, waiting for a running scan), so the project's
+    bound only moves past what has been read (git-broker.md slice 6, second review S8). Raises Refused when it can't."""
+    import git_rebuild
+    if git_rebuild.turns_command(wait=TURNS_WAIT_S, state=state):
+        raise Refused(_("the agents' recorded turns couldn't be judged up to now"))
+
+
+TURNS_WAIT_S = 300   # how long the rebuild waits for a scan of the recorded turns already running
+
+
+def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None, baseline_=None, turns_=None) -> int:
     """The rebuild of every repo of the plan (preconditions found nothing), in the slice's order, between the switch
-    record's two writes."""
+    record's two writes; the recorded turns judged before each (turns_)."""
     import registry
     project, doc = plan.project, plan.doc
     broker = broker or gb.Broker()
     switch = switch or Switch(broker.state)
+    turns_ = turns_ or turns
     at = stamp()
     done, failed, stopped, pinned = [], None, None, None
     try:
+        turns_(project, broker.state)
         pinned = switch.begin(project)
     except (Refused, registry.SwitchRefused, OSError) as e:
         print(_("{project} wasn't rebuilt; nothing was changed: {why}", project=project, why=e), file=sys.stderr)
@@ -1032,6 +1045,7 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None, ba
             switch.render(project)
             if (why := unsorted_texts(project)):
                 raise Refused(why)
+            turns_(project, broker.state)
             switch.finish(project, pinned, at)
         except (Refused, registry.SwitchRefused, OSError) as e:
             failed = e

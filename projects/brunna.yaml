@@ -132,6 +132,14 @@ jobs:
   background: true
   run: bin/py bin/git_fence.py --apply
   cwd: hub
+# the agents' recorded turns judged for every switched-on project (docs/design/git-broker.md slice 6, 6b): Codex's
+# rollouts read past their cursors, what could write a project's git marked, a session's marks closed once its turn is
+# over. With no project switched on it lists and opens nothing
+- name: codex-rollouts
+  every: 15m
+  background: true
+  run: bin/py bin/git_rebuild.py turns
+  cwd: hub
 # the waiting report (docs/design/test-waiting.md B7): the last 7 days of agent sessions' waiting on tests (transcripts,
 # through the runtime's port) and the test runner's run logs (read as each project) → <data>/test-waiting/<day>.json,
 # shown on the status page; zero LLM. Its window ends at that day's midnight, so a night's 04:00 test runs are in the

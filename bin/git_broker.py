@@ -650,6 +650,17 @@ def rebuilt_at(project: str, state: pathlib.Path | None = None) -> str | None:
     return (switch_record.read(project, state) or {}).get("at")
 
 
+def recorded_gits(project: str, state: pathlib.Path | None = None) -> list[str]:
+    """The paths of the .git dirs the broker recorded for the project (repos.json): what the marks' turn judging adds
+    to each root's .git (git-broker.md slice 6, git_reach). [] when there is no record or it can't be read."""
+    try:
+        recs = json.loads(repos_file(pathlib.Path(state or hubconf.STATE), project).read_text()).get("repos") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [r["git"] for r in recs if isinstance(r, dict) and isinstance(r.get("git"), str) and r["git"]] \
+        if isinstance(recs, list) else []
+
+
 def covered_git_dirs(broker_dir) -> set[tuple[int, int]]:
     """(device, inode) of each .git the broker recorded for a project (its folder: policy.git_broker's dir) that is still
     the one recorded (present): the repos it made or rebuilt, which a session's profile may keep readable (runtime

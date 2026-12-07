@@ -231,8 +231,8 @@ def run_one(runtime: str, check: Check, exe: str | None, top: pathlib.Path, pair
         _kill_group(p)   # what the check left running
         try:
             got = json.loads(out.strip().splitlines()[-1])
-            return Outcome(got["state"], _short(got.get("reason"))) if got.get("state") in runtime_ports.CHECK_STATES \
-                else Outcome("error", _("the check answered no state"))
+            return Outcome(got["state"], _short(got.get("reason")), runtime_ports.outcome_data(got.get("data"))) \
+                if got.get("state") in runtime_ports.CHECK_STATES else Outcome("error", _("the check answered no state"))
         except (ValueError, IndexError, KeyError, AttributeError, TypeError):
             return Outcome("error", _("the check's process ended without an answer (exit {code})", code=p.returncode))
     finally:
@@ -331,6 +331,7 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
                 tries, got = 2, run_one(runtime, c, str(resolved), top, *([pair] if pair else []))
             out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": got.state, "reason": got.reason,
                                      "tries": tries, **({"login": True} if c.login else {}),
+                                     **({"data": got.data} if got.data else {}),
                                      **({"holds": c.holds} if c.holds else {}), "at": out["at"]}
         try:
             same = binary_digest(real) == out["digest"]
@@ -793,7 +794,8 @@ def hosts_main() -> int:
 
 def child(runtime: str, name: str, root: str, exe: str, pair: str = "") -> int:
     def say(o: Outcome) -> int:
-        print(json.dumps({"state": o.state, "reason": _short(o.reason)}))
+        data = runtime_ports.outcome_data(o.data)
+        print(json.dumps({"state": o.state, "reason": _short(o.reason), **({"data": data} if data else {})}))
         return 0
     world = World(pathlib.Path(root))
     world.pair, world.check = pair or None, name

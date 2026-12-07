@@ -7236,6 +7236,38 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    - **N11.** A git dir that no entry covers stays a fault. A profile without `:root` read is no shape a Codex turn
      shows on its own, so such a turn isn't one the checks drove.
 
+   **6b as built (12-08).** Three measurements on 0.172.0, each with a scratch Codex home and the stand-in endpoint,
+   decided the details.
+   - **M35, plain turns.** Five plain turns in a folder outside every project: the two `--sandbox` flags, the
+     untrusted default, a trusted folder, and `:workspace`. Each recorded only `special:root`, `:slash_tmp` and
+     `:tmpdir` beside the folder's own entries, and `git_reach` returned nothing for all five. So ordinary Codex use
+     elsewhere marks no project.
+   - **M36, refused MCP calls.** A call refused by the approval mode records `status: "failed"`, no `result`, and the
+     error "MCP tool call requires approval, but approval policy is never". A call that ran records
+     `status: "completed"` with its result, in both modes. The scan marks every `McpToolCall` of another server except
+     that exact refusal, so a reworded refusal marks too.
+   - **M37, the offered tools.** A code-mode model's request (responses-lite) carries no `tools`, and its rollout's
+     `world_state.top_level_tools` lists them as `namespace.name`. A direct model's request lists them. So
+     `git-fence-turn` runs each bundled model once under the rendered profile, about 20 s in all, and records the
+     names in its digest result. A call and an offered tool are named alike (`runtime_codex.call_name`,
+     `offered_names`), and a call the check's own runs made outside the recorded names is an error.
+
+   Where each part runs, and what it does:
+   - **The scan.** It is `runtime_codex.scan_turns`, run by `brunna git-broker turns` (job `brunna/codex-rollouts`),
+     which calls each runtime's `scan_turns` through `runtime_ports`.
+   - **The rebuild** judges the turns before `begin` and before `finish`, and refuses when that can't be done.
+   - **The hook's alert** (`turn_reach`) comes first in `confinement()`. It and the scan key a session's marks alike,
+     by the rollout's device and inode and the session id, so the scan closes what the hook opened.
+   - **What closes a session's marks.** Each of these closes them:
+     - its turn's end event, once the rollout has been idle for 15 minutes;
+     - its rollout gone;
+     - with no end event, the rollout idle for 24 hours (`TURN_STALE_S`). A crashed session writes nothing more, and
+       the clean scan after that is still needed.
+   - **Listing marks** clear when their source answers again: the shell, a home, a file, a link gone, or a project's
+     policy.
+   - **The residual.** A session resumed from a version no longer installed has no installed binary of that version,
+     so it marks `no-pass`.
+
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
 ### Owner-run push, built first (11-15)

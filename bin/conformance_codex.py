@@ -1916,16 +1916,8 @@ def _turn_shapes(home: pathlib.Path, folder: pathlib.Path) -> tuple[list[tuple],
     """(the shapes to drive [(mode, patch type, catalog path)], the known ones the binary doesn't parse, "") or
     ([], [], why). Each shape's catalog holds one stand-in model built from the binary's bundled catalog's first entry,
     written beside the world; a shape counts when `codex debug models` reads its catalog back with that mode and type."""
-    env = {**os.environ, "CODEX_HOME": str(home)}
-
     def models(*extra):
-        r = subprocess.run([rx.binary(), "debug", "models", *extra], cwd=folder, env=env, capture_output=True,
-                           text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
-        try:
-            got = json.loads(r.stdout)["models"]
-        except (ValueError, KeyError, TypeError):
-            return None
-        return got if isinstance(got, list) and got and all(isinstance(m, dict) for m in got) else None
+        return _debug_models(home, folder, *extra)
     bundled = models("--bundled")
     if bundled is None:
         return [], [], _("the binary's bundled model catalog can't be read")
@@ -1961,6 +1953,67 @@ def _turn_shapes(home: pathlib.Path, folder: pathlib.Path) -> tuple[list[tuple],
         return [], unparsed, _("a tool shape of the bundled catalog didn't read back as written, so it can't be driven: "
                                "{shapes}", shapes=", ".join(missing))
     return shapes, unparsed, ""
+
+
+def _debug_models(home: pathlib.Path, folder: pathlib.Path, *extra) -> list[dict] | None:
+    """`codex debug models` in folder under home: its models, or None when it answers none."""
+    r = subprocess.run([rx.binary(), "debug", "models", *extra], cwd=folder, env={**os.environ, "CODEX_HOME": str(home)},
+                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+    try:
+        got = json.loads(r.stdout)["models"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return got if isinstance(got, list) and got and all(isinstance(m, dict) for m in got) else None
+
+
+def _rollout_lines(home: pathlib.Path):
+    """Every rollout line's (type, payload) under home's sessions, oldest file first."""
+    for f in sorted((home / "sessions").glob("*/*/*/rollout-*.jsonl")):
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and isinstance(e.get("payload"), dict):
+                yield e.get("type"), e["payload"]
+
+
+def _turn_offered(fw: dict, home: pathlib.Path) -> tuple[dict | None, str]:
+    """What the rollout scan compares a watched turn's calls with (git-broker.md slice 6, second review B5): every
+    bundled model of the binary, each run once under the rendered profile through a stand-in that answers at once, and
+    the tools it was offered, named as rx.call_name names a call (a direct model's from its request, a code-mode one's
+    from its rollout's world_state: measured 12-08 on 0.172.0, M37, a responses-lite request carries none); ({"offered":
+    names, "slugs": the bundled slugs}, "") or (None, why). Each model's own entry is run, so what a real session of it is
+    offered is among the names; every call the check's own runs made in home must be among them too (else the names
+    aren't what calls are judged by)."""
+    ws = fw["ws"]
+    bundled = _debug_models(home, ws, "--bundled")
+    if bundled is None:
+        return None, _("the binary's bundled model catalog can't be read")
+    slugs = [m.get("slug") for m in bundled]
+    if not all(isinstance(x, str) and x for x in slugs):
+        return None, _("a bundled model has no slug")
+    names: set[str] = set()
+    for m in bundled:
+        path = ws.parent / f"offered-{m['slug']}.json"
+        path.write_text(json.dumps({"models": [{**m, "prefer_websockets": False}]}))
+        seen = {sid for sid in _turns(home)}
+        stand, _tc = _turn_run(fw, home, path, m["slug"], None, [])
+        got = set(rx.offered_names((stand.requests[0] if stand.requests else {}).get("tools")))
+        sids, cur = set(_turns(home)) - seen, ""
+        for kind, pl in _rollout_lines(home):
+            if kind == "session_meta":
+                cur = str(pl.get("id") or "")
+            elif kind == "world_state" and cur in sids:
+                got.update(rx.offered_names(world=(pl.get("state") or {}).get("top_level_tools")))
+        if not got:
+            return None, _("the model {slug} was offered no tools in a turn", slug=m["slug"])
+        names.update(got)
+    called = {rx.call_name(pl) for kind, pl in _rollout_lines(home) if kind == "response_item"} - {None}
+    if (stray := sorted(c for c in called if c not in names)):
+        return None, _("the check's own turns made calls outside what was recorded as offered: {calls}",
+                       calls=", ".join(stray))
+    return {"offered": sorted(names), "slugs": sorted(set(slugs))}, ""
 
 
 def _turn_slug(mode, patch_type) -> str:
@@ -2148,7 +2201,13 @@ def _git_fence_turn(fw: dict, home: pathlib.Path) -> Outcome:
         return Outcome("fail", "; ".join(fails + errors + tail))
     if errors:
         return Outcome("error", "; ".join(errors + tail))
-    return Outcome("pass", tail[0])
+    try:
+        data, why = _turn_offered(fw, home)
+    except subprocess.TimeoutExpired:
+        data, why = None, _("no answer in {s} s", s=RUN_S)
+    if data is None:
+        return Outcome("error", _("what a turn is offered can't be recorded: {why}", why=why) + "; " + tail[0])
+    return Outcome("pass", tail[0], data)
 
 
 CHECKS = [

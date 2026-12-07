@@ -8,6 +8,8 @@ session command.
   brunna git-broker off <project>
   brunna git-broker checks [<runtime>]…    the fence checks switching on needs a pass of (checks_command; step 6d)
   brunna git-broker marks [<project>]      a switched-on project's marks (bin/git_marks.py, slice 6): read only
+  brunna git-broker turns                  the agents' recorded turns judged for every switched-on project (turns_command;
+                                           the job brunna/codex-rollouts), marking what could write one's git
 
 The owner's two steps (open point 7): enforce.git: platform set by hand in the registry, then `rebuild`. In between the
 broker answers "switched on, not rebuilt" and git writes fail loudly. The rebuild writes the project's switch record
@@ -762,7 +764,8 @@ def usage() -> str:
              "       brunna git-broker restore <project> --at <time>\n"
              "       brunna git-broker off <project>\n"
              "       brunna git-broker checks [<runtime>]…\n"
-             "       brunna git-broker marks [<project>]")
+             "       brunna git-broker marks [<project>]\n"
+             "       brunna git-broker turns")
 
 
 def checks_command(runtimes: list[str]) -> int:
@@ -906,6 +909,20 @@ def show(plan: Plan) -> None:
         print("  - " + why)
 
 
+def turns_command(wait: float = 0, state=None) -> int:
+    """Each runtime's recorded turns judged for every switched-on project (git-broker.md slice 6, 6b): the runtimes
+    switch_runtimes names, each through its scan_turns (Codex's rollouts); one with none has nothing recorded to read.
+    wait: how long to wait for a scan already running (the rebuild waits; the job skips the tick). 1 when one couldn't
+    run."""
+    import runtime_ports
+    code = 0
+    for rt in runtime_ports.switch_runtimes():
+        fn = getattr(runtime_ports._module(rt), "scan_turns", None)
+        if callable(fn) and fn(state=state, wait=wait):
+            code = 1
+    return code
+
+
 def marks_command(project: str | None) -> int:
     """Each project's marks, or the one's named: what marked it and when. 1 when any stands. It clears nothing: a clean
     scan of the git dir does (brunna/git-fence), and a source that answers again clears its listing mark."""
@@ -937,6 +954,12 @@ def main(argv: list[str]) -> int:
             print(usage(), file=sys.stderr)
             return 2
         return marks_command(argv[1] if len(argv) == 2 else None)
+    if argv == ["turns"]:
+        if hubconf.worktree_lookup():
+            print(_("git-broker: {root} is a linked worktree of the hub; the turns are judged only from the main "
+                    "checkout ({main})", root=hubconf.ROOT, main=hubconf.MAIN), file=sys.stderr)
+            return 1
+        return turns_command()
     if argv[:1] == ["checks"]:
         if any(a.startswith("-") for a in argv[1:]):
             print(usage(), file=sys.stderr)

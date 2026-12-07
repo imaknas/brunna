@@ -122,6 +122,25 @@ class Reach(unittest.TestCase):
             self.assertTrue(any("pattern" in g for g in got), (pat, got))
 
 
+class Measured(unittest.TestCase):
+    """Plain Codex turns outside every project, as 0.172.0 recorded them (12-08, M35: a scratch home, a stand-in
+    endpoint; the --sandbox flags, the untrusted default, a trusted folder and :workspace): none reaches a project."""
+    WRITE = [("special:root", "read"), ("@W@", "write"), ("special:slash_tmp", "write"), ("special:tmpdir", "write"),
+             ("@W@/.git", "read"), ("@W@/.agents", "read"), ("@W@/.codex", "read"), ("@W@/.aws", "read")]
+
+    def test_plain_turns_reach_no_project(self):
+        top = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, top, True)
+        work, ws = str(top / "work"), str(top / "proj")
+        fence = {"names": list(policy.GIT_FENCE_NAMES), "files": list(policy.GIT_FENCE_FILES),
+                 "platform_dir": ws + "/.brunna", "uv_root": None, "markers": []}
+        pol = {"workspace": ws, "write": [], "git_fence": fence}
+        for kind, es in (("workspace-write", self.WRITE), ("read-only", [("special:root", "read")])):
+            tc = {"cwd": work, "sandbox_policy": {"type": kind}, "permission_profile": {"file_system": {"entries": [
+                entry(k.replace("@W@", work), a) for k, a in es]}}}
+            self.assertEqual(rx.git_reach(tc, pol), [], kind)
+
+
 class Rendered(unittest.TestCase):
     """The platform's own rendered entries (session_entries) pass: an allow_write place inside the workspace, and a
     session in a linked worktree of it, are under the fence of the folder that holds them."""

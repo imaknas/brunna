@@ -51,6 +51,18 @@ class Isolation(Temp):
             conformance.child("fake", "c", str(self.world.root), "")
         self.assertEqual(seen, ["c", "c"])
 
+    def test_a_checks_data_is_said_by_the_child_and_kept_only_in_its_shape(self):
+        out = io.StringIO()
+        with mock.patch.object(conformance, "checks", lambda r: [Check("c", "agent", "safety", lambda w: Outcome(
+                "pass", "", {"offered": ["b", "a", "a"]}))]), \
+                mock.patch.object(conformance.World, "isolated", lambda self: None), \
+                mock.patch.object(conformance, "adapter", lambda r: mock.Mock(enter=None)), redirect_stdout(out):
+            conformance.child("fake", "c", str(self.world.root), "")
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["data"], {"offered": ["a", "b"]})
+        import runtime_ports
+        for bad in ({"k": "not a list"}, {"k": [1]}, {"k": ["x" * 500]}, {i: ["a"] for i in range(20)}, [], None):
+            self.assertIsNone(runtime_ports.outcome_data(bad), bad)
+
     def test_a_child_outside_its_world_runs_nothing(self):
         for var in ("STATE", "SECRETS", "CONFIG", "DATA"):
             with self.subTest(left_out=var):

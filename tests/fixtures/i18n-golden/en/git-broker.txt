@@ -587,6 +587,7 @@ usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--acc
        brunna git-broker off <project>
        brunna git-broker checks [<runtime>]…
        brunna git-broker marks [<project>]
+       brunna git-broker turns
 <project>'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform
 <project>'s registry file can't be read as a valid entry: fix it, then run the rebuild
 <other>'s folders (its workspace, runtime folder or allow_write) are, hold or sit inside <project>'s: change <other>'s entry so they don't, then run the rebuild
@@ -627,6 +628,7 @@ programs run in <project>'s folders (<who>): close its sessions and stop what ru
 <runtime>: its installs on this machine can't be listed (<why>)
 <runtime> <version> (<path>): running <checks> (this may take long, and makes model runs)
 <runtime> <version> (<path>) is <project>'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again
+git-broker: <root> is a linked worktree of the hub; the turns are judged only from the main checkout (<main>)
 git-broker: <root> is a linked worktree of the hub; checks are recorded only from the main checkout (<main>)
 note: <project> is marked (<marks>); the restore moves its current git dir aside without reading it, so don't run git in the kept rebuilt-… folder
 <project> can't be rebuilt now:
@@ -655,6 +657,7 @@ the binary changed while the checks ran: not recorded
 <project>'s services <labels> were left stopped: their units aren't the sandboxed ones
 <label> (<project>) was not started again after the rebuild: its unit isn't the sandboxed one (one written while the project was switched off?), and render-services couldn't write that; it stays stopped until `brunna config apply` writes and loads its sandboxed unit
 <project>: <n> of <runtime>'s session texts are neither marked fenced nor in the pre-switch set (render-project-settings didn't sort them); the rebuild isn't finished, it stays fenced
+the agents' recorded turns couldn't be judged up to now
 <project>: the rebuild stopped: <why>
 <project> stays fenced, not rebuilt (its switch record says rebuilding): run the rebuild again, or brunna git-broker off <project>
 <git>: rebuilt; the old one is kept in <before>

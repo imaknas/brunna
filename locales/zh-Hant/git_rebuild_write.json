@@ -85,5 +85,6 @@
  "the switch record has no start time": "切換紀錄裡沒有開始時間",
  "the scan didn't reach it": "掃描沒有掃到它",
  "{project}: the git config fence's baseline scan didn't see everything; a later scan's findings beyond it will mark the project": "{project}:git 設定圍欄的基準掃描沒有看到全部；之後的掃描只要找到基準以外的東西，就會標記這個專案",
- "{project}: the git config fence's baseline couldn't be taken ({why}); every finding of the next scans will mark it": "{project}:沒辦法取得 git 設定圍欄的基準({why});接下來掃描找到的每一項都會標記它"
+ "{project}: the git config fence's baseline couldn't be taken ({why}); every finding of the next scans will mark it": "{project}:沒辦法取得 git 設定圍欄的基準({why});接下來掃描找到的每一項都會標記它",
+ "the agents' recorded turns couldn't be judged up to now": "沒辦法把 agent 記錄下來的輪次判斷到現在"
 }

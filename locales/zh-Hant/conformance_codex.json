@@ -106,5 +106,9 @@
  "{what}: {target} didn't land without the fence either: it tested nothing": "{what}:{target} 拿掉圍欄也沒寫進去，所以什麼也沒測到",
  "covered: {ways}; not parsed by this binary: {unparsed}; held by Codex itself whatever the fence: {held}; the tool shell said: {shell}": "涵蓋:{ways};這個執行檔讀不了:{unparsed};不論有沒有圍欄都被 Codex 自己擋下:{held};工具 shell 回報:{shell}",
  "{what}: an ordinary patch didn't land ({profile}): the patch tool didn't run": "{what}:一般的 patch 沒有寫進去({profile}),所以 patch 工具根本沒跑",
- "a tool shape of the bundled catalog didn't read back as written, so it can't be driven: {shapes}": "內建目錄裡有工具形式讀回來跟寫進去的不一樣，所以沒辦法驅動:{shapes}"
+ "a tool shape of the bundled catalog didn't read back as written, so it can't be driven: {shapes}": "內建目錄裡有工具形式讀回來跟寫進去的不一樣，所以沒辦法驅動:{shapes}",
+ "a bundled model has no slug": "內建的模型目錄裡有個模型沒有 slug",
+ "the check's own turns made calls outside what was recorded as offered: {calls}": "檢查自己跑的那幾輪呼叫了沒有記為「有提供」的工具:{calls}",
+ "the model {slug} was offered no tools in a turn": "模型 {slug} 在一輪裡沒有拿到任何工具",
+ "what a turn is offered can't be recorded: {why}": "記錄不了一輪會拿到哪些工具:{why}"
 }

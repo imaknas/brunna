@@ -423,6 +423,47 @@ class FenceTurn(unittest.TestCase):
                 mock.patch.object(runtime_codex, "binary", lambda: "codex"):
             return conformance_codex._turn_shapes(root, root / "w")
 
+    def test_what_a_turn_is_offered_is_recorded_per_bundled_model(self):
+        """_turn_offered: each bundled model run once; a direct model's names from its request's tools, a code-mode
+        one's from its rollout's world_state (M37); a call the check's own turns made outside them is an error."""
+        root = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__("shutil").rmtree, root, True)
+        ws, home = root / "w" / "ws", root / "home"
+        ws.mkdir(parents=True)
+        bundled = [{"slug": "direct"}, {"slug": "coded", "tool_mode": "code_mode_only"}]
+        day = home / "sessions" / "2026" / "12" / "08"
+        day.mkdir(parents=True)
+        made = []
+
+        def run(fw, home_, catalog, slug, profile, script):
+            n = len(made)
+            made.append(slug)
+            lines = [{"type": "session_meta", "payload": {"id": f"s{n}"}},
+                     {"type": "turn_context", "payload": {"turn_id": "t"}}]
+            if slug == "coded":
+                lines.append({"type": "world_state", "payload": {"state": {"top_level_tools": {
+                    "functions": "h", "functions.exec": "h", "collaboration.spawn_agent": "h"}}}})
+            lines += extra.get(slug, [])
+            (day / f"rollout-{n}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+            stand = mock.Mock(requests=[{"tools": [{"type": "function", "name": "exec_command"},
+                                                   {"type": "web_search"}]} if slug == "direct" else {}])
+            return stand, None
+        extra = {}
+        with mock.patch.object(conformance_codex, "_debug_models", lambda h, f, *a: bundled), \
+                mock.patch.object(conformance_codex, "_turn_run", run):
+            data, why = conformance_codex._turn_offered({"ws": ws}, home)
+        self.assertEqual(why, "")
+        self.assertEqual(data, {"offered": ["collaboration.spawn_agent", "functions.exec", "functions.exec_command",
+                                            "functions.web_search_call"], "slugs": ["coded", "direct"]})
+        extra = {"direct": [{"type": "response_item", "payload": {"type": "function_call", "name": "stray"}}]}
+        for f in day.iterdir():
+            f.unlink()
+        with mock.patch.object(conformance_codex, "_debug_models", lambda h, f, *a: bundled), \
+                mock.patch.object(conformance_codex, "_turn_run", run):
+            data, why = conformance_codex._turn_offered({"ws": ws}, home)
+        self.assertIsNone(data)
+        self.assertIn("functions.stray", why)
+
     def test_the_shapes_the_binary_parses_are_driven_and_the_rest_listed(self):
         base = {"slug": "m", "apply_patch_tool_type": "freeform", "shell_type": "unified_exec"}
         shapes, unparsed, why = self.shapes([base, {**base, "tool_mode": "code_mode_only"}],

@@ -1,0 +1,339 @@
+"""runtime_codex's turn judging for switched-on projects (docs/design/git-broker.md, slice 6, 6b): the hook's alert
+(turn_reach) and the rollout scan (scan_turns), against a scratch Codex home and a scratch platform state."""
+import json
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "bin"))
+import git_broker  # noqa: E402
+import git_marks  # noqa: E402
+import policy  # noqa: E402
+import runtime_codex as rx  # noqa: E402
+
+_LANG = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})   # the assertions read English
+
+
+def setUpModule():
+    _LANG.start()
+
+
+def tearDownModule():
+    _LANG.stop()
+
+
+SINCE = "2026-12-01T09:00:00+00:00"
+OFFERED = {"functions.exec_command", "functions.apply_patch", "functions.exec"}
+SLUGS = {"gpt-x"}
+
+
+def entry(key, access):
+    if key.startswith("special:"):
+        return {"path": {"type": "special", "value": {"kind": key[len("special:"):]}}, "access": access}
+    if any(c in key for c in "*?["):
+        return {"path": {"type": "glob_pattern", "pattern": key}, "access": access}
+    return {"path": {"type": "path", "path": key}, "access": access}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.top = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.top, True)
+        self.state = self.top / "state"
+        self.home = self.top / "codex"
+        self.day = self.home / "sessions" / "2026" / "12" / "08"
+        self.day.mkdir(parents=True)
+        self.ws = str(self.top / "workspace" / "p")
+        os.makedirs(self.ws + "/.git")
+        self.fence = {"names": list(policy.GIT_FENCE_NAMES), "files": list(policy.GIT_FENCE_FILES),
+                      "platform_dir": self.ws + "/.brunna", "uv_root": None, "markers": []}
+        self.pol = {"workspace": self.ws, "write": [], "git_fence": self.fence}
+        self.targets = {"p": {"since": SINCE, "pol": self.pol, "gits": []}}
+        self.passed = (True, OFFERED, SLUGS, "")
+        for p in (mock.patch.object(rx, "reach_targets", lambda state=None: self.targets),
+                  mock.patch.object(rx, "_version_facts", lambda cache, cli: self.passed),
+                  mock.patch.object(git_broker, "last_scan", lambda p: None),
+                  mock.patch.object(git_broker, "alert_marks", lambda p, s=None: True),
+                  mock.patch.object(git_broker, "fence_check_gaps", lambda p=None: [])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fenced(self):
+        es = {"special:root": "read", self.ws: "write", **rx.readable_fence(self.ws, self.fence, False)}
+        return [entry(k, a) for k, a in es.items()]
+
+    def tc(self, turn="t1", cwd=None, entries=None, model="gpt-x", kind="workspace-write"):
+        return {"turn_id": turn, "cwd": cwd or self.ws, "model": model, "sandbox_policy": {"type": kind},
+                "permission_profile": {"file_system": {"entries": self.fenced() if entries is None else entries}}}
+
+    def line(self, kind, payload, ts="2026-12-02T10:00:00Z"):
+        return json.dumps({"timestamp": ts, "type": kind, "payload": payload}) + "\n"
+
+    def rollout(self, name="rollout-a.jsonl", sid="s1", cli="0.172.0", lines=(), where=None):
+        f = (where or self.day) / name
+        f.write_text(self.line("session_meta", {"id": sid, "cli_version": cli}) + "".join(lines))
+        return f
+
+    def scan(self, now=None):
+        out = rx.scan_turns(state=self.state, now=now if now is not None else time.time(), homes=[self.home])
+        self.assertEqual(out, 0)
+
+    def marks(self, p="p"):
+        return [(m["kind"], m["open"]) for m in git_marks.read(p, self.state)]
+
+
+class Scan(Base):
+    def test_nothing_switched_on_lists_and_opens_nothing(self):
+        self.targets = {}
+        with mock.patch.object(rx, "_rollouts", side_effect=AssertionError("listed")), \
+                mock.patch("builtins.open", side_effect=AssertionError("opened")):
+            self.assertEqual(rx.scan_turns(state=self.state, homes=[self.home]), 0)
+        self.assertFalse((self.state / "git-broker" / "rollout-cursors.json").exists())
+
+    def test_a_clean_fenced_turn_marks_nothing_and_a_wide_one_marks(self):
+        self.rollout(lines=[self.line("turn_context", self.tc())])
+        self.scan()
+        self.assertEqual(self.marks(), [])
+        self.rollout("rollout-b.jsonl", sid="s2", lines=[self.line("turn_context", self.tc(
+            entries=[entry("special:root", "read"), entry(self.ws, "write")]))])
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)])
+
+    def test_a_turn_before_the_bound_isnt_judged_and_a_moved_bound_reads_again(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        self.rollout(lines=[self.line("turn_context", self.tc(entries=wide), ts="2026-12-01T08:00:00Z")])
+        self.scan()
+        self.assertEqual(self.marks(), [])
+        self.targets["p"]["since"] = "2026-12-01T07:00:00+00:00"
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)], "the bound moved before the line: read again from the start")
+
+    def test_a_partial_line_waits_and_truncation_reads_from_the_start(self):
+        f = self.rollout()
+        wide = self.line("turn_context", self.tc(entries=[entry("special:root", "read"), entry(self.ws, "write")]))
+        with open(f, "a") as fh:
+            fh.write(wide[:40])
+        self.scan()
+        self.assertEqual(self.marks(), [])
+        with open(f, "a") as fh:
+            fh.write(wide[40:])
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)])
+        git_marks.drop("p", lambda m: True, self.state)
+        f.write_text(self.line("session_meta", {"id": "s1", "cli_version": "0.172.0"}))   # shorter: a new file's start
+        self.scan()
+        with open(f, "a") as fh:
+            fh.write(wide)
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)])
+
+    def test_archiving_keeps_the_cursor(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc())])
+        self.scan()
+        arch = self.home / "archived_sessions"
+        arch.mkdir()
+        g = arch / f.name
+        os.rename(f, g)
+        with open(g, "a") as fh:
+            fh.write(self.line("response_item", {"type": "function_call", "name": "unknown_tool"}))
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)], "the open turn was kept across the move")
+
+    def test_a_turns_shape_across_two_ticks(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc())])
+        self.scan()
+        with open(f, "a") as fh:
+            fh.write(self.line("response_item", {"type": "function_call", "name": "exec_command"}))
+        self.scan()
+        self.assertEqual(self.marks(), [], "an offered tool")
+        with open(f, "a") as fh:
+            fh.write(self.line("response_item", {"type": "function_call", "name": "new_tool"}))
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)])
+
+    def test_a_model_the_checks_didnt_drive_and_a_pass_without_offered_mark_shape(self):
+        self.rollout(lines=[self.line("turn_context", self.tc(model="remote-only"))])
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)])
+        git_marks.drop("p", lambda m: True, self.state)
+        self.passed = (True, None, None, "")
+        self.rollout("rollout-b.jsonl", sid="s2", lines=[self.line("turn_context", self.tc())])
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)])
+
+    def test_a_version_without_a_pass_marks_no_pass_only_where_the_turn_reaches(self):
+        self.passed = (False, None, None, "Codex 0.1 has no binary installed with every fence check passed")
+        elsewhere = str(self.top / "elsewhere")
+        self.rollout(lines=[self.line("turn_context", self.tc(cwd=elsewhere, entries=[
+            entry("special:root", "read"), entry(elsewhere, "write")]))])
+        self.scan()
+        self.assertEqual(self.marks(), [], "a turn that doesn't reach the project")
+        self.rollout("rollout-b.jsonl", sid="s2", lines=[self.line("turn_context", self.tc())])
+        self.scan()
+        self.assertIn(("no-pass", True), self.marks())
+
+    def test_mcp_calls(self):
+        def item(server, **kw):
+            return self.line("event_msg", {"type": "item_completed", "item": {"type": "McpToolCall", "server": server,
+                                                                              "tool": "w", **kw}})
+        refused = item("t", status="failed", error={"message": "MCP tool call requires approval, but approval policy "
+                                                               "is never"})
+        self.rollout(lines=[refused, item("brunna", status="completed", result={})])
+        self.scan()
+        self.assertEqual(self.marks(), [], "refused, or the platform's own")
+        self.rollout("rollout-b.jsonl", sid="s2", lines=[item("t", status="completed", result={"content": []})])
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)], "a call that ran, in any session")
+
+    def test_an_overlong_line_marks(self):
+        f = self.rollout()
+        with mock.patch.object(rx, "TURN_LINE_MAX", 200):
+            with open(f, "a") as fh:
+                fh.write(self.line("turn_context", {**self.tc(), "pad": "x" * 400}))
+            self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)])
+
+    def test_the_turns_end_closes_its_marks_once_idle_at_the_end_events_time(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=wide)),
+                                self.line("event_msg", {"type": "task_complete", "turn_id": "t1"},
+                                          ts="2026-12-02T10:05:00Z")])
+        self.scan(now=f.stat().st_mtime + 60)
+        self.assertEqual(self.marks(), [("rollout", True)], "not idle yet")
+        self.scan(now=f.stat().st_mtime + rx.TURN_IDLE_S + 1)
+        got = git_marks.read("p", self.state)
+        self.assertEqual([(m["kind"], m["open"], m["ended"]) for m in got], [("rollout", False, "2026-12-02T10:05:00Z")])
+
+    def test_a_finished_session_read_whole_ends_closed(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=wide)),
+                                self.line("event_msg", {"type": "task_complete", "turn_id": "t1"})])
+        old = time.time() - rx.TURN_IDLE_S - 60
+        os.utime(f, (old, old))
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", False)])
+
+    def test_a_turn_with_no_end_closes_once_stale(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=[entry("special:root", "read"),
+                                                                           entry(self.ws, "write")]))])
+        self.scan(now=f.stat().st_mtime + rx.TURN_IDLE_S + 1)
+        self.assertEqual(self.marks(), [("rollout", True)])
+        self.scan(now=f.stat().st_mtime + rx.TURN_STALE_S + 1)
+        self.assertEqual(self.marks(), [("rollout", False)])
+
+    def test_a_link_named_as_a_rollout_isnt_read_and_marks_listing_until_gone(self):
+        secret = self.top / "auth.json"
+        secret.write_text("{}")
+        (self.day / "rollout-x.jsonl").symlink_to(secret)
+        with mock.patch.object(rx, "_read_rollout", side_effect=AssertionError("read")):
+            self.scan()
+        self.assertEqual(self.marks(), [("listing", False)])
+        (self.day / "rollout-x.jsonl").unlink()
+        self.scan()
+        self.assertEqual(self.marks(), [], "the source answered")
+
+    def test_an_unreadable_rollout_marks_listing_then_gone_marks_rollout(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc())])
+        real = rx._read_rollout
+        with mock.patch.object(rx, "_read_rollout", side_effect=PermissionError(13, "denied")):
+            self.scan()
+        self.assertEqual(self.marks(), [("listing", False)])
+        f.unlink()
+        with mock.patch.object(rx, "_read_rollout", real):
+            self.scan()
+        self.assertEqual(self.marks(), [("rollout", False)], "never judged and gone: a rollout mark, closed")
+
+    def test_a_gone_rollout_closes_its_sessions_marks(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=[entry("special:root", "read"),
+                                                                           entry(self.ws, "write")]))])
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)])
+        f.unlink()
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", False)])
+
+    def test_a_running_scan_is_skipped_by_the_job(self):
+        import fcntl
+        (self.state / "git-broker").mkdir(parents=True)
+        fd = os.open(self.state / "git-broker" / "rollout-scan.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with mock.patch.object(rx, "_scan_locked", side_effect=AssertionError("ran")), mock.patch("sys.stderr"):
+            self.assertEqual(rx.scan_turns(state=self.state, homes=[self.home]), 0)
+            self.assertEqual(rx.scan_turns(state=self.state, homes=[self.home], wait=1), 1, "the rebuild is told")
+
+
+class Names(unittest.TestCase):
+    def test_calls_and_offered_tools_are_named_alike(self):
+        self.assertEqual(rx.call_name({"type": "function_call", "name": "exec_command"}), "functions.exec_command")
+        self.assertEqual(rx.call_name({"type": "custom_tool_call", "name": "exec"}), "functions.exec")
+        self.assertEqual(rx.call_name({"type": "function_call", "namespace": "collaboration", "name": "spawn_agent"}),
+                         "collaboration.spawn_agent")
+        self.assertEqual(rx.call_name({"type": "web_search_call"}), "functions.web_search_call")
+        self.assertIsNone(rx.call_name({"type": "function_call", "namespace": "mcp__t", "name": "w"}), "an MCP call")
+        self.assertIsNone(rx.call_name({"type": "message"}))
+        self.assertEqual(rx.offered_names(
+            [{"type": "function", "name": "apply_patch"}, {"type": "namespace", "name": "ns", "tools": [{"name": "x"}]},
+             {"type": "web_search"}], {"functions": "h", "functions.exec": "h"}),
+            ["functions.apply_patch", "functions.exec", "functions.web_search_call", "ns.x"])
+
+
+class Version(unittest.TestCase):
+    def facts(self, gaps, data=None):
+        import conformance
+        with mock.patch.object(conformance, "fence_gaps", lambda rt, p=None: gaps), \
+                mock.patch.object(conformance, "digest_result", lambda rt, sha, code=None: {
+                    "git-fence-turn": {"state": "pass", **({"data": data} if data else {})}}):
+            return rx._version_facts({}, "0.172.0")
+
+    def test_a_version_passes_only_when_every_installed_binary_of_it_did(self):
+        ok = ({"version": "0.172.0", "digest": "a"}, {})
+        bad = ({"version": "0.172.0", "digest": "b"}, {"git-fence-turn": "fail"})
+        other = ({"version": "0.171.0", "digest": "c"}, {})
+        got = self.facts([ok, other], {"offered": ["functions.exec"], "slugs": ["m"]})
+        self.assertEqual(got[:3], (True, {"functions.exec"}, {"m"}))
+        self.assertFalse(self.facts([ok, bad])[0], "one installed binary of it hasn't passed")
+        self.assertFalse(self.facts([other])[0], "none of it installed")
+        self.assertFalse(self.facts(None)[0], "installs not listed")
+        self.assertEqual(self.facts([ok])[1:3], (None, None), "a pass recorded without its names")
+        self.assertFalse(rx._version_facts({}, None)[0], "no version")
+
+
+class Hook(Base):
+    def raw(self, f, sid="s1", turn="t1"):
+        return json.dumps({"session_id": sid, "turn_id": turn, "transcript_path": str(f)})
+
+    def test_nothing_switched_on_reads_nothing(self):
+        self.targets = {}
+        with mock.patch.object(rx, "_turn_context", side_effect=AssertionError("read")):
+            self.assertIsNone(rx.turn_reach("p", self.raw("/x"), state=self.state))
+
+    def test_a_hooks_turn_that_reaches_marks_access_and_the_scan_closes_it(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=wide)),
+                                self.line("event_msg", {"type": "task_complete", "turn_id": "t1"})])
+        with mock.patch.object(rx, "codex_home", lambda: self.home):
+            why = rx.turn_reach("p", self.raw(f), state=self.state)
+        self.assertIn("could write p's git", why)
+        got = git_marks.read("p", self.state)
+        self.assertEqual([(m["kind"], m["open"]) for m in got], [("access", True)])
+        self.assertEqual(got[0]["key"], rx.session_key(os.stat(f), "s1"), "one key for the hook and the scan")
+        self.scan(now=f.stat().st_mtime + rx.TURN_IDLE_S + 1)
+        self.assertIn(("access", False), self.marks())
+
+    def test_a_mark_that_cant_be_written_says_so(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=[entry("special:root", "read"),
+                                                                           entry(self.ws, "write")]))])
+        with mock.patch.object(rx, "codex_home", lambda: self.home), \
+                mock.patch.object(rx, "_mark", side_effect=OSError(28, "no space")), mock.patch("sys.stderr"):
+            why = rx.turn_reach("p", self.raw(f), state=self.state)
+        self.assertIn("couldn't be marked", why)
+
+
+if __name__ == "__main__":
+    unittest.main()

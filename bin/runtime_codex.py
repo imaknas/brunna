@@ -63,6 +63,8 @@ wrong hash skipped them silently, and a key naming a linked CODEX_HOME by its li
 """
 from __future__ import annotations
 
+import datetime
+import errno
 import hashlib
 import json
 import os
@@ -1344,6 +1346,488 @@ def git_reach(tc: dict, pol: dict, gits=()) -> list[str]:
     return out
 
 
+CALLS = ("function_call", "custom_tool_call", "local_shell_call", "tool_search_call", "web_search_call")
+
+
+def call_name(item: dict) -> str | None:
+    """A rollout response_item's call as `namespace.name` (a call with no namespace in `functions`, the only one a direct
+    request's tools have; M37), the form offered_names records; None for an item that isn't a call, or a call to an MCP
+    server's namespace (judged by its McpToolCall item instead, M34b)."""
+    t = item.get("type") if isinstance(item, dict) else None
+    if t not in CALLS:
+        return None
+    if t != "function_call" and t != "custom_tool_call":
+        return f"functions.{t}"
+    ns, name = item.get("namespace"), item.get("name")
+    if isinstance(ns, str) and ns.startswith("mcp__"):
+        return None
+    return f"{ns if isinstance(ns, str) and ns else 'functions'}.{name}"
+
+
+def offered_names(tools=None, world=None) -> list[str]:
+    """What a turn was offered, as call_name names calls: a request's tools (a direct model's; namespace by its own name
+    and each nested tool under it) and a world_state's top_level_tools (a code-mode model's: `namespace.name` keys, a
+    bare namespace key left out)."""
+    out = []
+    for t in tools or []:
+        if not isinstance(t, dict):
+            continue
+        if t.get("type") in ("web_search", "tool_search", "local_shell"):
+            out.append(f"functions.{t['type']}_call")
+            continue
+        if not isinstance(t.get("name"), str):
+            continue
+        if t.get("type") == "namespace":
+            out += [f"{t['name']}.{x['name']}" for x in t.get("tools") or [] if isinstance(x, dict)
+                    and isinstance(x.get("name"), str)]
+        else:
+            out.append(f"functions.{t['name']}")
+    out += [k for k in (world or {}) if isinstance(k, str) and "." in k]
+    return sorted(set(out))
+
+
+# ---------- the turns that could write a switched-on project's git (docs/design/git-broker.md, slice 6, 6b) ----------
+# A turn's effective access is judged by git_reach for every project with a switch record and a bound (the time its
+# rebuild began): at the hook (turn_reach, the hook's own turn) and by the rollout scan (scan_turns, every rollout in the
+# Codex homes, brunna/codex-rollouts every 15 minutes and the rebuild). What could write a project's git marks it
+# (git_marks); the marks close when the session's turn is over and clear on a clean git_fence scan after that.
+TURN_IDLE_S = 15 * 60          # a turn closes on its end event once its rollout has been idle this long (third review S6)
+TURN_STALE_S = 24 * 3600       # a turn whose end never shows (a crashed session) closes once its rollout is idle this long
+# a call the approval mode refused records this, with status failed and no result; anything else reached the server
+# (measured 12-08 on 0.172.0, M36, direct and code mode)
+MCP_REFUSED = "MCP tool call requires approval"
+ROLLOUT_DIRS = ("sessions", "archived_sessions")
+
+
+def session_key(st, sid: str) -> str:
+    """A Codex session's marks key: its rollout's device and inode and its id (the hook and the scan say it alike)."""
+    return f"session:{st.st_dev}:{st.st_ino}:{sid}"
+
+
+def reach_targets(state=None) -> dict[str, dict]:
+    """{project: {"since", "pol", "gits"} or {"since", "error"}}: every project with a switch record and a bound (a
+    record with none, or one that can't be read, git_fence marks; one with no record has no git dir of the platform's to
+    judge yet). Raises OSError when the records can't be listed."""
+    import git_broker
+    import policy
+    import switch_state
+    out = {}
+    for p in switch_state.listing(state):
+        since = git_broker.bound(p, state)
+        if not since:
+            continue
+        try:
+            out[p] = {"since": since, "pol": policy.for_project(p), "gits": git_broker.recorded_gits(p, state)}
+        except Exception as e:   # noqa: BLE001 (marked listing by the scan until it reads)
+            out[p] = {"since": since, "error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+def _inside(a: str, b: str) -> bool:
+    return a == b or a.startswith(b.rstrip("/") + "/")
+
+
+def touches(tc: dict, pol: dict) -> bool:
+    """Whether a turn reaches the project at all: its folder inside one of the project's roots, or a write entry at,
+    above or inside one."""
+    roots = [os.path.realpath(r) for r in [pol.get("workspace"), *(pol.get("write") or [])] if r]
+    cwd = os.path.realpath(str(tc.get("cwd") or "/nonexistent"))
+    if any(_inside(cwd, r) for r in roots):
+        return True
+    try:
+        writes = [os.path.realpath(k) for k, a in _entries_of(tc.get("permission_profile"))
+                  if a == "write" and k.startswith("/")]
+    except (AttributeError, TypeError):
+        return True
+    return any(_inside(w, r) or _inside(r, w) for w in writes for r in roots)
+
+
+def _mark(project: str, kind: str, key: str, why: str, state=None) -> None:
+    import git_broker
+    git_broker.mark(project, kind, key, why, open=True, state=state)
+
+
+def turn_reach(project: str, raw: str | None, targets: dict | None = None, state=None) -> str | None:
+    """The hook's own turn judged for every switched-on project (git-broker.md slice 6, "The alert at the hook"): each
+    it could write is marked `access`, open, under the session's key, and the owner alerted. Why this session of
+    `project` isn't confined by it, or None (nothing switched on: nothing is read)."""
+    import git_marks
+    if targets is None:
+        try:
+            targets = reach_targets(state)
+        except OSError as e:
+            return _("the projects whose git goes through the platform can't be listed ({why})", why=e.strerror or e)
+    if not targets:
+        return None
+    tc, _why = _turn_context(raw)
+    if tc is None:   # not in the rollout yet, or unreadable: the scan judges it
+        return None
+    try:
+        hook = json.loads(raw or "{}")
+        st = os.stat(os.path.realpath(hook["transcript_path"]))
+        key = session_key(st, str(hook["session_id"]))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return _("this session's rollout can't be told apart ({why})", why=type(e).__name__)
+    mine = None
+    for p, t in targets.items():
+        if "error" in t:
+            continue
+        faults = git_reach(tc, t["pol"], t["gits"])
+        if not faults:
+            continue
+        why = _("a turn of a Codex session could write {project}'s git: {faults}", project=p, faults="; ".join(faults[:3]))
+        try:
+            _mark(p, "access", key, why, state)
+        except Exception as e:   # noqa: BLE001 (said; this project's session isn't confined)
+            say = _("{project} couldn't be marked ({why})", project=p, why=f"{type(e).__name__}: {e}")
+            print(say, file=sys.stderr)
+            if p == project:
+                return say
+        if p == project:
+            mine = why
+    if mine is None and project in targets and git_marks.read(project, state):
+        mine = git_marks.reason(project, state)
+    return mine
+
+
+def _version_facts(cache: dict, cli) -> tuple[bool, set | None, set | None, str]:
+    """(passed, offered, slugs, why) for a session's cli_version: passed when at least one installed binary of that
+    version has git-fence and git-fence-turn passes on the code as it is now and every installed one of it does
+    (second review B4); offered and slugs from git-fence-turn's record (None when it has none)."""
+    import conformance
+    import runtime_ports
+    if not runtime_ports.checkable_version(cli):
+        return False, None, None, _("the session's Codex version can't be read")
+    if cli in cache:
+        return cache[cli]
+    if "gaps" not in cache:
+        cache["gaps"] = conformance.fence_gaps(NAME)
+    gaps = cache["gaps"]
+    if gaps is None:
+        got = (False, None, None, _("Codex's installs can't be listed"))
+    else:
+        mine = [(t, g) for t, g in gaps if t.get("version") == cli]
+        if not mine or any(g for _t, g in mine):
+            got = (False, None, None, _("Codex {version} has no binary installed with every fence check passed",
+                                        version=cli))
+        else:
+            data = (conformance.digest_result(NAME, mine[0][0]["digest"]).get("git-fence-turn") or {}).get("data") or {}
+            offered, slugs = data.get("offered"), data.get("slugs")
+            got = (True, set(offered) if isinstance(offered, list) else None,
+                   set(slugs) if isinstance(slugs, list) else None, "")
+    cache[cli] = got
+    return got
+
+
+def _rollouts(homes) -> tuple[list[pathlib.Path], dict[str, str], set[str], bool]:
+    """(rollout files, problems {source: why}, sources that answered, whether every home was listed whole). sessions/
+    may be a link to a folder, followed once (as _session_meta reads it); any other link is a problem."""
+    files, problems, answered, whole = [], {}, set(), True
+    for home in homes:
+        for sub in ROLLOUT_DIRS:
+            base = pathlib.Path(home) / sub
+            src = f"home:{base}"
+            try:
+                if not os.path.lexists(base):
+                    answered.add(src)
+                    continue
+                top = pathlib.Path(os.path.realpath(base)) if base.is_symlink() else base
+                if not top.is_dir() or top.is_symlink():
+                    raise OSError(f"{base} isn't a folder")
+                todo, depth = [(top, 0)], 3 if sub == "sessions" else 0
+                while todo:
+                    d, n = todo.pop()
+                    for e in os.scandir(d):
+                        if e.is_symlink():
+                            problems[f"link:{e.path}"] = _("{path} is a link in a Codex home's rollouts", path=e.path)
+                            whole = False
+                        elif n < depth and e.is_dir(follow_symlinks=False):
+                            todo.append((pathlib.Path(e.path), n + 1))
+                        elif n == depth and e.is_file(follow_symlinks=False) and re.fullmatch(r"rollout-.*\.jsonl", e.name):
+                            files.append(pathlib.Path(e.path))
+                answered.add(src)
+            except OSError as e:
+                problems[src] = _("{path} can't be listed ({why})", path=base, why=e.strerror or e)
+                whole = False
+    return files, problems, answered, whole
+
+
+def scan_turns(state=None, now=None, homes=None, wait: float = 0) -> int:
+    """The rollout scan (git-broker.md slice 6, 6b, and its reviews): every rollout in the Codex homes, read past its
+    cursor, its lines judged for each project reach_targets gives (from that project's bound on). Marks what could write
+    a project's git (rollout, no-pass, shape), closes a session's marks once its turn is over, and marks what couldn't be
+    read (listing) until it reads. Nothing is listed or opened when no project is switched on. Under one lock: the job
+    skips a tick a running scan holds; the rebuild waits up to `wait` seconds. 0 when it ran (or had nothing to do), 1
+    when it couldn't (said)."""
+    import fcntl
+    import time
+
+    import git_broker
+    import hubconf
+    root = pathlib.Path(state or hubconf.STATE) / "git-broker"
+    try:
+        targets = reach_targets(state)
+    except OSError as e:
+        print(_("the projects whose git goes through the platform can't be listed ({why})", why=e.strerror or e),
+              file=sys.stderr)
+        return 1
+    stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    if not targets:
+        return 0
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(root / "rollout-scan.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        end = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    print(_("another rollout scan is running"), file=sys.stderr)
+                    return 1 if wait else 0
+                time.sleep(1)
+        return _scan_locked(root, targets, state, now if now is not None else time.time(), homes, stamp, git_broker)
+    finally:
+        os.close(fd)
+
+
+def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
+    cfile = root / "rollout-cursors.json"
+    try:
+        cursors = json.loads(cfile.read_text())
+        if not isinstance(cursors, dict):
+            cursors = {}
+    except FileNotFoundError:
+        cursors = {}
+    except (OSError, ValueError):
+        cursors = {}   # read from the start: the marks are keyed, so judging again adds nothing
+    problems, answered = {}, set()
+    if homes is None:
+        extra = []
+        try:
+            extra = _shell_env().get("CODEX_HOME") or []
+            answered.add("shell")
+        except Unlistable as e:
+            problems["shell"] = _("the login shell's CODEX_HOME can't be read ({why})", why=e)
+        homes = codex_homes(extra)
+    files, more, listed, whole = _rollouts(homes)
+    problems.update(more)
+    answered |= listed
+    if whole:   # every home listed with no link in it: a link marked before is gone
+        import git_marks
+        answered |= {m["key"] for p in targets for m in git_marks.read(p, state)
+                     if m["kind"] == "listing" and m["key"].startswith("link:")}
+    for p, t in targets.items():
+        if "error" in t:
+            problems.setdefault(f"policy:{p}", _("{project}'s policy can't be computed ({why})", project=p,
+                                                 why=t["error"]))
+        else:
+            answered.add(f"policy:{p}")
+    live = {p: t for p, t in targets.items() if "error" not in t}
+    earliest = min(datetime.datetime.fromisoformat(t["since"]).timestamp() for t in targets.values())
+    vcache: dict = {}
+    seen = set()
+    for f in files:
+        try:
+            st = os.lstat(f)
+        except OSError:
+            continue   # gone since it was listed: its cursor is judged gone below
+        key = f"{st.st_dev}:{st.st_ino}"
+        seen.add(key)
+        cur = cursors.get(key)
+        if cur is None and st.st_mtime < earliest:
+            continue   # untouched since before every bound
+        if cur and not cur.get("unreadable") and cur.get("offset") == st.st_size \
+                and cur.get("bounds") == {p: t["since"] for p, t in live.items()} \
+                and cur.get("birth") == getattr(st, "st_birthtime", None):
+            _close_idle(cur, st, live, state, now)   # nothing new to read
+            answered.add(f"file:{key}")
+            continue
+        src = f"file:{key}"
+        try:
+            cursors[key] = _read_rollout(f, st, cur, live, state, vcache, now)
+            answered.add(src)
+        except OSError as e:
+            problems[src] = _("the rollout {path} can't be read ({why})", path=f, why=e.strerror or e)
+            cursors[key] = {**(cur or {}), "unreadable": str(f)}
+    if whole:
+        for key in [k for k in cursors if k not in seen]:
+            cur = cursors.pop(key)
+            sk = cur.get("key")
+            for p in live:
+                if cur.get("unreadable"):   # never judged and gone: it can't be read any more (review B4)
+                    git_broker.mark(p, "rollout", sk or f"file:{key}",
+                                    _("a rollout that couldn't be read is gone ({path})", path=cur["unreadable"]),
+                                    open=False, state=state)
+                if sk:
+                    import git_marks
+                    git_marks.close(p, sk, ended=stamp, state=state)
+            answered.add(f"file:{key}")
+    for p in targets:
+        for src, why in problems.items():
+            git_broker.mark(p, "listing", src, why, state=state)
+        git_broker.clear_marks(p, None, answered=answered - set(problems), state=state)
+    tmp = cfile.with_name(f".{cfile.name}.{os.getpid()}")
+    tmp.write_text(json.dumps(cursors, sort_keys=True))
+    os.replace(tmp, cfile)
+    (root / "rollout-scan.json").write_text(json.dumps({"at": stamp, "files": len(files), "problems": sorted(problems)}))
+    return 0
+
+
+def _ts(s) -> float | None:
+    import git_marks
+    t = git_marks.when(s)
+    return t.timestamp() if t else None
+
+
+def _read_rollout(f: pathlib.Path, st, cur: dict | None, targets: dict, state, vcache: dict, now: float) -> dict:
+    """Read one rollout past its cursor, judging its lines; the new cursor. Raises OSError when it can't be read."""
+    fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as fh:
+        fst = os.fstat(fh.fileno())
+        if not stat.S_ISREG(fst.st_mode) or (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+            raise OSError(errno.ESTALE, _("it changed while it was opened"))
+        first = fh.readline(META_LINE_MAX)
+        try:
+            meta = (json.loads(first) or {}).get("payload") or {}
+            if not isinstance(meta, dict):
+                meta = {}
+        except ValueError:
+            meta = {}
+        sid, cli = str(meta.get("id") or meta.get("session_id") or ""), meta.get("cli_version")
+        birth = getattr(fst, "st_birthtime", None)
+        bounds = {p: t["since"] for p, t in targets.items()}
+        c = dict(cur or {})
+        if c.get("sid") != sid or c.get("cli") != cli or c.get("birth") != birth or fst.st_size < c.get("offset", 0) \
+                or not sid:
+            c = {"offset": 0, "bounds": {}}
+        old_offset, old_bounds = c.get("offset", 0), c.get("bounds") or {}
+        moved = {p for p in targets if old_bounds.get(p) != bounds[p]}
+        start = 0 if moved else old_offset
+        c.update(sid=sid, cli=cli, birth=birth, key=session_key(fst, sid) if sid else None)
+        c.pop("unreadable", None)
+        key = c["key"] or f"file:{fst.st_dev}:{fst.st_ino}"
+        if fst.st_size > start:
+            fh.seek(start)
+            pos = start
+            while True:
+                line = fh.readline(TURN_LINE_MAX + 1)
+                if not line:
+                    break
+                if not line.endswith(b"\n"):
+                    if len(line) <= TURN_LINE_MAX:
+                        break   # a partial last line: read once it is whole
+                    rest = len(line)
+                    while not line.endswith(b"\n"):
+                        line = fh.readline(1 << 20)
+                        if not line:
+                            break
+                        rest += len(line)
+                    if not line.endswith(b"\n"):
+                        break
+                    for p in targets:
+                        if pos >= old_offset or p in moved:
+                            _mark(p, "rollout", key, _("a rollout line too long to read ({n} bytes) may be a turn's "
+                                                       "settings", n=rest), state)
+                    pos += rest
+                    continue
+                _judge_line(line, pos, old_offset, old_bounds, moved, targets, c, key, state, vcache)
+                pos += len(line)
+            c["offset"] = pos
+        c["bounds"] = bounds
+        _close_idle(c, fst, targets, state, now)
+        return c
+
+
+def _close_idle(c: dict, st, targets: dict, state, now: float) -> None:
+    """Close the session's marks once its turn is over (third review S6): its end event seen and its rollout idle
+    TURN_IDLE_S, or, with no end, idle TURN_STALE_S (a crashed session writes nothing more)."""
+    import git_marks
+    turn, endev = c.get("turn"), c.get("end")
+    if not turn or c.get("closed"):
+        return
+    idle = now - st.st_mtime
+    if endev and endev.get("turn") == turn.get("id") and idle >= TURN_IDLE_S:
+        ended = endev.get("at")
+    elif idle >= TURN_STALE_S:
+        ended = datetime.datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")
+    else:
+        return
+    key = c.get("key") or ""
+    for p in targets:
+        git_marks.close(p, key, ended=ended, state=state)
+    c["closed"] = True
+
+
+def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved: set, targets: dict, c: dict,
+                key: str, state, vcache: dict) -> None:
+    """One rollout line: which projects judge it (a line before the old offset only those whose bound moved, against
+    the new bound; a line past it every project, against the older bound as well: third review S4), then what it says."""
+    try:
+        e = json.loads(line)
+    except ValueError:
+        return
+    if not isinstance(e, dict) or not isinstance(e.get("payload"), dict):
+        return
+    kind, pl, ts = e.get("type"), e["payload"], _ts(e.get("timestamp"))
+
+    def judged(p):
+        new = _ts(targets[p]["since"])
+        if pos < old_offset:
+            return p in moved and (ts is None or ts >= new)
+        old = _ts(old_bounds.get(p)) if old_bounds.get(p) else new
+        return ts is None or ts >= min(new, old)
+    if kind == "turn_context":
+        c["turn"] = {"id": pl.get("turn_id"), "cwd": pl.get("cwd"), "watch": [], "model": pl.get("model")}
+        c.pop("end", None)
+        c.pop("closed", None)
+        passed, _off, slugs, vwhy = _version_facts(vcache, c.get("cli"))
+        for p, t in targets.items():
+            if not judged(p):
+                continue
+            faults = git_reach(pl, t["pol"], t["gits"])
+            if faults:
+                _mark(p, "rollout", key, _("a turn could write {project}'s git: {faults}", project=p,
+                                           faults="; ".join(faults[:3])), state)
+                continue
+            if not touches(pl, t["pol"]):
+                continue
+            if not passed:
+                _mark(p, "no-pass", key, vwhy, state)
+            cwd = os.path.realpath(str(pl.get("cwd") or "/nonexistent"))
+            if any(_inside(cwd, os.path.realpath(r)) for r in [t["pol"].get("workspace"), *(t["pol"].get("write") or [])]
+                   if r):
+                c["turn"]["watch"].append(p)
+                if slugs is None or pl.get("model") not in slugs:
+                    _mark(p, "shape", key, _("a turn in {project} ran model {model}, which the fence checks didn't "
+                                             "drive", project=p, model=pl.get("model")), state)
+    elif kind == "response_item":
+        turn = c.get("turn") or {}
+        name = call_name(pl)
+        if name and turn.get("watch"):
+            _passed, offered, _s, _w = _version_facts(vcache, c.get("cli"))
+            if offered is None or name not in offered:
+                for p in turn["watch"]:
+                    if judged(p):
+                        _mark(p, "shape", key, _("a turn in {project} called {tool}, which the fence checks weren't "
+                                                 "offered", project=p, tool=name), state)
+    elif kind == "event_msg":
+        t = pl.get("type")
+        if t in ("task_complete", "turn_aborted") and pl.get("turn_id") and pl.get("turn_id") == (c.get("turn") or {}).get("id"):
+            c["end"] = {"turn": pl["turn_id"], "at": e.get("timestamp")}
+        elif t == "item_completed" and isinstance(pl.get("item"), dict) and pl["item"].get("type") == "McpToolCall":
+            import names
+            item = pl["item"]
+            refused = item.get("status") == "failed" and "result" not in item \
+                and str((item.get("error") or {}).get("message") or "").startswith(MCP_REFUSED)
+            if item.get("server") not in names.all("cli") and not refused:
+                for p in targets:
+                    if judged(p):
+                        _mark(p, "shape", key, _("a Codex session called the MCP server {server}, which runs with your "
+                                                 "authority", server=item.get("server")), state)
+
+
 # What a turn's settings (turn_context) record of the network: on 0.172 only `network: "enabled"` and network_access, no
 # field that shows the proxy on, the unix_sockets entry or the domains (docs/design/git-broker.md, M29). With the proxy
 # off a session reaches every socket and the whole network (M14), and the git fence of a project whose git goes through
@@ -1414,8 +1898,9 @@ def confinement(project: str, ws, cwd, raw: str | None = None, version: str | No
     except Exception as e:   # noqa: BLE001 (can't be told: not confined, and said)
         return False, _("whether {project}'s git goes through the platform can't be read ({why})", project=project,
                         why=type(e).__name__)
-    why = proxy_unrecorded(project, state) or unconfined(project, state) or static_confinement(project, ws, cwd) \
-        or version_confinement(version, project, exe, state)
+    # the hook's own turn first, for every switched-on project it could write (git-broker.md slice 6: the alert)
+    why = turn_reach(project, raw) or proxy_unrecorded(project, state) or unconfined(project, state) \
+        or static_confinement(project, ws, cwd) or version_confinement(version, project, exe, state)
     if why:
         return False, why
     rec = _rendered(project)
