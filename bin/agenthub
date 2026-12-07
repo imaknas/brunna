@@ -2270,7 +2270,17 @@ def doctor_control(add, why_no_sandbox, installed) -> None:
 def names_row() -> tuple[str, str, str]:
     """The names from before the rename (docs/design/rename-migrate.md): the migrated stamp, or, on an instance with
     none, the inventory once; a pass writes the stamp, so a clean instance has one without ever migrating."""
+    import migrate_paths
     import names_inventory
+    if migrate_paths.migration_open():
+        # half moved: what doesn't move any more isn't clean, and no stamp is written until the command verifies it
+        try:
+            j = migrate_paths.read_journal() or {}
+        except ValueError:
+            j = {}
+        return "warn", _("names: a migration to the new names is under way ({status}; done: {done})",
+                         status=j.get("status") or "?", done=", ".join(j.get("done") or []) or "-"), \
+            _("{cli} migrate-names --resume goes on, --rollback goes back", cli=names.current("cli"))
     if (st := names_inventory.stamp()):
         return "ok", _("names: nothing is found by the names from before the rename (since {release})",
                        release=st.get("release") or "?"), ""

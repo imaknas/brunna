@@ -471,5 +471,7 @@
  "{cli} migrate-names shows the plan (a few minutes with every session closed)": "{cli} migrate-names 會列出計畫(要關掉所有 session,花幾分鐘)",
  "names: nothing is found by the names from before the rename (since {release})": "名稱:已經沒有東西靠改名前的名稱找到(從 {release} 起)",
  "names: nothing is found by the names from before the rename": "名稱:已經沒有東西靠改名前的名稱找到",
- "names: the inventory couldn't be read: {error}": "名稱:清點讀不出來:{error}"
+ "names: the inventory couldn't be read: {error}": "名稱:清點讀不出來:{error}",
+ "names: a migration to the new names is under way ({status}; done: {done})": "names:改用新名稱的遷移正在進行中({status};已完成:{done})",
+ "{cli} migrate-names --resume goes on, --rollback goes back": "{cli} migrate-names --resume 會繼續做完,--rollback 則會退回原狀"
 }

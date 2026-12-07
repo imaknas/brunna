@@ -97,5 +97,8 @@
  "another {cli} migrate-names runs now: wait for it to end": "另一個 {cli} migrate-names 正在執行，請等它結束",
  "{var} is set ({value}): the migration moves the folders by their usual places; unset it": "設定了 {var}({value}),但遷移是照資料夾的預設位置搬的，請先取消它",
  "{key} twice": "{key} 出現兩次",
- "the service manager doesn't run it: {why}": "服務管理員沒有在執行它:{why}"
+ "the service manager doesn't run it: {why}": "服務管理員沒有在執行它:{why}",
+ "  {tool}: its records of the checkout's folder weren't moved: {error}": "  {tool}:它對 checkout 資料夾的紀錄沒有搬過去:{error}",
+ "{file} changed since the migration; change it so?": "{file} 在遷移之後有改過;要照上面這樣改嗎?",
+ "{tool}: its entries for the checkout's folder can't be moved: {error}": "{tool}:它對 checkout 資料夾的設定項目沒辦法搬:{error}"
 }

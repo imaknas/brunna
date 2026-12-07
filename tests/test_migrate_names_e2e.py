@@ -133,6 +133,29 @@ class Base(unittest.TestCase):
         self.assertEqual([n for n, t in units.items() if str(h / NEW) + "/" in t], [], "no unit names the new checkout")
         self.assertTrue((self.i.pristine / "home" / OLD / ".state" / "scheduler-last-run.json").read_text()
                         == (h / OLD / ".state" / "scheduler-last-run.json").read_text())
+        self.assertLinksBack()
+        self.assertUserFilesBack()
+
+    def assertLinksBack(self):
+        h = self.home
+        for link in (h / OLD / ".logs" / "hubbus.log", h / OLD / ".state" / "status" / "reflect",
+                     h / OLD / ".worktrees" / "side" / ".agent-memory",
+                     h / OLD / ".worktrees" / "side" / "CLAUDE.local.md"):
+            target = os.readlink(link)
+            self.assertNotIn(f"/{NEW}", target.replace(f"/{NEW}-", "/x-").replace(f"/.{NEW}", f"/{NEW}"),
+                             f"{link} -> {target}")
+            self.assertTrue(os.path.exists(os.path.dirname(os.path.join(os.path.dirname(link), target))),
+                            f"{link} -> {target}")
+
+    def assertUserFilesBack(self):
+        h = self.home
+        cfg = (h / OLD / ".git" / "config").read_text()
+        self.assertIn(str(h / "git-origin" / f"{OLD}.git"), cfg, "the checkout's origin")
+        self.assertNotIn(str(h / NEW) + "/", cfg)
+        mk = json.loads((h / ".claude" / "plugins" / "known_marketplaces.json").read_text())
+        self.assertEqual(mk["hub"]["source"]["path"], str(h / OLD), "the folder marketplace")
+        self.assertIn(str(h / OLD), json.loads((h / ".claude.json").read_text())["projects"])
+        self.assertIn(f"~/.{OLD}/config/AGENTS.local.md", (h / "workspace" / "alpha" / "CLAUDE.local.md").read_text())
 
 
 # where a run is interrupted (each step's end, and inside the instance and venv steps)

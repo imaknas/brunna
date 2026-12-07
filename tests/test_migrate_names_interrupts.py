@@ -33,6 +33,15 @@ class Interrupts(e2e.Base):
         self.assertEqual(self.journal()["status"], "verified")
         self.assertMigrated()
 
+    def test_an_unreadable_claude_json_refuses_the_dry_run(self):
+        (self.home / ".claude.json").write_text("{not json\n")
+        rc, out = self.migrate()
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("claude", out)
+        rc, out = self.migrate("--apply")
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse((self.home / NEW).exists(), "nothing moved")
+
     def test_a_stop_inside_the_settings_step(self):
         cfg = self.home / f".{NEW}" / "config"
         for point in ("settings:written", "settings:removed"):

@@ -303,7 +303,8 @@ Where the build differs from the text above, and why:
 - **The settings (3.2, 3.3).** The bus and evals steps rename their folder and rewrite that one value; the settings step
   renames the file (through `commit-hub-files.sh`); each later step that moves a folder (the instance, the checkout,
   the origin) rewrites the values under it right after the move. The render step commits the result. The original text
-  is journalled before the first rewrite, and `--rollback` puts it back as a new commit.
+  is journalled before the first rewrite, but `--rollback` doesn't put it back: it turns the moved paths back in the
+  file as it is then (a model `schedulectl` set meanwhile stays), as a new commit.
 - **Units.** The write-only mode is the variable `UNITS_WRITE_ONLY` (`hubconf.units_write_only()`), read by
   render-services, `systemd_units` and init's core-unit install; the migrator stops and starts units itself
   (`migrate_names.Units`). Under a HOME that isn't the account's, the migrator only records what it would stop and start
@@ -367,11 +368,27 @@ Where the build differs from the text above, and why:
   A sandboxed project's repo is never run in as the owner: `sync-local-setup` runs only for the others; a sandboxed
   one gets its rules files' platform block rewritten as text, and its own next session runs `sync-local-setup` inside
   its sandbox.
+- **The rollback after the render.** The pairs (old place, new place) are journalled when `--rollback` begins
+  (`rollback_pairs`): undoing the moves takes them out of `done`, and the render back, the links, the repos' configs
+  (each at its old place again), the rules blocks and the user-level files are turned back by those. An owner's file
+  is put back as it was only when it is still exactly what the migration wrote (its hash is journalled); one changed
+  since gets the moved paths turned back in its current text, shown as a diff and written on its own yes. The migrated
+  stamp is deleted before the units start again, and `--apply` doesn't take a stamp for a migration while any folder
+  still has to move (a stamp a rollback from before this left). Doctor writes no stamp while a migration is open and
+  says so, with `--resume` and `--rollback`.
+- **A coding agent's settings file that can't be read** (an unparsable `.claude.json` or Codex `config.toml`) doesn't
+  stop the run half-way: `runtime_ports.folder_moved(..., errors=)` collects it per runtime. The dry run and `--apply`
+  refuse on it up front (the checkout's entries are looked at in the preflight), and after the move it is left and
+  `--verify` names it until the file is put right.
+- **The runtime ratchet.** `migrate-names`' own `--resume` flag, in `bin/migrate_names.py` and `bin/migrate_paths.py`,
+  isn't a coding agent's and is left out of `tests/test_runtime_boundary.py`'s count; the baseline stays.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
   `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,
-  `_resume*.py`, `_rollback*.py`, `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside
-  the settings step, `--verify`/`--finish` before the start) run it, on macOS and on Linux (`bin/linux-test`), and
+  `_resume*.py`, `_rollback*.py`, `_rollback_render.py` (links, configs, user files and the stamp after a rollback;
+  doctor mid-migration), `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside the
+  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`)
+  run it, on macOS and on Linux (`bin/linux-test`), and
   `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in, the run lock, the path
   overrides, the owner's files and the MCP and AppArmor steps. What the fixture leaves out: a lease service; the
   letters and the owner's task are checked in the bus's own rows, not through `inbox`; the sandboxed project's outbox

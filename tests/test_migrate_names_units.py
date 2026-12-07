@@ -125,6 +125,94 @@ class Launchd(Base):
         self.assertIn(["launchctl", "bootout", f"gui/{UID}/{self.watchdog}"], self.calls)
 
 
+class EntryErrors(Base):
+    """A coding agent's settings file that can't be read: the dry run refuses up front, verify names it."""
+    def test_an_unreadable_claude_json_is_named(self):
+        (self.tmp / ".claude.json").write_text("{not json")
+        plan = {"checkout": {"old": str(self.tmp / "old"), "new": str(self.tmp / "new")}}
+        errs = mn.checkout_entry_errors(plan)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("claude", errs[0])
+        with mock.patch.object(mn, "say"):
+            got = mn.entry_errors([{"runtime": "codex", "error": "Invalid value (at line 3, column 5)"}])
+        self.assertIn("codex", got[0])
+
+    def test_verify_fails_on_it(self):
+        (self.tmp / ".claude.json").write_text("{not json")
+        j = {"plan": {"venv": {}, "checkout": {"old": str(self.tmp / "old"), "new": str(self.tmp / "new")}},
+             "answers": {"checkout": True}, "done": ["start"]}
+        with mock.patch.object(mn.inv, "scan", return_value=[]), mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "Units") as U, mock.patch.object(mn, "say"), mock.patch.object(mn, "save"):
+            U.return_value.platform.return_value = []
+            self.assertEqual(mn.verify(j), mn.FAILED)
+        with mock.patch.object(mn.inv, "scan", return_value=[]), mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "Units") as U, mock.patch.object(mn, "say"), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn.inv, "write_stamp"):
+            U.return_value.platform.return_value = []
+            (self.tmp / ".claude.json").write_text("{}")
+            self.assertEqual(mn.verify(j), mn.OK)
+
+    def test_folder_moved_without_a_list_still_raises(self):
+        import runtime_ports
+        (self.tmp / ".claude.json").write_text("{not json")
+        with self.assertRaises(ValueError):
+            runtime_ports.folder_moved(str(self.tmp / "old"), str(self.tmp / "new"), user_files=True, apply=False)
+
+
+class Undo(Base):
+    """The rollback turns the moved paths back in the files as they are now: what changed since the migration stays."""
+    def setUp(self):
+        super().setUp()
+        self.old, self.new = self.tmp / "old-inst", self.tmp / "new-inst"
+        self.cfg = self.new / "config"
+        self.cfg.mkdir(parents=True)
+        self.j = {"plan": {"settings": {"old": str(self.old / "config" / names.old("config_file")),
+                                        "new": str(self.old / "config" / names.new("config_file"))}},
+                  "rollback_pairs": [[str(self.old), str(self.new)]], "rewrites": {}}
+        for p in (mock.patch.object(hubconf, "config_dir", return_value=self.cfg),
+                  mock.patch.object(mn, "_commit_config"), mock.patch.object(mn, "say")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_settings_keep_an_edit_made_after_the_migration(self):
+        (self.cfg / names.new("config_file")).write_text(json.dumps(
+            {"bus_dir": f"{self.new}/bus", "llm": {"points": {"librarian": "strong"}}}))   # schedulectl, after
+        self.j["rewrites"]["settings"] = json.dumps({"bus_dir": f"{self.old}/bus"})       # what a restore would put
+        mn.undo_settings(self.j)
+        self.assertFalse((self.cfg / names.new("config_file")).exists())
+        doc = json.loads((self.cfg / names.old("config_file")).read_text())
+        self.assertEqual(doc, {"bus_dir": f"{self.old}/bus", "llm": {"points": {"librarian": "strong"}}})
+
+    def owner_file(self, written: str) -> pathlib.Path:
+        f = self.new / "workspace" / "CLAUDE.local.md"
+        f.parent.mkdir(parents=True)
+        f.write_text(written)
+        key = str(self.old / "workspace" / "CLAUDE.local.md")
+        self.j["rewrites"] = {"owner_files": {key: f"@{self.old}/config/AGENTS.local.md\n"},
+                              "owner_written": {key: mn._sha(f"@{self.new}/config/AGENTS.local.md\n")}}
+        return f
+
+    def test_an_owners_file_as_the_migration_wrote_it_is_put_back(self):
+        f = self.owner_file(f"@{self.new}/config/AGENTS.local.md\n")
+        with mock.patch.object(mn, "ask") as ask:
+            self.assertEqual(mn.undo_owner_files(self.j), [])
+        ask.assert_not_called()
+        self.assertEqual(f.read_text(), f"@{self.old}/config/AGENTS.local.md\n")
+
+    def test_an_owners_file_changed_since_keeps_the_change_on_a_yes(self):
+        f = self.owner_file(f"@{self.new}/config/AGENTS.local.md\nmy line, added after\n")
+        with mock.patch.object(mn, "ask", return_value=True):
+            self.assertEqual(mn.undo_owner_files(self.j), [])
+        self.assertEqual(f.read_text(), f"@{self.old}/config/AGENTS.local.md\nmy line, added after\n")
+
+    def test_an_owners_file_changed_since_is_left_on_a_no(self):
+        text = f"@{self.new}/config/AGENTS.local.md\nmy line, added after\n"
+        f = self.owner_file(text)
+        with mock.patch.object(mn, "ask", return_value=False):
+            self.assertEqual(mn.undo_owner_files(self.j), [str(f)])
+        self.assertEqual(f.read_text(), text)
+
+
 class Systemd(Base):
     def setUp(self):
         super().setUp()

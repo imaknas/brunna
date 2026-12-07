@@ -269,6 +269,18 @@ class Instance:
         rec.mkdir(parents=True)
         (rec / "s.jsonl").write_text("{}\n")
         (self.home / ".claude.json").write_text(json.dumps({"projects": {str(self.hub): {"trusted": True}}}) + "\n")
+        # the platform's mod installed from the hub's checkout as a folder marketplace (a user-level file)
+        (self.home / ".claude" / "plugins").mkdir(parents=True)
+        (self.home / ".claude" / "plugins" / "known_marketplaces.json").write_text(json.dumps(
+            {"hub": {"source": {"source": "directory", "path": str(self.hub)}, "installLocation": str(self.hub)}},
+            indent=2) + "\n")
+        # a linked worktree of the hub reaching into the main checkout by links (as worktree-memory.sh makes them)
+        (self.hub / ".agent-memory").mkdir()
+        (self.hub / ".agent-memory" / "STATE.md").write_text("state\n")
+        side = self.hub / ".worktrees" / "side"
+        os.symlink(self.hub / ".agent-memory", side / ".agent-memory")
+        (self.hub / "CLAUDE.local.md").write_text("local\n")
+        os.symlink(self.hub / "CLAUDE.local.md", side / "CLAUDE.local.md")
 
     # ---------- running the command ----------
 

@@ -394,6 +394,7 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
             why.append(_("both {old} and {new} are there", old=plan["settings"]["old"], new=plan["settings"]["new"]))
         for h in inv.blocking(hits, after=False):
             why.append(_("{where}: {what}", where=h["where"], what=h["what"]))
+        why += checkout_entry_errors(plan)
         v = plan.get("venv") or {}
         if v.get("new") and v.get("old"):
             need = _size(v["old"])
@@ -658,17 +659,29 @@ def settings_follow(j: dict, key: str) -> None:
     _rewrite_settings(j, [(e["old"], e["new"])])
 
 
+def rollback_pairs(j: dict) -> list[tuple[str, str]]:
+    """The (old, new) pairs the rollback undoes: journalled when it begins, before its undos take steps out of done."""
+    return [tuple(x) for x in j["rollback_pairs"]] if "rollback_pairs" in j else mp.pairs(j)
+
+
 def undo_settings(j: dict) -> None:
+    """The settings back under the old name, their paths the old ones: the text as it is now with the moved paths
+    turned back (whatever changed since, a model set by schedulectl, a registry path, stays), never the copy taken
+    before the migration."""
     s = j["plan"]["settings"]
     cfg = hubconf.config_dir()
     old_name = pathlib.Path(s["old"]).name
-    text = (j.get("rewrites") or {}).get("settings_text")
-    if text is None:
-        return
-    new = cfg / names.new("config_file")
-    hubconf.write_atomic(cfg / old_name, text)
+    old, new = cfg / old_name, cfg / names.new("config_file")
+    back = [(n, o) for o, n in rollback_pairs(j)]
     if s.get("new") and new.exists():
+        hubconf.write_atomic(old, mp.rewrite(new.read_text(), back), mode=os.stat(new).st_mode & 0o7777)
         new.unlink()
+    elif old.exists():
+        text = old.read_text()
+        if (turned := mp.rewrite(text, back)) != text:
+            hubconf.write_atomic(old, turned, mode=os.stat(old).st_mode & 0o7777)
+    else:
+        return
     hubconf._cfg = None
     _commit_config(f"config: back to {old_name} (migrate-names --rollback)", old_name,
                    *([new.name] if s.get("new") else []))
@@ -753,9 +766,13 @@ def do_checkout(j: dict) -> None:
             say(_("  git worktree repair: {error}", error=r.stderr.strip()[:300]))
     _point_worktrees(new, old, new)
     import runtime_ports
+    errs: list[dict] = []
     for o, n in [(old, new), *zip(tops, moved)]:
         if o != n:   # a worktree outside the checkout keeps its path
-            runtime_ports.folder_moved(o, n)
+            runtime_ports.folder_moved(o, n, errors=errs)
+    for e in errs:
+        say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
+              error=e["error"][:300]))
     settings_follow(j, "checkout")
 
 
@@ -845,7 +862,7 @@ def exec_fresh(j: dict, flag: str, checkout: pathlib.Path, pin_old: bool) -> Non
     if RUN_FD is not None:
         os.set_inheritable(RUN_FD, True)
     save(j)
-    pairs = mp.pairs(j)
+    pairs = rollback_pairs(j) if pin_old else mp.pairs(j)
     env = names.env_strip(os.environ)
     env = mp.moved_env(env, [(n, o) for o, n in pairs]) if pin_old else mp.moved_env(env, pairs)
     for k in ("MIGRATE_STOP_AT",):
@@ -893,10 +910,11 @@ def repoint_links(j: dict, pairs: list[tuple[str, str]]) -> list[str]:
     return out
 
 
-def _git_configs(j: dict, pairs) -> None:
-    """The platform-owned repos' .git/config with the old paths (the config repo's hooks path included)."""
+def _git_configs(j: dict, pairs, back: bool = False) -> None:
+    """The platform-owned repos' .git/config with the old paths (the config repo's hooks path included); back: the
+    rollback's, each repo at its old place again."""
     for r in j["plan"]["platform_repos"]:
-        f = inv.relocate(j["plan"], r["common"], True) / "config"
+        f = inv.relocate(j["plan"], r["common"], not back) / "config"
         f = f if f.is_file() else None
         if f is None:
             continue
@@ -920,17 +938,26 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
     if co.get("new") and j["answers"].get("checkout"):
         o, n = (co["new"], co["old"]) if back else (co["old"], co["new"])
         tops = [str(t) for t in _worktrees(pathlib.Path(hubconf.MAIN) / ".git")]
-        pending = runtime_ports.folder_moved(o, n, user_files=True, apply=False)
+        errs: list[dict] = []
+        pending = runtime_ports.folder_moved(o, n, user_files=True, apply=False, errors=errs)
         for t in tops:
-            pending += runtime_ports.folder_moved(mp.rewrite(t, [(n, o)]), t, user_files=True, apply=False)
+            pending += runtime_ports.folder_moved(mp.rewrite(t, [(n, o)]), t, user_files=True, apply=False,
+                                                  errors=errs)
+        for why in entry_errors(errs):
+            say(_("  ✗ {what}", what=why))
+            left.append(why)
         if pending and (back and done_.get("folder_entries") or not back):
             say(_("  your coding agents' entries for the checkout's folders ({n}):", n=len(pending)))
             for r in pending:
                 say(f"    {r.get('runtime')}: {r.get('file', '')}  {r['from']} -> {r['to']}")
             if ask(_("move them?")):
-                runtime_ports.folder_moved(o, n, user_files=True)
+                errs = []
+                runtime_ports.folder_moved(o, n, user_files=True, errors=errs)
                 for t in tops:
-                    runtime_ports.folder_moved(mp.rewrite(t, [(n, o)]), t, user_files=True)
+                    runtime_ports.folder_moved(mp.rewrite(t, [(n, o)]), t, user_files=True, errors=errs)
+                for why in entry_errors(errs):
+                    say(_("  ✗ {what}", what=why))
+                    left.append(why)
                 done_["folder_entries"] = True
             else:
                 left.append(_("your coding agents' entries for the checkout"))
@@ -991,6 +1018,7 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         say("".join(difflib.unified_diff(text.splitlines(True), new.splitlines(True), str(f), str(f), n=0)))
         if ask(_("change {file} so?", file=f)):
             j.setdefault("rewrites", {}).setdefault("owner_files", {}).setdefault(str(f), text)
+            j["rewrites"].setdefault("owner_written", {})[str(f)] = _sha(new)
             save(j)
             hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
             if f.is_relative_to(cfg):
@@ -1001,6 +1029,57 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         _commit_config("config: the owner's files name the new paths (migrate-names)", *changed_cfg)
     save(j)
     return left, changed_cfg
+
+
+def entry_errors(errs: list[dict]) -> list[str]:
+    """A coding agent's per-folder entries that couldn't be read or moved (an unusual settings file), said once each."""
+    return list(dict.fromkeys(_("{tool}: its entries for the checkout's folder can't be moved: {error}",
+                                tool=e["runtime"], error=e["error"][:300]) for e in errs))
+
+
+def checkout_entry_errors(plan: dict) -> list[str]:
+    """What would keep the per-folder entries of the checkout from moving (read only): the preflight refuses on it, and
+    --verify fails on it while it lasts."""
+    import runtime_ports
+    co = plan.get("checkout") or {}
+    if not co.get("new"):
+        return []
+    errs: list[dict] = []
+    runtime_ports.folder_moved(co["old"], co["new"], user_files=True, apply=False, errors=errs)
+    return entry_errors(errs)
+
+
+def _sha(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def undo_owner_files(j: dict) -> list[str]:
+    """Each owner's file the migration changed, back: the text before it when the file is still exactly what the
+    migration wrote; else (the owner changed it since) the moved paths in its text as it is now turned back, shown as
+    a diff and written on its own yes. Returns what was left."""
+    import difflib
+    rw = j.get("rewrites") or {}
+    pairs = rollback_pairs(j)
+    back = [(n, o) for o, n in pairs]
+    left = []
+    for f, before in (rw.get("owner_files") or {}).items():
+        p = pathlib.Path(mp.rewrite(f, pairs))
+        if not p.exists():
+            continue
+        now = p.read_text()
+        if _sha(now) == (rw.get("owner_written") or {}).get(f):
+            hubconf.write_atomic(p, before, mode=os.stat(p).st_mode & 0o7777)
+            continue
+        turned = mp.rewrite(now, back)
+        if turned == now:
+            continue
+        say("".join(difflib.unified_diff(now.splitlines(True), turned.splitlines(True), str(p), str(p), n=0)))
+        if ask(_("{file} changed since the migration; change it so?", file=p)):
+            hubconf.write_atomic(p, turned, mode=os.stat(p).st_mode & 0o7777)
+        else:
+            left.append(str(p))
+    return left
 
 
 def _duplicate(path: pathlib.Path, text: str) -> str | None:
@@ -1149,7 +1228,8 @@ def do_render(j: dict, back: bool = False) -> None:
     fd = take_lock(j)
     pairs = mp.pairs(j)
     if back:
-        pairs = [(n, o) for o, n in pairs]
+        # the rollback has taken the moves out of done by now: the pairs it journalled when it began
+        pairs = [(n, o) for o, n in rollback_pairs(j)]
     # the old command's wrapper (the new one is written by install-cli), and the units of the other spelling
     for d in dict.fromkeys([pathlib.Path.home() / ".local" / "bin", hubconf.cli_folder()]):
         w = d / names.old("cli")
@@ -1170,7 +1250,7 @@ def do_render(j: dict, back: bool = False) -> None:
     if not back:
         _rewrite_settings(j, pairs)
         _commit_config("config: the settings name the new paths (migrate-names)", _settings_file(j).name)
-    _git_configs(j, pairs)
+    _git_configs(j, pairs, back)
     for link in repoint_links(j, pairs):
         say(_("  link re-pointed: {link}", link=link))
     for p in j["plan"]["projects"]:
@@ -1300,6 +1380,9 @@ def verify(j: dict | None) -> int:
                 bad.append(inv.hit("unknown", label, _("the service manager doesn't run it: {why}", why=why or "-")))
     if j and plan["venv"].get("new") and (gap := apparmor_gap(os.path.join(plan["venv"]["new"], mp.VENV_PY))):
         bad.append(inv.hit("unknown", "AppArmor", gap))
+    if j and (j.get("answers") or {}).get("checkout") and "rollback" not in j:
+        for e in checkout_entry_errors(plan):
+            bad.append(inv.hit("unknown", "checkout", e))
     if j and j.get("bus_events") is not None:
         n = bus_count(hubconf.bus_db())
         if n is None or n < j["bus_events"]:
@@ -1404,10 +1487,10 @@ def cmd_apply() -> int:
     if mp.migration_open():
         raise Refuse(_("a migration has begun already: {cli} migrate-names --resume, or --rollback",
                        cli=names.current("cli")))
-    if inv.stamp():
+    plan = inv.layout()
+    if inv.stamp() and not inv.moving(plan) and not plan["settings"].get("new"):
         say(_("this instance is migrated already"))
         return OK
-    plan = inv.layout()
     hits = inv.scan(plan)
     if (why := preflight(plan, hits, fresh=True)):
         raise Refuse("\n  ".join([_("refused:"), *why]))
@@ -1461,6 +1544,7 @@ def cmd_rollback() -> int:
     plan = j["plan"]
     if j.get("rollback") != "paths-undone":
         j["rollback"] = "begun"
+        j.setdefault("rollback_pairs", mp.pairs(j))
         save(j)
         if "stop" in j["done"] or j.get("doing") == "stop":
             say(_("stop (again):"))
@@ -1477,10 +1561,8 @@ def cmd_rollback() -> int:
                 raise
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
-            for f, text in ((j.get("rewrites") or {}).get("owner_files") or {}).items():
-                p = pathlib.Path(mp.rewrite(f, mp.pairs(j)))
-                if p.exists():
-                    hubconf.write_atomic(p, text, mode=os.stat(p).st_mode & 0o7777)
+            j["left"] = undo_owner_files(j)
+            save(j)
         for step in ("settings", "evals", "bus", "repos"):
             if step in j["done"] or j.get("doing") == step:
                 say(_("undo {step}:", step=step))
@@ -1490,8 +1572,9 @@ def cmd_rollback() -> int:
                 save(j)
         if (j.get("rewrites") or {}).get("owner_files"):
             cfg = hubconf.config_dir()
-            rel = [str(pathlib.Path(mp.rewrite(f, mp.pairs(j))).relative_to(cfg))
-                   for f in j["rewrites"]["owner_files"] if pathlib.Path(mp.rewrite(f, mp.pairs(j))).is_relative_to(cfg)]
+            rel = [str(pathlib.Path(mp.rewrite(f, rollback_pairs(j))).relative_to(cfg))
+                   for f in j["rewrites"]["owner_files"]
+                   if pathlib.Path(mp.rewrite(f, rollback_pairs(j))).is_relative_to(cfg)]
             if rel:
                 _commit_config("config: the owner's files back as they were (migrate-names --rollback)", *rel)
         # the moves themselves: plain renames, then the old checkout's code takes over
@@ -1513,7 +1596,13 @@ def cmd_rollback() -> int:
     do_render(j, back=True)
     if (folder := plan["checkout"].get("new")) and j["answers"].get("checkout"):
         import runtime_ports
-        runtime_ports.folder_moved(folder, plan["checkout"]["old"])
+        errs: list[dict] = []
+        runtime_ports.folder_moved(folder, plan["checkout"]["old"], errors=errs)
+        for e in errs:
+            say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
+                  error=e["error"][:300]))
+    # the instance is back on the old names: a stamp the verify wrote would tell later releases it isn't
+    hubconf.migrated_stamp().unlink(missing_ok=True)
     say(_("start:"))
     do_start(j)
     j["status"] = "rolled-back"
