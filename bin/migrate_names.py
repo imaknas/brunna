@@ -367,14 +367,24 @@ def _size(folder: str) -> int:
 
 # ---------- step 2: stop ----------
 
-def holds_lock(j: dict) -> bool:
-    """This process holds the scheduler's lock through the fd the journal names (handed over across the exec)."""
+def own_lock_fd(j: dict) -> int | None:
+    """The fd the journal names, when in this process it is the scheduler's lock file (handed over across the exec);
+    None when it is another process's number, which here may be any other file and is never closed or passed on."""
     fd = j.get("lock_fd")
     if not isinstance(fd, int):
+        return None
+    try:
+        return fd if os.fstat(fd).st_ino == os.stat(hubconf.STATE / "scheduler.lock").st_ino else None
+    except OSError:
+        return None
+
+
+def holds_lock(j: dict) -> bool:
+    """This process holds the scheduler's lock through the fd the journal names."""
+    fd = own_lock_fd(j)
+    if fd is None:
         return False
     try:
-        if os.fstat(fd).st_ino != os.stat(hubconf.STATE / "scheduler.lock").st_ino:
-            return False
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except OSError:
@@ -451,8 +461,9 @@ def undo_stop(j: dict) -> None:
 
 
 def release(j: dict) -> None:
-    fd = j.pop("lock_fd", None)
-    if isinstance(fd, int):
+    fd = own_lock_fd(j)
+    j.pop("lock_fd", None)
+    if fd is not None:
         try:
             os.close(fd)
         except OSError:
@@ -739,9 +750,12 @@ def undo_venv(j: dict) -> None:
 def exec_fresh(j: dict, flag: str, checkout: pathlib.Path, pin_old: bool) -> None:
     """Steps 4 and 5 (or the rollback's re-render) from a fresh process on checkout: hubconf's paths and sys.executable
     are read at start. The scheduler lock's fd goes along."""
-    fd = j.get("lock_fd")
-    if isinstance(fd, int):
+    fd = own_lock_fd(j)
+    if fd is not None:
         os.set_inheritable(fd, True)
+    else:
+        j.pop("lock_fd", None)
+        save(j)
     pairs = mp.pairs(j)
     env = names.env_strip(os.environ)
     env = mp.moved_env(env, [(n, o) for o, n in pairs]) if pin_old else mp.moved_env(env, pairs)
