@@ -7267,6 +7267,15 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      policy.
    - **The residual.** A session resumed from a version no longer installed has no installed binary of that version,
      so it marks `no-pass`.
+   - **What the code review changed (12-08).**
+     - A turn's verdict is kept for every project, judged or not. It is marked once a line of the turn falls after
+       that project's bound. So a re-read caused by another project's bound keeps the open turn's watch, and a turn
+       that began before a bound and runs on past it is still judged.
+     - A rollout with no session id is keyed by its device and inode. Its marks close under that same key.
+     - Content the scan doesn't expect makes that one file a `listing` problem. The scan still finishes the others.
+     - While the shell doesn't answer, no rollout counts as gone.
+     - A gone rollout closes its session's marks in every switched-on project, including one whose policy can't be
+       computed then.
 
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 

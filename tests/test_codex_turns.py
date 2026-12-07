@@ -257,6 +257,82 @@ class Scan(Base):
         self.scan()
         self.assertEqual(self.marks(), [("rollout", False)])
 
+    def test_another_projects_moved_bound_keeps_the_open_turns_watch(self):
+        q = str(self.top / "workspace" / "q")
+        os.makedirs(q + "/.git")
+        self.targets["q"] = {"since": SINCE, "pol": {"workspace": q, "write": [], "git_fence": self.fence}, "gits": []}
+        f = self.rollout(lines=[self.line("turn_context", self.tc())])
+        self.scan()
+        self.targets["q"] = dict(self.targets["q"], since="2026-12-02T09:00:00+00:00")
+        with open(f, "a") as fh:
+            fh.write(self.line("response_item", {"type": "function_call", "name": "new_tool"}, ts="2026-12-02T10:05:00Z"))
+        self.scan()
+        self.assertEqual(self.marks(), [("shape", True)], "the re-read from the start rebuilt p's watch")
+
+    def test_a_turn_begun_before_the_bound_is_marked_by_its_first_line_after_it(self):
+        wide = [entry("special:root", "read"), entry(self.ws, "write")]
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=wide), ts="2026-12-01T08:00:00Z")])
+        self.scan()
+        self.assertEqual(self.marks(), [], "nothing of the turn after the bound yet")
+        with open(f, "a") as fh:
+            fh.write(self.line("response_item", {"type": "function_call", "name": "exec_command"}))
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", True)])
+
+    def test_a_rollout_with_no_session_id_closes_under_the_key_it_marked(self):
+        f = self.day / "rollout-x.jsonl"
+        f.write_text(self.line("session_meta", {"cli_version": "0.172.0"})
+                     + self.line("turn_context", self.tc(entries=[entry("special:root", "read"), entry(self.ws, "write")]))
+                     + self.line("event_msg", {"type": "task_complete", "turn_id": "t1"}))
+        old = time.time() - 3 * 86400
+        os.utime(f, (old, old))
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", False)])
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", False)], "not read again and reopened")
+        g = self.rollout("rollout-y.jsonl", sid="", lines=[self.line("turn_context", self.tc(
+            entries=[entry("special:root", "read"), entry(self.ws, "write")]))])
+        self.scan()
+        g.unlink()
+        self.scan()
+        self.assertEqual(self.marks(), [("rollout", False), ("rollout", False)], "gone: closed too")
+
+    def test_content_it_doesnt_expect_holds_the_projects_and_the_scan_goes_on(self):
+        (self.day / "rollout-x.jsonl").write_text("[1]\n")
+        self.rollout(lines=[self.line("event_msg", {"type": "item_completed", "item": {
+            "type": "McpToolCall", "server": "t", "status": "failed", "error": "a string"}})])
+        self.rollout("rollout-b.jsonl", sid="s2", lines=[self.line("turn_context", self.tc(
+            entries=[entry("special:root", "read"), entry(self.ws, "write")]))])
+        self.scan()
+        self.assertEqual(sorted(self.marks()), [("rollout", True), ("shape", True)],
+                         "a list as the first line is no session: read as one; the string error isn't the refusal")
+        with mock.patch.object(rx, "_judge_line", side_effect=TypeError("odd")):
+            self.rollout("rollout-c.jsonl", sid="s3", lines=[self.line("turn_context", self.tc())])
+            self.scan()
+        self.assertIn(("listing", False), self.marks())
+
+    def test_a_shell_that_doesnt_answer_leaves_its_homes_rollouts_alone(self):
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=[entry("special:root", "read"),
+                                                                           entry(self.ws, "write")]))])
+        self.scan()
+        with mock.patch.object(rx, "_shell_env", side_effect=rx.Unlistable("no answer")), \
+                mock.patch.object(rx, "codex_homes", lambda extra=(): []):
+            self.assertEqual(rx.scan_turns(state=self.state, now=time.time()), 0)
+        self.assertIn(("rollout", True), self.marks(), "its home unlisted: the session isn't taken as gone")
+        self.assertIn(("listing", False), self.marks())
+        self.assertTrue(f.exists())
+
+    def test_a_gone_rollout_closes_the_marks_of_a_project_whose_policy_cant_be_computed(self):
+        self.targets["q"] = dict(self.targets["p"])
+        f = self.rollout(lines=[self.line("turn_context", self.tc(entries=[entry("special:root", "read"),
+                                                                           entry(self.ws, "write")]))])
+        self.scan()
+        self.assertEqual(self.marks("q"), [("rollout", True)])
+        self.targets["q"] = {"since": SINCE, "error": "broken"}
+        f.unlink()
+        self.scan()
+        self.assertIn(("rollout", False), self.marks("q"))
+
     def test_a_running_scan_is_skipped_by_the_job(self):
         import fcntl
         (self.state / "git-broker").mkdir(parents=True)

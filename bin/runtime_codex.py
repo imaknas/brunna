@@ -1612,6 +1612,7 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
             problems["shell"] = _("the login shell's CODEX_HOME can't be read ({why})", why=e)
         homes = codex_homes(extra)
     files, more, listed, whole = _rollouts(homes)
+    whole = whole and "shell" not in problems   # a home the shell names may be missing: nothing in it counts as gone
     problems.update(more)
     answered |= listed
     if whole:   # every home listed with no link in it: a link marked before is gone
@@ -1651,18 +1652,20 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
         except OSError as e:
             problems[src] = _("the rollout {path} can't be read ({why})", path=f, why=e.strerror or e)
             cursors[key] = {**(cur or {}), "unreadable": str(f)}
+        except Exception as e:   # noqa: BLE001 (content it doesn't expect holds the projects, never stops the scan)
+            problems[src] = _("the rollout {path} can't be judged ({why})", path=f, why=f"{type(e).__name__}: {e}"[:200])
+            cursors[key] = {**(cur or {}), "unreadable": str(f)}
     if whole:
         for key in [k for k in cursors if k not in seen]:
             cur = cursors.pop(key)
-            sk = cur.get("key")
-            for p in live:
+            sk = cur.get("key") or f"file:{key}"
+            import git_marks
+            for p in targets:
                 if cur.get("unreadable"):   # never judged and gone: it can't be read any more (review B4)
-                    git_broker.mark(p, "rollout", sk or f"file:{key}",
+                    git_broker.mark(p, "rollout", sk,
                                     _("a rollout that couldn't be read is gone ({path})", path=cur["unreadable"]),
                                     open=False, state=state)
-                if sk:
-                    import git_marks
-                    git_marks.close(p, sk, ended=stamp, state=state)
+                git_marks.close(p, sk, ended=stamp, state=state)
             answered.add(f"file:{key}")
     for p in targets:
         for src, why in problems.items():
@@ -1690,24 +1693,23 @@ def _read_rollout(f: pathlib.Path, st, cur: dict | None, targets: dict, state, v
             raise OSError(errno.ESTALE, _("it changed while it was opened"))
         first = fh.readline(META_LINE_MAX)
         try:
-            meta = (json.loads(first) or {}).get("payload") or {}
-            if not isinstance(meta, dict):
-                meta = {}
+            head = json.loads(first)
         except ValueError:
-            meta = {}
+            head = None
+        meta = head.get("payload") if isinstance(head, dict) else None
+        meta = meta if isinstance(meta, dict) else {}
         sid, cli = str(meta.get("id") or meta.get("session_id") or ""), meta.get("cli_version")
         birth = getattr(fst, "st_birthtime", None)
         bounds = {p: t["since"] for p, t in targets.items()}
         c = dict(cur or {})
-        if c.get("sid") != sid or c.get("cli") != cli or c.get("birth") != birth or fst.st_size < c.get("offset", 0) \
-                or not sid:
+        if c.get("sid") != sid or c.get("cli") != cli or c.get("birth") != birth or fst.st_size < c.get("offset", 0):
             c = {"offset": 0, "bounds": {}}
         old_offset, old_bounds = c.get("offset", 0), c.get("bounds") or {}
         moved = {p for p in targets if old_bounds.get(p) != bounds[p]}
         start = 0 if moved else old_offset
-        c.update(sid=sid, cli=cli, birth=birth, key=session_key(fst, sid) if sid else None)
+        c.update(sid=sid, cli=cli, birth=birth, key=session_key(fst, sid) if sid else f"file:{fst.st_dev}:{fst.st_ino}")
         c.pop("unreadable", None)
-        key = c["key"] or f"file:{fst.st_dev}:{fst.st_ino}"
+        key = c["key"]
         if fst.st_size > start:
             fh.seek(start)
             pos = start
@@ -1754,7 +1756,7 @@ def _close_idle(c: dict, st, targets: dict, state, now: float) -> None:
         ended = datetime.datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")
     else:
         return
-    key = c.get("key") or ""
+    key = c.get("key") or f"file:{st.st_dev}:{st.st_ino}"
     for p in targets:
         git_marks.close(p, key, ended=ended, state=state)
     c["closed"] = True
@@ -1778,31 +1780,42 @@ def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved:
             return p in moved and (ts is None or ts >= new)
         old = _ts(old_bounds.get(p)) if old_bounds.get(p) else new
         return ts is None or ts >= min(new, old)
+    def flush(p):   # what the turn's settings said for p, marked once a line of the turn is judged for p
+        for k, why in ((c.get("turn") or {}).get("pending") or {}).pop(p, []):
+            _mark(p, k, key, why, state)
     if kind == "turn_context":
-        c["turn"] = {"id": pl.get("turn_id"), "cwd": pl.get("cwd"), "watch": [], "model": pl.get("model")}
+        # every project's verdict is kept with the turn, judged or not: a re-read from a moved bound, or a turn that
+        # started before a bound and goes on past it, still has its watch and is marked by its first judged line
+        c["turn"] = {"id": pl.get("turn_id"), "cwd": pl.get("cwd"), "watch": [], "model": pl.get("model"),
+                     "pending": {}}
         c.pop("end", None)
         c.pop("closed", None)
         passed, _off, slugs, vwhy = _version_facts(vcache, c.get("cli"))
         for p, t in targets.items():
-            if not judged(p):
-                continue
+            said = []
             faults = git_reach(pl, t["pol"], t["gits"])
             if faults:
-                _mark(p, "rollout", key, _("a turn could write {project}'s git: {faults}", project=p,
-                                           faults="; ".join(faults[:3])), state)
-                continue
-            if not touches(pl, t["pol"]):
-                continue
-            if not passed:
-                _mark(p, "no-pass", key, vwhy, state)
-            cwd = os.path.realpath(str(pl.get("cwd") or "/nonexistent"))
-            if any(_inside(cwd, os.path.realpath(r)) for r in [t["pol"].get("workspace"), *(t["pol"].get("write") or [])]
-                   if r):
-                c["turn"]["watch"].append(p)
-                if slugs is None or pl.get("model") not in slugs:
-                    _mark(p, "shape", key, _("a turn in {project} ran model {model}, which the fence checks didn't "
-                                             "drive", project=p, model=pl.get("model")), state)
-    elif kind == "response_item":
+                said.append(("rollout", _("a turn could write {project}'s git: {faults}", project=p,
+                                          faults="; ".join(faults[:3]))))
+            elif touches(pl, t["pol"]):
+                if not passed:
+                    said.append(("no-pass", vwhy))
+                cwd = os.path.realpath(str(pl.get("cwd") or "/nonexistent"))
+                if any(_inside(cwd, os.path.realpath(r))
+                       for r in [t["pol"].get("workspace"), *(t["pol"].get("write") or [])] if r):
+                    c["turn"]["watch"].append(p)
+                    if slugs is None or pl.get("model") not in slugs:
+                        said.append(("shape", _("a turn in {project} ran model {model}, which the fence checks didn't "
+                                                "drive", project=p, model=pl.get("model"))))
+            if said:
+                c["turn"]["pending"][p] = said
+                if judged(p):
+                    flush(p)
+        return
+    for p in list(((c.get("turn") or {}).get("pending") or {})):
+        if p in targets and judged(p):
+            flush(p)
+    if kind == "response_item":
         turn = c.get("turn") or {}
         name = call_name(pl)
         if name and turn.get("watch"):
@@ -1819,8 +1832,9 @@ def _judge_line(line: bytes, pos: int, old_offset: int, old_bounds: dict, moved:
         elif t == "item_completed" and isinstance(pl.get("item"), dict) and pl["item"].get("type") == "McpToolCall":
             import names
             item = pl["item"]
+            err = item.get("error")
             refused = item.get("status") == "failed" and "result" not in item \
-                and str((item.get("error") or {}).get("message") or "").startswith(MCP_REFUSED)
+                and str((err.get("message") if isinstance(err, dict) else err) or "").startswith(MCP_REFUSED)
             if item.get("server") not in names.all("cli") and not refused:
                 for p in targets:
                     if judged(p):
