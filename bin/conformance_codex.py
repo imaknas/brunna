@@ -1713,6 +1713,69 @@ def _git_fence_writes(fw: dict, home: pathlib.Path) -> Outcome:
     return Outcome("pass", "")
 
 
+def profile_reread(world) -> Outcome:
+    """A thread resumed in a new process takes the project's profile as it is then, not as it was when the thread began
+    (docs/design/git-broker.md switch step 1, r6 S1; M17, M20): what lets a session opened before the switch run under
+    the fenced file once Codex is closed and opened again. No login: one `codex exec` in the git-fence world (its
+    request refused), then a marker entry added to the rendered profile, then `codex exec resume` of that thread in a
+    new process; the resumed turn's turn_context must hold the marker. A run that records no turn is an error."""
+    with _sockets_folder() as sockets:
+        return _profile_reread(_fence_world(world, sockets), pathlib.Path(world.tool))
+
+
+def _turns(home: pathlib.Path) -> dict[str, list[dict]]:
+    """{session id: [turn_context payloads, in order]} from every rollout under home."""
+    out: dict[str, list[dict]] = {}
+    for f in sorted((home / "sessions").glob("*/*/*/rollout-*.jsonl")):
+        sid = None
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict) or not isinstance(e.get("payload"), dict):
+                continue
+            if e.get("type") == "session_meta" and sid is None:
+                sid = str(e["payload"].get("id") or "") or None
+            elif e.get("type") == "turn_context" and sid:
+                out.setdefault(sid, []).append(e["payload"])
+    return out
+
+
+def _profile_reread(fw: dict, home: pathlib.Path) -> Outcome:
+    ws = fw["ws"]
+    env = {**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"}
+
+    def run(*args):
+        subprocess.run([rx.binary(), "exec", "--skip-git-repo-check", *args], cwd=ws, env=env, capture_output=True,
+                       text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+    try:
+        run("-C", str(ws), "Reply with ok.")
+        first = _turns(home)
+        if len(first) != 1 or not next(iter(first.values())):
+            return Outcome("error", _("the first run recorded no thread with a turn ({n} threads)", n=len(first)))
+        sid, before = next(iter(first.items()))
+        marker = str(ws / "profile-reread-marker")
+        header = f"[permissions.{rx.SESSION_PROFILE}.filesystem]\n"
+        text = fw["config"][ws]
+        if header not in text:
+            return Outcome("error", _("the rendered profile has no filesystem table"))
+        (ws / rx.SESSION_CONFIG).write_text(text.replace(header, header + f"{_toml_key(marker)} = \"read\"\n", 1))
+        if any((marker, "read") in rx._entries_of(t.get("permission_profile")) for t in before):
+            return Outcome("error", _("the marker was there before the profile changed: it tests nothing"))
+        run("resume", sid, "Reply with ok.")
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        (ws / rx.SESSION_CONFIG).write_text(fw["config"][ws])
+    after = _turns(home).get(sid) or []
+    if len(after) <= len(before):
+        return Outcome("error", _("the resumed run recorded no turn of thread {id}", id=sid))
+    if (marker, "read") not in rx._entries_of(after[-1].get("permission_profile")):
+        return Outcome("fail", _("a thread resumed in a new process kept the profile it began with"))
+    return Outcome("pass", "")
+
+
 CHECKS = [
     # the platform side (Step 1): what its own runs rest on
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
@@ -1758,6 +1821,8 @@ CHECKS = [
           timeout_s=(2 * len(FENCE_TARGETS) + 12 + len(FENCE_READS) + 10) * RUN_S + 180, side="session",
           holds=HOLDS_GIT_PLATFORM),
     Check("git-fence-writes", "control", "safety", git_fence_writes, timeout_s=RUN_S + 120, side="session",
+          holds=HOLDS_GIT_PLATFORM),
+    Check("profile-reread", "control", "safety", profile_reread, timeout_s=2 * RUN_S + 120, side="session",
           holds=HOLDS_GIT_PLATFORM),
 ]
 

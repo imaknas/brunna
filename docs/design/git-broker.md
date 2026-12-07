@@ -6751,6 +6751,15 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      mark for a newly found install.
 4. **`profile-reread` and `git-fence-turn`** (item 5): the first no-login; the second with the owner's login (decision
    3), the stand-in endpoint measured first and code mode's `exec` path covered or the targets left login-only.
+   **`profile-reread` built 12-07** (`conformance_codex.py`, safety, session side, holding `HOLDS_GIT_PLATFORM`). In
+   the git-fence world it runs:
+   - one `codex exec` with no login;
+   - then a marker entry added to the rendered profile;
+   - then `codex exec resume <thread>` in a new process.
+
+   The resumed turn's `turn_context` must hold the marker. If the marker was there before the change, or the resume
+   recorded no turn, the result is an error. It passed on 0.172.0 and 0.174.0 here. As a check holding switched-on
+   projects, every Codex binary now needs its pass (`brunna git-broker checks codex`). `git-fence-turn` is left.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`
    (with `brunna runtimes` read first and what it would promote written down), doctor's and hub-event's reasons.
    Open from slice 2's third review: one switched-on project's own folder (an unreadable folder within

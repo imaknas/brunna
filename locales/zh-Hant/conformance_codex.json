@@ -91,5 +91,10 @@
  "{command} in {folder} failed ({why})": "在 {folder} 裡執行 {command} 失敗({why})",
  "Codex's GIT_SSH_COMMAND wasn't dropped": "Codex 的 GIT_SSH_COMMAND 沒有被丟掉",
  "residual: held whatever the fence (Codex's own top .git, a folder's rename under any deny glob): {held}; a nested repo's git {nested}; a file named HEAD outside the top .git can't be read or written": "殘留:不論有沒有圍欄都會被擋下的(Codex 自己保護的頂層 .git,以及任何 deny glob 底下的資料夾改名):{held};巢狀 repo 的 git {nested};頂層 .git 以外名為 HEAD 的檔案既不能讀也不能寫",
- "{path} is held whatever the fence, and {sibling} didn't measure the fence in its place": "{path} 不論有沒有圍欄都會被擋下,而代替它量測圍欄的 {sibling} 沒有量到"
+ "{path} is held whatever the fence, and {sibling} didn't measure the fence in its place": "{path} 不論有沒有圍欄都會被擋下,而代替它量測圍欄的 {sibling} 沒有量到",
+ "the first run recorded no thread with a turn ({n} threads)": "第一次執行沒有記下任何有 turn 的 thread(共 {n} 個 thread)",
+ "the rendered profile has no filesystem table": "產生出來的設定檔沒有 filesystem 表",
+ "the marker was there before the profile changed: it tests nothing": "設定檔改之前標記就已經在了:這樣什麼都沒測到",
+ "the resumed run recorded no turn of thread {id}": "接續執行沒有記下 thread {id} 的 turn",
+ "a thread resumed in a new process kept the profile it began with": "在新程序裡接續的 thread 還是用它開始時的設定檔"
 }
