@@ -125,6 +125,82 @@ class Launchd(Base):
         self.assertIn(["launchctl", "bootout", f"gui/{UID}/{self.watchdog}"], self.calls)
 
 
+class OwnersUnits(Base):
+    """A unit the owner had stopped stays stopped; the watchdog's start and every unit of the platform's are checked."""
+    def setUp(self):
+        super().setUp()
+        for label in (self.scheduler, self.watchdog, "local.alpha.web"):
+            (self.units_dir / f"{label}.plist").write_text("x")
+        self.down = {"local.alpha.web"}   # not loaded: launchctl print fails for it
+        self.bad_boot = set()
+
+    def run_(self, *argv):
+        self.calls.append(list(argv))
+        label = argv[-1].rsplit("/", 1)[-1].removesuffix(".plist")
+        if argv[1] == "print":
+            return subprocess.CompletedProcess(list(argv), 113 if label in self.down else 0, "", "")
+        if argv[1] == "bootstrap":
+            if label in self.bad_boot:
+                return subprocess.CompletedProcess(list(argv), 5, "", "Bootstrap failed: 5: Input/output error")
+            self.down.discard(label)
+        if argv[1] == "bootout":
+            self.down.add(label)
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    def run(self, result=None):
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "take_lock", return_value=0), mock.patch.object(mn, "release"), \
+                mock.patch.object(mn, "TICK_WAIT_S", 0), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn, "still_running", return_value=[]), \
+                mock.patch.object(mn.inv, "scan", return_value=[]), mock.patch.object(mn.inv, "blocking", return_value=[]):
+            return super().run(result)
+
+    def booted(self):
+        return [c[3].rsplit("/", 1)[1][:-len(".plist")] for c in self.calls if c[1] == "bootstrap"]
+
+    def test_a_unit_the_owner_had_stopped_is_neither_stopped_nor_started(self):
+        j = {"plan": {"venv": {}}, "done": []}
+        mn.do_stop(j)
+        self.assertEqual(j["units_off"], ["local.alpha.web"])
+        self.assertNotIn("local.alpha.web", j["units"])
+        self.assertFalse(any(c[1] == "bootout" and c[2].endswith("/local.alpha.web") for c in self.calls))
+        self.calls.clear()
+        mn.do_stop(j)   # a resumed stop: the unit stopped by the first is not taken for the owner's
+        self.assertEqual(j["units_off"], ["local.alpha.web"])
+        self.assertIn(self.scheduler, j["units"])
+        self.calls.clear()
+        mn.do_start(j)
+        self.assertNotIn("local.alpha.web", self.booted())
+        self.assertIn(self.scheduler, self.booted())
+        j["done"] = ["start"]
+        self.assertEqual(mn.verify(j), mn.OK)
+        self.calls.clear()
+        mn.undo_stop(j)
+        self.assertNotIn("local.alpha.web", self.booted())
+
+    def test_a_watchdog_that_doesnt_start_fails_verify(self):
+        self.down.clear()
+        self.bad_boot = {self.watchdog}
+        j = {"plan": {"venv": {}}, "done": []}
+        mn.do_stop(j)
+        mn.do_start(j)
+        self.assertEqual([f.split(":")[0] for f in j["start_failed"]], [self.watchdog])
+        j["done"] = ["start"]
+        self.assertEqual(mn.verify(j), mn.FAILED)
+
+    def test_a_unit_of_the_platforms_the_stop_never_saw_is_checked_too(self):
+        """verify asks about every unit of the platform's there now, not only the ones the stop recorded."""
+        self.down.clear()
+        j = {"plan": {"venv": {}}, "done": []}
+        mn.do_stop(j)
+        mn.do_start(j)
+        j["done"] = ["start"]
+        self.assertEqual(mn.verify(j), mn.OK)
+        (self.units_dir / "local.alpha.tick.plist").write_text("x")   # rendered after the stop, never loaded
+        self.down.add("local.alpha.tick")
+        self.assertEqual(mn.verify(j), mn.FAILED)
+
+
 class EntryErrors(Base):
     """A coding agent's settings file that can't be read: the dry run refuses up front, verify names it."""
     def test_an_unreadable_claude_json_is_named(self):

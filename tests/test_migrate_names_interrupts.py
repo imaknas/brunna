@@ -5,6 +5,7 @@ before the units are started again (docs/design/rename-migrate.md). On the fake 
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import subprocess
 import sys
@@ -41,6 +42,19 @@ class Interrupts(e2e.Base):
         rc, out = self.migrate("--apply")
         self.assertNotEqual(rc, 0, out)
         self.assertFalse((self.home / NEW).exists(), "nothing moved")
+
+    def test_a_unit_the_owner_had_stopped_stays_stopped(self):
+        units = e2e.unit_folder(self.home)
+        web = next(f.name.rsplit(".", 1)[0] for f in sorted(units.iterdir()) if ".alpha." in f.name
+                   and f.name.rsplit(".", 1)[0].endswith(".web"))
+        sim = self.home / ".local" / "state" / NEW / "units-simulated.json"
+        sim.parent.mkdir(parents=True, exist_ok=True)
+        sim.write_text(json.dumps({web: "stopped"}) + "\n")
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.journal()["status"], "verified", out)
+        self.assertEqual(json.loads(sim.read_text())[web], "stopped", "started by the migration")
+        self.assertEqual(self.journal()["units_off"], [web])
 
     def test_a_stop_inside_the_settings_step(self):
         cfg = self.home / f".{NEW}" / "config"

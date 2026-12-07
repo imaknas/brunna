@@ -213,8 +213,8 @@ class Units:
 
     def loaded(self, label: str) -> bool:
         """The manager has the unit loaded and enabled, not failed (what a start that worked leaves)."""
-        if self.sim:
-            return self.states().get(label) == "started"
+        if self.sim:   # a unit never touched counts as running, as an account's units do
+            return self.states().get(label, "started") == "started"
         if self.kind == "launchd":
             return self._run("launchctl", "print", f"gui/{os.getuid()}/{label}").returncode == 0
         files = self._files(label)
@@ -497,7 +497,12 @@ def do_stop(j: dict) -> None:
     take_lock(j)
     units = Units()
     keep = units.watchdog()
-    stopped = [label for label in units.platform() if label not in keep]
+    known = set(j.get("units") or []) | set(j.get("units_off") or [])
+    here = [label for label in units.platform() if label not in keep]
+    # one the owner had stopped or disabled stays so: recorded the first time it is seen, never started again
+    off = [label for label in here if label not in known and not units.loaded(label)]
+    j["units_off"] = sorted(set(j.get("units_off") or []) | set(off))
+    stopped = [label for label in here if label not in j["units_off"]]
     j["units"] = sorted(set(j.get("units") or []) | set(stopped))
     save(j)
     for label in stopped:
@@ -509,6 +514,12 @@ def do_stop(j: dict) -> None:
             raise Refuse(_("still running after {minutes} minutes:\n  {what}", minutes=DETACHED_WAIT_S // 60,
                            what="\n  ".join(left[:20])))
         time.sleep(5)
+
+
+def owner_off(j: dict, label: str) -> bool:
+    """The unit (in either spelling) wasn't running when the migration stopped the platform: it isn't started."""
+    off = set(j.get("units_off") or [])
+    return any(s in off for s in names.unit_spellings(label))
 
 
 def undo_stop(j: dict) -> None:
@@ -1309,15 +1320,16 @@ def do_start(j: dict) -> None:
     keep = units.watchdog()
     started, failed = [], []
     for label in units.platform():
-        if label in keep:
+        if label in keep or owner_off(j, label):
             continue
         if (why := units.start(label)) is None:
             started.append(label)
         else:
             failed.append(f"{label}: {why}")
-    for label in keep & set(units.platform()):
+    for label in sorted(keep & set(units.platform())):
         units.stop(label)
-        units.start(label)
+        if (why := units.start(label)) is not None:
+            failed.append(f"{label}: {why}")
     j["started"] = started
     j["start_failed"] = failed
     save(j)
@@ -1370,14 +1382,19 @@ def verify(j: dict | None) -> int:
         units = Units()
         there = set(units.platform())
         for label in j.get("units") or []:
-            if other_spelling(label):
-                continue
-            if label not in there:
+            if not any(s in there for s in names.unit_spellings(label)):
                 bad.append(inv.hit("unknown", inv.unit_folder() / label, _("a unit stopped for the migration isn't "
                                                                            "there again")))
-            elif not units.loaded(label):
-                why = next((f for f in j.get("start_failed") or [] if f.startswith(label + ":")), "")
-                bad.append(inv.hit("unknown", label, _("the service manager doesn't run it: {why}", why=why or "-")))
+        # every unit of the platform's now there, the watchdog included, save the ones the owner had stopped
+        for label in sorted(there):
+            if other_spelling(label) or owner_off(j, label) or units.loaded(label):
+                continue
+            why = next((f for f in j.get("start_failed") or [] if f.startswith(label + ":")), "")
+            bad.append(inv.hit("unknown", label, _("the service manager doesn't run it: {why}", why=why or "-")))
+        for f in j.get("start_failed") or []:
+            if f.split(":", 1)[0] not in there:
+                bad.append(inv.hit("unknown", f.split(":", 1)[0], _("the service manager doesn't run it: {why}",
+                                                                    why=f)))
     if j and plan["venv"].get("new") and (gap := apparmor_gap(os.path.join(plan["venv"]["new"], mp.VENV_PY))):
         bad.append(inv.hit("unknown", "AppArmor", gap))
     if j and (j.get("answers") or {}).get("checkout") and "rollback" not in j:

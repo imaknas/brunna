@@ -380,6 +380,10 @@ Where the build differs from the text above, and why:
   stop the run half-way: `runtime_ports.folder_moved(..., errors=)` collects it per runtime. The dry run and `--apply`
   refuse on it up front (the checkout's entries are looked at in the preflight), and after the move it is left and
   `--verify` names it until the file is put right.
+- **The units the owner had stopped.** Step 2 asks the service manager about each unit before stopping it; one not
+  loaded is journalled (`units_off`) and neither stopped nor started again, by the start or by a rollback (in either
+  spelling). `--verify` asks about every unit of the platform's there now, the watchdog included, not only those step
+  2 stopped, and a failed start of the watchdog counts as any other.
 - **The runtime ratchet.** `migrate-names`' own `--resume` flag, in `bin/migrate_names.py` and `bin/migrate_paths.py`,
   isn't a coding agent's and is left out of `tests/test_runtime_boundary.py`'s count; the baseline stays.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
@@ -387,7 +391,7 @@ Where the build differs from the text above, and why:
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,
   `_resume*.py`, `_rollback*.py`, `_rollback_render.py` (links, configs, user files and the stamp after a rollback;
   doctor mid-migration), `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside the
-  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`)
+  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`, a unit the owner had stopped)
   run it, on macOS and on Linux (`bin/linux-test`), and
   `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in, the run lock, the path
   overrides, the owner's files and the MCP and AppArmor steps. What the fixture leaves out: a lease service; the
