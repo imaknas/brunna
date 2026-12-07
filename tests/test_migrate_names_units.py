@@ -511,6 +511,15 @@ class RollbackState(Base):
         self.assertIn("5", str(cm.exception))
         self.assertNotEqual(mp.read_journal()["status"], "rolled-back")
 
+    def test_the_records_of_folders_made_after_the_migration_are_said_to_stay(self):
+        self.journal(rollback="paths-undone", answers={"checkout": True}, records_moved=[["/h/co", "/h/co2"]],
+                     plan={"checkout": {"old": "/h/co", "new": "/h/co2"}})
+        said = []
+        with mock.patch.object(mn, "say", side_effect=said.append), mock.patch.object(mn, "do_render"), \
+                mock.patch.object(mn, "do_start"), mock.patch("runtime_ports.folder_moved", return_value=[]):
+            self.assertEqual(mn.cmd_rollback(), mn.OK)
+        self.assertTrue(any("/h/co2" in str(x) and "worktree" in str(x) for x in said), said)
+
     def test_pairs_are_made_again_unless_the_rollback_has_begun(self):
         self.journal(rollback_pairs=[["/stale", "/stale-new"]])
         with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \

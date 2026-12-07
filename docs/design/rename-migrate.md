@@ -410,7 +410,9 @@ Where the build differs from the text above, and why:
     `<workspace>/.brunna`) is never touched, a dropped ref is written again in the old spelling, and the exclude file
     is put back only when it is still as the move left it. A repo with no record isn't touched at all.
   - *The coding agents' records* of the checkout's folders: the forward run journals each folder whose records it
-    moved (`records_moved`); the rollback moves those back, and only those.
+    moved (`records_moved`); the rollback moves those back, and only those. Records made under the new checkout
+    after the migration (a worktree made there since, its sessions) were never journalled and stay under their new
+    paths, which no folder has after the rollback: orphaned, not lost; the rollback says so.
   - *The owner's class* when rolling back: the user-level settings only in the files the forward run changed on a
     yes (`owners.user_settings`, each file journalled before it is touched), and in them only the lines it changed
     (the changed lines as before/after pairs, recorded once the file is written; never a copy of the whole file,

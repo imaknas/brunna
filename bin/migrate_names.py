@@ -1868,6 +1868,11 @@ def cmd_rollback() -> int:
         for e in errs:
             say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
                   error=e["error"][:300]))
+        # a folder made under the new checkout after the migration (a new worktree) was never journalled: its records
+        # stay under its new path, which no folder has now
+        say(_("  your coding agents' records of folders made under {new} after the migration (a new worktree's "
+              "sessions) stay under that path: not lost, but no folder opens them now",
+              new=plan["checkout"]["new"]))
     # the instance is back on the old names: a stamp the verify wrote would tell later releases it isn't
     hubconf.migrated_stamp().unlink(missing_ok=True)
     say(_("start:"))
