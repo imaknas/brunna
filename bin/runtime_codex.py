@@ -1159,10 +1159,12 @@ def _turn_context(raw: str | None) -> tuple[dict | None, str | None]:
     return found, None
 
 
-def turn_problems(tc: dict, rendered: dict[str, str]) -> list[str]:
+def turn_problems(tc: dict, rendered: dict[str, str], home=None) -> list[str]:
     """What in one turn's settings isn't the rendered profile: its id, the approval policy, the sandbox type, and its
     filesystem entries, which must hold every rendered one and beside them only what `:workspace` adds (the root read,
-    the turn's folder written). Measured 11-14 and 12-01: --sandbox and the bypass flag leave no active profile."""
+    the turn's folder written) and Codex's own read of its arg0 folder in the Codex home the turn ran under (home: the
+    user's, codex_home(), unless given; a `codex exec` turn lists it, measured 12-07 on 0.172.0, as rollout_problems
+    allows for the platform's runs). Measured 11-14 and 12-01: --sandbox and the bypass flag leave no active profile."""
     out = []
     if (tc.get("active_permission_profile") or {}).get("id") != SESSION_PROFILE:
         out.append(_("the turn ran under profile {got}", got=(tc.get("active_permission_profile") or {}).get("id")))
@@ -1172,7 +1174,9 @@ def turn_problems(tc: dict, rendered: dict[str, str]) -> list[str]:
     if kind != "workspace-write":
         out.append(_("sandbox {got}", got=kind))
     want = {(k if not k.startswith(":") else "special:" + k[1:], v) for k, v in rendered.items()}
-    got = _entries_of(tc.get("permission_profile"))
+    arg0 = os.path.realpath(pathlib.Path(home if home is not None else codex_home()) / "tmp" / "arg0")
+    got = {g for g in _entries_of(tc.get("permission_profile"))
+           if not (g[1] == "read" and os.path.realpath(g[0]).startswith(arg0))}
     extra = got - want - {("special:root", "read"), (os.path.realpath(str(tc.get("cwd") or "/nonexistent")), "write")}
     if want - got or extra:
         out.append(_("its filesystem entries aren't the rendered ones ({diff})",

@@ -6608,6 +6608,35 @@ the serve thread, stale sockets said; S7, no CA seam, https stays in process; S8
 probe of both sockets, closed at once and not logged; `config apply` named; the runtime folder's platform
 folder said; only who/ requests moved; Linux re-checked on each retry.
 
+### Step 4, Codex: what is left, in slices (12-07)
+
+Read against the code on 12-07: of "Step 4, Codex"'s build list, items 2, 3 and 7 and the two fence checks are in;
+everything that reads switch state, item 4's process check and enumeration, 5c, 6 and `profile-reread`/`git-fence-turn`
+are not, and `FINISHED` waits on all of them (that section's last paragraph; nothing later narrows it). Slices, each
+merged on its own with a blind code review before it, `FINISHED` staying `False` through all of them:
+
+1. **`git-fence-writes` run for the first time** (12-07, 0.172.0, the user's npm copy, no login): it failed on an entry
+   Codex adds itself, a `read` of its arg0 folder (`<CODEX_HOME>/tmp/arg0-macos/codex-arg0…`), which `turn_problems`
+   didn't allow while the platform runs' `rollout_problems` did. `turn_problems` takes the Codex home the turn ran under
+   (the user's by default) and allows a `read` under its `tmp/arg0*` only; run again, it passed. `git-fence` passed the
+   same day.
+2. **Results keyed by the binary's digest** (r7 S-a, S-4, S-5, S-6). Found 12-07: a session version's recorded digest is
+   of the file the user's `codex` names, which for npm is the node shim (`bin/codex.js`), the same text across versions,
+   so it tells no two binaries apart; the store's full result digests the native binary. The digest is taken of the
+   native binary every install kind runs (npm's `vendor/<triple>/…/codex`, the daemon's `releases/*/bin/codex`, the
+   app's, Homebrew's, cargo's); `runtime_codex.installs()` enumerates them (or says it can't); `conformance run --exe`
+   checks one; the switch-on gate reads, for every installed binary, the passes recorded for its digest, old
+   version-keyed results counting when their digest is that binary's.
+3. **`codex_processes()` and the rebuild's order** (item 4): the process superset, `process_cwds`' fail-open fixed to
+   refuse, the render from the plan before the process check, the user's config and trust checks, the `codex-installs`
+   job.
+4. **`profile-reread` and `git-fence-turn`** (item 5): the first no-login; the second with the owner's login (decision
+   3), the stand-in endpoint measured first and code mode's `exec` path covered or the targets left login-only.
+5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`
+   (with `brunna runtimes` read first and what it would promote written down), doctor's and hub-event's reasons.
+6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
+7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

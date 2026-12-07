@@ -241,9 +241,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      result, an error or not-checkable refuses), which the owner's `brunna git-broker checks` runs and merges into the
      version's result; the rebuild moves the old outbox letters and who requests into `.brunna/`; the service tested
      as a process; 5e measured (a deploy pulls its registry URL with tracking, slice d's `PullClone`). **Left before
-     the owner switches a first project on:** Codex's remaining checks (`profile-reread`, `git-fence-turn` with the
-     login, `git-fence-writes` run for the first time, results keyed by the binary's digest, the B1 checks' holds) and
-     `git_broker.FINISHED` set once they are in, until which the rebuild refuses every project. Before the first
+     the owner switches a first project on:** the rest of the Codex half (git-broker.md, "Step 4, Codex: what is left, in
+     slices", 12-07): results keyed by the binary's digest over every install, `codex_processes()` and the rebuild's
+     order, `profile-reread` and `git-fence-turn` with the login, confinement with the B1 checks' holds, the rollout scan
+     and alert; `git-fence` and `git-fence-writes` passed 12-07 on 0.172.0 (the second after a fix). Then
+     `git_broker.FINISHED`, until which the rebuild refuses every project. Before the first
      rebuild, restart the lease runner, the capability runner, the service proxy and the status page (format 3 of the
      index). Switching on is then the owner's (docs/commands.md): `enforce.git: platform` in the registry entry,
      `brunna git-broker checks`, then `brunna git-broker rebuild <project>` (refused while

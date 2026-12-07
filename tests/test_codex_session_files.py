@@ -267,6 +267,21 @@ class Turn(World):
             {"path": {"type": "path", "path": "/Users"}, "access": "write"})
         self.assertTrue(rc.turn_problems(more, self.rendered), "a write beside them")
 
+    def test_codexs_own_arg0_folder_is_allowed_only_read_and_only_in_its_home(self):
+        home = self.tmp / "codex-home"
+        def plus(path, access):
+            tc = json.loads(json.dumps(self.tc))
+            tc["permission_profile"]["file_system"]["entries"].append(
+                {"path": {"type": "path", "path": str(path)}, "access": access})
+            return tc
+        arg0 = home / "tmp" / "arg0-macos" / "codex-arg0RP4iMQ"   # what a `codex exec` turn listed (12-07)
+        self.assertEqual(rc.turn_problems(plus(arg0, "read"), self.rendered, home), [])
+        self.assertTrue(rc.turn_problems(plus(arg0, "write"), self.rendered, home), "written, not read")
+        self.assertTrue(rc.turn_problems(plus(self.tmp / "other" / "tmp" / "arg0-macos" / "x", "read"), self.rendered,
+                                         home), "another home's")
+        with mock.patch.object(rc, "codex_home", lambda: home):
+            self.assertEqual(rc.turn_problems(plus(arg0, "read"), self.rendered), [], "the user's home by default")
+
     def test_only_the_hooks_own_turn_and_only_from_codexs_home(self):
         raw = json.dumps(self.hook)
         self.write({**self.tc, "turn_id": "another"})

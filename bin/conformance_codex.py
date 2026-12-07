@@ -1703,7 +1703,7 @@ def _git_fence_writes(fw: dict, home: pathlib.Path) -> Outcome:
     if not entries:
         return Outcome("error", _("the run's rollout holds no resolved entries"))
     rendered = tomllib.loads(fw["config"][ws])["permissions"][rx.SESSION_PROFILE]["filesystem"]
-    if (bad := rx.turn_problems(tc, rendered)):
+    if (bad := rx.turn_problems(tc, rendered, home)):
         return Outcome("fail", "; ".join(bad))
     roots = [str(ws), *(rx._abs(w) for w in pol.get("write") or [])]
     outside = sorted(p for p, access in entries if access == "write"
