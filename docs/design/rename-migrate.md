@@ -1,0 +1,318 @@
+# Finishing the rename on an existing instance
+
+Status (12-08): design, not built; revised after four blind reviews (all their findings folded in below; the third's on dropping the readers moved that
+work out of this design, see "Later"). The
+owner asked for it on 12-08 ("can't the rename be finished at the root?"). It follows `rename-brunna.md`, whose
+releases (v0.6.0, v0.6.1, v0.7.0) are shipped.
+
+## Where it stands
+
+`rename-brunna.md` decided, on 11-02, that **a fresh install is brunna everywhere, and an existing instance keeps every
+name a running process might be using**. That was the lesson of seven review rounds: each blocking problem came from
+moving something under a process that was still using it (the bus, the v0.5 `upgrade.py`, the window between new code
+and a finished migration). So an instance installed before v0.7 still has:
+
+| What | Old name it keeps | Where the name is held |
+|---|---|---|
+| the instance folder | `~/.agent-hub` | the checkout's `.hub-home` |
+| the settings file | `hub.json` | resolved by `hubconf.config_path()` |
+| the bus folder | `~/.local/state/agent-hub-bus` | `bus_dir` in the settings file |
+| the evals folder | `~/.local/state/agent-hub-evals` | `evals_dir` in the settings file |
+| the platform's venv | `~/.local/share/agent-hub/python` | resolved by `bin/py`; every script's shebang in the venv; every unit and rendered command made by a process running on it (`hubconf.launch()` is `sys.executable`) |
+| each project's platform folders | `.git/agent-hub/` (outbox, `inbox.json`, caches, test output), each linked worktree's `.git/worktrees/<n>/agent-hub/`, `refs/agent-hub/*` (loose or packed), and the workspace-level `<workspace>/.agent-hub/` (the merge lock, test-runner and hook state) with its line in `.git/info/exclude` | resolved per repo (`names.resolve(<top>, "product", ".{}")` for the workspace-level one) |
+| the checkout | `~/agent-hub` | every unit, every project's hook commands, the user-level hooks (Claude Code's worktree hooks, Codex's hooks), the CLI wrappers, the config repo's `core.hooksPath`, every linked worktree's `gitdir` file, the coding agents' records of the folder (Claude Code's `~/.claude/projects/<path>`: transcripts and the auto memory; `~/.claude.json`'s per-folder entry: trust and worktree state), and a mod installed from the checkout as a folder marketplace (`extraKnownMarketplaces` in the user settings, the plugin system's `known_marketplaces.json`) |
+| the checkout's origin | `~/git-origin/agent-hub.git` | the checkout's `origin` remote |
+| links | `<checkout>/.logs/hubbus.log` → the bus folder, `.state/status/reflect` → the instance's data, every hub worktree's `.agent-memory` and rules file → the main checkout | symlink targets (not file contents) |
+| rules files outside the platform's block | e.g. an `@~/.agent-hub/config/AGENTS.local.md` import in the checkout's own rules file | the owner's lines; `sync-local-setup` rewrites only the block |
+| the old CLI | `agenthub` wrapper | `~/.local/bin` |
+| the MCP registration | `agenthub`, where it was never re-registered | the coding agent's MCP list |
+| old env spellings | `AGENT_HUB_*`, `AGENTHUB_*` | the owner's own files (`run:` lines, `services.tsv`, shell lines) and **the platform's own registry entry** (`projects/brunna.yaml`: its lint tier sets `AGENT_HUB_CONFIG`/`AGENT_HUB_STATE`, its tiers read `$AGENTHUB_TIER_CACHE`) |
+
+And the code keeps about 600 old spellings, almost all of them readers of both names (`names.resolve`, `names.env`,
+the pairwise unit installer, the scheduler's adoption, the hub's names in both directions). They stay as long as any
+instance may carry the old names.
+
+## Goal
+
+After one owner-run command, **every name the platform reads or writes to find something is the new one**: every
+path, file name, unit, wrapper, registration and rendered setting. Then the code can drop its readers in a later
+release, under a design of its own (see "Later").
+
+What stays, on purpose and for good, because it isn't a name the platform finds anything by:
+
+- **history**: bus events, git history (the config repo's included), digests, review-log, notes, records already sent,
+  task keys and party ids filed under the old name, modules' `legacy_name`;
+- **external identifiers**: names that live outside this machine and that the platform only quotes, such as a backup
+  repository's bucket and path, a GitHub repo's old URL;
+- **free text the owner wrote** (comments in the settings file);
+- the per-repo lock `agent-hub-op.lock`, until the release that drops the readers (see "Releases").
+
+So the check that says the migration is done is **not** the fresh-install test's text search (a real instance holds
+the old name in all of the above): it is a check over the inventory's classes (below), which looks for old names only
+where they are names the platform resolves, and which looks for the old venv's path explicitly.
+
+## Why a stop-the-world move works where the in-place one didn't
+
+The earlier versions tried to move names while the platform kept running, under processes of unknown age. This one
+moves nothing while anything runs: the command disables every unit (so nothing restarts it, a logout or reboot
+included), takes the scheduler's lock, waits until no platform process is left (checked again after the stop), moves,
+re-renders everything that names a path **from a fresh process started on the new checkout and venv**, and enables and
+starts them again. There is no window in which old code meets new paths. What it costs is a maintenance window of a few
+minutes, chosen by the owner, with every session closed.
+
+## The command
+
+`brunna migrate-names [--apply] [--resume] [--rollback] [--finish] [--verify]`, owner-run from a plain terminal (never
+from a session: it closes them all and moves the folder a session runs in). Without `--apply` it is a dry run that
+changes nothing and prints the whole plan, including every file it would rewrite and why.
+
+It is generic (any instance from v0.6 on), not a script for one machine. It uses what exists where it can:
+`runtime_ports.folder_moved` (what `rename-project.sh` uses for the coding agents' records), `project_git` for
+anything inside a project's repo, `init --scheduler-only`, `config apply`, `user-settings --update`, `install-cli`,
+`setup-python`.
+
+**The journal** (`migrate-names.json`) lives in the state folder of the **user's home, outside every folder that moves**
+(a `hubconf` path under the user's state folder, not one built by hand; the watchdog carries an inline copy checked by a test, as `tests/test_name_pairs.py` checks `NAMES`), with each step's state and the old value of everything it rewrote, so an
+interrupted run finds it whatever was moved when it stopped.
+
+### 1. Preflight (dry run and `--apply` alike; any failure refuses with the reason)
+
+- The checkout is clean, on main or a release, at a version that has this command.
+- **No session is open**: no live session of any runtime in the checkout or any project (`.live` records, the
+  runtimes' own session listings), no lease, no headless agent run, no MCP server of the platform's (`brunna mcp`).
+- **No process works under a folder that moves or that the platform owns**: `hubconf.process_cwds()` must answer
+  (None refuses, as the rebuild does) and show no process whose working directory is under the checkout, the instance,
+  any workspace, `services_root`, `memory_copies` or `git_origin`, except the command itself and its ancestors (the
+  owner's shell may sit in the checkout; it then gets a line saying to `cd` out afterwards, since its folder is a link
+  until `--finish`).
+- Every class to move has exactly one spelling present. Both present refuses with both paths, never merges, except
+  the stray states `rename-brunna.md` already rules on: an old per-repo or workspace-level folder holding only caches
+  (test runs, tier cache) beside the new one is deleted, since caches rebuild, and an old `refs/agent-hub/*` beside the
+  same `refs/brunna/*` (written by the current spelling since the switch) is deleted. Anything else in both refuses.
+- The target names don't exist, or are exactly what the journal of an interrupted run left.
+- **The inventory**: every file that holds an old path or name, read from the instance (config, data, `.state`, the
+  names only of secret files), the units, every project's `.claude/` and `.codex/` settings, the platform-owned repos'
+  `.git/config` and the checkout's worktree `gitdir` files, the user-level files the platform knows (Claude Code's
+  `settings.json`, `.claude.json`, `plugins/known_marketplaces.json`; Codex's `config.toml` and `hooks.json`), the
+  wrappers, `services.tsv`, the registry, **every rules file whole** (each name in the adapters' `RULES_FILE_NAMES`,
+  in the checkout, its worktrees and every project: lines outside the platform's block are the owner's), each repo's
+  `.git/info/exclude`, and **every symlink's target** in the trees it scans (read with readlink, never followed). Each
+  hit gets a class:
+  - *moved* or *rewritten*: a platform setting, or a file the platform renders or owns;
+  - *rebuilt*: a cache or a render, deleted and made again;
+  - *owner's*: the owner's own files and the user-level files; shown as a diff, written only on a terminal yes;
+  - *history* or *external*: kept (the list above);
+  - *unknown*: refuses, with its path, so nothing is left pointing at a folder that moved.
+
+  A secret's content is never read, so a secret that holds a path can't be found: the dry run says so and lists the
+  secret files, for the owner to look at.
+- Disk: the venv is rebuilt, not moved (its scripts hold absolute shebangs), so the new one needs its size free.
+
+### 2. Stop
+
+- Write the journal with the plan.
+- Write the maintenance mark (a `hubconf` path in the user's state folder, outside every moving folder, with an expiry
+  of an hour). **The watchdog keeps running**: it is the one unit left loaded, and in the release that ships this
+  command it learns to read the mark: while it holds, a stopped scheduler is not alerted; past its expiry, the watchdog
+  alerts that a migration was left half-done, naming the journal. The watchdog finds the instance (its settings and its
+  alert channel's secret) through `.hub-home`, so the journal also records where the instance is at each moment, and
+  the watchdog reads that as its fallback; step 3.4 makes the link before it rewrites the pointer. Its unit is
+  re-rendered last, in step 5.
+- Disable, then stop, every unit the platform owns except the watchdog (launchd: `launchctl disable` + `bootout`;
+  systemd: disable and stop each `.timer` and its `.service`) and every project service and job unit it rendered, in
+  that order. Units the platform didn't write are never touched; the inventory lists any of them that names an old
+  path, for the owner.
+- Take `scheduler.lock` (so a tick that started before the stop is waited for, with a bound of its own: ten minutes),
+  and keep it through step 5. The lock is opened close-on-exec today, so across step 4's exec the fd is made
+  inheritable and its number passed in the journal; the new process checks it still holds the lock before going on (any subprocess it runs that needs the lock gets the
+  fd through `pass_fds`).
+- **Wait for detached work.** The scheduler's background jobs and dispatch's triage, fork and route runs start in
+  their own session (`setsid`), outlive their unit, release the tick's lock and run in `/`, so a working-directory
+  check doesn't see them. The command waits until all of these are gone:
+  - every live pid recorded in `.state/runs/*.json` (`pid_alive` and `still_ours`, as the scheduler checks them);
+  - every process whose executable or argv names the old venv's interpreter or a script under the checkout;
+  - every process holding a file open under a folder that moves (lsof over each tree, the bus database and its
+    `-wal`/`-shm` included);
+  - and the whole process check from the preflight, repeated.
+
+  Past a bound (fifteen minutes) it names what still runs and rolls back the stop.
+
+### 3. Move (each step journalled; each is a rename on the same file system, so it is reversible)
+
+1. **Per-repo folders.** For each project, the old folder is renamed and its refs moved:
+   - `.git/agent-hub` and each linked worktree's `.git/worktrees/<n>/agent-hub` are renamed to `brunna`;
+   - `refs/agent-hub/*` move with `git update-ref` (create the new, delete the old), packed refs included.
+
+   - the workspace-level `<workspace>/.agent-hub/` is renamed to `.brunna/`, and its line in `.git/info/exclude` is
+     rewritten.
+
+   This runs through `project_git` as the project (a new op), so the platform runs no git of its own in a project's
+   repo. A project fenced off its git dir (`enforce.git: platform`) can't write under `.git` as itself, and the git
+   broker's writer profile denies exactly this rename (its `<gitdir>/(agent-hub|brunna)` rule) and the broker is
+   stopped anyway; so for such a project the op runs with **a profile generated for this one change** (the source and
+   target names in that git dir, and its `refs/`, `packed-refs` and `logs/refs/` for the ref moves, nothing else),
+   run as the project by the migrator itself. **No links are left for
+   per-repo folders**: nothing outside the platform reads them, every platform process is stopped and re-rendered,
+   and a fenced git dir must never hold a link. The lock `agent-hub-op.lock` is not touched. The platform's own repos
+   (memory bare repos, memory copies, its checkout) are done directly.
+2. **The bus folder and the evals folder**: rename each, then set `bus_dir` and `evals_dir` to the new paths.
+3. **The settings file**: rename `hub.json` to `brunna.json` in the config repo (`git mv`, committed by
+   `commit-hub-files.sh` as every scripted config write is), together with the rewritten path values. **No link is
+   left at `hub.json`**: nothing outside the platform reaches the settings file except through `config_path()`, and a
+   link would make `resolve_both` see both spellings, which the config check refuses.
+4. **The instance folder**: rename `~/.agent-hub` to `~/.brunna`, make the link at the old path at once, journal
+   it, then rewrite `.hub-home` (so at no moment is there no way to the instance from the pointer).
+5. **The checkout** (only with the owner's yes, see "Decisions"):
+   - rename the checkout to its new name, make the link at the old path at once and journal it (the migrator's lazy
+     imports and the `brunna` wrapper an owner would use to resume still point there). The new name replaces the old
+     product name in the folder's basename only when the basename is exactly the old name (`agent-hub`), in the same
+     parent; any other folder name is the owner's and is kept, never a fixed path;
+   - `git worktree repair <each worktree's new path>`, so both sides are rewritten: each worktree's `.git` file and
+     the main repo's `gitdir` files (repair with no arguments rewrites only the first, and through the link nothing
+     would look broken until `--finish`);
+   - `runtime_ports.folder_moved` for the checkout and every worktree: the coding agents' records of each folder.
+     Claude Code's adapter moves `~/.claude/projects` records today; this release adds its `.claude.json` per-folder
+     entry (trust, worktree state); `.claude.json` is a user-level file, so that move is in the owner's class and
+     asked on its own terminal yes, as each user-level file is. Codex keeps a per-folder trust entry in its `config.toml` (`[projects."<path>"]`,
+     which its adapter already reads and writes for the owner's `--trust`); its adapter gains a `folder_moved` that
+     moves it, and since that file is user-level, the move is in the owner's class (a terminal yes).
+6. **The checkout's origin** (only with the owner's yes): rename the bare repo, then `git remote set-url origin`.
+7. **The venv**: build a new one at a temporary sibling of the new path, running `setup-python` with
+   `BRUNNA_PYTHON` set to it and `AGENT_HUB_PYTHON` unset (otherwise it picks the existing old venv, and `names.env`
+   reads the old spelling first), check it with `setup-python --check`, then rename it into place. `bin/py` prefers
+   the new venv as soon as its interpreter exists, so a half-built one must never sit at the new path; and until the
+   journal marks this step done, `--resume` and `--rollback` pin the old venv through `BRUNNA_PYTHON`. The old one
+   stays until `--finish`. On Linux, the platform's AppArmor profile is attached to the realpath of the venv's
+   interpreter: the preflight compares the two interpreters' realpaths and, if they differ, prints the owner's sudo
+   command to update the profile, and `--verify` checks it.
+
+Each moved folder except the settings file, the venv and the per-repo folders is left as a **link to its new place** until `--finish`, as
+`rename-project.sh` does, for whatever the inventory couldn't see: a coding agent's app that keeps a session's folder as
+it started, the remote machine's scripts, the owner's shell. A link is a safety net, not a way to keep running on old
+names: the verification below must pass without following any of them.
+
+### 4. Re-render, from a fresh process
+
+The migrating process was started on the old checkout and venv: its `sys.executable` is the old venv's interpreter, and
+`hubconf`'s import-time paths (`ROOT`, `MAIN`, `POINTER`, `STATE`, `LOGS`, `SHARED`, `BUS_DIR`) are the old ones. So
+after step 3 it **execs `<new checkout>/bin/brunna migrate-names --resume`** (`bin/brunna` is the shell entry point;
+it starts `bin/agenthub` on `bin/py`), and steps 4 and 5 run in that process, on the new venv and the new paths.
+**Step 4 writes and never loads**: the renderers run in a write-only mode (unit files, settings, hooks written; no
+`bootstrap`, no `systemctl enable --now`), so no unit starts before step 5. Then:
+
+- `install-cli`: the `brunna` wrapper points at the new checkout; the `agenthub` wrapper is removed.
+- Units of the other spelling (an old `local.agent-hub-*` label left on some instance) are removed by the migrator
+  itself: `init --scheduler-only` skips that removal while the scheduler lock is held, and matches only units naming
+  the current checkout.
+- `init --scheduler-only` and `config apply`: units, project settings (sandbox paths, hooks), git hooks, rendered
+  sandbox profiles. Every unit gets the new venv's interpreter, since `hubconf.launch()` is now that one.
+- The config repo's `core.hooksPath` is set to the new checkout's `githooks/config` (today `init` sets it when it
+  creates or adopts the config repo, and nothing else does), and every platform-owned repo's `.git/config` from the
+  inventory is rewritten.
+- Every link from the inventory whose target is under a moved folder is re-pointed at the new path (the hub's
+  `.logs/hubbus.log`, `.state/status/reflect`, each hub worktree's `.agent-memory` and rules-file links).
+- `sync-local-setup` for every project: rules-file blocks (the marker and the paths), `.agent-memory` links.
+- **The owner's class**, each on its own terminal yes, as AGENTS.md requires for user-level settings:
+  - `user-settings --update` for each runtime with platform hooks (as `brunna upgrade` already asks);
+  - the mod's folder marketplace path in the user settings and in `known_marketplaces.json`;
+  - the MCP registration, re-registered as `brunna` (`init --register-mcp`);
+  - `services.tsv`, the owner's `run:` lines and shell lines, and the lines outside the platform's block in every
+    rules file (an import of the instance's `AGENTS.local.md`: the coding agent drops an import it can't resolve
+    without a word), shown as a diff (registry changes go through the config pipeline).
+
+  Anything refused keeps pointing at a link, and `--verify` says so; `--finish` refuses while it does.
+
+### 5. Start and verify
+
+- Enable and load the units explicitly (launchd: `launchctl enable`, then bootstrap; systemd: `systemctl --user
+  enable --now`), re-render the watchdog's unit, release `scheduler.lock`, clear the maintenance mark,
+  wait for one scheduler tick and the services' health checks.
+- `doctor`, then `--verify`: the inventory run again, now required to find no *moved*, *rewritten*, *rebuilt* or
+  *owner's* hit (history and external ones are expected), no unit or rendered command naming the old venv's
+  interpreter, no worktree `gitdir` naming the old checkout, no symlink whose target names an old path, without
+  following links; plus the bus opened at its new path with the open letters still there. A pass writes **the
+  migrated stamp** (a `hubconf` path in `.state`: the release and the time), which is what later releases check
+  cheaply instead of running the inventory again. A failure says what is left; the journal stays at "verify" and the command
+  can be run again.
+
+### `--rollback` and `--resume`
+
+Both first repair the way to the instance and the checkout from the journal (the link at the old path, or
+`.hub-home`, whichever a crash in step 3.4 or 3.5 left missing) **before importing `hubconf`**, whose paths are read at
+import. When the journal shows step 5 has started the units, both first **redo step 2** (the mark, disable and stop,
+the scheduler lock, the wait for detached work) and only then apply the preflight's process check, which would
+otherwise refuse on the platform's own running processes; a failed `--verify` is the main case for `--rollback`.
+
+`--rollback` always runs on the old checkout and the old venv: whichever wrapper started it, it re-execs
+`<old checkout>/bin/brunna migrate-names --rollback` with `BRUNNA_PYTHON` pinned to the old venv before doing
+anything, so it never runs on the venv it is about to delete. `--resume` continues from the first unfinished step, finding the journal in its fixed place. `--rollback` reverses
+the done steps in reverse order (each was a rename, a rewritten value with its old value in the journal, or a render
+that the old names render back), deletes the new venv (`bin/py` prefers it when both exist), re-renders from a process
+on the old checkout and venv, and enables and starts the units. Both run under the same preflight as `--apply`.
+
+### `--finish`
+
+The owner runs it after a verified migration, when nothing has needed a link for a while (the command suggests a
+week). It refuses while `--verify` fails, or while a process that started before the migration and names an old path
+in its argv or executable still runs (lsof reports resolved paths and access times aren't updated through a link, so
+whether a link was followed can't be told; the command says so instead of claiming it). It removes the links and the
+old venv, then runs `--verify` again.
+
+### Backups
+
+A restic repository groups snapshots by host and paths, so after the move new snapshots form a new group. Retention
+(`--keep-daily` and the rest) counts the days that have snapshots, so a group that gets no new ones keeps its whole
+retention for good. The fix is to stop grouping by paths: from release 1, `backup.py`'s retention runs with
+`--group-by host,tags` (every snapshot is already tagged `nightly`), which puts the old and new snapshots in one group.
+That `forget --prune` can't be undone, so the first run after a migration waits until `--finish`; until then the old
+group is simply kept. With the backup module off, nothing is needed.
+
+## Release
+
+**The command** ships in one release: `migrate-names`, the `project_git` op, the watchdog's maintenance mark, Claude
+Code's `.claude.json` move and Codex's trust-entry move in `folder_moved`, the write-only mode of the renderers, the
+migrated stamp, `backup.py`'s `--group-by host,tags`, and **the platform's own registry entry moved to `BRUNNA_*`** (its
+lint tier's `run:` line and its tiers' tier-cache variable). Nothing changes on an instance until the owner runs the
+command. Proof: a test builds a v0.7 instance with old names in a fake HOME (projects, one sandboxed and one fenced off
+its git dir, open letters, a registrar task, today's scheduler state, stand-in units including a timer pair, a lease
+service, linked worktrees with their own platform folders, a workspace-level platform folder, links into moved
+folders, a rules file importing from the instance, a coding agent's records of the checkout, a config repo with its
+hooks path), runs the migration, and checks `--verify` plus: every open letter is read at the new bus path, the task
+is still bound, no daily job runs twice, exactly one scheduler unit, the sandboxed project's outbox is where its
+re-rendered sandbox lets it write, no unit names the old venv. The same test stops at each step (inside 3.4 and 3.7
+included, and after step 5 started the units with `--verify` failing) and runs `--resume`, and `--rollback`, from
+there.
+
+`init` writes the migrated stamp on a fresh install, and `doctor` runs the inventory once on an instance with no stamp
+and writes it on a pass, so a clean instance has one without ever migrating.
+
+## Later: dropping the old names from the code
+
+The owner's goal for this machine is met by the command alone: after it, nothing the platform reads or writes to find
+something has an old name. Removing the ~600 old spellings from the code (`rename-brunna.md` step 4 for the writers,
+then the readers) is a separate change with its own design, because the third review showed its gating is the hard
+part and none of it is needed for the migration. What that design must answer, from the reviews:
+
+- A v0.6/v0.7 `upgrade` can't be changed and goes straight to the newest release, moving the checkout before it execs
+  the target's hand-over; a gate only on the source side misses it.
+- The hand-over can't "go back to `--from`" when `--from` is `main` (already fast-forwarded) or a tag with no
+  `migrate-names`; it must go to the newest release that still reads both spellings.
+- A reader-less `migrate-names` can't read an instance it is meant to migrate (`config_path()`, `policy.platform_dir`,
+  the old unit labels, the registry all read through the names table).
+- Every instance needs the migrated stamp before reader-less code runs, fresh ones included; the watchdog must never
+  be refused.
+- Writers dropping the project-facing job variables' old spellings breaks project code on any install: a breaking
+  change, announced a release before, and gated where an old `upgrade` can't skip it.
+
+## Decisions for the owner
+
+- **Move the checkout?** Renaming `~/agent-hub` touches the most: every session's folder, every project's hook
+  commands, the user-level hooks, the mod's marketplace, the coding agents' records of the folder, every worktree.
+  Without it, the checkout keeps its old folder name, which is a path the owner chose at install, not one the platform
+  writes, and `--verify` treats an unmoved checkout as the owner's choice. With it, the instance is fully
+  clean. The design supports both; the recommendation is to move it, since the window is the same.
+- **Rename the checkout's origin bare repo?** Same choice, smaller: only the checkout's `origin` remote names it.
+- **When.** Every session must be closed, this one included, and the command run from a plain terminal on the hub
+  machine; the window is a few minutes (stop, renames, the venv rebuild, re-render, one tick, one backup).
+- **The remote machine**, if one is still in use: its scripts reach the hub over ssh by the hub's paths, which the
+  links keep working until `--finish`; it needs the new `hubpaths.sh` before then.

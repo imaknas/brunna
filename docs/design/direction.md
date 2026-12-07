@@ -40,6 +40,7 @@ that day; they are listed at the end.
 | 11-25 | A newer release is said where the user already looks, a security release also by one alert; nothing upgrades by itself and no agent is told to | `bin/upgrade.py` header, `docs/install.md` |
 | 11-29 | brunna is described by what it does for agents: it does the risky things for them under the owner's rules (the agent proposes, the platform checks and acts), keeps them apart, keeps work going, and brings the owner only what the owner alone can decide; memory is one of the built-ins, services are other people's tools on the same terms. Three blind reviews of the code, all self-descriptions removed, reached this independently. "Operating system" is an analogy for explaining, never the category | README, `docs/features.md`, AGENTS.md "What this is", the rules file's opening |
 | 12-08 | brunna doesn't make the owner install a tool it can do without: the platform's Claude Code is the vendor's native build, downloaded and checked, and the user's own copy may come from anywhere; the node services run stays nvm's | `runtime-versions.md` "12-08: the native builds" |
+| 12-08 | An existing instance finishes the rename with one owner-run, stop-the-world command; dropping the old names from the code is a later design | `rename-migrate.md` |
 
 **Order of the coding-agent adapters** (decided across 10-29, 11-01 and 11-08; no other doc has it whole):
 
@@ -505,7 +506,9 @@ Built: steps 0–2 and step 4, the waiting report. Left:
     sandboxed project's `env` checked against a list.
 - **Budgets:** per-project model budgets (today there is one platform-wide daily budget).
 - **Config pipeline:** an applier for `sync-local-setup` (`new-user.md` 1.5).
-- **Rename:** `brunna.v1.schema.json`, and step 4 (writers stop falling back to the old spellings).
+- **Rename:** `brunna migrate-names` (`rename-migrate.md`, designed 12-08 after four blind reviews, not built; waits
+  on the owner's two choices there: move the checkout, rename its origin), then a design of its own for dropping the old
+  names from the code (its constraints are in `rename-migrate.md` "Later"); and `brunna.v1.schema.json`.
 - **Principal Handoff:** sending 0.6 waits on the principal side reading it, then on one settings change.
 - **LLM providers:** a full nightly run on a local model in an isolated home (`llm-providers.md` step 7).
 - **Newcomer path:** the dry run of story 2 in both desktop apps.
