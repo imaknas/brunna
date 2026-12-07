@@ -375,7 +375,29 @@ Where the build differs from the text above, and why:
   since gets the moved paths turned back in its current text, shown as a diff and written on its own yes. The migrated
   stamp is deleted before the units start again, and `--apply` doesn't take a stamp for a migration while any folder
   still has to move (a stamp a rollback from before this left). Doctor writes no stamp while a migration is open and
-  says so, with `--resume` and `--rollback`.
+  says so, with `--resume` and `--rollback`. The pairs are made again from `done` whenever no rollback has begun, and
+  every way a rollback is given up (its stop refused) drops them with it; `--resume` drops what an abandoned one left;
+  open sessions refuse a rollback before anything of it is journalled, so a refused one leaves `--resume` open.
+- **Every undo is what the forward run journalled, nothing more.**
+  - *The repos (3.1).* `repo_names.move` returns a record of what it moved: each folder by its place (`git:<path in the
+    git dir>`, `top`, `wt:<admin name>`, the same whatever the spelling or wherever the repo now is), each ref (moved,
+    or dropped as the same in both spellings), the exclude file before and after. The forward run journals the plan's
+    record before it moves and the result after (`repos_moved`, one per repo, merged when a step runs again); the
+    rollback passes that record (`--only`) and moves exactly it back: a folder or ref that was in the new spelling
+    before the migration (most projects on a v0.7 instance have only `.git/brunna`; a fenced project's live
+    `<workspace>/.brunna`) is never touched, a dropped ref is written again in the old spelling, and the exclude file
+    is put back only when it is still as the move left it. A repo with no record isn't touched at all.
+  - *The coding agents' records* of the checkout's folders: the forward run journals each folder whose records it
+    moved (`records_moved`); the rollback moves those back, and only those.
+  - *The owner's class* when rolling back: the user-level settings only when the forward run changed them on a yes;
+    the owner's own files only through `undo_owner_files` (from the journal), never by looking for the new paths in
+    every file.
+  - The other undos rename a folder from its new path, which the preflight refused to find there before the
+    migration (so whatever is there is the migration's), or rewrite links, configs and rules blocks by the journalled
+    pairs, whose new paths nothing named before the migration either.
+- **Every platform module is imported when the command starts**: a step renames the running checkout away from under
+  the process (the checkout's own step; an interrupted `--rollback` run again), after which nothing can be imported
+  from it (`tests/test_migrate_names_units.py` checks no function imports one).
 - **A coding agent's settings file that can't be read** (an unparsable `.claude.json` or Codex `config.toml`) doesn't
   stop the run half-way: `runtime_ports.folder_moved(..., errors=)` collects it per runtime. The dry run and `--apply`
   refuse on it up front (the checkout's entries are looked at in the preflight), and after the move it is left and
@@ -393,9 +415,10 @@ Where the build differs from the text above, and why:
   `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,
   `_resume*.py`, `_rollback*.py`, `_rollback_render.py` (links, configs, user files and the stamp after a rollback;
-  doctor mid-migration), `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside the
-  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`, a unit the owner had stopped)
-  run it, on macOS and on Linux (`bin/linux-test`), and
+  doctor mid-migration; pairs an abandoned rollback left), `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside the
+  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`, a unit the owner had stopped) run it; the fixture has a project already on the
+  new names (`delta`), which neither the migration nor a rollback may touch, and gives the fenced one a live
+  `<workspace>/.brunna`, on macOS and on Linux (`bin/linux-test`), and
   `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in, the run lock, the path
   overrides, the owner's files and the MCP and AppArmor steps. What the fixture leaves out: a lease service; the
   letters and the owner's task are checked in the bus's own rows, not through `inbox`; the sandboxed project's outbox

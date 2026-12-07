@@ -99,12 +99,14 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           failed, then passed alone; tiers.flaky_records) at or after <since>, newest
                                           MAX_RUNS; counts and module names only, not the failure's output
   memory-remotes <ws> <branch>            JSON {remote: [urls]}: the remotes known here to have <branch>
-  rename-platform-dirs <common> <top> <from> <to> [<parts>] [--check]
+  rename-platform-dirs <common> <top> <from> <to> [<parts>] [--check] [--stale] [--only=<record>]
                                           brunna migrate-names: the platform's folders in the git dir (and each linked
                                           worktree's), refs/<from>/* (loose, packed, reflogs), the exclude line and the
                                           workspace-level .<from>/ of each checkout, moved to <to> (bin/repo_names.py:
                                           renames only, no git run). <parts>: git,workspace (default both). JSON
-                                          {moved, deleted, refs, exclude}; --check: {steps, refused}, nothing written
+                                          {moved, deleted, kept, refs, exclude, record}; --check: {steps, kept,
+                                          refused}, nothing written; --stale: an old workspace folder beside the live
+                                          one kept; --only: exactly what a record names, back
   memory-sync <memdir> <bare> <branch> [--lock] [--rules=<name>,…]
                                           commit memory/ and STATE.md, merge what <bare>'s <branch> has, then stdout: a
                                           bundle of HEAD that <bare> lacks (empty: nothing to push); --lock takes
@@ -1038,20 +1040,36 @@ def op_flaky(repo: str, since: str, at: str = "") -> int:
 
 
 def op_rename_platform_dirs(common: str, top: str, src: str, dst: str, parts: str = "git,workspace",
-                            check: str = "") -> int:
+                            *flags: str) -> int:
     """brunna migrate-names (docs/design/rename-migrate.md, step 3.1): the platform's folders and refs in this repo
-    moved from one spelling to the other (bin/repo_names.py; no git run). --check: JSON {steps, refused}, nothing
-    written. Otherwise JSON {moved, deleted, refs, exclude}, or exit 1 with the refusal on stderr."""
+    moved from one spelling to the other (bin/repo_names.py; no git run). Flags: --check (JSON {steps, kept, refused},
+    nothing written), --stale (an old workspace folder beside the live one is kept), --only=<JSON record> (exactly
+    what an earlier move's record names, back). Otherwise JSON {moved, deleted, kept, refs, exclude, record}, or exit 1
+    with the refusal on stderr."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import repo_names
     if src not in names.all("repo_dir") or dst not in names.all("repo_dir") or src == dst:
         sys.stderr.write("rename-platform-dirs: the two spellings of the platform's folder, one to the other\n")
         return 2
     which = tuple(x for x in parts.split(",") if x in ("git", "workspace"))
-    if check == "--check":
-        return emit(repo_names.plan(common, top or None, src, dst, which))
+    only = None
+    for f in flags:
+        if f.startswith("--only="):
+            try:
+                only = json.loads(f[len("--only="):])
+            except ValueError:
+                only = None
+            if not isinstance(only, dict):
+                sys.stderr.write("rename-platform-dirs: --only takes a JSON object (a move's record)\n")
+                return 2
+        elif f not in ("--check", "--stale"):
+            sys.stderr.write(f"rename-platform-dirs: unknown flag {f}\n")
+            return 2
+    stale = "--stale" in flags
+    if "--check" in flags:
+        return emit(repo_names.plan(common, top or None, src, dst, which, only, stale))
     try:
-        return emit(repo_names.move(common, top or None, src, dst, which))
+        return emit(repo_names.move(common, top or None, src, dst, which, only, stale))
     except repo_names.Refused as e:
         sys.stderr.write(f"{e}\n")
         return 1

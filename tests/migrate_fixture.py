@@ -189,7 +189,10 @@ class Instance:
         self.evals.mkdir(parents=True, exist_ok=True)
         (self.evals / "case.json").write_text("{}\n")
 
-    def _project(self, name: str, enforce: dict | None, worktree: bool = False) -> None:
+    def _project(self, name: str, enforce: dict | None, worktree: bool = False, spelling: str = OLD,
+                 ws_folder: str | None = OLD) -> None:
+        """spelling: the per-repo folder's and refs' spelling (NEW: a project already on the new names before the
+        migration, as most are on a v0.7 instance); ws_folder: the workspace-level folder's (None: none)."""
         ws = self.ws / name
         ws.mkdir(parents=True)
         self.git(self.home, "init", "-q", "-b", "main", str(ws))
@@ -198,14 +201,15 @@ class Instance:
         self.git(ws, "commit", "-q", "-m", "first")
         sha = self.git(ws, "rev-parse", "HEAD").stdout.strip()
         g = ws / ".git"
-        (g / OLD).mkdir()
-        (g / OLD / "state.json").write_text("{}\n")
-        (g / "refs" / OLD).mkdir(parents=True)
-        (g / "refs" / OLD / "base").write_text(sha + "\n")
-        (ws / f".{OLD}").mkdir()
-        (ws / f".{OLD}" / "outbox-note").write_text("x\n")
-        with open(g / "info" / "exclude", "a") as f:
-            f.write(f".{OLD}/\n")
+        (g / spelling).mkdir()
+        (g / spelling / "state.json").write_text("{}\n")
+        (g / "refs" / spelling).mkdir(parents=True)
+        (g / "refs" / spelling / "base").write_text(sha + "\n")
+        if ws_folder:
+            (ws / f".{ws_folder}" / "outbox").mkdir(parents=True)
+            (ws / f".{ws_folder}" / "outbox" / "note.json").write_text("{}\n")
+            with open(g / "info" / "exclude", "a") as f:
+                f.write(f".{ws_folder}/\n")
         if worktree:
             wt = self.ws / f"{name}-wt"
             self.git(ws, "worktree", "add", "-q", "-b", "wt", str(wt))
@@ -225,8 +229,11 @@ class Instance:
     def _projects(self) -> None:
         self._project("alpha", None, worktree=True)
         self._project("beta", {"sandbox": True} if self.sandboxed else None)
+        # already on the new names before the migration: nothing of it moves, and a rollback leaves it so
+        self._project("delta", None, spelling=NEW, ws_folder=NEW)
         if self.fenced:
-            self._project("gamma", {"sandbox": True, "git": "platform"})
+            # its live workspace folder is the new spelling's since the switch (policy.platform_dir)
+            self._project("gamma", {"sandbox": True, "git": "platform"}, ws_folder=NEW)
         # a rules file importing from the instance: the owner's line, outside the platform's block
         (self.ws / "alpha" / "CLAUDE.local.md").write_text(f"@~/.{OLD}/config/AGENTS.local.md\n")
         (self.cfg / "AGENTS.local.md").write_text("facts\n")

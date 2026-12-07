@@ -28,7 +28,7 @@ for a write outside the project's own job.
   code_remotes_with_notes(name, doc) → [remote]             remotes of the project's that are known here to have the memory branch and
                                                             aren't the platform's
 
-  rename_platform_dirs(name, ws, common, src, dst, parts, check) → dict
+  rename_platform_dirs(name, ws, common, src, dst, parts, check, only, stale) → dict
                                                             brunna migrate-names: the project's per-repo platform
                                                             folders and refs moved, as the project (Unavailable with
                                                             the refusal)
@@ -94,10 +94,13 @@ class Result(NamedTuple):
 
 
 def rename_platform_dirs(name: str, ws, common, src: str, dst: str, parts: str = "git,workspace",
-                        check: bool = False) -> dict:
+                        check: bool = False, only: dict | None = None, stale: bool = False) -> dict:
     """The project-git-job op of the same name, run as the project (docs/design/rename-migrate.md, step 3.1): JSON back,
-    or Unavailable with what refused it."""
-    r = job(name, ws, "rename-platform-dirs", common, ws, src, dst, parts, *(["--check"] if check else []))
+    or Unavailable with what refused it. only: an earlier move's record, undone exactly; stale: an old workspace
+    folder beside the live one kept."""
+    flags = [*(["--check"] if check else []), *(["--stale"] if stale else []),
+             *([f"--only={json.dumps(only)}"] if only is not None else [])]
+    r = job(name, ws, "rename-platform-dirs", common, ws, src, dst, parts, *flags)
     if r.returncode != 0:
         raise Unavailable((r.stderr or "").strip()[-600:] or f"exit {r.returncode}")
     try:

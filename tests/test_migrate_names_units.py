@@ -289,6 +289,66 @@ class Undo(Base):
         self.assertEqual(f.read_text(), text)
 
 
+class RollbackState(Base):
+    """What a rollback keeps in the journal of itself: nothing once it is given up, and nothing before its refusals."""
+    def journal(self, **kw) -> dict:
+        j = {"status": "running", "plan": {"checkout": {}}, "done": ["stop", "repos", "bus"], "answers": {}, **kw}
+        mp.write_atomic(mp.journal_path(), json.dumps(j))
+        return j
+
+    def test_open_sessions_refuse_before_the_rollback_is_journalled(self):
+        self.journal()
+        with mock.patch.object(mn, "sessions_open", return_value=["alpha (pid 1)"]), mock.patch.object(mn, "say"), \
+                self.assertRaises(mn.Refuse):
+            mn.cmd_rollback()
+        j = mp.read_journal()
+        self.assertNotIn("rollback", j, "a --resume would be refused")
+        self.assertNotIn("rollback_pairs", j)
+
+    def test_a_rollback_whose_stop_is_refused_leaves_nothing_of_itself(self):
+        self.journal()
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop", side_effect=mn.Refuse("still running")), \
+                mock.patch.object(mn, "undo_stop"), self.assertRaises(mn.Refuse):
+            mn.cmd_rollback()
+        j = mp.read_journal()
+        self.assertNotIn("rollback", j)
+        self.assertNotIn("rollback_pairs", j)
+
+    def test_pairs_are_made_again_unless_the_rollback_has_begun(self):
+        self.journal(rollback_pairs=[["/stale", "/stale-new"]])
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop", side_effect=mn.Refuse("stop here")), \
+                mock.patch.object(mn, "undo_stop"), mock.patch.object(mn, "abandon_rollback") as ab, \
+                mock.patch.object(mn.mp, "pairs", return_value=[("/a", "/b")]), self.assertRaises(mn.Refuse):
+            mn.cmd_rollback()
+        self.assertEqual(ab.call_args[0][0]["rollback_pairs"], [("/a", "/b")])
+
+    def test_resume_clears_what_an_abandoned_rollback_left(self):
+        self.journal(rollback_pairs=[["/stale", "/stale-new"]], done=[])
+        with mock.patch.object(mn, "run_steps", return_value=mn.OK), mock.patch.object(mn, "say"):
+            self.assertEqual(mn.cmd_resume(), mn.OK)
+        self.assertNotIn("rollback_pairs", mp.read_journal())
+
+
+class ImportsUpFront(unittest.TestCase):
+    def test_no_platform_module_is_imported_inside_a_function(self):
+        """A step renames the running checkout away: an import afterwards fails (an interrupted --rollback run again)."""
+        import ast
+        tree = ast.parse((ROOT / "bin" / "migrate_names.py").read_text())
+        mods = {f.stem for f in (ROOT / "bin").glob("*.py")}
+        late = []
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Import):
+                        late += [f"{fn.name}: {a.name}" for a in node.names if a.name.split(".")[0] in mods]
+                    elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in mods:
+                        late.append(f"{fn.name}: {node.module}")
+        # landlock_mounts: Linux only, read by verify and the dry run, each its own fresh process on the checkout
+        self.assertEqual([x for x in late if not x.endswith("landlock_mounts")], [])
+
+
 class Systemd(Base):
     def setUp(self):
         super().setUp()

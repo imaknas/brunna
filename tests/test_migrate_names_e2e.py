@@ -88,6 +88,8 @@ class Base(unittest.TestCase):
             self.assertFalse((h / "workspace" / p / f".{OLD}").exists(), p)
         if self.i.fenced:
             self.assertTrue((h / "workspace" / "gamma" / ".git" / NEW).is_dir())
+            self.assertTrue((h / "workspace" / "gamma" / f".{NEW}" / "outbox" / "note.json").is_file())
+        self.assertUntouched()
         self.assertTrue((h / "workspace" / "alpha-wt" / f".{NEW}").is_dir(), "a linked worktree's folder too")
         self.assertIn(str(h / NEW / ".worktrees" / "side"),
                       (h / NEW / ".git" / "worktrees" / "side" / "gitdir").read_text(), "worktree repaired")
@@ -128,6 +130,12 @@ class Base(unittest.TestCase):
         for p in ("alpha", "beta"):
             g = h / "workspace" / p / ".git"
             self.assertTrue((g / OLD).is_dir() and not (g / NEW).exists(), p)
+        self.assertUntouched()
+        if self.i.fenced:
+            ws = h / "workspace" / "gamma"
+            self.assertTrue((ws / ".git" / OLD).is_dir() and not (ws / ".git" / NEW).exists())
+            self.assertTrue((ws / f".{NEW}" / "outbox" / "note.json").is_file(), "its live folder stays where it was")
+            self.assertFalse(os.path.lexists(ws / f".{OLD}"))
         self.assertIn("a letter before the move", bus_text(h / ".local" / "state" / f"{OLD}-bus" / "bus.db"))
         units = unit_texts(h)
         self.assertEqual([n for n, t in units.items() if str(h / NEW) + "/" in t], [], "no unit names the new checkout")
@@ -135,6 +143,16 @@ class Base(unittest.TestCase):
                         == (h / OLD / ".state" / "scheduler-last-run.json").read_text())
         self.assertLinksBack()
         self.assertUserFilesBack()
+
+    def assertUntouched(self):
+        """A project on the new names before the migration: neither the move nor a rollback touches it."""
+        ws = self.home / "workspace" / "delta"
+        self.assertTrue((ws / ".git" / NEW / "state.json").is_file())
+        self.assertTrue((ws / ".git" / "refs" / NEW / "base").is_file())
+        self.assertTrue((ws / f".{NEW}" / "outbox" / "note.json").is_file())
+        self.assertFalse(os.path.lexists(ws / ".git" / OLD) or os.path.lexists(ws / ".git" / "refs" / OLD)
+                         or os.path.lexists(ws / f".{OLD}"))
+        self.assertIn(f".{NEW}/", (ws / ".git" / "info" / "exclude").read_text())
 
     def assertLinksBack(self):
         h = self.home

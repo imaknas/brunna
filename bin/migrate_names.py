@@ -38,6 +38,14 @@ import i18n  # noqa: E402
 import migrate_paths as mp  # noqa: E402
 import names  # noqa: E402
 import names_inventory as inv  # noqa: E402
+# every platform module the run needs, imported now: a step renames the running checkout away from under this process
+# (an interrupted --rollback run again, the checkout's own step), after which nothing more can be imported from it
+import owner_terminal  # noqa: E402
+import project_git  # noqa: E402
+import repo_names  # noqa: E402
+import runtime_ports  # noqa: E402
+import scheduler  # noqa: E402
+import upgrade  # noqa: E402
 
 _ = i18n.domain(__file__)
 
@@ -340,7 +348,6 @@ def still_running(plan: dict) -> list[str]:
     held = sorted({(pid, p) for pid, p in files if pid not in mine and _under(p, roots)})
     for pid, p in held[:20]:
         out.append(_("pid {pid} holds {path} open", pid=pid, path=p))
-    import scheduler
     for f in sorted((hubconf.STATE / "runs").glob("*.json")) if (hubconf.STATE / "runs").is_dir() else []:
         try:
             rec = json.loads(f.read_text())
@@ -352,7 +359,6 @@ def still_running(plan: dict) -> list[str]:
 
 
 def sessions_open() -> list[str]:
-    import runtime_ports
     try:
         live = runtime_ports.open_sessions()
     except runtime_ports.SessionsUnknown as e:
@@ -368,7 +374,6 @@ def _git(cwd, *args) -> subprocess.CompletedProcess:
 
 def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
     """Why it refuses (empty: it may go). fresh: before anything moved (the dry run, --apply)."""
-    import owner_terminal
     why = []
     if (r := owner_terminal.refusal()):
         why.append(_("run it from a plain terminal, not from {where}", where=r))
@@ -548,36 +553,90 @@ def _po_pn() -> tuple[str, str]:
     return names.old("repo_dir"), names.new("repo_dir")
 
 
-def _repo_move(p: dict, src: str, dst: str) -> None:
-    import project_git
-    import repo_names
+def _merge_record(old: dict | None, new: dict | None) -> dict:
+    """Two records of one repo's moves (an interrupted step run again), as one: what either moved."""
+    old, new = old or {}, new or {}
+    return {"folders": list(dict.fromkeys([*(old.get("folders") or []), *(new.get("folders") or [])])),
+            "refs": {**(new.get("refs") or {}), **(old.get("refs") or {})},
+            "exclude": old.get("exclude") or new.get("exclude")}
+
+
+def _repo_move(j: dict, key: str, p: dict, src: str, dst: str, back: bool) -> None:
+    """One project's per-repo folders and refs. Forward: what it will move is journalled before it moves (the plan's
+    record), then what it did; back: exactly that record, nothing that was there before the migration."""
     ws = p["workspace"]
+    fenced = bool(p.get("fenced"))
+    moved = j.setdefault("repos_moved", {})
+    only = moved.get(key) if back else None
+    if back and not only:
+        return
     try:
-        if p.get("fenced"):
+        if not back:
+            plans = []
+            if fenced:
+                plans.append(repo_names.plan(p["common"], None, src, dst, ("git",)))
+                plans.append(project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "workspace",
+                                                               check=True, stale=True))
+            else:
+                plans.append(project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "git,workspace",
+                                                               check=True))
+            for got in plans:
+                if got.get("refused"):
+                    raise repo_names.Refused(got["refused"])
+                moved[key] = _merge_record(moved.get(key), got.get("record"))
+            save(j)
+        results = []
+        if fenced:
             # the git dir is the platform's to write (enforce.git: platform): its part is moved directly, without git
-            # and without the project's code; the workspace's part as the project
-            repo_names.move(p["common"], None, src, dst, ("git",))
-            project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "workspace")
+            # and without the project's code; the workspace's part as the project. Its live workspace folder is the
+            # new spelling's (policy.platform_dir): an old one beside it holding more than caches is left, said
+            results.append(repo_names.move(p["common"], None, src, dst, ("git",), only))
+            results.append(project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "workspace",
+                                                            only=only, stale=not back))
         else:
-            project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "git,workspace")
+            results.append(project_git.rename_platform_dirs(p["name"], ws, p["common"], src, dst, "git,workspace",
+                                                            only=only))
     except (project_git.Unavailable, repo_names.Refused) as e:
         raise Refuse(_("{project}: its platform folders couldn't be moved: {error}", project=p["name"], error=e)) from None
+    if not back:
+        for got in results:
+            moved[key] = _merge_record(moved.get(key), got.get("record"))
+            for k in got.get("kept") or []:
+                j.setdefault("kept", [])
+                if k not in j["kept"]:
+                    j["kept"].append(k)
+                say(_("  {project}: {folder} is left: the platform hasn't used it since the switch (the new "
+                      "spelling's is the live one); look at it and delete it", project=p["name"], folder=k))
+        save(j)
 
 
 def do_repos(j: dict, back: bool = False) -> None:
-    import repo_names
     po, pn = _po_pn()
     src, dst = (pn, po) if back else (po, pn)
     plan = j["plan"]
+    moved = j.setdefault("repos_moved", {})
     for p in plan["projects"]:
-        _repo_move(p, src, dst)
+        _repo_move(j, f"project:{p['name']}", p, src, dst, back)
     for r in plan["platform_repos"]:
+        key = f"repo:{r['common']}"
         common = _now(j, r["common"])
         top = _now(j, r["top"]) if r.get("top") else None
+        only = moved.get(key) if back else None
+        if back and not only:
+            continue
         try:
-            repo_names.move(common, top, src, dst)
+            if not back:
+                got = repo_names.plan(common, top, src, dst)
+                if got["refused"]:
+                    raise repo_names.Refused(got["refused"])
+                moved[key] = _merge_record(moved.get(key), got["record"])
+                save(j)
+            got = repo_names.move(common, top, src, dst, only=only)
         except repo_names.Refused as e:
             raise Refuse(_("{repo}: its platform folders couldn't be moved: {error}", repo=r["name"], error=e)) from None
+        if not back:
+            moved[key] = _merge_record(moved.get(key), got["record"])
+            save(j)
 
 
 def _now(j: dict, path: str) -> pathlib.Path:
@@ -735,7 +794,6 @@ def undo_instance_paths(j: dict, checkout: str) -> None:
 
 
 def _worktrees(common: pathlib.Path) -> list[pathlib.Path]:
-    import repo_names
     return [t for _a, t in repo_names.worktree_tops(common)]
 
 
@@ -743,7 +801,6 @@ def _point_worktrees(checkout: str, frm: str, to: str) -> None:
     """Each linked worktree's two pointers (its admin dir's gitdir, its top's .git file) naming frm as to. What git
     worktree repair does, written here too: a git that still reaches the old path through its link (Linux's) leaves
     them."""
-    import repo_names
     for admin, _top in repo_names.worktree_tops(pathlib.Path(checkout) / ".git"):
         gd = admin / "gitdir"
         text = gd.read_text()
@@ -776,11 +833,14 @@ def do_checkout(j: dict) -> None:
         if r.returncode != 0:
             say(_("  git worktree repair: {error}", error=r.stderr.strip()[:300]))
     _point_worktrees(new, old, new)
-    import runtime_ports
     errs: list[dict] = []
     for o, n in [(old, new), *zip(tops, moved)]:
         if o != n:   # a worktree outside the checkout keeps its path
-            runtime_ports.folder_moved(o, n, errors=errs)
+            if [r for r in runtime_ports.folder_moved(o, n, errors=errs) if r.get("to")]:
+                rec = j.setdefault("records_moved", [])
+                if [o, n] not in rec:
+                    rec.append([o, n])
+                save(j)
     for e in errs:
         say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
               error=e["error"][:300]))
@@ -941,7 +1001,6 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
     """The owner's files and the user-level ones: each change shown (a user-level file by line only) and made on its
     own yes. Returns (what was left, the config files changed)."""
     import difflib
-    import runtime_ports
     left, done_ = [], j.setdefault("owners", {})
     plan = j["plan"]
     co = plan["checkout"]
@@ -982,7 +1041,8 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         return [x for x in pairs if x != co_pair] if f in owned else pairs
     hits = [h for f in runtime_ports.settings_files()
             for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(pairs_for(f)))]
-    if hits or done_.get("user_settings"):
+    # back: only what the forward run changed on a yes (never an entry that named the new paths before it)
+    if (hits and not back) or (back and done_.get("user_settings")):
         say(_("  the platform's entries in your coding agents' user settings name the old paths:"))
         for h in hits:
             say(f"    {h['where']}: {h['what']}")
@@ -1008,6 +1068,10 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             done_["mcp"] = not back
         else:
             left.append(_("the MCP server registered as {name}", name=src))
+    if back:
+        # the owner's own files were put back by undo_owner_files, from the journal: exactly the ones changed, each
+        save(j)
+        return left, []
     # the owner's own files: config (services.tsv, the registry, notes), rules files' lines outside the platform's block
     files = []
     cfg = hubconf.config_dir()
@@ -1015,7 +1079,7 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         if ".git" in f.relative_to(cfg).parts or not f.is_file() or f.name in names.all("config_file"):
             continue
         files.append(f)
-    import runtime_ports as rp
+    rp = runtime_ports
     for d in [pathlib.Path(hubconf.MAIN), *(pathlib.Path(p["workspace"]) for p in plan["projects"])]:
         files += [d / n for n in rp.rules_file_names() if (d / n).is_file() and not (d / n).is_symlink()]
     changed_cfg = []
@@ -1051,7 +1115,6 @@ def entry_errors(errs: list[dict]) -> list[str]:
 def checkout_entry_errors(plan: dict) -> list[str]:
     """What would keep the per-folder entries of the checkout from moving (read only): the preflight refuses on it, and
     --verify fails on it while it lasts."""
-    import runtime_ports
     co = plan.get("checkout") or {}
     if not co.get("new"):
         return []
@@ -1138,7 +1201,6 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
 
 def mcp_moves(name: str) -> list[str]:
     """The runtimes with an MCP server registered under name in the user's own settings."""
-    import runtime_ports
     try:
         regs = runtime_ports.mcp_registrations()
     except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
@@ -1302,7 +1364,7 @@ def _render(fd: int, steps) -> None:
 def _rewrite_rules_blocks(ws: pathlib.Path, pairs) -> None:
     """The old paths inside the platform's block of a project's rules files, as text (the lines outside it are the
     owner's: owners_class)."""
-    import runtime_ports as rp
+    rp = runtime_ports
     for n in rp.rules_file_names():
         f = ws / n
         if not f.is_file() or f.is_symlink():
@@ -1414,7 +1476,6 @@ def verify(j: dict | None) -> int:
         say(_("✗ {n} {n:place|places} still use the old names; put them right and run {cli} migrate-names --verify "
               "again, or --rollback", n=len(bad), cli=names.current("cli")))
         return FAILED
-    import upgrade
     inv.write_stamp(upgrade.describe(), "migrate-names")
     if j:
         j["status"] = "verified"
@@ -1540,6 +1601,8 @@ def cmd_resume() -> int:
         raise Refuse(_("the migration is {status}; nothing to resume", status=j["status"]))
     if j.get("rollback"):
         raise Refuse(_("a rollback has begun: {cli} migrate-names --rollback", cli=names.current("cli")))
+    if "rollback_pairs" in j:   # what an abandoned rollback left
+        abandon_rollback(j)
     if j.get("status") == "verify-failed" or "start" in j["done"]:
         return verify(j)
     if "stop" in j["done"] and not holds_lock(j):
@@ -1551,6 +1614,14 @@ def cmd_resume() -> int:
     return run_steps(j)
 
 
+def abandon_rollback(j: dict) -> None:
+    """A rollback given up before it undid anything: its state goes with it (a --resume, or a later --rollback, works from
+    what the forward run has done then)."""
+    j.pop("rollback", None)
+    j.pop("rollback_pairs", None)
+    save(j)
+
+
 def cmd_rollback() -> int:
     j = journal()
     if j.get("status") == "finished":
@@ -1560,21 +1631,24 @@ def cmd_rollback() -> int:
         return OK
     plan = j["plan"]
     if j.get("rollback") != "paths-undone":
+        stopping = "stop" in j["done"] or j.get("doing") == "stop"
+        # refused before anything is journalled: a refusal here leaves --resume open
+        if stopping and (s := sessions_open()):
+            raise Refuse(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
+        if j.get("rollback") != "begun":
+            # the moves to undo, from what the forward run has done by now (never a list an abandoned rollback left)
+            j["rollback_pairs"] = mp.pairs(j)
         j["rollback"] = "begun"
-        j.setdefault("rollback_pairs", mp.pairs(j))
         save(j)
-        if "stop" in j["done"] or j.get("doing") == "stop":
+        if stopping:
             say(_("stop (again):"))
-            if (s := sessions_open()):
-                raise Refuse(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
             try:
                 do_stop(j)
             except Refuse:
                 # the platform runs on as the migration left it (the links keep the old paths working); the rollback
                 # can be run again once what still runs has ended
                 undo_stop(j)
-                j.pop("rollback", None)
-                save(j)
+                abandon_rollback(j)
                 raise
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
@@ -1611,10 +1685,11 @@ def cmd_rollback() -> int:
     say(_("render (back):"))
     j["done"] = [s for s in j["done"] if s != "render"]
     do_render(j, back=True)
-    if (folder := plan["checkout"].get("new")) and j["answers"].get("checkout"):
-        import runtime_ports
+    if plan["checkout"].get("new") and j["answers"].get("checkout"):
+        # the coding agents' records of the folders the forward run moved, and only those
         errs: list[dict] = []
-        runtime_ports.folder_moved(folder, plan["checkout"]["old"], errors=errs)
+        for o, n in j.get("records_moved") or []:
+            runtime_ports.folder_moved(n, o, errors=errs)
         for e in errs:
             say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
                   error=e["error"][:300]))
@@ -1702,7 +1777,6 @@ def cmd_dry_run() -> int:
 
 
 def terminal_check() -> None:
-    import owner_terminal
     if (r := owner_terminal.refusal()):
         raise Refuse(_("run it from a plain terminal, not from {where}", where=r))
 

@@ -127,5 +127,65 @@ class Moves(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
 
 
+class Records(Moves):
+    """The record of a move undoes exactly that move: never a folder or ref that was in the new spelling before it."""
+    def test_back_by_the_record_leaves_what_was_there_before(self):
+        # already in the new spelling before the move: a worktree's folder, a ref, and the exclude's line
+        (self.common / "worktrees" / "wt" / NEW).mkdir()
+        (self.common / "worktrees" / "wt" / NEW / "live").write_text("x")
+        shutil.rmtree(self.common / "worktrees" / "wt" / OLD)
+        git(self.ws, "update-ref", f"refs/{NEW}/theirs", "HEAD")
+        shutil.rmtree(self.tmp / "wt" / f".{OLD}")
+        (self.tmp / "wt" / f".{NEW}").mkdir()
+        (self.tmp / "wt" / f".{NEW}" / "live").write_text("x")
+        planned = repo_names.plan(self.common, self.ws, OLD, NEW)["record"]
+        out = repo_names.move(self.common, self.ws, OLD, NEW)
+        self.assertEqual(out["record"]["folders"], planned["folders"])
+        self.assertEqual(sorted(out["record"]["folders"]), ["git:.", "top"])
+        back = repo_names.move(self.common, self.ws, NEW, OLD, only=out["record"])
+        self.assertTrue((self.common / OLD / "outbox" / "m1.json").is_file())
+        self.assertTrue((self.ws / f".{OLD}" / "merge-branch.lock").is_file())
+        self.assertTrue((self.common / "worktrees" / "wt" / NEW / "live").is_file(), "never moved: left")
+        self.assertTrue((self.tmp / "wt" / f".{NEW}" / "live").is_file(), "never moved: left")
+        refs = self.refs()
+        self.assertIn(f"refs/{NEW}/theirs", refs)
+        self.assertTrue({f"refs/{OLD}/incoming", f"refs/{OLD}/kept", f"refs/{OLD}/loose"} <= refs, refs)
+        self.assertEqual((self.common / "info" / "exclude").read_text(), f"# local\n.{OLD}/\n.agent-memory\n")
+        self.assertGreater(back["refs"], 0)
+
+    def test_a_ref_dropped_as_the_same_is_written_again_in_its_spelling(self):
+        git(self.ws, "update-ref", f"refs/{NEW}/loose", "HEAD")   # the same value in both
+        out = repo_names.move(self.common, self.ws, OLD, NEW)
+        self.assertEqual(out["record"]["refs"]["loose"], "dropped")
+        repo_names.move(self.common, self.ws, NEW, OLD, only=out["record"])
+        self.assertTrue({f"refs/{OLD}/loose", f"refs/{NEW}/loose"} <= self.refs())
+
+    def test_an_exclude_changed_since_is_left(self):
+        out = repo_names.move(self.common, self.ws, OLD, NEW)
+        (self.common / "info" / "exclude").write_text(f".{NEW}/\nmine\n")
+        repo_names.move(self.common, self.ws, NEW, OLD, only=out["record"])
+        self.assertEqual((self.common / "info" / "exclude").read_text(), f".{NEW}/\nmine\n")
+
+    def test_a_stale_old_workspace_folder_is_kept_beside_the_live_one(self):
+        (self.ws / f".{NEW}").mkdir()
+        (self.ws / f".{NEW}" / "outbox").mkdir()
+        self.assertIsNotNone(repo_names.plan(self.common, self.ws, OLD, NEW, ("workspace",))["refused"])
+        got = repo_names.plan(self.common, self.ws, OLD, NEW, ("workspace",), stale=True)
+        self.assertIsNone(got["refused"])
+        self.assertEqual(got["kept"], [str(self.ws / f".{OLD}")])
+        out = repo_names.move(self.common, self.ws, OLD, NEW, ("workspace",), stale=True)
+        self.assertEqual(out["kept"], [str(self.ws / f".{OLD}")])
+        self.assertTrue((self.ws / f".{OLD}" / "merge-branch.lock").is_file())
+        self.assertNotIn("top", out["record"]["folders"])
+
+    def test_the_op_takes_the_record(self):
+        out = repo_names.move(self.common, self.ws, OLD, NEW)
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "project-git-job.py"), "rename-platform-dirs",
+                            str(self.common), str(self.ws), NEW, OLD, "git,workspace",
+                            f"--only={json.dumps(out['record'])}"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.common / OLD / "outbox" / "m1.json").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

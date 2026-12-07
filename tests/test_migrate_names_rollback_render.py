@@ -64,6 +64,20 @@ class RollbackAfterRender(Base):
         self.assertFalse(stamp.exists(), "doctor wrote the stamp on a half-migrated instance")
         self.assertIn("migrate-names --resume", said)
 
+    def test_rollback_pairs_left_by_an_abandoned_rollback_arent_used(self):
+        """A rollback refused at its stop, the migration then resumed to its end: the next rollback undoes every move,
+        never the shorter list the abandoned one began with."""
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        p = self.home / ".local" / "state" / NEW / "migrate-names.json"
+        j = json.loads(p.read_text())
+        bus = j["plan"]["bus"]
+        j["rollback_pairs"] = [[bus["old"], bus["new"]]]   # what it left before this fix
+        p.write_text(json.dumps(j))
+        rc, out = self.migrate("--rollback")
+        self.assertEqual(rc, 0, out)
+        self.assertRolledBack()
+
     def test_nothing_names_the_new_paths_after_a_rollback(self):
         h = self.home
         rc, out = self.migrate("--apply")

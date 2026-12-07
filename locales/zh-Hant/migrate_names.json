@@ -100,5 +100,6 @@
  "the service manager doesn't run it: {why}": "服務管理員沒有在執行它:{why}",
  "  {tool}: its records of the checkout's folder weren't moved: {error}": "  {tool}:它對 checkout 資料夾的紀錄沒有搬過去:{error}",
  "{file} changed since the migration; change it so?": "{file} 在遷移之後有改過;要照上面這樣改嗎?",
- "{tool}: its entries for the checkout's folder can't be moved: {error}": "{tool}:它對 checkout 資料夾的設定項目沒辦法搬:{error}"
+ "{tool}: its entries for the checkout's folder can't be moved: {error}": "{tool}:它對 checkout 資料夾的設定項目沒辦法搬:{error}",
+ "  {project}: {folder} is left: the platform hasn't used it since the switch (the new spelling's is the live one); look at it and delete it": "  {project}:{folder} 留著沒動:切換之後平台就沒再用過它(新拼法的那個才是在用的);請看過之後把它刪掉"
 }
