@@ -803,8 +803,14 @@ def checks_command(runtimes: list[str]) -> int:
                 continue
             if t["digest"] in done:
                 continue
-            done.add(t["digest"])
             version = t.get("version") or "?"
+            if t.get("project") and gaps:   # never run as the owner: what the project planted would run as them
+                print(_("{runtime} {version} ({path}) is {project}'s own install: not run as you; remove it from the "
+                        "project, or install the same version machine-wide and run this again", runtime=rt,
+                        version=version, path=where, project=t["project"]), file=sys.stderr)
+                code = 1
+                continue
+            done.add(t["digest"])
             if not gaps:
                 print(_("{runtime} {version} ({path}): every check that holds switched-on projects has passed",
                         runtime=rt, version=version, path=where))

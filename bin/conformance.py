@@ -534,18 +534,20 @@ def binary_digest_cached(path) -> str:
     return sha
 
 
-def fence_targets(runtime: str) -> list[dict] | None:
+def fence_targets(runtime: str, project: str | None = None) -> list[dict] | None:
     """The binaries a switched-on project's sessions may run, each to hold a pass of the fence checks (git-broker.md
     switch step 1, "Step 4, Codex: what is left" slice 2): for an adapter that lists its installs (installs()), every one
     on the machine; for another, the copy its sessions are counted by (fence_source). [{kind, path, version, via,
-    digest}], digest None when the binary can't be found or read; None when the installs can't be listed."""
+    digest[, project]}], digest None when the binary can't be found or read; None when the installs can't be listed.
+    project: the machine's installs and that project's own only (a project's own install holds that project alone,
+    slice 5b); None: every one."""
     mod = runtime_ports._module(runtime)
     fn = getattr(mod, "installs", None)
     if callable(fn):
         got = fn()
         if got is None:
             return None
-        got = [dict(t) for t in got]
+        got = [dict(t) for t in got if project is None or not t.get("project") or t.get("project") == project]
     else:
         src = fence_source(runtime)
         got = [] if src is None else [{"kind": src["kind"], "path": native(runtime, src["exe"]),
@@ -558,15 +560,16 @@ def fence_targets(runtime: str) -> list[dict] | None:
     return got
 
 
-def fence_gaps(runtime: str) -> list[tuple[dict, dict[str, str]]] | None:
+def fence_gaps(runtime: str, project: str | None = None) -> list[tuple[dict, dict[str, str]]] | None:
     """For switching a project on (git-broker.md step 6d, slice 2): each binary its sessions may run (fence_targets) with
     each of fence_checks that has no recorded pass for that binary's digest made on the platform's
     code as it is now (a fix to the fence makes it run again), with why; a binary with none left has {}. No binary at
-    all: one entry of kind "none" with every such check. None when the installs can't be listed. Only reads."""
+    all: one entry of kind "none" with every such check. None when the installs can't be listed. project: as
+    fence_targets. Only reads."""
     names = fence_checks(runtime)
     if not names:
         return []
-    targets = fence_targets(runtime)
+    targets = fence_targets(runtime, project)
     if targets is None:
         return None
     if not targets:

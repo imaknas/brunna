@@ -6964,6 +6964,34 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    - `session_worktree.make` rendering Codex's file;
    - `installs()` with one project's unreadable folder and a PATH-reached project binary;
    - `fence_check_gaps` for another project unaffected.
+   **The second blind design review (12-08)** found two more blocking points, which take Part 1 back to the owner:
+   - **B-b:** a nested repo or submodule that existed before the switch keeps a git dir the rebuild didn't make, and
+     Codex's own git runs it as the owner when a session opens there, whatever file is rendered;
+   - **B-c:** in an untrusted folder the user's `approval_policy` applies too, so making the user's default read-only
+     isn't enough, and requiring more changes the owner's Codex on every folder of the machine.
+
+   Asked of the owner (12-08), the default meanwhile A:
+   - **A:** keep the refusal;
+   - **B:** scan each nested git dir and accept it per path, then trust each nested folder with `--trust`;
+   - **C:** accept per path as in B, and require the machine's Codex default to be read-only with `approval_policy =
+     never`.
+
+   Until the answer, Part 1 isn't built and the switch refuses those folders as before. Also from that review:
+   - Claude worktree drops leave Codex's file (S-1);
+   - `write_session_files` isn't built for per-folder errors (S-2);
+   - slice 6's marks for a project's install are to mark that project alone (S-3);
+   - a folder that inherits trust and has no file runs `:workspace` (S-4).
+
+   **Part 2 built 12-08.**
+   - `installs()` walks the projects last. An install there that a machine-wide finder already reached stays the
+     machine's; one only the project walk finds carries `project`. A project whose folders can't be listed is an entry
+     of its own (`project`, `why`), so the listing still answers.
+   - `fence_targets`, `fence_gaps` and `git_broker.fence_check_gaps` take a project and keep the machine's installs
+     and that project's. `not_ready(project)` passes it; doctor's machine row and `git-broker checks` keep every one.
+   - **The review's B-a, an older bug fixed with it:** `git-broker checks` never runs a project's own install as the
+     owner (`conformance.run` runs the binary unsandboxed). A project install counts only by a digest a machine copy
+     already passed; otherwise it refuses that project alone, saying to remove it or install the same version
+     machine-wide.
 6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 

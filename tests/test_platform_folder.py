@@ -268,8 +268,8 @@ class SwitchOn(unittest.TestCase):
     def codex_installs(self):
         if self.codex is None:
             return None
-        return [{"kind": k, "path": str(p) if p else None, "version": v, "via": str(p or "/somewhere")}
-                for k, p, v in self.codex]
+        return [{"kind": k, "path": str(p) if p else None, "version": v, "via": str(p or "/somewhere"),
+                 **({"project": rest[0]} if rest else {})} for k, p, v, *rest in self.codex]
 
     def sha(self, path) -> str:
         return self.conformance.digest(path)
@@ -325,6 +325,31 @@ class SwitchOn(unittest.TestCase):
             got = self.gb.fence_check_gaps()
             self.assertEqual([w for w in got if w.startswith("codex")], [w for w in got if "0.174.0" in w], got)
             self.assertEqual(len(got), 1, got)
+
+    def test_a_projects_own_install_holds_that_project_alone_and_is_never_run_as_the_owner(self):
+        """git-broker.md slice 5b (and the second design review's B-a): a binary in one project's node_modules counts
+        for that project's switch alone, and `git-broker checks` never runs it as the owner."""
+        import git_rebuild
+        npm = self.binary("codex-npm", b"codex 0.172.0")
+        planted = self.binary("codex-planted", b"whatever project a put there")
+        with mock.patch.object(runtime_ports, "installed", lambda: ["claude", "codex"]):
+            self.result(**{"git-fence": {"kind": "safety", "state": "pass", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
+            for n in self.conformance.fence_checks("codex"):
+                self.conformance.record_digest({"runtime": "codex", "version": "0.172.0", "digest": self.sha(npm),
+                                                "checks": {n: {"state": "pass"}}})
+            self.codex = [("npm", npm, "0.172.0"), ("project", planted, "0.160.0", "a")]
+            self.assertEqual(self.gb.fence_check_gaps("b"), [], "a's install holds nothing of b's")
+            got = self.gb.fence_check_gaps("a")
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("a's own codex install", got[0])
+            self.assertEqual(len(self.gb.fence_check_gaps()), 1, "with no project: every one")
+            ran = []
+            with mock.patch.object(self.conformance, "run", lambda *a, **k: ran.append(a) or {}):
+                self.assertEqual(git_rebuild.checks_command(["codex"]), 1)
+            self.assertEqual(ran, [], "never run as the owner")
+            # the same binary as a machine copy that passed: counted by its digest, nothing to run
+            self.codex = [("npm", npm, "0.172.0"), ("project", npm, "0.172.0", "a")]
+            self.assertEqual(self.gb.fence_check_gaps("a"), [])
 
     def test_a_codex_found_counts_whatever_runtime_installed_says(self):
         self.result(**{"git-fence": {"kind": "safety", "state": "pass", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})

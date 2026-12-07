@@ -364,7 +364,7 @@ def not_ready(project: str, doc: dict) -> list[str]:
         out.append(_("safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository "
                      "explicit): no project's git fence holds without it"))
     out += driver_gaps(project, doc)
-    out += fence_check_gaps()
+    out += fence_check_gaps(project)
     out += session_render_gaps(project, doc)
     out += broker_gaps(project)
     if not FINISHED:
@@ -405,7 +405,7 @@ def session_render_gaps(project: str, doc: dict) -> list[str]:
     return out
 
 
-def fence_check_gaps() -> list[str]:
+def fence_check_gaps(project: str | None = None) -> list[str]:
     """Why a switched-on project's sessions can't be counted fenced (docs/design/git-broker.md step 6d, and "Step 4,
     Codex: what is left" slice 2): for each runtime its sessions may use with
     checks that hold only switched-on projects (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence; the runtimes of
@@ -413,12 +413,15 @@ def fence_check_gaps() -> list[str]:
     pass of each, made on the platform's code as it is now, for every binary its sessions may run, by that binary's
     digest (conformance.fence_targets: every install on the machine for an adapter that lists them, else the copy its
     sessions are counted by). No binary, a binary not found, installs that can't be listed, no result, an error or
-    not-checkable refuses as a fail does: the owner runs them first with `brunna git-broker checks`. Only reads."""
+    not-checkable refuses as a fail does: the owner runs them first with `brunna git-broker checks`. project: the
+    machine's installs and that project's own (a project's own install holds that project alone, slice 5b); None:
+    every one. A project's own install is never run as the owner: one whose digest no machine copy passed is to be
+    removed, or Codex installed machine-wide. Only reads."""
     import conformance
     import runtime_ports
     out = []
     for rt in runtime_ports.switch_runtimes():
-        got = conformance.fence_gaps(rt)
+        got = conformance.fence_gaps(rt, project)
         if got is None:
             why = getattr(runtime_ports._module(rt), "installs_why", lambda: "")() or "-"
             out.append(_("the installs of {runtime} on this machine can't be listed ({why}): its sessions in a project "
@@ -427,7 +430,12 @@ def fence_check_gaps() -> list[str]:
         for t, gaps in got:
             if not gaps:
                 continue
-            if t["kind"] == "none":
+            if t.get("project"):
+                out.append(_("{project}'s own {runtime} install ({path}) has no pass recorded for its binary, and the "
+                             "platform never runs a project's binary as you: remove it from the project, or install "
+                             "the same version machine-wide and run `brunna git-broker checks {runtime}`",
+                             project=t["project"], runtime=rt, path=t.get("path") or t.get("why") or t.get("via") or "-"))
+            elif t["kind"] == "none":
                 out.append(_("no copy of {runtime} can be found to check: its sessions in a project switched on can't "
                              "be checked to be fenced", runtime=rt))
             elif not t.get("digest"):

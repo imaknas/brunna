@@ -3043,9 +3043,11 @@ def installs(projects=None) -> list[dict] | None:
     NPM_CONFIG_PREFIX too), volta's, and the global node_modules of npx (each cached run), pnpm and bun; every Codex
     home's managed daemon releases; Homebrew's formula and cask; cargo's; the desktop app's bundle and editor
     extensions that may bundle one; every `codex` on the owner's shell PATH and this process's; and each switched-on
-    project's own node_modules (projects: the registry's entries, read when not given). Each resolved to the native
-    binary it runs; one this machine can't run is left out. [{kind, path, version, via}]: path None for an install
-    whose native binary can't be told (it refuses), version None when no file names it. None when a place can't be
+    project's own node_modules (projects: the registry's entries, read when not given), walked last: an install there
+    that no machine-wide finder reached carries project (its name), and a place there that can't be read is an entry of
+    its own with that project and why, never the whole listing's failure (git-broker.md slice 5b). Each resolved to the
+    native binary it runs; one this machine can't run is left out. [{kind, path, version, via[, project, why]}]: path
+    None for an install whose native binary can't be told (it refuses), version None when no file names it. None when a place can't be
     read, the shell doesn't answer, or a bounded walk passes its cap, with why in installs_why(): the enumeration
     doesn't answer. Reads files and asks the shell; runs no Codex."""
     import hubconf
@@ -3053,21 +3055,22 @@ def installs(projects=None) -> list[dict] | None:
     out: dict = {}
     _LAST_WHY[0] = ""
 
-    def add(kind, path, version, via):
+    def add(kind, path, version, via, project=None):
         if path and _foreign(path):
             return
         key = path or f"?{via}"
-        if key not in out:
-            out[key] = {"kind": kind, "path": path, "version": version, "via": str(via)}
+        if key not in out:   # the first finder keeps it: the project walk runs last, so what the machine reaches is its
+            out[key] = {"kind": kind, "path": path, "version": version, "via": str(via),
+                        **({"project": project} if project else {})}
 
-    def npm_package(kind, package):
+    def npm_package(kind, package, project=None):
         if not _there(package):
             return
         found = [x for x in _npm_layouts(package) if not _foreign(x["path"])]
         for x in found:
-            add(kind, x["path"], x["version"], package)
+            add(kind, x["path"], x["version"], package, project)
         if not found:
-            add(kind, None, None, package)
+            add(kind, None, None, package, project)
     try:
         sh = _shell_env()
         home = pathlib.Path.home()
@@ -3118,16 +3121,6 @@ def installs(projects=None) -> list[dict] | None:
             for ext in _listdir(pathlib.Path(exts).expanduser()):
                 if ext.name.lower().startswith("openai.") or "codex" in ext.name.lower():
                     _walk(ext, add, "extension")
-        if projects is None:
-            projects = hubconf.projects()
-        import policy
-        for name, doc in sorted((projects or {}).items()):
-            if policy.git_platform(doc):
-                for root in _project_roots(name, doc):
-                    for nm in _node_modules(root):
-                        npm_package("project", nm / "@openai" / "codex")
-                        if _there(nm / ".bin" / "codex"):
-                            add("project", native_binary(nm / ".bin" / "codex"), None, nm / ".bin" / "codex")
         path = [*(x for v in sh.get("PATH", []) for x in v.split(os.pathsep)),
                 *os.environ.get("PATH", "").split(os.pathsep), *hubconf.LAUNCHD_PATH.split(os.pathsep),
                 str(hubconf.nvm_bin() or "")]
@@ -3135,6 +3128,20 @@ def installs(projects=None) -> list[dict] | None:
             f = pathlib.Path(d) / "codex"
             if d and _there(f) and shutil.which("codex", path=d):
                 add("path", native_binary(f), None, f)
+        if projects is None:
+            projects = hubconf.projects()
+        import policy
+        for name, doc in sorted((projects or {}).items()):   # last: each its own, charged to it alone (slice 5b)
+            if policy.git_platform(doc):
+                try:
+                    for root in _project_roots(name, doc):
+                        for nm in _node_modules(root):
+                            npm_package("project", nm / "@openai" / "codex", name)
+                            if _there(nm / ".bin" / "codex"):
+                                add("project", native_binary(nm / ".bin" / "codex"), None, nm / ".bin" / "codex", name)
+                except Unlistable as e:   # this project's folders alone can't be listed: it, not the machine, answers
+                    out[f"?project:{name}"] = {"kind": "project", "path": None, "version": None, "via": name,
+                                               "project": name, "why": str(e)}
     except Unlistable as e:
         _LAST_WHY[0] = str(e)
         return None

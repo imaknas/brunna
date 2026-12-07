@@ -202,6 +202,37 @@ class Installs(unittest.TestCase):
         self.assertTrue(any(x["kind"] == "path" and x["path"] is None for x in rx.installs()))
 
     @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
+    def test_a_projects_own_install_and_trouble_are_charged_to_it_alone(self):
+        """git-broker.md slice 5b: one project's unreadable folder doesn't stop the listing; an install only its walk
+        finds carries the project; one a machine-wide finder reaches stays the machine's."""
+        on = {"sandbox": True, "git": "platform"}
+        a, b = self.tmp / "a", self.tmp / "b"
+        self.npm("v24.19.0", "0.172.0")
+        _s, own = self.hoisted(a / "tool", "0.160.0")
+        b.mkdir()
+        self.projects = {"a": {"name": "a", "paths": {"workspace": str(a)}, "enforce": on},
+                         "b": {"name": "b", "paths": {"workspace": str(b)}, "enforce": on}}
+        def roots(name, doc):
+            if name == "b":
+                raise rx.Unlistable("b's folders can't be read from its entry")
+            return [pathlib.Path(doc["paths"]["workspace"])]
+        with mock.patch.object(rx, "_project_roots", roots):
+            got = rx.installs()
+        self.assertIsNotNone(got, "b's trouble is b's")
+        mine = [x for x in got if x.get("project") == "a"]
+        self.assertEqual([(x["path"], x["version"]) for x in mine], [(str(own), "0.160.0")])
+        bad = [x for x in got if x.get("project") == "b"]
+        self.assertEqual([(x["path"], x["why"]) for x in bad], [(None, "b's folders can't be read from its entry")])
+        self.assertFalse([x for x in got if x["kind"] == "npm" and x.get("project")], "the machine's stays the machine's")
+        # a project's binary the owner's PATH reaches is the machine's
+        bin_ = a / "tool" / "node_modules" / ".bin"
+        bin_.mkdir(parents=True)
+        (bin_ / "codex").symlink_to(own)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.pathdir}:{bin_}"}), \
+                mock.patch.object(rx, "_project_roots", roots):
+            got = rx.installs()
+        self.assertEqual([x.get("project") for x in got if x["path"] == str(own)], [None])
+
     def test_a_place_that_cant_be_read_makes_it_not_answer(self):
         self.npm("v24.19.0", "0.172.0")
         self.assertIsNotNone(rx.installs())
