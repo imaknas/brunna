@@ -5987,7 +5987,8 @@ answer refuses. The fenced `.codex/config.toml` is rendered for every switched-o
 `.codex` is protected whatever is installed (`ALWAYS_PROTECTED`). A Codex newly listed or newly found while a project
 is switched on marks the project until steps 1–3 below have run again for it (r7 S-f): `brunna/update-runtimes`
 (nightly) and the `codex-installs` job (hourly, the same enumeration) look; an enumeration that fails marks too. That
-mark clears when the steps have run; it never clears a mark set by the alert, which only the clean scan clears.
+mark clears when the steps have run (slice 6: the project's gaps empty, then a clean scan); it never clears a mark set
+by the alert, which only the clean scan clears.
 Before a rebuild plan exists, the periodic render gives the workspace the whole deny, so `git status` fails in place
 until the rebuild (closed, not open). `git-broker rebuild`:
 1. requires a recorded **pass** of `git-fence` (a fail, an error, not-checkable or no result each refuse) for the
@@ -6057,8 +6058,9 @@ rebuilt" or "the broker's record lists it" means that accessor's answer. Switchi
 inside it is `read`, every entry granting `write` lies inside a fenced root or the platform folder, and under each
 writable root the nested `.git` and `HEAD` names are denied in effect (r6 S2). It alerts the
 owner, tells them not to run git in that workspace until the scan is clean (N3), and marks the project; the broker then
-refuses the owner-side operations that read the project's git dir as the owner (`land`, the owner's push, the restore)
-until a scan of the git dir (`git_fence.py`'s) finds nothing and clears the mark. **A version without a pass marks
+refuses the owner-side operation that reads the project's git dir as the owner (`land`; the owner's push and the
+restore only say it, slice 6 review S9) until a clean scan of the git dir (`git_fence.py`'s, as slice 6 defines it)
+clears the mark. **A version without a pass marks
 too** (r5 S5): a turn, or a running Codex process, in a switched-on project whose Codex version has no `git-fence`
 pass marks the project the same way, and `update-runtimes` runs `git-fence` for each newly seen daemon or app version.
 The alert is evaluated from the turn's entries first, before and apart from `confinement()`'s other checks
@@ -7165,6 +7167,44 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      - a process gone closing its mark;
      - a failed listing.
    - **The MCP check:** each mode in a user, profile and managed layer, and the platform's server left out.
+
+   **The second blind design review (12-08)** found five blocking points and seven should-fix. These change the plan
+   above, and they win where its text says otherwise.
+   - **A finding is its id and its content (B1).** git_fence gives each config, hook, attributes, link and pointer
+     finding a `sha`: the sha256 of the value, body or target it read. `known`, the baseline and `finding` marks
+     compare `(id, sha)`. A rewritten value under a standing id is then a new finding.
+   - **A partial scan clears nothing (B2).** A scan with any `incomplete` finding, or an `unreadable` one at or above a
+     git dir of the project, clears no mark. A `finding` mark clears only from a complete scan.
+   - **The rebuild takes the baseline itself (B3).** After the swap, under its lock and before `finish`, the rebuild runs
+     `git_fence.scan(only=project)` and stores the result as `finding-baseline.json` beside the record. No other scan
+     sets it. A project with no baseline (a record from before this) has every finding marked once, and they clear as
+     the scans find them gone.
+   - **A version is passed only when shown passed (B4).** A turn's version is passed when at least one binary of it
+     passed and every installed one did. A missing or unreadable `cli_version` marks `no-pass`. That `cli_version` is
+     the version that created the thread, which a resumed thread keeps (runtime_codex.py: session_version).
+   - **MCP calls, measured (B5, M34b).** In code mode the rollout has the `exec` call and its output as
+     `custom_tool_call` lines. The nested MCP call shows as an `event_msg` `item_completed` whose `item` is
+     `{type: "McpToolCall", server, tool, status, result}`.
+     - The scan marks `shape` for each completed `McpToolCall` of a server other than the platform's, in any session
+       on the machine, whatever its cwd: such a server runs with the owner's authority.
+     - The rollout job also runs `config_problems`' MCP and trust part each tick. A problem appearing after the switch
+       marks `listing` (key `config`), which clears when the problem is gone.
+     - `git-fence-turn` gains `offered` and `slugs` in its digest-keyed result. A pass recorded without them makes
+       every watched turn mark `shape` until `brunna git-broker checks codex` runs again.
+     - Costs: any use of a third-party MCP server on the machine marks every switched-on project, and so does a turn
+       anywhere under `danger-full-access` or an external sandbox.
+   - **The cursor (S6)** also keeps the session id, `cli_version` and the file's birth time, and is read from the
+     start when any of them differs.
+   - **A turn's end (S7).** `open` goes false only when the turn ended (`task_complete` or `turn_aborted` with its
+     `turn_id`, or the session's next `turn_context`) and no Codex process of that session runs. A turn whose end
+     never shows stays open until its session's process is gone, as the installs job sees it.
+   - **The bound moves after the reading (S8).** `git-broker rebuild` runs the rollout scan before `begin`, so the
+     bound only moves past what has been read. It runs it again before `finish`.
+   - **An unreadable record (S9)** marks `listing` (key `switch-record`), as built.
+   - **Costs (S11).** The scan runs the owner's login shells (`_shell_env`) once per tick.
+   - **A linked `sessions/` (S12)** is followed once, by the check `_session_meta` uses. Any other link marks `listing`.
+   - **N1, N2.** The end events are named as above. A project that is OFF and no longer sandboxed drops all its marks
+     at the next git_fence run: no scan will ever clear them, and nothing serves it.
 
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
