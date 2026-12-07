@@ -6868,6 +6868,102 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    - a render that read the switch as on just before an `off` can write the pre-switch set again after `off` removed
      it; that changes only which refusal text a later switch shows;
    - `fenced` marks outlive an `off`. Each marked text held the whole fence for its own render.
+   **5b, as planned (12-08), revised after its blind design review.** Two parts: the fenced file in the repos inside a
+   switched-on project, and a project's own Codex installs charged to it alone.
+
+   **M32 (0.172.0, the stand-in endpoint, no login; scratch Codex home and repos; the profile read from
+   `turn_context`).** A trusted repo `ws` with a rendered file, holding a nested repo with its own file (`ws/nested`),
+   one without and two submodules, one with a file of its own:
+   - a session in the nested repo, or a subfolder of it, ran under `:read-only` and loaded no project file while only
+     `ws` was trusted; with `ws/nested` trusted too it loaded `ws/nested`'s file, the subfolder as well;
+   - a submodule behaved the same way: `:read-only` until trusted itself, then its own file;
+   - a nested repo or submodule with no file of its own ran under `:read-only` too, and so did the nested repo with
+     nothing trusted.
+
+   **M33 (the same world, the review's B5).** With the user's config setting `sandbox_mode = "workspace-write"`,
+   `default_permissions = ":workspace"` or `sandbox_mode = "danger-full-access"`, a session in an untrusted nested repo
+   or submodule ran under that mode (workspace-write or full access), its rendered file ignored; `ws` itself kept its
+   rendered profile. A `[profiles]` selection gave no turn in this world (unmeasured). So `:read-only` there is only
+   the default's.
+
+   So a nested repo or submodule isn't trusted through the folder holding it, and an untrusted one runs the user's
+   default. A linked worktree is trusted (M22: it takes its main repo's trust), and with no file of its own it runs
+   under the user's config. That is the hole today's refusal ("remove it for the switch") closes.
+
+   **Part 1: the fenced file in every repo inside, instead of the refusal.**
+   - **Which folders.** For a switched-on project, Codex's session folders are:
+     - the workspace;
+     - `.agent-memory` (a linked worktree of the workspace: review B3);
+     - Claude's worktrees there (`runtime_claude.session_folders(ws)[1:]`);
+     - every folder the last `look` found holding a `.git`: real repos (`known()["nested"]`) and ones whose `.git`
+       is a file or no repo (`known()["others"]`).
+
+     `look` walks only the workspace, so a repo under the runtime folder or an `allow_write` place stays refused, as
+     today (review S4). The list is read from `look`'s saved record by a helper both the renderer and the switch's
+     checks use (`runtime_ports.nested_session_folders(project)`), not by the `session_folders(workspace)` port,
+     which has no project.
+   - **The entries.** `session_config(pol, folder)` for each. A folder whose `.git` is a file `_gitfile` doesn't verify
+     as a workspace worktree (a submodule, a worktree of a nested repo, a link, junk) gets the whole deny of git
+     names, which fails git closed there (review B2). An error rendering one folder is caught for that folder alone:
+     it gets no file, and the switch's post-render check refuses it; the workspace and the others are still written.
+   - **Written safely (review B4).** Every write, check and removal opens from the workspace with the folder's path
+     relative to it (`nofollow` follows no link below its base), as `write_nested` does for Claude. A folder that is a
+     link, or under one, is said and skipped.
+   - **Judged per folder (review B1).** `foreign_controls` takes the whole record and judges each `<folder>/.codex`
+     against that folder's own entry, so the platform's files aren't foreign.
+   - **The user's default (review B5, M33).** For a switched-on project, `config_problems` refuses any user config
+     whose default isn't read-only: a top-level `sandbox_mode` other than `read-only`, `default_permissions` other
+     than `:read-only` or the platform's profile, and the same in any `[profiles]` table. It used to accept
+     `workspace-write` and `:workspace` because every repo inside carried a rendered file or was refused; with
+     untrusted folders inside, the default is what such a session runs. This machine's config sets none of them.
+   - **Trust.** The switch still requires the workspace trusted. A rendered folder counts as trusted when it is
+     trusted itself, or when `_gitfile` verifies it as a worktree of the workspace (inherited, M22); otherwise it is
+     untrusted, which is allowed, since the default is read-only. `static_confinement` and `switch_refusals` share
+     this rule (review S2).
+   - **A worktree made after the switch (review S1).** `session_worktree.make` renders Codex's fenced file into the
+     new Claude worktree too, for a switched-on project, failing closed. Any other worktree waits for the next render
+     and stays slice 6's mark.
+   - **The switch's refusal changes.** Before the rebuild's render, `switch_refusals` gets the folders that render will
+     write. A folder the rebuild's own walk (`own_projects`) finds that isn't among them (new since the last look, past
+     `NESTED_MAX`, a look that didn't finish, or under the runtime folder or an `allow_write` place) still refuses, as
+     "not covered by the last look: run render-project-settings, or remove it".
+   - **Never confined there.** A session counts as confined only in a folder whose git dir is one the broker recorded
+     (`repos.json`: the roots' `.git` the rebuild made, and a linked worktree whose gitfile's common dir is one of
+     them). In any other folder the git dir may hold what B1 runs (the owner, 12-04: such repos aren't served), so the
+     session is refused with that reason, not a TurnRefusal. `confinement` and `static_confinement` take the deepest
+     rendered folder holding the cwd (today the first).
+   - **Taken out (review S4).** A folder that leaves the look's lists keeps its record entry until its file is taken
+     out (only as written, never while it is trusted), so a file left behind is still known as the platform's. Its
+     history and `fenced` marks go with the entry.
+
+   **Part 2: a project's own installs.** `installs()` walks each switched-on project's `node_modules` (to
+   `PROJECT_DEPTH`). Today an unreadable folder or broken `codex-package.json` there makes the whole listing `None`,
+   and a junk binary there needs a pass, so one project holds every project's switch.
+   - The project walk runs last. An install it finds that a machine-wide finder (PATH, the shell's variables, the
+     global folders) already listed stays the machine's (review S3). One only it finds carries `project: <name>`.
+     Instead of `Unlistable`, an unreadable place there becomes an entry `{kind: "project", project, path: None,
+     why}`.
+   - `fence_targets(runtime, project=None)`, `fence_gaps(runtime, project=None)` and
+     `git_broker.fence_check_gaps(project=None)` keep the machine's installs and those of `project`. With no project
+     they keep every one (doctor's machine row, `git-broker checks`). `not_ready(project)` passes the project; doctor
+     says each switched-on project's own gaps on its row.
+   - A session's own binary is judged by its digest as in 5a, whoever's install it is.
+
+   **Tests:**
+   - the folders rendered for a switched-on project (`.agent-memory`, Claude's worktrees, nested, others) and none for
+     one off;
+   - each folder's mark, and each folder's file not foreign;
+   - a submodule's entries failing git closed, and one folder's render error not stopping the others;
+   - a link swapped in for a nested folder: nothing written through it;
+   - `config_problems` refusing each non-read-only default;
+   - inherited trust only for a verified worktree;
+   - the refusal before and after a look;
+   - a session in a nested repo refused, one in a linked worktree of the workspace judged as the workspace's;
+   - the deepest folder chosen;
+   - a folder leaving the lists keeping its entry until its file is out;
+   - `session_worktree.make` rendering Codex's file;
+   - `installs()` with one project's unreadable folder and a PATH-reached project binary;
+   - `fence_check_gaps` for another project unaffected.
 6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
