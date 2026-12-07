@@ -113,11 +113,24 @@ def ratchet_files() -> list[pathlib.Path]:
                   and not any(p.relative_to(ROOT).match(g) for g in RATCHET_EXEMPT_GLOBS))
 
 
+# brunna migrate-names' own --resume flag is the platform's, not Claude's: in the command's two files, and on a line
+# that names the command (or its --rollback beside it)
+OWN_RESUME_FILES = {"bin/migrate_names.py", "bin/migrate_paths.py"}
+OWN_RESUME_LINE = re.compile(r"migrate-names|--rollback")
+
+
+def own_flags_out(rel: str, text: str) -> str:
+    if rel in OWN_RESUME_FILES:
+        return re.sub(r"--resume\b", "", text)
+    return "\n".join(re.sub(r"--resume\b", "", line) if OWN_RESUME_LINE.search(line) else line
+                     for line in text.splitlines())
+
+
 def ratchet_counts() -> dict[str, int]:
     out = {}
     for f in ratchet_files():
         try:
-            text = f.read_text()
+            text = own_flags_out(str(f.relative_to(ROOT)), f.read_text())
         except (UnicodeDecodeError, OSError):
             continue
         if n := sum(len(p.findall(text)) for p, _ in RATCHET):
@@ -133,6 +146,13 @@ class TestRuntimeRatchet(unittest.TestCase):
         names = {str(p.relative_to(ROOT)) for p in ratchet_files()}
         self.assertIn("bin/sessions.py", names, "the neutral reader is scanned")
         self.assertNotIn("bin/sessions_claude.py", names)
+
+    def test_only_migrate_names_own_flag_is_left_out(self):
+        self.assertEqual(own_flags_out("bin/x.py", "run brunna migrate-names --resume\n"), "run brunna migrate-names ")
+        self.assertEqual(own_flags_out("bin/x.py", "--rollback, or --resume"), "--rollback, or ")
+        self.assertEqual(own_flags_out("bin/x.py", 'cmd += ["--resume", sid]'), 'cmd += ["--resume", sid]',
+                         "a coding agent's --resume still counts")
+        self.assertEqual(own_flags_out("bin/migrate_names.py", 'p = home / ".claude"'), 'p = home / ".claude"')
 
     def test_counts_only_go_down(self):
         base = json.loads(RUNTIME_BASELINE.read_text())
