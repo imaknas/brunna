@@ -205,5 +205,6 @@
  "no entry covers {git}": "沒有任何項目涵蓋 {git}",
  "the turn may write {root} without its git fence (nested git names and HEAD aren't denied)": "這一輪可以寫 {root},卻沒有它的 git 圍欄(巢狀的 git 名稱和 HEAD 沒有被擋)",
  "the turn holds {entry} {access}": "這一輪有 {entry} {access}",
- "{entry} grants write over {git}": "{entry} 允許寫入 {git}"
+ "{entry} grants write over {git}": "{entry} 允許寫入 {git}",
+ "the turn's pattern {entry} grants {access}": "這一輪的樣式 {entry} 給了 {access}"
 }

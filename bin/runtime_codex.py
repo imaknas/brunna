@@ -1302,29 +1302,41 @@ def git_reach(tc: dict, pol: dict, gits=()) -> list[str]:
                 out.append(_("the turn holds {entry} {access}", entry=key, access=access))
             if key == "special:root":
                 paths.setdefault("/", set()).add(access)
-        elif key.startswith("/") and not any(c in key for c in "*?["):
+        elif any(c in key for c in "*?["):
+            if access not in ("deny", "none", "read"):   # the platform's patterns only take away
+                out.append(_("the turn's pattern {entry} grants {access}", entry=key, access=access))
+        elif key.startswith("/"):
             paths.setdefault(os.path.realpath(key), set()).add(access)
+
+    def inside(a: str, b: str) -> bool:
+        return a == b or a.startswith(b.rstrip("/") + "/")
+
     roots = list(dict.fromkeys(os.path.realpath(r) for r in [pol.get("workspace"), *(pol.get("write") or [])] if r))
+    cwd = os.path.realpath(str(tc.get("cwd") or "/nonexistent"))
     have = set(entries)
-    fenced = [r for r in roots if any(f and set(f.items()) <= have for f in (
-        whole_fence(r, fence), readable_fence(r, fence, True), readable_fence(r, fence, False)))]
     writes = [k for k, a in paths.items() if "write" in a]
+    # a folder whose fence the turn holds whole (the session folder, a write place: what fence_plan renders); its
+    # patterns reach every depth below it, so a root or a write inside one is fenced too
+    fenced = [c for c in dict.fromkeys([*roots, cwd, *writes]) if any(f and set(f.items()) <= have for f in (
+        whole_fence(c, fence), readable_fence(c, fence, True), readable_fence(c, fence, False)))]
+
+    def under_fence(x: str) -> bool:
+        return any(inside(x, f) for f in fenced)
+
     dirs = list(dict.fromkeys([*(os.path.join(r, ".git") for r in roots), *(os.path.realpath(g) for g in gits)]))
     for g in dirs:
-        out += [_("{entry} grants write inside {git}", entry=k, git=g) for k in writes if k.startswith(g + "/")]
-        if any(g.startswith(r + "/") for r in fenced):   # its fence's entries deny or keep it read in effect
+        out += [_("{entry} grants write inside {git}", entry=k, git=g) for k in writes if inside(k, g)]
+        if under_fence(g) and g not in paths:   # its fence's entries deny or keep it read in effect
             continue
-        over = [k for k in paths if g == k or g.startswith(k.rstrip("/") + "/")]
+        over = [k for k in paths if inside(g, k)]
         if not over:
             out.append(_("no entry covers {git}", git=g))
-        elif "write" in paths[max(over, key=len)]:
+        elif "write" in paths[max(over, key=len)] and max(over, key=len) != g:
             out.append(_("{entry} grants write over {git}", entry=max(over, key=len), git=g))
     for r in roots:
-        if r not in fenced and any(r == w or r.startswith(w.rstrip("/") + "/") or w.startswith(r + "/")
-                                   for w in writes):
+        if not under_fence(r) and any((inside(r, w) or inside(w, r)) and not under_fence(w) for w in writes):
             out.append(_("the turn may write {root} without its git fence (nested git names and HEAD aren't denied)",
                          root=r))
-    cwd = os.path.realpath(str(tc.get("cwd") or "/nonexistent"))
     own = os.path.realpath(fence["platform_dir"]) if fence.get("platform_dir") else None
     if any(cwd == r or cwd.startswith(r + "/") for r in roots):
         out += [_("{entry} is written outside the project's folders", entry=w) for w in writes

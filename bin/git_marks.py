@@ -135,6 +135,11 @@ def _write(project: str, marks: list[dict], state) -> None:
     finally:
         os.close(fd)
     os.replace(tmp, f)
+    dfd = os.open(f.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 def add(project: str, kind: str, key: str, why: str, open: bool = False, known=(), state=None) -> bool:
@@ -151,6 +156,9 @@ def add(project: str, kind: str, key: str, why: str, open: bool = False, known=(
             if m["kind"] == kind and m["key"] == key:
                 if open and not m["open"]:
                     m.update(open=True, ended=None)
+                    _write(project, marks, state)
+                elif not m["open"] and kind not in ("listing", "finding"):   # faulted again: a scan must follow this
+                    m["ended"] = now()
                     _write(project, marks, state)
                 return False
         _write(project, marks + [{"kind": kind, "key": str(key), "at": now(), "why": str(why), "open": bool(open),

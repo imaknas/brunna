@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "bin" / "git_fence.py"
@@ -265,6 +266,25 @@ class Scan(Fixture):
         self.assertTrue(git_fence.partial(p), p["findings"])
         key = self.tmp / "state" / "git-fence" / "fingerprint-key"
         self.assertEqual(oct(key.stat().st_mode & 0o777), "0o600")
+
+    def test_the_fingerprint_key_is_made_whole_once_and_a_bad_one_is_never_used(self):
+        import git_fence
+        st = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, st, True)
+        for p in (mock.patch.object(git_fence.hubconf, "STATE", st), mock.patch.object(git_fence, "_FP_KEY", None)):
+            p.start()
+            self.addCleanup(p.stop)
+        one = git_fence.fingerprint("v")
+        key = st / "git-fence" / "fingerprint-key"
+        self.assertEqual(len(key.read_bytes()), git_fence.FP_KEY_LEN)
+        self.assertEqual(sorted(x.name for x in key.parent.iterdir()), ["fingerprint-key"], "no temp file left")
+        git_fence._FP_KEY = None
+        self.assertEqual(git_fence.fingerprint("v"), one, "the same key read back")
+        key.write_bytes(b"short")
+        git_fence._FP_KEY = None
+        for _i in range(2):   # an error every time: never cached
+            with self.assertRaises(OSError):
+                git_fence.fingerprint("v")
 
     def test_a_clean_repo_has_no_known_problem(self):
         self.git(self.ws, "worktree", "add", "-q", "-b", "w", str(self.ws / ".claude" / "worktrees" / "w"))

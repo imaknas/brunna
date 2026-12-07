@@ -239,12 +239,16 @@ git <sub> <action> 不在允許清單裡
 <option> 不接受值
 <var> 指定了 git 會寫入的檔案
 --- git_broker.py
+<what>被拒絕:<project> 被標記了(<marks>),所以它的 git 目錄可能被寫過；在每 15 分鐘一次的掃描(brunna/git-fence)確認乾淨之前，不要在裡面跑 git(brunna git-broker marks <project>)
 git <sub> 不在 commit 的 pre-commit hook 可以對進行中的 index 做的寫入裡(stage 檔案、stash 的 create、store、drop 和 apply --index、從 index checkout 路徑、apply 到 worktree、reset --hard HEAD);什麼都沒執行
 平台的 git broker 開始服務了
+<project> 被標記了(<kind>,<at>):<why>。在每 15 分鐘一次的掃描確認它的 git 目錄乾淨之前，不要在它的工作資料夾裡跑 git,也不要 land、push 或 restore 它(brunna git-broker marks <project>)
+<project> 的標記已經清掉了：它的 git 目錄掃描結果是乾淨的
 <project> 的服務和 job 在這台沒有圍起來(<why>)
 你的 git 設定裡 safe.bareRepository 不是 explicit(git config --global safe.bareRepository explicit):少了它,哪個專案的 git 圍欄都不成立
 平台的 git broker 還沒做完:<project> 的 session 還沒圍起來(第 4 步),平台替它做的 git 工作也還沒經過 broker(第 3、5 步)
 <project> 的檔案比平台檢查 git driver 的上限還多;超過的部分沒有檢查
+<project>:標記已清掉(<kind>,<at>:<why>)
 不服務 <project>:它的工作區在每個沙盒專案都能寫的暫存區;什麼都沒執行
 記憶分支只放純筆記(<what>)
 不支援 submodule(擁有者的決定)
@@ -316,6 +320,7 @@ git init 失敗:<why>
 git <sub> 在原地、在你自己的沙盒裡執行,不經過平台;什麼都沒執行
 經由平台的 git <sub> 還沒做好(git broker 之後的步驟);什麼都沒執行
 讀不到 <project> 的記憶 repo(<why>);什麼都沒執行
+;什麼都沒有執行
 這些 commit 標題不是 Conventional Commits;什麼都沒 land:
 <titles>
 <commit> 的 merge tiers 沒有通過;什麼都沒 land
@@ -581,6 +586,7 @@ git:這個程序無法證明自己是 broker 在這個 socket 上服務的專案
       brunna git-broker restore <project> --at <time>
       brunna git-broker off <project>
       brunna git-broker checks [<runtime>]…
+      brunna git-broker marks [<project>]
 <project> 的 service 不會在 sandbox 裡跑(是不是在 service_sandbox_exempt 裡?),所以它的 git 沒辦法經過平台
 <project> 的登錄檔讀不成有效的登記:先修好,再跑重建
 <other> 的資料夾(workspace、runtime 資料夾或 allow_write)就是、包含或位在 <project> 的資料夾裡:先改 <other> 的登記讓它們不重疊,再跑重建
@@ -596,6 +602,8 @@ registry 的 index 讀不到,因此 <project> 的登記不完整:先跑 registry
 --accept <path>:檢查沒有列出這一項
 --accept-detached <path>:檢查沒有列出這個 worktree
 <path>:帶過去 <n> 個 linked worktree,<d> 個留著斷開
+<project> 被標記了：在它的 git 目錄掃描確認乾淨之前，不要在裡面跑 git,它的 Codex session 也不算在圍欄裡:
+沒有專案被標記
 git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在主 checkout(<main>)跑;--check 在這裡可以用
 <project> 沒有重建;什麼都沒改:
 <name> 打不開(<why>)
@@ -620,6 +628,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在�
 <runtime> <version>(<path>):正在跑 <checks>(可能會跑很久，而且會呼叫模型)
 <runtime> <version>(<path>)是 <project> 自己裝的：不會用你的身分執行；把它從專案裡移掉，或在整台機器上裝同一個版本，再跑一次
 git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<main>)記錄
+注意:<project> 被標記了(<marks>);restore 會把現在的 git 目錄移到旁邊、不讀它，所以不要在留下來的 rebuilt-… 資料夾裡跑 git
 <project> 現在不能重建:
 <project> 可以重建(各分支的 tree 在重建時檢查):
 <name> 是連結
@@ -633,6 +642,7 @@ git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<ma
 <runtime>:找不到可以檢查的 copy
 <path> 的 <runtime>:找不到或讀不了它實際執行的 binary
 <runtime> <version>(<path>):擋住開啟專案的檢查都通過了
+<project>:沒有標記
 split index
 sparse index
 <path> 不是重建能不跟著連結打開的資料夾
@@ -682,6 +692,10 @@ render-services:<why>
 <project> 在 service_sandbox_exempt 裡;什麼都沒記
 <project> 沒有 workspace;什麼都沒記
 <project> 的 session 設定產生不出來(render-project-settings 結束碼 <code>)
+切換紀錄裡沒有開始時間
+掃描沒有掃到它
+<project>:git 設定圍欄的基準掃描沒有看到全部；之後的掃描只要找到基準以外的東西，就會標記這個專案
+<project>:沒辦法取得 git 設定圍欄的基準(<why>);接下來掃描找到的每一項都會標記它
 <project> 沒有重建;什麼都沒改:<why>
 <project>:停下來之前已經重建了:<repos>(要復原:先跑 brunna git-broker off <project>,再跑 brunna git-broker restore <project> --at <at>)
 <path> 不是平台留著的 git dir

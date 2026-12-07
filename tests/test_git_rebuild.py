@@ -647,14 +647,22 @@ class Command(unittest.TestCase):
         plan = gr.Plan("pa", self.docs["pa"], [gr.Repo(root=self.tmp / "a", workspace=True)], [], [], [])
         users = mock.patch.object(gr, "users", lambda doc, but=frozenset(): ev.append("users") or [])
         out = io.StringIO()
+        based = []
+
+        def baseline(project, pinned, state):
+            ev.append("baseline")
+            self.sw.append("baseline")
+            based.append((project, pinned, state))
         with users, contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(w, "rebuild_repo", lambda *a, **k: ev.append("rebuild") or {"git": "g", "before": "b"}):
             self.assertEqual(w.command(plan, [], broker=mock.Mock(state=self.tmp), switch=FakeSwitch(self.sw), hold_=hold,
-                                       scan_=lambda p: ev.append("scan")), 0)
-        self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "start ['svc']", "unlock", "scan"])
+                                       scan_=lambda p: ev.append("scan"), baseline_=baseline), 0)
+        self.assertEqual(ev, ["lock", "stop", "users", "rebuild", "baseline", "start ['svc']", "unlock", "scan"])
         # the switch record: rebuilding before the hold; the session settings rendered fenced inside it, before any swap
-        # (with the runtimes' own checks after that render), again after the rebuild; rebuilt last
-        self.assertEqual(self.sw, ["begin", "render", "render", "finish"])
+        # (with the runtimes' own checks after that render), again after the rebuild; the baseline after every swap and
+        # before the rebuilt record (second review B3), in the broker's state; rebuilt last
+        self.assertEqual(self.sw, ["begin", "render", "baseline", "render", "finish"])
+        self.assertEqual(based, [("pa", {"state": "rebuilding"}, self.tmp)])
         self.assertEqual(self.runtime_asked, [True])
         self.sw.clear()
         ev.clear()

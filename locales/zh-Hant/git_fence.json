@@ -58,5 +58,6 @@
  "{project}: switched off, mark dropped ({kind}: {why})": "{project}:已經關掉切換，所以拿掉這個標記({kind}:{why})",
  "the git config fence's scan found {what}": "git 設定圍欄的掃描找到:{what}",
  "{project}: no longer sandboxed, mark dropped ({kind}: {why})": "{project}:已經不在沙盒裡，所以拿掉這個標記({kind}:{why})",
- "{project} is no longer sandboxed, so its git dir won't be scanned any more, and its marks were dropped unresolved ({marks}). Something may have written its git dir: look at {project}'s .git (config, hooks) yourself before you run git there": "{project} 已經不在沙盒裡，之後不會再掃描它的 git 目錄，所以它的標記在還沒解決的情況下被拿掉了({marks})。它的 git 目錄可能被寫過：在那裡跑 git 之前，請自己先看過 {project} 的 .git(config、hooks)"
+ "{project} is no longer sandboxed, so its git dir won't be scanned any more, and its marks were dropped unresolved ({marks}). Something may have written its git dir: look at {project}'s .git (config, hooks) yourself before you run git there": "{project} 已經不在沙盒裡，之後不會再掃描它的 git 目錄，所以它的標記在還沒解決的情況下被拿掉了({marks})。它的 git 目錄可能被寫過：在那裡跑 git 之前，請自己先看過 {project} 的 .git(config、hooks)",
+ "{project}: mark cleared, its finding is in the rebuild's baseline ({why})": "{project}:標記已清除，它的發現在重建時的基準裡({why})"
 }

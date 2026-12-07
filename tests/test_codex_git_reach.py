@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "bin"))
 import policy  # noqa: E402
@@ -19,6 +20,16 @@ def entry(key, access):
         return {"path": {"type": "glob_pattern", "pattern": key}, "access": access}
     return {"path": {"type": "path", "path": key}, "access": access}
 
+
+_LANG = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})   # the assertions read English
+
+
+def setUpModule():
+    _LANG.start()
+
+
+def tearDownModule():
+    _LANG.stop()
 
 class Reach(unittest.TestCase):
     def setUp(self):
@@ -99,6 +110,52 @@ class Reach(unittest.TestCase):
         link.symlink_to(self.ws)
         got = rx.git_reach(self.turn([("special:root", "read"), (str(link), "write")], cwd=str(link)), self.pol)
         self.assertTrue(any("without its git fence" in g for g in got), got)
+
+    def test_an_exact_write_on_the_git_dir_faults_under_the_fence(self):
+        es = [(k, a) for k, a in self.platforms() if k != self.ws + "/.git"] + [(self.ws + "/.git", "write")]
+        got = rx.git_reach(self.turn(es), self.pol)
+        self.assertTrue(any("grants write inside" in g for g in got), got)
+
+    def test_a_pattern_that_grants_faults(self):
+        for pat in (self.top.as_posix() + "/**", self.ws + "/.git/**", self.ws + "/*"):
+            got = rx.git_reach(self.turn(self.platforms() + [(pat, "write")]), self.pol)
+            self.assertTrue(any("pattern" in g for g in got), (pat, got))
+
+
+class Rendered(unittest.TestCase):
+    """The platform's own rendered entries (session_entries) pass: an allow_write place inside the workspace, and a
+    session in a linked worktree of it, are under the fence of the folder that holds them."""
+
+    def setUp(self):
+        self.top = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.top, True)
+        self.ws = str(self.top / "workspace" / "p")
+        self.rt = str(self.top / "runtime" / "p")
+        os.makedirs(self.ws + "/.git/worktrees/x")
+        os.makedirs(self.rt)
+        self.fence = {"names": list(policy.GIT_FENCE_NAMES), "files": list(policy.GIT_FENCE_FILES),
+                      "platform_dir": self.ws + "/.brunna", "uv_root": None, "markers": []}
+        self.pol = {"workspace": self.ws, "write": [self.rt, self.ws + "/data"], "git_fence": self.fence}
+        for p in (mock.patch.object(rx, "_covered", return_value=True),
+                  mock.patch.object(rx, "case_sensitive", return_value=False),
+                  mock.patch.object(rx.sys, "platform", "darwin")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def turn(self, folder):
+        es = {"special:root": "read", folder: "write", **rx.session_entries(self.pol, folder)}
+        return {"cwd": folder, "sandbox_policy": {"type": "workspace-write"},
+                "permission_profile": {"file_system": {"entries": [entry(k, a) for k, a in es.items()]}}}
+
+    def test_a_session_in_the_workspace_with_a_write_place_inside_it(self):
+        self.assertEqual(rx.git_reach(self.turn(self.ws), self.pol), [])
+
+    def test_a_session_in_a_linked_worktree(self):
+        wt = self.ws + "/.claude/worktrees/x"
+        os.makedirs(wt)
+        pathlib.Path(wt, ".git").write_text(f"gitdir: {self.ws}/.git/worktrees/x\n")
+        pathlib.Path(self.ws, ".git/worktrees/x/commondir").write_text("../..\n")
+        self.assertEqual(rx.git_reach(self.turn(wt), self.pol, gits=[self.ws + "/.git/worktrees/x"]), [])
 
 
 if __name__ == "__main__":

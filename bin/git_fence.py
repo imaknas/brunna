@@ -422,32 +422,47 @@ def read_index(data: bytes, hash_len: int = 20) -> tuple[list[tuple[bytes, int]]
 # ---------- findings ----------
 
 _FP_KEY: bytes | None = None
+FP_KEY_LEN = 32
+
+
+def _fp_key() -> bytes:
+    """The fingerprint key: made once, whole (a temp file linked into place, so no reader sees it part written), 0600
+    in the platform's state, which no session reads. One that is too short is an error every time (the scan of that
+    project is then incomplete: nothing clears), never cached."""
+    global _FP_KEY
+    if _FP_KEY is not None:
+        return _FP_KEY
+    f = hubconf.STATE / "git-fence" / "fingerprint-key"
+    try:
+        key = f.read_bytes()
+    except FileNotFoundError:
+        f.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = f.with_name(f".fingerprint-key.{os.getpid()}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, os.urandom(FP_KEY_LEN))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(tmp, f)   # fails if another run made it meanwhile: theirs is read below
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(tmp)
+        key = f.read_bytes()
+    if len(key) != FP_KEY_LEN:
+        raise OSError(f"{f}: the fingerprint key isn't {FP_KEY_LEN} bytes")
+    _FP_KEY = key
+    return key
 
 
 def fingerprint(data) -> str:
-    """A finding's content (a config value, a hook's body, a pointer's target) as a keyed hash: what the marks compare
-    beside the id (git-broker.md slice 6, second review B1: a value rewritten under a standing id is a new finding). Keyed
-    with a key of the platform's own (.state/git-fence/fingerprint-key, made once, 0600), so a credential in a value
-    can't be guessed back from it."""
-    global _FP_KEY
-    if _FP_KEY is None:
-        f = hubconf.STATE / "git-fence" / "fingerprint-key"
-        try:
-            _FP_KEY = f.read_bytes()[:64]
-        except FileNotFoundError:
-            f.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            key = os.urandom(32)
-            try:
-                fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(fd, "wb") as out:
-                    out.write(key)
-                _FP_KEY = key
-            except FileExistsError:   # another run made it meanwhile
-                _FP_KEY = f.read_bytes()[:64]
-        if len(_FP_KEY) < 16:
-            raise OSError(f"{f}: the fingerprint key is too short")
+    """A finding's content (a config key's every value, a hook's body, a pointer's target) as a keyed hash: what the
+    marks compare beside the id (git-broker.md slice 6, second review B1: content rewritten under a standing id is a new
+    finding). Keyed (_fp_key), so a credential in a value can't be guessed back from it."""
     raw = data if isinstance(data, bytes) else str(data).encode("utf-8", "surrogateescape")
-    return hashlib.blake2b(raw, key=_FP_KEY, digest_size=16).hexdigest()
+    return hashlib.blake2b(raw, key=_fp_key(), digest_size=16).hexdigest()
 
 
 def finding(kind: str, where: str, **detail) -> dict:
@@ -872,8 +887,10 @@ class Scan:
                     try:
                         if e.stat(follow_symlinks=False).st_nlink > 1:
                             self.add(finding("hardlink", self.where(gd), path=r))
-                    except OSError:
-                        pass
+                    except FileNotFoundError:
+                        pass   # gone since it was listed (a lock git took and dropped): nothing left to judge
+                    except OSError as err:
+                        self.add(finding("unreadable", self.where(gd), path=r, why=str(err)))
 
     def index(self, idx: pathlib.Path, hash_len: int) -> None:
         w = self.where(idx.parent)
@@ -1148,10 +1165,10 @@ def partial(res: dict) -> bool:
     return any(f.get("kind") in ("incomplete", "unreadable") for f in res.get("findings") or [])
 
 
-def write_baseline(project: str, since: str, res: dict) -> None:
+def write_baseline(project: str, since: str, res: dict, state=None) -> None:
     """The rebuild's own scan, after its swap and under its lock (second review B3): the only one that sets it."""
     import git_marks
-    f = git_marks.path(project).parent / BASELINE
+    f = git_marks.path(project, state).parent / BASELINE
     f.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     hubconf.write_atomic(f, json.dumps({"since": since, "ids": finding_keys(res), "partial": partial(res)}))
 
@@ -1168,7 +1185,10 @@ def clear_marks(rep: dict) -> None:
             keys = finding_keys(res)
             scan = None if partial(res) else {"at": rep["at"], "ids": keys}
             answered = []
-            if git_broker.switch_state(name) != git_broker.OFF:
+            import switch_state
+            if git_broker.switch_state(name) != git_broker.OFF and switch_state.read(name) is None:
+                pass   # switched on in the registry, never rebuilt: no git dir of the platform's yet, nothing judged
+            elif git_broker.switch_state(name) != git_broker.OFF:
                 since = git_broker.bound(name)
                 if not since:
                     git_broker.mark(name, "listing", "switch-record", _("when its rebuild began can't be read from "
@@ -1181,6 +1201,10 @@ def clear_marks(rep: dict) -> None:
                         base = None
                     known = set(base.get("ids") or []) if isinstance(base, dict) and base.get("since") == since \
                         else set()
+                    # what the rebuild's baseline holds is accepted (the owner rebuilt after looking): its marks go
+                    for m in git_marks.drop(name, lambda m: m["kind"] == "finding" and m["key"] in known):
+                        print(_("{project}: mark cleared, its finding is in the rebuild's baseline ({why})",
+                                project=name, why=m["why"]))
                     by_key = {(f"{f['id']}#{f['sha']}" if f.get("sha") else f["id"]): f for f in res.get("findings") or []}
                     for k in sorted(set(keys) - known):
                         git_broker.mark(name, "finding", k, _("the git config fence's scan found {what}",
@@ -1201,18 +1225,26 @@ def clear_marks(rep: dict) -> None:
     except OSError:
         held = []
     for name in held:
-        if name not in rep.get("projects", {}) and git_broker.switch_state(name) == git_broker.OFF:
-            gone = _gm.drop(name, lambda m: True)
-            for m in gone:
-                print(_("{project}: no longer sandboxed, mark dropped ({kind}: {why})", project=name, kind=m["kind"],
-                        why=m["why"]))
-            git_broker.alert_marks(name)
-            if gone:   # not a recovery: what they stood for was never found clean (third review S5)
-                import alert
-                alert.send(_("{project} is no longer sandboxed, so its git dir won't be scanned any more, and its marks "
-                             "were dropped unresolved ({marks}). Something may have written its git dir: look at "
-                             "{project}'s .git (config, hooks) yourself before you run git there",
-                             project=name, marks="; ".join(f"{m['kind']} ({m['why']})" for m in gone[:4])))
+        try:
+            _drop_unscanned(name, rep, git_broker, _gm)
+        except Exception as e:   # noqa: BLE001 (said; the fence's own alert still goes out)
+            print(_("{project}: its marks couldn't be brought up to date ({why})", project=name,
+                    why=f"{type(e).__name__}: {e}"), file=sys.stderr)
+
+
+def _drop_unscanned(name: str, rep: dict, git_broker, _gm) -> None:
+    if name not in rep.get("projects", {}) and git_broker.switch_state(name) == git_broker.OFF:
+        gone = _gm.drop(name, lambda m: True)
+        for m in gone:
+            print(_("{project}: no longer sandboxed, mark dropped ({kind}: {why})", project=name, kind=m["kind"],
+                    why=m["why"]))
+        git_broker.alert_marks(name)
+        if gone:   # not a recovery: what they stood for was never found clean (third review S5)
+            import alert
+            alert.send(_("{project} is no longer sandboxed, so its git dir won't be scanned any more, and its marks "
+                         "were dropped unresolved ({marks}). Something may have written its git dir: look at "
+                         "{project}'s .git (config, hooks) yourself before you run git there",
+                         project=name, marks="; ".join(f"{m['kind']} ({m['why']})" for m in gone[:4])))
 
 
 def main(argv: list[str]) -> int:

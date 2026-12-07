@@ -12,6 +12,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "bin"))
 import git_marks  # noqa: E402
 
 
+_LANG = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})   # the assertions read English
+
+
+def setUpModule():
+    _LANG.start()
+
+
+def tearDownModule():
+    _LANG.stop()
+
 class Marks(unittest.TestCase):
     def setUp(self):
         self.state = pathlib.Path(tempfile.mkdtemp())
@@ -32,6 +42,17 @@ class Marks(unittest.TestCase):
                                ("access", "f:1", "2026-12-08T10:15:00")])
         self.assertEqual(json.loads(git_marks.path("p", self.state).read_text())["v"], 2)
         self.assertEqual(oct(git_marks.path("p", self.state).stat().st_mode & 0o777), "0o600")
+
+    def test_a_cause_that_faults_again_after_it_ended_waits_for_a_scan_after_that(self):
+        with self.at("2026-12-08T10:00:00"):
+            git_marks.add("p", "rollout", "f:1", "a turn wrote .git", open=True, state=self.state)
+        git_marks.close("p", "f:1", ended="2026-12-08T10:05:00", state=self.state)
+        with self.at("2026-12-08T10:20:00"):
+            self.assertFalse(git_marks.add("p", "rollout", "f:1", "again", state=self.state))
+        self.assertEqual(git_marks.read("p", self.state)[0]["ended"], "2026-12-08T10:20:00")
+        self.assertEqual(git_marks.clear("p", {"at": "2026-12-08T10:10:00", "ids": []}, state=self.state), [],
+                         "a scan between the two faults")
+        self.assertEqual(len(git_marks.clear("p", {"at": "2026-12-08T10:25:00", "ids": []}, state=self.state)), 1)
 
     def test_marks_are_per_project_and_none_reads_empty(self):
         self.assertEqual(git_marks.read("p", self.state), [])
@@ -175,10 +196,14 @@ class Readers(unittest.TestCase):
             self.assertEqual(git_rebuild.main(["restore", "p", "--at", "2026-12-08T09:00:00"]), 0)
         self.assertTrue(any("p is marked" in e for e in err), err)
 
-    def fence(self, rep, states, bounds):
+    def fence(self, rep, states, bounds, records=None):
         import git_fence
+        import switch_state
         told = []
+        rec = (lambda p, *a, **k: records.get(p)) if records is not None else \
+            (lambda p, *a, **k: {"state": "rebuilt"} if p in states else None)
         with mock.patch.object(self.gb, "alert_marks", lambda p, s=None: told.append(p) or True), \
+                mock.patch.object(switch_state, "read", rec), \
                 mock.patch.object(self.gb, "switch_state", lambda p, *a, **k: states.get(p, self.gb.OFF)), \
                 mock.patch.object(self.gb, "bound", lambda p, *a, **k: bounds.get(p)), \
                 mock.patch.object(self.gb, "last_scan", lambda p: None), \
@@ -238,6 +263,25 @@ class Readers(unittest.TestCase):
         with mock.patch.object(git_fence.hubconf, "STATE", self.state):
             self.fence({"at": "2026-12-01T08:00:00+00:00", "projects": {}}, {}, {})
         self.assertEqual(git_marks.read("p"), [])
+
+    def test_a_finding_mark_the_rebuilds_baseline_holds_is_dropped(self):
+        import git_fence
+        on, since = {"p": self.gb.REBUILT}, {"p": "2026-12-08T09:00:00+00:00"}
+        found = {"id": "a", "kind": "key", "where": "workspace", "key": "a", "sha": "2"}
+        self.fence({"at": "2026-12-08T09:10:00+00:00", "projects": {"p": {"findings": [found]}}}, on, since)
+        self.assertEqual([m["key"] for m in git_marks.read("p")], ["a#2"])
+        with mock.patch.object(git_fence.hubconf, "write_atomic", lambda f_, t: pathlib.Path(f_).write_text(t)):
+            git_fence.write_baseline("p", since["p"], {"findings": [found]})   # the owner rebuilt after looking
+        self.fence({"at": "2026-12-08T09:20:00+00:00", "projects": {"p": {"findings": [found]}}}, on, since)
+        self.assertEqual(git_marks.read("p"), [])
+
+    def test_a_switched_on_project_never_rebuilt_is_left_alone(self):
+        found = {"id": "a", "kind": "key", "where": "workspace", "key": "a", "sha": "1"}
+        self.mark()
+        self.fence({"at": "2026-12-08T10:15:00+00:00", "projects": {"p": {"findings": [found]}}},
+                   {"p": self.gb.NOT_REBUILT}, {}, records={})
+        self.assertEqual([(m["kind"], m["key"]) for m in git_marks.read("p")], [("rollout", "f:1")],
+                         "no finding mark, no can't-tell mark, and nothing cleared")
 
     def test_marks_command_shows_each_and_says_one_stands(self):
         import git_rebuild

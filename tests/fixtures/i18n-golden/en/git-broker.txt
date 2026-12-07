@@ -239,12 +239,16 @@ git <sub> <action> isn't in the allowlist
 <option> takes no value
 <var> names a file git would write
 --- git_broker.py
+<what> refused: <project> is marked (<marks>), so something may have written its git dir; don't run git in it until the scan every 15 minutes (brunna/git-fence) finds it clean (brunna git-broker marks <project>)
 git <sub> isn't one of the writes a commit's pre-commit hook may make to its in-flight index (staging, the stash's create, store, drop and apply --index, checking paths out of the index, applying to the worktree, reset --hard HEAD); nothing was run
 the platform's git broker is serving
+<project> is marked (<kind>, <at>): <why>. Don't run git in its workspace, and don't land, push or restore it, until the scan every 15 minutes finds its git dir clean (brunna git-broker marks <project>)
+<project>'s marks are cleared: a clean scan of its git dir
 <project>'s services and jobs aren't fenced here (<why>)
 safe.bareRepository isn't explicit in your git config (git config --global safe.bareRepository explicit): no project's git fence holds without it
 the platform's git broker isn't finished: <project>'s sessions aren't fenced yet (step 4), and the platform's own git work for it doesn't go through the broker (steps 3 and 5)
 <project> has more files than the platform checks for git drivers; the rest weren't checked
+<project>: mark cleared (<kind>, <at>: <why>)
 <project> isn't served: its workspace is in the temp area every sandboxed project writes; nothing was run
 a memory branch holds only plain notes (<what>)
 submodules aren't served (the owner's decision)
@@ -316,6 +320,7 @@ git through the platform can't start: <why>
 git <sub> runs in place, inside your own sandbox, not through the platform; nothing was run
 git <sub> through the platform isn't built yet (a later step of the git broker); nothing was run
 <project>'s memory repo couldn't be read (<why>); nothing was run
+; nothing was run
 these commit titles are not Conventional Commits; nothing was landed:
 <titles>
 the merge tiers didn't pass on <commit>; nothing was landed
@@ -581,6 +586,7 @@ usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--acc
        brunna git-broker restore <project> --at <time>
        brunna git-broker off <project>
        brunna git-broker checks [<runtime>]…
+       brunna git-broker marks [<project>]
 <project>'s services wouldn't run sandboxed (is it in service_sandbox_exempt?): its git can't go through the platform
 <project>'s registry file can't be read as a valid entry: fix it, then run the rebuild
 <other>'s folders (its workspace, runtime folder or allow_write) are, hold or sit inside <project>'s: change <other>'s entry so they don't, then run the rebuild
@@ -596,6 +602,8 @@ which programs run in <project>'s folders can't be found out (the process listin
 --accept <path>: the check lists no such entry
 --accept-detached <path>: the check lists no such worktree
 <path>: <n> linked worktree(s) carried, <d> left detached
+<project> is marked: until a clean scan of its git dir, don't run git in it, and its Codex sessions aren't confined:
+no project is marked
 git-broker: <root> is a linked worktree of the hub; the rebuild, the restore and off run only from the main checkout (<main>); --check works here
 <project> wasn't rebuilt; nothing was changed:
 <name> can't be opened (<why>)
@@ -620,6 +628,7 @@ programs run in <project>'s folders (<who>): close its sessions and stop what ru
 <runtime> <version> (<path>): running <checks> (this may take long, and makes model runs)
 <runtime> <version> (<path>) is <project>'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again
 git-broker: <root> is a linked worktree of the hub; checks are recorded only from the main checkout (<main>)
+note: <project> is marked (<marks>); the restore moves its current git dir aside without reading it, so don't run git in the kept rebuilt-… folder
 <project> can't be rebuilt now:
 <project> can be rebuilt (the branches' trees are checked during the rebuild):
 <name> is a link
@@ -633,6 +642,7 @@ the platform's state can't be compared with <path> (<why>)
 <runtime>: no copy of it can be found to check
 <runtime> at <path>: the binary it runs can't be found or read
 <runtime> <version> (<path>): every check that holds switched-on projects has passed
+<project>: no marks
 a split index
 a sparse index
 <path> isn't a folder the rebuild can open without following a link
@@ -682,6 +692,10 @@ render-services: <why>
 <project> is in service_sandbox_exempt; nothing was recorded
 <project> has no workspace; nothing was recorded
 <project>'s session settings couldn't be rendered (render-project-settings exited <code>)
+the switch record has no start time
+the scan didn't reach it
+<project>: the git config fence's baseline scan didn't see everything; a later scan's findings beyond it will mark the project
+<project>: the git config fence's baseline couldn't be taken (<why>); every finding of the next scans will mark it
 <project> wasn't rebuilt; nothing was changed: <why>
 <project>: rebuilt before it stopped: <repos> (undo with brunna git-broker restore <project> --at <at>, after brunna git-broker off <project>)
 <path> isn't a kept git dir of the platform's
