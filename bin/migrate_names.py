@@ -1017,9 +1017,23 @@ def _git_configs(j: dict, pairs, back: bool = False) -> None:
         text = f.read_text()
         if (new := mp.rewrite(text, pairs)) != text:
             hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+    # the config repo's hooks path: the value it had before (or none) journalled before it is set; back, that value
     cfg = hubconf.config_dir()
-    if (cfg / ".git").is_dir():
-        _git(cfg, "config", "core.hooksPath", str(hubconf.MAIN / "githooks" / "config"))
+    if not (cfg / ".git").is_dir():
+        return
+    rw = j.setdefault("rewrites", {})
+    if back:
+        if "hooks_path" in rw:
+            was = rw["hooks_path"]
+            _git(cfg, "config", *(["core.hooksPath", was] if was is not None else ["--unset", "core.hooksPath"]))
+            rw.pop("hooks_path")
+            save(j)
+        return
+    if "hooks_path" not in rw:
+        r = _git(cfg, "config", "--get", "core.hooksPath")
+        rw["hooks_path"] = r.stdout.strip() if r.returncode == 0 else None
+        save(j)
+    _git(cfg, "config", "core.hooksPath", str(hubconf.MAIN / "githooks" / "config"))
 
 
 def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:

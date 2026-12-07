@@ -546,6 +546,39 @@ class MaintenanceMark(Base):
         self.assertGreater(self.until(), time.time() + 1800)
 
 
+class ConfigHooksPath(Base):
+    """The config repo's core.hooksPath: set to the new checkout's hooks, and back to what it was (or to none)."""
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.tmp / "config"
+        self.cfg.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.cfg)], check=True)
+        for p in (mock.patch.object(hubconf, "config_dir", return_value=self.cfg), mock.patch.object(mn, "save")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.j = {"plan": {"platform_repos": []}}
+
+    def hooks_path(self):
+        r = mn._git(self.cfg, "config", "--get", "core.hooksPath")
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def round_trip(self):
+        with mock.patch.object(hubconf, "MAIN", self.tmp / "new-co"):
+            mn._git_configs(self.j, [])
+        self.assertEqual(self.hooks_path(), str(self.tmp / "new-co" / "githooks" / "config"))
+        with mock.patch.object(hubconf, "MAIN", self.tmp / "old-co"):
+            mn._git_configs(self.j, [], back=True)
+
+    def test_a_hooks_path_of_the_owners_comes_back(self):
+        mn._git(self.cfg, "config", "core.hooksPath", "/the/owners/hooks")
+        self.round_trip()
+        self.assertEqual(self.hooks_path(), "/the/owners/hooks")
+
+    def test_none_before_is_none_after(self):
+        self.round_trip()
+        self.assertIsNone(self.hooks_path())
+
+
 class ImportsUpFront(unittest.TestCase):
     def test_no_platform_module_is_imported_inside_a_function(self):
         """A step renames the running checkout away: an import afterwards fails (an interrupted --rollback run again)."""

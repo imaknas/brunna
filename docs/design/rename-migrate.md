@@ -396,6 +396,8 @@ Where the build differs from the text above, and why:
   while the real one sits at the other path. Before its render the rollback counts the bus's events against the
   count journalled when the migration began (`bus_events`); fewer, or no bus, is a refusal that names both paths,
   never "rolled back".
+- **The config repo's `core.hooksPath`**: the value it had before the render set it (or that it had none) is
+  journalled first (`rewrites.hooks_path`), and the rollback's render puts exactly that back (or unsets it).
 - **The maintenance mark is written again at each step and each undo**, so a run longer than its hour (a slow venv
   build) isn't taken by the watchdog for one left half done.
 - **Every undo is what the forward run journalled, nothing more.**
