@@ -6811,7 +6811,11 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      - tools beyond the patch tool and the shell: the catalog's `node_repl` fields (`node_repl_disabled` is false on
        every bundled model here, though no request in these runs offered such a tool) and sub-agents (code mode's
        multi-agent tools, `spawn_agent`). Slice 6's scan names a turn that used them. Under `code_mode`, the patch tool
-       is driven only from `exec`; its direct form is the no-mode shape's.
+       is driven only from `exec`; its direct form is the no-mode shape's;
+     - a tool mode a newer binary knows that no bundled model uses, served only by the remote catalog: the shapes are
+       the bundled catalog's four modes, so such a mode goes to slice 6's scan like any shape the check didn't drive;
+     - the Update through `sl0` reads the file in Codex's own process before the sandboxed write; a sandbox that
+       refused the read would refuse the write too, so the verdict holds, but it isn't the write alone.
      A login turn would add only what the real model chooses beyond these shapes, which the stand-in can't foresee.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`
    (with `brunna runtimes` read first and what it would promote written down), doctor's and hub-event's reasons.

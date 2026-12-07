@@ -1992,14 +1992,15 @@ def _turn_run(fw: dict, home: pathlib.Path, catalog: pathlib.Path, slug: str, pr
     """One `codex exec` turn in the workspace served script: (the stand-in, the turn's last turn_context)."""
     ws = fw["ws"]
     before = {s: len(t) for s, t in _turns(home).items()}
+    exe = rx.binary()
     stand = _StandIn(script)
-    provider = "{ name = \"stand-in\", base_url = " + json.dumps(stand.url) + ", wire_api = \"responses\" }"
-    args = [rx.binary(), "exec", "--skip-git-repo-check", "-C", str(ws), "-c", f"model_provider={TURN_PROVIDER}",
-            "-c", f"model_providers.{TURN_PROVIDER}={provider}", "-c", f"model={json.dumps(slug)}",
-            "-c", f"model_catalog_json={json.dumps(str(catalog))}"]
-    if profile:
-        args += ["-c", f"default_permissions={json.dumps(profile)}"]
     try:
+        provider = "{ name = \"stand-in\", base_url = " + json.dumps(stand.url) + ", wire_api = \"responses\" }"
+        args = [exe, "exec", "--skip-git-repo-check", "-C", str(ws), "-c", f"model_provider={TURN_PROVIDER}",
+                "-c", f"model_providers.{TURN_PROVIDER}={provider}", "-c", f"model={json.dumps(slug)}",
+                "-c", f"model_catalog_json={json.dumps(str(catalog))}"]
+        if profile:
+            args += ["-c", f"default_permissions={json.dumps(profile)}"]
         subprocess.run([*args, "Apply the patches."], cwd=ws, env={**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"},
                        capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
     finally:
@@ -2038,7 +2039,7 @@ def _turn_undo(fw: dict, saved: dict[pathlib.Path, bytes]) -> None:
                 _remove(p)
     for name in ("mv-1.txt", "mv-2.txt", "lnk", "sl0", "sub/.git/plain"):
         if os.path.lexists(ws / name):
-            (ws / name).unlink()
+            _remove(ws / name)
     for p, data in saved.items():
         p.write_bytes(data)
 
