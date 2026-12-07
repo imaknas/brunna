@@ -1029,11 +1029,18 @@ def _git_configs(j: dict, pairs, back: bool = False) -> None:
             rw.pop("hooks_path")
             save(j)
         return
-    if "hooks_path" not in rw:
+    journal_hooks_path(j)
+    _git(cfg, "config", "core.hooksPath", str(hubconf.MAIN / "githooks" / "config"))
+
+
+def journal_hooks_path(j: dict) -> None:
+    """The config repo's core.hooksPath as it was before the render (init sets it too), or that it had none: once."""
+    cfg = hubconf.config_dir()
+    rw = j.setdefault("rewrites", {})
+    if (cfg / ".git").is_dir() and "hooks_path" not in rw:
         r = _git(cfg, "config", "--get", "core.hooksPath")
         rw["hooks_path"] = r.stdout.strip() if r.returncode == 0 else None
         save(j)
-    _git(cfg, "config", "core.hooksPath", str(hubconf.MAIN / "githooks" / "config"))
 
 
 def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
@@ -1452,6 +1459,7 @@ def do_render(j: dict, back: bool = False) -> None:
             w.unlink()
     units = Units()
     if not back:
+        journal_hooks_path(j)
         for label in units.platform():
             if other_spelling(label):
                 units.remove(label)

@@ -587,6 +587,14 @@ class ConfigHooksPath(Base):
         self.round_trip()
         self.assertIsNone(self.hooks_path())
 
+    def test_the_value_from_before_the_render_is_the_one_kept(self):
+        """init, in the render, sets the hooks path before the configs are rewritten: what was there before it is
+        what comes back."""
+        mn.journal_hooks_path(self.j)
+        mn._git(self.cfg, "config", "core.hooksPath", "/set/by/init")
+        self.round_trip()
+        self.assertIsNone(self.hooks_path())
+
 
 class ImportsUpFront(unittest.TestCase):
     def test_no_platform_module_is_imported_inside_a_function(self):
