@@ -15,7 +15,7 @@ brunna migrate-names' plan, its --verify, and doctor's one look at an instance w
                               searched for all the same, without following any link
   blocking(hits, after) -> [hit]
                               what refuses: unknown always; after the move, every hit that isn't history
-  stamp() / write_stamp(release)
+  stamp() / write_stamp(release, how, kept)
                               the migrated stamp (hubconf.migrated_stamp()): later releases check it instead of running
                               the inventory again
 
@@ -39,7 +39,6 @@ import names  # noqa: E402
 _ = i18n.domain(__file__)
 
 CLASSES = ("moved", "rewritten", "rebuilt", "owner's", "foreign", "history", "unknown")
-MAX_TEXT = 2 << 20   # a file bigger than this isn't a settings file: not read
 BLOCKS_AFTER = ("moved", "rewritten", "rebuilt", "owner's", "foreign", "unknown")
 
 
@@ -131,7 +130,8 @@ def platform_repos(checkout: pathlib.Path) -> list[dict]:
 
 
 def layout() -> dict:
-    """The plan, from the instance as it is now (hubconf's paths, read at import)."""
+    """The plan, from the instance as it is now (hubconf's paths, read at import). A move the owner declined (the
+    checkout, the origin; the migrated stamp's "kept") isn't planned again."""
     po, pn = names.old("product"), names.new("product")
     checkout = hubconf.MAIN.resolve()
     inst = hubconf.instance_home()
@@ -156,6 +156,9 @@ def layout() -> dict:
         "config": str(hubconf.config_dir()),
         "secrets": str(hubconf.secrets_dir()),
     }
+    for key in (stamp() or {}).get("kept") or []:
+        if key in ("checkout", "origin") and plan[key].get("old") in (stamp() or {}).get("kept_paths", {}).get(key, []):
+            plan[key]["new"] = None
     # a folder inside another that moves goes with it: its own entry is only the setting that names it
     for key in ("bus", "evals"):
         old = plan[key]["old"]
@@ -208,15 +211,34 @@ def needles(plan: dict, after: bool = False) -> list[tuple[str, re.Pattern]]:
     return out
 
 
+class Unread(str):
+    """Why a file that is there couldn't be read (said as a hit: a file passed over isn't a clean one)."""
+
+
 def _read_text(p: pathlib.Path) -> str | None:
+    """The file's text; None when it isn't there, isn't a regular file, is binary or can't be read (_read_or_why says
+    which). A link is read through to the file it names, without changing anything."""
+    got = _read_or_why(p)
+    return None if got is None or isinstance(got, Unread) else got
+
+
+def _read_or_why(p: pathlib.Path) -> str | Unread | None:
+    """The file's text; None when it isn't there, isn't a file, or is binary (not a text the platform writes); Unread
+    when it is a file that couldn't be read (a link to nothing readable, no permission)."""
     try:
-        if p.is_symlink() or not p.is_file() or p.stat().st_size > MAX_TEXT:
+        if not os.path.lexists(p):
             return None
-        data = p.read_bytes()
-    except OSError:
-        return None
-    if b"\0" in data[:8192]:
-        return None
+        if p.is_symlink() and not p.exists():
+            return Unread(_("not read: a link to {target}, which isn't there", target=os.readlink(p)))
+        if not p.is_file():
+            return None
+        with open(p, "rb") as fh:
+            head = fh.read(8192)
+            if b"\0" in head:
+                return None
+            data = head + fh.read()
+    except OSError as e:
+        return Unread(_("not read: {error}", error=e.strerror or e))
     return data.decode("utf-8", "replace")
 
 
@@ -226,9 +248,11 @@ def find(text: str, ndl) -> list[int]:
 
 
 def _file_hits(p: pathlib.Path, cls: str, ndl, show: bool = True) -> list[dict]:
-    text = _read_text(p)
+    text = _read_or_why(p)
     if text is None:
         return []
+    if isinstance(text, Unread):
+        return [hit(cls, p, str(text))]
     lines = find(text, ndl)
     if not lines:
         return []
@@ -273,8 +297,11 @@ def _rules_hits(folder: pathlib.Path, ndl) -> list[dict]:
     out = []
     for name in runtime_ports.rules_file_names():
         f = folder / name
-        text = _read_text(f)
+        text = _read_or_why(f)
         if text is None:
+            continue
+        if isinstance(text, Unread):
+            out.append(hit("owner's", f, str(text)))
             continue
         inside, mine, theirs = False, [], []
         begins = {names.block(s)[0] for s in names.all("marker")}
@@ -432,18 +459,28 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
     tools = runtime_ports.tool_folders()
     for p in plan["projects"]:
         ws = pathlib.Path(p["workspace"])
-        step = repo_names.plan(p["common"], ws, po, pn)
+        # a fenced project's live workspace folder is the new spelling's (policy.platform_dir): an old one beside it is
+        # stale, the owner's to look at, never a refusal of the whole migration
+        step = repo_names.plan(p["common"], ws, po, pn, stale=bool(p.get("fenced")))
         if step["refused"]:
             out.append(hit("unknown", ws, step["refused"]))
         elif step["steps"]:
             out.append(hit("moved", ws, _("{n} of the platform's folders or refs in the old spelling",
                                           n=len(step["steps"]))))
-        for t in tools:
-            folder = ws / t
-            if folder.is_dir() and not folder.is_symlink():
-                for f in sorted(folder.iterdir()):
-                    if f.is_file() and not f.is_symlink():
-                        out += _file_hits(f, "rebuilt", ndl)
+        for k in step.get("kept") or []:
+            out.append(hit("foreign", k, _("the old spelling's folder beside the live one, unused since the project's "
+                                           "switch: left; look at it and delete it")))
+        tops = [ws, *(t for _a, t in repo_names.worktree_tops(pathlib.Path(p["common"])) if t.is_dir())]
+        for top in tops:
+            for t in tools:
+                folder = top / t
+                if folder.is_dir() and not folder.is_symlink():
+                    for f in sorted(folder.iterdir()):
+                        if f.is_file() or f.is_symlink():
+                            out += _file_hits(f, "rebuilt", ndl)
+            if top != ws:
+                out += _rules_hits(top, ndl)
+                out += _link_hits(top, ndl)
         out += _rules_hits(ws, ndl)
         out += _link_hits(ws, ndl)
         if hooks:
@@ -496,10 +533,20 @@ def stamp() -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
-def write_stamp(release: str, how: str) -> None:
-    hubconf.write_atomic(hubconf.migrated_stamp(), json.dumps(
-        {"release": release, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "by": how},
-        indent=1) + "\n")
+def write_stamp(release: str, how: str, kept: dict | None = None) -> None:
+    """kept: {key: path} of a move the owner declined (the checkout, the origin), so that layout() doesn't plan it again
+    at that path. A stamp written again keeps the ones it had."""
+    was = stamp() or {}
+    paths = {k: list(v) for k, v in (was.get("kept_paths") or {}).items() if isinstance(v, list)}
+    for k, path in (kept or {}).items():
+        paths.setdefault(k, [])
+        if path not in paths[k]:
+            paths[k].append(path)
+    doc = {"release": release, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "by": how}
+    if paths:
+        doc["kept"] = sorted(paths)
+        doc["kept_paths"] = paths
+    hubconf.write_atomic(hubconf.migrated_stamp(), json.dumps(doc, indent=1) + "\n")
 
 
 def clean_now() -> tuple[bool, list[dict]]:

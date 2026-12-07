@@ -56,6 +56,37 @@ class Interrupts(e2e.Base):
         self.assertEqual(json.loads(sim.read_text())[web], "stopped", "started by the migration")
         self.assertEqual(self.journal()["units_off"], [web])
 
+    @unittest.skipUnless(e2e.mf.Instance._can_sandbox() and sys.platform == "darwin", "a fenced project: macOS")
+    def test_a_fenced_projects_stale_old_folder_is_left_and_named(self):
+        """Its live workspace folder is the new spelling's; an old one beside it holding more than caches doesn't refuse
+        the whole migration: it is left, said, and --verify names it until the owner deletes it."""
+        ws = self.home / "workspace" / "gamma"
+        (ws / f".{OLD}" / "outbox").mkdir(parents=True)
+        (ws / f".{OLD}" / "outbox" / "old.json").write_text("{}\n")
+        rc, out = self.migrate()
+        self.assertEqual(rc, 0, out)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(self.journal()["status"], "verify-failed")
+        self.assertIn(str(ws / f".{OLD}"), out)
+        self.assertTrue((ws / f".{OLD}" / "outbox" / "old.json").is_file(), "left as it was")
+        self.assertTrue((ws / f".{NEW}" / "outbox" / "note.json").is_file())
+        import shutil
+        shutil.rmtree(ws / f".{OLD}")
+        rc, out = self.migrate("--verify")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_projects_linked_worktree_settings_are_verified(self):
+        """The coding agents' settings in a project's linked worktree are looked at by --verify too."""
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        f = self.home / "workspace" / "alpha-wt" / ".claude" / "settings.local.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('{"hooks": {"x": "%s/bin/hook"}}\n' % (self.home / OLD))
+        rc, out = self.migrate("--verify")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("alpha-wt", out)
+
     def test_a_stop_inside_the_settings_step(self):
         cfg = self.home / f".{NEW}" / "config"
         for point in ("settings:written", "settings:removed"):

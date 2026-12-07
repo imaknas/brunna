@@ -88,6 +88,38 @@ class Pieces(unittest.TestCase):
             inv.write_stamp("v1.0.0", "init")
             self.assertEqual(inv.stamp()["release"], "v1.0.0")
 
+    def test_a_file_that_cant_be_read_is_named(self):
+        """Never passed over in silence: a big file is read whole, a dangling link or an unreadable file is a hit."""
+        ndl = self.ndl()
+        big = self.home / "big.txt"
+        big.write_text("x" * (3 << 20) + f"\n{self.old}/bin\n")
+        self.assertEqual(len(inv._file_hits(big, "owner's", ndl)), 1)
+        dangling = self.home / "gone.md"
+        os.symlink(self.home / "nowhere", dangling)
+        got = inv._file_hits(dangling, "owner's", ndl)
+        self.assertEqual(len(got), 1)
+        self.assertIn("nowhere", got[0]["what"])
+        linked = self.home / "linked.md"
+        (self.home / "target.md").write_text(f"{self.old}/x\n")
+        os.symlink(self.home / "target.md", linked)
+        self.assertEqual(len(inv._file_hits(linked, "owner's", ndl)), 1, "a link is read through to its file")
+        if os.geteuid() != 0:
+            locked = self.home / "locked.json"
+            locked.write_text("{}")
+            os.chmod(locked, 0)
+            self.addCleanup(os.chmod, locked, 0o600)
+            self.assertEqual(len(inv._file_hits(locked, "owner's", ndl)), 1)
+
+    def test_a_declined_move_is_kept_in_the_stamp(self):
+        st = self.home / "state"
+        with mock.patch.object(hubconf, "STATE", st), mock.patch.object(hubconf, "MAIN", pathlib.Path(self.old)):
+            os.makedirs(self.old)
+            self.assertIsNotNone(inv.layout()["checkout"]["new"])
+            inv.write_stamp("v1.0.0", "migrate-names", {"checkout": self.old})
+            self.assertIsNone(inv.layout()["checkout"]["new"], "the owner's no holds once the journal is gone")
+            inv.write_stamp("v1.0.1", "doctor")
+            self.assertIsNone(inv.layout()["checkout"]["new"], "a stamp written again keeps it")
+
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]
         self.assertEqual([h["cls"] for h in inv.blocking(hits, False)], ["unknown"])

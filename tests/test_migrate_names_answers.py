@@ -40,6 +40,12 @@ class Answers(e2e.Base):
         self.assertTrue((h / OLD).is_dir() and not (h / OLD).is_symlink(), "--finish leaves the checkout")
         self.assertFalse(os.path.lexists(h / "git-origin" / f"{OLD}.git"), "the origin's link is gone")
         self.assertEqual(self.journal()["status"], "finished")
+        # with the journal finished, the plan is made from the instance again: the checkout's no still holds
+        rc, out = self.migrate("--verify")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(f"{h / NEW}", out, "the checkout's move isn't planned again")
 
     def test_no_to_the_origin(self):
         h = self.home

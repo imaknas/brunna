@@ -11,5 +11,8 @@
  "the old command's wrapper: removed": "舊指令的包裝:會移除",
  "{n} of the platform's folders or refs in the old spelling": "平台的資料夾或 ref 有 {n} 個還是舊拼法",
  "the old command's wrapper is still there": "舊指令的包裝還在",
- "the MCP server registered as {name}": "以 {name} 註冊的 MCP server"
+ "the MCP server registered as {name}": "以 {name} 註冊的 MCP server",
+ "not read: a link to {target}, which isn't there": "沒有讀:這是指向 {target} 的連結,而那裡沒有東西",
+ "not read: {error}": "沒有讀:{error}",
+ "the old spelling's folder beside the live one, unused since the project's switch: left; look at it and delete it": "舊拼法的資料夾跟在用的那個並排著,專案切換之後就沒用過:留著沒動;請看過之後把它刪掉"
 }

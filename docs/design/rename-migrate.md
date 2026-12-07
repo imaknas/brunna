@@ -299,7 +299,10 @@ Where the build differs from the text above, and why:
 - **A new folder that holds only caches gives way.** A fenced project gets `<workspace>/.brunna/tmp` from the renderers
   since the switch, so both spellings are there on a real instance. When the new-spelling folder holds only caches
   (`tmp` and `test` at the workspace level, `cache`, `test-output`, `tmp` in a git dir), it is deleted and the old one
-  renamed into its place; anything else in both still refuses.
+  renamed into its place; anything else in both still refuses, save a fenced project's workspace folder: its live one
+  is the new spelling's (`policy.platform_dir`), so an old one beside it holding more than caches is stale. It is left
+  where it is and said, and the inventory classes it *foreign* (left for the owner to look at, named by `--verify`
+  until it is deleted), instead of refusing the whole migration.
 - **The settings (3.2, 3.3).** The bus and evals steps rename their folder and rewrite that one value; the settings step
   renames the file (through `commit-hub-files.sh`); each later step that moves a folder (the instance, the checkout,
   the origin) rewrites the values under it right after the move. The render step commits the result. The original text
@@ -317,6 +320,12 @@ Where the build differs from the text above, and why:
   layout as it is (the links keep the old paths working), and can be run again.
 - **The re-render (4)** also rebuilds the registry's index (`registry.py check --rebuild`), which names the config
   folder it was built from and otherwise refuses every `config apply` after the instance moved.
+- **The inventory reads what it can't pass over.** A file is read whole whatever its size (only a binary one, NUL in
+  its first 8 KiB, isn't a text the platform writes), a link is read through to its file, and a link to nothing or a
+  file that can't be read is a hit of its own ("not read"), never skipped. A project's linked worktrees are looked at
+  like its main checkout: the coding agents' settings folders, the rules files, the links at the top. A move the owner
+  declined (the checkout, the origin) is written into the migrated stamp (`kept_paths`), and `layout()` doesn't plan
+  it again: after `--finish`, `--verify`, doctor and `--apply` work from the instance alone.
 - **The inventory.** The texts rendered for a runtime's sessions (`.state/rendered-settings/sessions/<project>.<runtime>/
   <sha>.txt`) are history: the record a session that started under one is checked against. The sandbox policy denies
   every entry under `git_origin` by name, the link at the origin's old path included, and that deny is wanted, so
@@ -416,7 +425,8 @@ Where the build differs from the text above, and why:
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,
   `_resume*.py`, `_rollback*.py`, `_rollback_render.py` (links, configs, user files and the stamp after a rollback;
   doctor mid-migration; pairs an abandoned rollback left), `_answers.py` (a no to the checkout or the origin) and `_interrupts.py` (a stop inside the
-  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`, a unit the owner had stopped) run it; the fixture has a project already on the
+  settings step, `--verify`/`--finish` before the start, an unreadable `.claude.json`, a unit the owner had stopped, a
+  fenced project's stale old folder, a linked worktree's settings) run it; the fixture has a project already on the
   new names (`delta`), which neither the migration nor a rollback may touch, and gives the fenced one a live
   `<workspace>/.brunna`, on macOS and on Linux (`bin/linux-test`), and
   `tests/test_migrate_names_units.py` pins the service-manager commands against a stand-in, the run lock, the path

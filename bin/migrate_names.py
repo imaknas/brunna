@@ -1476,7 +1476,12 @@ def verify(j: dict | None) -> int:
         say(_("✗ {n} {n:place|places} still use the old names; put them right and run {cli} migrate-names --verify "
               "again, or --rollback", n=len(bad), cli=names.current("cli")))
         return FAILED
-    inv.write_stamp(upgrade.describe(), "migrate-names")
+    kept = {}
+    if j:   # a move the owner declined stays declined: layout() reads it from the stamp once the journal is gone
+        for key in ("checkout", "origin"):
+            if not (j.get("answers") or {}).get(key) and (old := (j["plan"].get(key) or {}).get("old")):
+                kept[key] = old
+    inv.write_stamp(upgrade.describe(), "migrate-names", kept)
     if j:
         j["status"] = "verified"
         mark_done(j, "verify")
