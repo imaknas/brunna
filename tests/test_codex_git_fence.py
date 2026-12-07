@@ -223,6 +223,23 @@ class Rendering(Fenced):
         self.assertEqual(rc.fence_entries(self.pol(), self.ws), {})
 
 
+class FencedMark(Fenced):
+    def test_the_rendered_text_holds_the_fence_and_one_that_overrides_an_entry_doesnt(self):
+        """render-project-settings' `fenced` mark (slice 5a) on what session_config really writes."""
+        self.record(self.ws / ".git")
+        pol = self.fpol()
+        text = rc.session_config(pol, self.ws)
+        self.assertTrue(rc.fenced_text(text, pol, self.ws))
+        self.assertFalse(rc.fenced_text(rc.session_config(self.pol(), self.ws), self.pol(), self.ws), "no fence: no mark")
+        self.assertFalse(rc.fenced_text(rc.session_config(self.pol(), self.ws), pol, self.ws),
+                         "a text rendered without the fence, judged against the fence")
+        key, val = next(iter(rc.fence_entries(pol, self.ws).items()))
+        changed = text.replace(f"{json.dumps(key)} = {json.dumps(val)}", f"{json.dumps(key)} = \"write\"")
+        self.assertNotEqual(changed, text)
+        self.assertFalse(rc.fenced_text(changed, pol, self.ws), "an entry of the fence overridden")
+        self.assertFalse(rc.fenced_text("not toml [", pol, self.ws))
+
+
 class Environment(Fenced):
     def test_path_socket_and_the_shells_startup(self):
         pol = self.fpol()
@@ -337,9 +354,9 @@ class Rules(unittest.TestCase):
 class Confinement(tc.World):
     def test_a_switched_on_projects_session_is_refused_naming_the_proxy(self):
         on = {"proj": {"enforce": {"sandbox": True, "git": "platform"}}}
-        with mock.patch.object(hubconf, "projects", lambda: on), mock.patch.object(rc, "unconfined", lambda project=None: None), \
+        with mock.patch.object(hubconf, "projects", lambda: on), mock.patch.object(rc, "unconfined", lambda project=None, state=None: None), \
                 mock.patch.object(rc, "static_confinement", lambda *a, **k: None), \
-                mock.patch.object(rc, "version_confinement", lambda v: None):
+                mock.patch.object(rc, "version_confinement", lambda v, project=None, exe=None, state=None: None):
             ok, why = rc.confinement("proj", self.ws, self.ws, None, "0.172.0")
         self.assertFalse(ok)
         self.assertIn("network proxy", why)

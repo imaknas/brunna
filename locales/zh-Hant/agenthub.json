@@ -458,5 +458,8 @@
  "brunna git-broker off {project}": "brunna git-broker off {project}",
  "docs/design/git-broker.md, \"Step 6\"": "docs/design/git-broker.md 的 \"Step 6\"",
  "{project}: {n} {runtime} {n:session|sessions} of the last day started before the git broker was switched on, and {n:was|were} given nothing after that": "{project}:過去一天有 {n} 個 {runtime} session 是在 git broker 切換之前開的，之後就什麼都沒給它們",
- "close them and open new ones": "把它們關掉，再開新的"
+ "close them and open new ones": "把它們關掉，再開新的",
+ "the installs of {runtime} can't be listed": "列不出 {runtime} 的安裝",
+ "no copy of {runtime} is found on this machine": "這台機器上找不到任何一份 {runtime}",
+ "a {runtime} install ({kind}) can't be found or read": "有一份 {runtime} 的安裝({kind})找不到或讀不了"
 }

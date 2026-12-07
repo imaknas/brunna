@@ -484,6 +484,20 @@ class ThroughTheHook(ti.Bus):
             self.assertEqual(ended, [sid])
             self.assertIn("refused:codex", self.he.LOG.read_text().splitlines()[-1], "never served again")
 
+    def test_a_pre_switch_turn_is_marked_with_its_kind(self):
+        """git-broker.md "Confined" (slice 5a): a session started before its project was switched on is marked so,
+        and doctor counts those apart."""
+        self.he._workspace = lambda cwd: self.ws
+        sid = f"codex:{SID}"
+        with ti.hub_json(installed=["claude", "codex"]), \
+                mock.patch.object(self.he, "_as_project", lambda *a: {}), \
+                mock.patch.object(self.he.project_git, "sandbox_of", lambda cwd: ("proj", {"name": "proj"})), \
+                self.confined((False, runtime_ports.PreSwitch("started before proj was switched on"))):
+            out = self.he.handle("prompt", self.hook("user_prompt_submit.json"), name="codex")
+        self.assertIn("switched on", out)
+        mark = json.loads(hubconf.session_file(sid, self.he.UNCONFINED).read_text())
+        self.assertEqual((mark["kind"], mark["project"]), ("pre-switch", "proj"))
+
     def test_as_the_project_it_names_its_runtime_and_gets_the_rules(self):
         """S5: rules joins the handlers run as the project, and the inner run loads the runtime's adapter."""
         self.assertIn("rules", self.he.AS_PROJECT)
@@ -673,6 +687,7 @@ class Doctor(unittest.TestCase):
     def test_a_switched_on_project_is_asked_by_name_and_its_pre_switch_sessions_counted(self):
         """git-broker.md "Confined" (slice 5a): a switched-on project's Codex sessions may be confined while Codex isn't
         runtime-wide, so doctor asks for it by name; hub-event's pre-switch marks are counted for their project."""
+        import conformance
         import git_broker
         ah = ti.load_file("agenthub_codex_switched", BIN / "agenthub")
         with tempfile.TemporaryDirectory() as d:
@@ -691,10 +706,16 @@ class Doctor(unittest.TestCase):
                                       lambda p, doc=None, state=None: git_broker.REBUILT if p == "on" else git_broker.OFF), \
                     mock.patch.object(runtime_codex, "trust_problems", lambda p, w: []), \
                     mock.patch.object(runtime_ports, "session_confinement",
-                                      lambda n, p, ws, cwd, *a: asked.append((n, p)) or (True, None)):
+                                      lambda n, p, ws, cwd, *a: asked.append((n, p)) or (True, None)), \
+                    mock.patch.object(conformance, "fence_targets", lambda r: [
+                        {"kind": "npm", "path": "/a/codex", "version": "0.172.0"},
+                        {"kind": "daemon", "path": "/b/codex", "version": "0.174.0"}]), \
+                    mock.patch.object(runtime_codex, "confinement",
+                                      lambda p, ws, cwd, raw=None, version=None, exe=None:
+                                      asked.append(("codex", p, exe)) or (True, None)):
                 ah.doctor_confined(lambda *a: rows.append(a), ["claude", "codex"])
-        self.assertIn(("codex", "on"), asked)
-        self.assertNotIn(("codex", "plain"), asked, "not switched on: B1's runtime-wide row says it")
+        self.assertEqual([a for a in asked if a[0] == "codex"], [("codex", "on", "/a/codex"), ("codex", "on", "/b/codex")],
+                         "every binary its sessions may run, never doctor's own process; plain isn't switched on")
         texts = [r[1] for r in rows]
         self.assertIn(i18n.translate("agenthub", "{project}: {runtime} sessions confined", {"project": "on",
                                                                                            "runtime": "codex"}), texts)

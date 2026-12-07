@@ -8,6 +8,7 @@ one; no Codex runs.
 
     bin/py -m unittest tests.test_codex_session_files
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -309,7 +310,7 @@ class Turn(World):
         self.record({str(ws): {rc.SESSION_CONFIG: sha(cfg)}}, cfg)
         self.trust(folder=ws)
         raw = json.dumps(self.hook)
-        with mock.patch.object(rc, "user_missing", lambda: None), mock.patch.object(rc, "unconfined", lambda project=None: None), \
+        with mock.patch.object(rc, "user_missing", lambda: None), mock.patch.object(rc, "unconfined", lambda project=None, state=None: None), \
                 mock.patch.object(runtime_ports, "check_state", lambda r, v, c: "pass"):
             self.write(self.tc)
             self.assertFalse(runtime_ports.session_confinement("codex", "proj", ws, ws, raw, None)[0],
@@ -558,8 +559,19 @@ class Switched(Turn):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        with mock.patch.object(rc, "running_binary", lambda env=None: None):
+        with mock.patch.object(rc, "_running", lambda env=None: (None, None)):
             self.assertIn("can't be found", rc.version_confinement("0.174.0", "proj"))
+        # found from the session's process: the file must be as it was when that process started (an upgrade in place)
+        exe = self.tmp / "codex"
+        exe.write_bytes(b"x")
+        mtime = int(os.stat(exe).st_mtime)
+        with mock.patch.object(rc, "_running", lambda env=None: (str(exe), mtime - 60)):
+            self.assertIn("changed after this session started", rc.version_confinement("0.174.0", "proj"))
+        with mock.patch.object(rc, "_running", lambda env=None: (str(exe), None)):
+            self.assertIn("changed after this session started", rc.version_confinement("0.174.0", "proj"),
+                          "a start that can't be read")
+        with mock.patch.object(rc, "_running", lambda env=None: (str(exe), mtime + 60)):
+            self.assertIn(checks[0], rc.version_confinement("0.174.0", "proj"), "unchanged: on to its passes")
         self.assertIn(checks[0], rc.version_confinement("0.174.0", "proj", "/x/codex"), "nothing recorded")
         got.update({c: {"state": "pass", "code": "now"} for c in checks})
         self.assertIsNone(rc.version_confinement(None, "proj", "/x/codex"), "the digest decides, not the version")
@@ -584,10 +596,10 @@ class Switched(Turn):
         raw = json.dumps(self.hook)
         start = json.dumps({k: v for k, v in self.hook.items() if k != "turn_id"})
         self.write(self.tc)
-        with mock.patch.object(rc, "proxy_unrecorded", lambda p: None), \
-                mock.patch.object(rc, "unconfined", lambda project=None: None), \
+        with mock.patch.object(rc, "proxy_unrecorded", lambda p, state=None: None), \
+                mock.patch.object(rc, "unconfined", lambda project=None, state=None: None), \
                 mock.patch.object(rc, "user_missing", lambda: None), \
-                mock.patch.object(rc, "version_confinement", lambda v, project=None, exe=None: None), \
+                mock.patch.object(rc, "version_confinement", lambda v, project=None, exe=None, state=None: None), \
                 self.switch("REBUILT"):
             self.record({str(ws): {rc.SESSION_CONFIG: sha(cfg)}}, cfg, fenced=[sha(cfg)])
             self.assertEqual(runtime_ports.session_confinement("codex", "proj", ws, ws, raw, "0.174.0"), (True, None))
@@ -646,6 +658,118 @@ class Switched(Turn):
         self.assertIn("1 of codex's session texts", git_rebuild_write.unsorted_texts("proj"))
         runtime_ports.prefence_file("proj", "codex").write_text(json.dumps({"shas": ["b"]}))
         self.assertIsNone(git_rebuild_write.unsorted_texts("proj"))
+
+
+class SwitchedMore(Turn):
+    """The blind code review's items (slice 5a)."""
+
+    text = Switched.text
+    switch = Switched.switch
+
+    def prep(self):
+        """The rendered file in place and the folder trusted (not in setUp: Turn's own tests run here too)."""
+        self.ws_cfg = self.text(self.rendered)
+        (self.ws / ".codex").mkdir()
+        (self.ws / ".codex" / "config.toml").write_bytes(self.ws_cfg)
+        self.trust(folder=self.ws)
+
+    def others_pass(self):
+        return [mock.patch.object(rc, "proxy_unrecorded", lambda p, state=None: None),
+                mock.patch.object(rc, "unconfined", lambda project=None, state=None: None),
+                mock.patch.object(rc, "user_missing", lambda: None),
+                mock.patch.object(rc, "version_confinement", lambda v, project=None, exe=None, state=None: None)]
+
+    def ask(self, raw, cwd=None):
+        return runtime_ports.session_confinement("codex", "proj", self.ws, cwd or self.ws, raw, "0.174.0")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Codex's sandbox is measured on macOS only")
+    def test_the_switch_state_is_read_once_and_handed_down(self):
+        import git_broker
+        seen = []
+        def switch(project):
+            seen.append(project)
+            return git_broker.REBUILT if len(seen) == 1 else git_broker.OFF   # an `off` landing mid-way
+        self.prep()
+        self.record({str(self.ws): {rc.SESSION_CONFIG: sha(self.ws_cfg)}}, self.ws_cfg, fenced=[sha(self.ws_cfg)])
+        self.write(self.tc)
+        got = {}
+        with mock.patch.object(rc, "_switch", switch), \
+                mock.patch.object(rc, "user_missing", lambda: None), \
+                mock.patch.object(rc, "version_confinement",
+                                  lambda v, project=None, exe=None, state=None: got.setdefault("state", state)):
+            rc.confinement("proj", self.ws, self.ws, json.dumps(self.hook), "0.174.0")
+        self.assertEqual(seen, ["proj"], "one read")
+        self.assertEqual(got.get("state", git_broker.REBUILT), git_broker.REBUILT)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Codex's sandbox is measured on macOS only")
+    def test_a_turn_in_a_nested_repo_and_a_record_with_no_mark_yet(self):
+        self.prep()
+        self.write({**self.tc, "cwd": str(self.ws / "sub")})
+        subprocess.run(["git", "init", "-q", str(self.ws / "sub")], check=True)
+        with contextlib.ExitStack() as stack:
+            for p in self.others_pass() + [self.switch("REBUILT")]:
+                stack.enter_context(p)
+            self.record({str(self.ws): {rc.SESSION_CONFIG: sha(self.ws_cfg)}}, self.ws_cfg, fenced=[sha(self.ws_cfg)])
+            ok, why = self.ask(json.dumps(self.hook))
+            self.assertFalse(ok, "the turn's own folder is a repo of its own: turn_problems would let it write there")
+            self.assertIsInstance(why, runtime_ports.TurnRefusal)
+            self.assertIn("plainly below", why)
+            self.write(self.tc)
+            self.record({str(self.ws): {rc.SESSION_CONFIG: sha(self.ws_cfg)}}, self.ws_cfg)   # no `fenced` key
+            ok, why = self.ask(json.dumps(self.hook))
+            self.assertFalse(ok)
+            self.assertNotIsInstance(why, runtime_ports.TurnRefusal, "a render will mark it: never the session's mark")
+            self.assertIn("fence mark", why)
+
+    def test_the_digest_cache(self):
+        import conformance
+        b = self.tmp / "codex-bin"
+        b.write_bytes(b"one")
+        calls = []
+        real = conformance.binary_digest
+        with mock.patch.object(conformance, "binary_digest", lambda p: calls.append(p) or real(p)):
+            first = conformance.binary_digest_cached(b)
+            self.assertEqual(conformance.binary_digest_cached(b), first)
+            self.assertEqual(len(calls), 1, "a hit")
+            b.write_bytes(b"two!")
+            self.assertNotEqual(conformance.binary_digest_cached(b), first, "size and times changed: digested again")
+            self.assertEqual(len(calls), 2)
+            os.replace(self.tmp / "codex-bin", self.tmp / "old")
+            (self.tmp / "codex-bin").write_bytes(b"two!")
+            conformance.binary_digest_cached(b)
+            self.assertEqual(len(calls), 3, "another inode: digested again")
+            (self.state / "runtime-conformance" / "digests.json").write_text("not json")
+            self.assertEqual(conformance.binary_digest_cached(b), real(b), "a cache that can't be read: digested")
+            self.assertEqual(len(calls), 4)
+        with self.assertRaises(OSError):
+            conformance.binary_digest_cached(self.tmp / "gone")
+
+    def test_off_takes_the_pre_switch_sets(self):
+        import git_rebuild_write
+        import registry
+        import switch_state
+        for rt in ("codex", "claude"):
+            runtime_ports.prefence_file("proj", rt).parent.mkdir(parents=True, exist_ok=True)
+            runtime_ports.prefence_file("proj", rt).write_text('{"shas": ["a"]}')
+        with mock.patch.object(registry, "switch_lock", contextlib.nullcontext), \
+                mock.patch.object(registry, "publish_switch", lambda without=(): {}), \
+                mock.patch.object(switch_state, "remove", lambda p, st=None: True):
+            self.assertTrue(git_rebuild_write.Switch.__new__(git_rebuild_write.Switch).off.__func__(
+                type("S", (), {"state": self.state})(), "proj"))
+        self.assertEqual([runtime_ports.prefence_file("proj", rt).exists() for rt in ("codex", "claude")], [False, False])
+
+    def test_gated_holds_when_the_switch_state_cant_be_read(self):
+        import git_broker
+        result = {"runtime": "codex", "checks": {"session-folder-git": {"state": "fail", "kind": "safety"}}}
+        def broken(*a, **k):
+            raise OSError("unreadable")
+        with mock.patch.object(git_broker, "switch_state", broken), \
+                mock.patch.object(runtime_ports, "session_version",
+                                  lambda s, r=None: {"runtime": "codex", "version": "0.174.0", "project": "proj"}), \
+                mock.patch.object(runtime_ports, "session_result", lambda r, v: result), \
+                mock.patch.object(runtime_ports, "_project_doc", lambda p: {}), \
+                mock.patch.object(runtime_ports, "_sessions_sandboxed", lambda p: True):
+            self.assertEqual(runtime_ports.gated("codex:s"), ["session-folder-git"], "can't be told: held")
 
 
 class RenderMarks(Render):

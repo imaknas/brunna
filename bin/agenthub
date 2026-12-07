@@ -1885,7 +1885,10 @@ def doctor_confined(add, installed) -> None:
                 continue
             if n in yes or project in switched:   # a switched-on project's sessions may be confined when others aren't
                 try:
-                    ok, why = runtime_ports.session_confinement(n, project, ws, ws)
+                    if project in switched:
+                        ok, why = _switched_confinement(n, mod, project, ws)
+                    else:
+                        ok, why = runtime_ports.session_confinement(n, project, ws, ws)
                 except Exception as e:   # noqa: BLE001 (never a traceback in doctor)
                     ok, why = False, f"{type(e).__name__}: {e}"
                 if ok:
@@ -1919,6 +1922,34 @@ def doctor_confined(add, installed) -> None:
         if marks:   # hub-event's mark: a turn ran outside the rendered profile (the owner's flag, D6)
             add("info", _("{n} {runtime} {n:session|sessions} of the last day ran outside the platform's profile in a "
                           "sandboxed project, and {n:was|were} given nothing after that", n=len(marks), runtime=n), "")
+
+
+def _switched_confinement(name: str, mod, project: str, ws) -> tuple[bool, str | None]:
+    """A switched-on project's sessions as doctor sees them: judged for every binary they may run
+    (conformance.fence_targets), never for the process doctor runs under (git-broker.md "Confined", slice 5a); the
+    first that isn't confined says why. A runtime whose confinement takes no binary is asked as any other."""
+    import inspect
+    import conformance
+    import runtime_ports
+    fn = getattr(mod, "confinement", None)
+    try:
+        takes = callable(fn) and "exe" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        takes = False
+    if not takes:
+        return runtime_ports.session_confinement(name, project, ws, ws)
+    targets = conformance.fence_targets(name)
+    if targets is None:
+        return False, _("the installs of {runtime} can't be listed", runtime=name)
+    if not targets:
+        return False, _("no copy of {runtime} is found on this machine", runtime=name)
+    for t in targets:
+        if not t.get("path"):
+            return False, _("a {runtime} install ({kind}) can't be found or read", runtime=name, kind=t.get("kind") or "?")
+        ok, why = fn(project, ws, ws, None, t.get("version"), exe=t["path"])
+        if not ok:
+            return False, f"{t['path']}: {why}" if why else why
+    return True, None
 
 
 def doctor_tracked_controls(add, sandboxed, names) -> None:

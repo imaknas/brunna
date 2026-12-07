@@ -6857,6 +6857,17 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    `proxy_unrecorded` still comes first: while `TURN_SHOWS_PROXY` is False (the owner's decision 4) every switched-on
    project's Codex session stays unconfined with the proxy's reason. 5a makes every other condition real, so that the
    proxy alone holds them.
+   The blind code review found nothing blocking; fixed from its should-fix list:
+   - the switch state is read once per `confinement` and handed down, so an `off` landing mid-way opens nothing;
+   - a binary found from the session's process that changed after that process started (an upgrade in place) refuses;
+   - the turn's own folder must be plainly below the rendered one too (`turn_problems` lets it write there);
+   - doctor judges a switched-on project for every binary `fence_targets` lists, never for its own process;
+   - a record written before the mark existed gets a plain reason, not a session's permanent mark.
+
+   Left as known, with no exploit found:
+   - a render that read the switch as on just before an `off` can write the pre-switch set again after `off` removed
+     it; that changes only which refusal text a later switch shows;
+   - `fenced` marks outlive an `off`. Each marked text held the whole fence for its own render.
 6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 

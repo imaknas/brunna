@@ -192,5 +192,8 @@
  "the Codex binary this session runs ({path}, {version}) has no pass of {check} recorded on the platform's code as it is now (brunna git-broker checks codex)": "這個 session 跑的 Codex 執行檔({path},{version})在平台現在的程式碼上沒有 {check} 通過的紀錄(brunna git-broker checks codex)",
  "the profile in this folder doesn't hold {project}'s git fence yet (render-project-settings)": "這個資料夾的 profile 還沒帶上 {project} 的 git 圍欄(render-project-settings)",
  "this session started before {project} was switched on, under a profile without its git fence: start a new session (one resumed from it stays unserved)": "這個 session 是在 {project} 切換之前開的，用的 profile 沒有 git 圍欄：請開一個新的 session(從它接續的 session 也一樣不會被服務)",
- "this session's turn ran under no profile holding {project}'s git fence": "這個 session 的這一輪不是在帶有 {project} git 圍欄的 profile 下跑的"
+ "this session's turn ran under no profile holding {project}'s git fence": "這個 session 的這一輪不是在帶有 {project} git 圍欄的 profile 下跑的",
+ "the Codex binary at {path} changed after this session started (or its start can't be read), so what it passed doesn't tell what the session runs: start a new session": "{path} 的 Codex 執行檔在這個 session 開始之後改過(或讀不到它的開始時間),所以它通過的檢查說明不了 session 實際跑的是什麼：請開一個新的 session",
+ "{project}'s session files haven't been rendered with the fence mark yet (render-project-settings)": "{project} 的 session 設定檔還沒帶著圍欄標記重新產生過(render-project-settings)",
+ "this session's turn ran in {folder}, which isn't {project}'s rendered folder or plainly below it": "這個 session 的這一輪是在 {folder} 跑的，它不是 {project} 產生設定檔的資料夾，也不是直接在它底下"
 }
