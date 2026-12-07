@@ -62,7 +62,13 @@ class Base(unittest.TestCase):
         return rc, out
 
     def journal(self) -> dict:
-        return json.loads((self.home / ".local" / "state" / NEW / "migrate-names.json").read_text())
+        p = self.home / ".local" / "state" / NEW / "migrate-names.json"
+        raw = p.read_bytes()
+        try:
+            return json.loads(raw)
+        except ValueError:
+            listing = sorted(f"{f.name} {f.stat().st_size}" for f in p.parent.iterdir())
+            raise AssertionError(f"the journal can't be read ({len(raw)} bytes): {raw[:400]!r}\n{listing}") from None
 
     def pointer(self, checkout: str) -> pathlib.Path:
         text = (self.home / checkout / ".hub-home").read_text().strip()
