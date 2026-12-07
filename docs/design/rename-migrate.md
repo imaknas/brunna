@@ -326,9 +326,15 @@ Where the build differs from the text above, and why:
   `.claude.json`, Codex's trust) through `runtime_ports.folder_moved(..., user_files=True)`; the user-level settings
   through `user-settings --update`, plus any other old path in those files (a folder marketplace) rewritten in place,
   named by file and line only; and each of the owner's own files (config, the lines outside the platform's block of
-  every rules file) shown as a diff, with the old variable spellings in config files moved to `BRUNNA_*`. Not built:
-  re-registering an MCP server registered under the old name (the inventory lists it as the owner's), and the Linux
-  AppArmor check of the new venv's interpreter.
+  every rules file) shown as a diff, with the old variable spellings in config files moved to `BRUNNA_*`. An MCP
+  server registered under the old name is registered again under the new one on its own yes, with the tool's own
+  commands (`init --register-mcp`'s and `uninstall`'s templates: the new one added first, then the old one removed;
+  a rollback puts back only what it moved); a no, or a tool whose command isn't there, leaves it for `--verify` to name.
+- **The Linux AppArmor check.** The profile is found under either name (`<product>-userns`, the old file name
+  included, since what AppArmor matches is the attached path, not the file's name). Where the restriction is on and a
+  profile is installed for another path than the new interpreter's realpath, the dry run and `--apply` print the
+  owner's command, and `--verify` counts it (as *unknown*) until it is run. No profile at all is doctor's to say, as
+  before the migration.
 - **`--resume` and `--rollback`.** `migrate_paths.boot` runs in `bin/agenthub` before hubconf is imported: it repairs
   the link and the pointer from the journal and re-execs onto the right checkout and venv (the old venv for
   `--rollback` and for `--resume` before step 3.7; the new ones after). A resume that doesn't hold the scheduler lock

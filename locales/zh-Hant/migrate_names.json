@@ -83,5 +83,11 @@
  "registry: {error}": "registry:{error}",
  "the processes can't be listed: {error}": "列不出程序:{error}",
  "{cli} {args} failed: {error}": "{cli} {args} 失敗:{error}",
- "a unit stopped for the migration isn't there again": "遷移時停下的單元沒有回來"
+ "a unit stopped for the migration isn't there again": "遷移時停下的單元沒有回來",
+ "the platform's AppArmor profile is for {was}, the new venv's interpreter is {now}; run once: {command}": "平台的 AppArmor 設定檔是給 {was} 的，而新 venv 的直譯器是 {now};請執行一次:{command}",
+ "  the MCP server is registered as {old} in {tools}; registered again as {new}:": "  MCP 伺服器在 {tools} 裡是以 {old} 註冊的，會改用 {new} 重新註冊:",
+ "register it again?": "要重新註冊嗎?",
+ "the MCP server registered as {name}": "以 {name} 註冊的 MCP 伺服器",
+ "{tool}: its command to register an MCP server isn't there": "{tool}:找不到它註冊 MCP 伺服器的指令",
+ "{tool}: {error}": "{tool}:{error}"
 }

@@ -860,6 +860,19 @@ def owners_class(j: dict, pairs, back: bool) -> list[str]:
             done_["user_settings"] = True
         else:
             left.append(_("your coding agents' user settings"))
+    # the MCP server registered under the other name, registered again under this one (init --register-mcp's command)
+    src, dst = (names.new("cli"), names.old("cli")) if back else (names.old("cli"), names.new("cli"))
+    moves = mcp_moves(src) if (done_.get("mcp") or not back) else []
+    if moves:
+        say(_("  the MCP server is registered as {old} in {tools}; registered again as {new}:", old=src,
+              tools=", ".join(moves), new=dst))
+        if ask(_("register it again?")):
+            for why in mcp_register_again(moves, src, dst):
+                say(_("  ✗ {what}", what=why))
+                left.append(why)
+            done_["mcp"] = not back
+        else:
+            left.append(_("the MCP server registered as {name}", name=src))
     # the owner's own files: config (services.tsv, the registry, notes), rules files' lines outside the platform's block
     files = []
     cfg = hubconf.config_dir()
@@ -891,6 +904,72 @@ def owners_class(j: dict, pairs, back: bool) -> list[str]:
         _commit_config("config: the owner's files name the new paths (migrate-names)", *changed_cfg)
     save(j)
     return left
+
+
+def mcp_moves(name: str) -> list[str]:
+    """The runtimes with an MCP server registered under name in the user's own settings."""
+    import runtime_ports
+    try:
+        regs = runtime_ports.mcp_registrations()
+    except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
+        return []
+    return sorted(rt for rt, got in regs.items() if isinstance(got, list) and any(r.get("name") == name for r in got))
+
+
+def _agenthub():
+    import importlib.machinery
+    import importlib.util
+    spec = importlib.util.spec_from_loader("agenthub_cli", importlib.machinery.SourceFileLoader("agenthub_cli",
+                                                                                                str(BIN / "agenthub")))
+    ah = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ah)
+    return ah
+
+
+def mcp_register_again(runtimes: list[str], src: str, dst: str) -> list[str]:
+    """Each runtime's registration as dst made, then the one as src removed, with the tool's own commands (the ones
+    init --register-mcp and uninstall run). What couldn't be done, said."""
+    ah = _agenthub()
+    presets = ah.agent_presets()
+    out = []
+    for rt in runtimes:
+        info = presets.get(rt) or {}
+        if not (info.get("mcp_register") and info.get("mcp_unregister")) or not ah.agent_found(info):
+            out.append(_("{tool}: its command to register an MCP server isn't there", tool=rt))
+            continue
+        for template, server in ((info["mcp_register"], dst), (info["mcp_unregister"], src)):
+            r = subprocess.run(ah.mcp_argv(template, server), env=ah.agent_env(info), capture_output=True, text=True)
+            if r.returncode != 0:
+                out.append(_("{tool}: {error}", tool=rt, error=(r.stderr or r.stdout).strip()[:200]))
+                break
+    return out
+
+
+def apparmor_gap(py: str) -> str | None:
+    """Linux, where AppArmor restricts user namespaces: the platform's profile (under either name) attached to another
+    interpreter than py's realpath, which the sandbox would then be refused for. The owner's command to put it right;
+    None when nothing needs doing (no restriction, no profile installed: doctor says that, or the same interpreter)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    import re
+    import landlock_mounts as lm
+    try:
+        if lm.SYSCTL.read_text().strip() != "1":
+            return None
+    except OSError:
+        return None
+    attached = []
+    for product in names.all("product"):
+        try:
+            text = (lm.APPARMOR_DIR / f"{product}-userns").read_text()
+        except OSError:
+            continue
+        attached += re.findall(r'^profile \S+ "([^"]+)"', text, re.M)
+    real = os.path.realpath(py)
+    if not attached or real in attached:
+        return None
+    return _("the platform's AppArmor profile is for {was}, the new venv's interpreter is {now}; run once: {command}",
+             was=", ".join(attached), now=real, command=lm.apparmor_command())
 
 
 def _env_spelling(text: str, back: bool) -> str:
@@ -1029,6 +1108,8 @@ def verify(j: dict | None) -> int:
             if not other_spelling(label) and label not in there:
                 bad.append(inv.hit("unknown", inv.unit_folder() / label, _("a unit stopped for the migration isn't "
                                                                            "there again")))
+    if j and plan["venv"].get("new") and (gap := apparmor_gap(os.path.join(plan["venv"]["new"], mp.VENV_PY))):
+        bad.append(inv.hit("unknown", "AppArmor", gap))
     if j and j.get("bus_events") is not None:
         n = bus_count(hubconf.bus_db())
         if n is None or n < j["bus_events"]:
@@ -1080,6 +1161,8 @@ def show_plan(plan: dict, hits: list[dict]) -> None:
             say(f"\n{cls} ({CLASS_TEXT[cls]}):")
             for h in by[cls]:
                 say(f"  {h['where']}: {h['what']}")
+    if (gap := apparmor_gap(sys.executable)):
+        say("\n" + gap)
     if (s := inv.secrets_note(plan)):
         say("\n" + _("Secret files are never read, so a path in one can't be found; look at these yourself:"))
         for name in s:
