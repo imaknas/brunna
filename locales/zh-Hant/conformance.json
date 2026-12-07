@@ -24,5 +24,6 @@
  "usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n       conformance.py host <name> [--report]\n       conformance.py hosts": "用法:conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n      conformance.py host <name> [--report]\n      conformance.py hosts",
  "no project's git goes through the platform here": "這裡沒有專案的 git 經過平台",
  "the result names no binary digest: not recorded": "這份結果沒有寫出 binary 的 digest,所以沒有記錄",
- "{exe}: the native binary it runs can't be found": "{exe}:找不到它實際執行的 native binary"
+ "{exe}: the native binary it runs can't be found": "{exe}:找不到它實際執行的 native binary",
+ "{exe} changed while its checks ran: no result": "{exe} 在檢查跑的時候變了，所以沒有結果"
 }

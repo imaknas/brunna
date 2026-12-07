@@ -349,9 +349,25 @@ class SwitchOn(unittest.TestCase):
                                                 "checks": {"git-fence": {"state": "pass"}}})
         # the digest result over a version-keyed one of the same binary, each entry with its own code
         self.result(code="old", **{"git-fence": {"state": "fail"}, "other": {"state": "pass"}})
-        got = self.conformance.digest_result("claude", sha)
-        self.assertEqual(got["git-fence"], {"state": "pass", "code": "code1"})
-        self.assertEqual(got["other"], {"state": "pass", "code": "old"})
+        got = self.conformance.digest_result("claude", sha, "code1")
+        self.assertEqual({k: v for k, v in got["git-fence"].items() if k != "at"}, {"state": "pass", "code": "code1"})
+        self.assertEqual({k: v for k, v in got["other"].items() if k != "at"}, {"state": "pass", "code": "old"})
+
+    def test_an_older_pass_never_hides_a_fail_on_this_code(self):
+        sha = self.sha(self.claude)
+        self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": sha, "at": "2026-12-07T10:00",
+                                        "checks": {"git-fence": {"state": "pass"}}})
+        f = self.conformance.results_file("claude", "2.1.400")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        for at, state, code in (("2026-12-07T09:00", "fail", "code1"), ("2026-12-08T09:00", "fail", "older")):
+            f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": sha, "code": code, "at": at,
+                                     "checks": {"git-fence": {"state": state}}}))
+            got = self.conformance.digest_result("claude", sha, "code1")["git-fence"]
+            if code == "code1":
+                self.assertEqual(got["state"], "fail", "a fail on this code wins, older or not")
+            else:
+                self.assertEqual(got["state"], "pass", "a fail on older code doesn't")
+        self.assertEqual(self.conformance.digest_result("claude", sha)["git-fence"]["state"], "fail", "no code: any fail")
 
     def test_the_checks_command_runs_only_what_lacks_a_pass_once_per_binary(self):
         import git_rebuild

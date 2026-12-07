@@ -2625,21 +2625,41 @@ def pin_env(folder) -> dict:
 # Each install kind keeps the binary it runs in a folder with a layout file (measured 12-07 on 0.172.0 and 0.174.0: npm's
 # vendor/<triple>/ and the managed daemon's releases/<version>-<triple>/ hold codex-package.json naming its version, target
 # and entrypoint). A digest is taken of that native binary, never of npm's node shim (bin/codex.js), whose text is the same
-# across versions.
+# across versions. Where an install may be: the places below, every `codex` on the owner's login-shell PATH, and a walk
+# of the folders a package manager or an editor keeps whole packages in (npx's cache, pnpm, bun, volta, editor
+# extensions) and of switched-on projects' own folders (a project-local node_modules), each bounded.
 LAYOUT_FILE = "codex-package.json"
 _NODE_PACKAGE = pathlib.Path("lib") / "node_modules" / "@openai" / "codex"
-# where else a Codex may be installed (none of these was on the machine measured, M30): Homebrew's formula and cask,
-# cargo's, and the desktop app's bundle
-_BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+_BREW_PREFIXES = ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew")
+_NODE_PREFIXES = ("/usr", "~/.npm-global", "~/.local")   # npm global prefixes besides nvm's and Homebrew's
 _APP_FOLDERS = ("/Applications", "~/Applications")
+# folders holding whole packages, walked for Codex binaries (none but npx's was on the machine measured, 12-07)
+_WALKED = ("~/.npm/_npx", "~/Library/pnpm", "~/.local/share/pnpm", "~/.bun/install", "~/.volta/tools/image",
+           "~/.vscode/extensions", "~/.vscode-insiders/extensions", "~/.cursor/extensions", "~/.windsurf/extensions")
+WALK_CAP = 500_000   # entries a walk of one root reads before it gives up (the enumeration then can't answer)
+SHELL_S = 15
+_SHELL_VARS = ("PATH", "CODEX_HOME", "CARGO_HOME", "NPM_CONFIG_PREFIX", "PNPM_HOME", "BUN_INSTALL", "VOLTA_HOME")
+_MAGIC = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\x7fELF")
+_TRIPLE = re.compile(r"^(aarch64|arm64|x86_64|amd64|i686|armv7)[-_]")
 
 
 class Unlistable(OSError):
     """A place an install could be in couldn't be read: the enumeration can't answer."""
 
 
+def _there(p: pathlib.Path) -> bool:
+    """Whether p is there (os.stat, links followed); Unlistable when that can't be told (never False for a refusal)."""
+    try:
+        os.stat(p)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        raise Unlistable(f"{p}: {e.strerror or e}") from e
+
+
 def _listdir(d: pathlib.Path) -> list[pathlib.Path]:
-    """d's entries, sorted; [] when d isn't there; Unlistable when it can't be read."""
+    """d's entries, sorted; [] when d isn't there or isn't a folder; Unlistable when it can't be read."""
     try:
         return sorted(pathlib.Path(e.path) for e in os.scandir(d))
     except (FileNotFoundError, NotADirectoryError):
@@ -2648,13 +2668,43 @@ def _listdir(d: pathlib.Path) -> list[pathlib.Path]:
         raise Unlistable(f"{d}: {e.strerror or e}") from e
 
 
+def _native_file(p) -> bool | None:
+    """Whether p starts as a Mach-O or ELF binary; None when it can't be read."""
+    try:
+        with open(p, "rb") as f:
+            return f.read(4) in _MAGIC
+    except OSError:
+        return None
+
+
+def _foreign(path: str) -> bool:
+    """Whether a path names another machine's triple folder (and none of this one's): a binary that can't run here."""
+    parts = [x for x in pathlib.Path(path).parts if _TRIPLE.match(x)]
+    return bool(parts) and not any(_target_ok_part(x) for x in parts)
+
+
+def _target_ok_part(part: str) -> bool:
+    """Whether a triple folder's name is this machine's architecture and system."""
+    import platform
+    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64", "amd64": "x86_64"}.get(platform.machine().lower())
+    system = "darwin" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else None
+    p = part.lower()
+    p = "aarch64" + p[5:] if p.startswith("arm64") else "x86_64" + p[5:] if p.startswith("amd64") else p
+    return bool(arch and system and p.startswith(arch) and system in p)
+
+
+def _target_ok(path: str) -> bool:
+    """Whether a vendor binary is this machine's (one of its folders names this machine's architecture and system)."""
+    return any(_target_ok_part(x) for x in pathlib.Path(path).parts if _TRIPLE.match(x))
+
+
 def _layout(folder: pathlib.Path) -> dict | None:
-    """{path, version} of the binary a layout folder names (its codex-package.json), None when it holds none. version is
-    None when the file doesn't name one this platform records."""
+    """{path, version} of the binary a layout folder names (its codex-package.json), None when it holds none (or isn't a
+    folder). version is None when the file doesn't name one this platform records."""
     import runtime_ports
     try:
         doc = json.loads((folder / LAYOUT_FILE).read_text())
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     except (OSError, ValueError) as e:
         raise Unlistable(f"{folder / LAYOUT_FILE}: {e}") from e
@@ -2666,72 +2716,127 @@ def _layout(folder: pathlib.Path) -> dict | None:
 
 
 def _npm_layouts(package: pathlib.Path) -> list[dict]:
-    """The native binaries an npm install of the package holds: its platform packages' vendor/<triple>/ layouts, and the
-    older single-package layout (vendor/<triple>/codex/codex)."""
+    """The native binaries an npm install of the package holds, for any machine: its platform packages' vendor/<triple>/
+    layouts, nested under it or hoisted beside it (npx, a project's node_modules), and the older single-package layout
+    (vendor/<triple>/codex/codex)."""
     out = []
-    for plat in _listdir(package / "node_modules" / "@openai"):
-        if plat.name.startswith("codex-"):
-            for triple in _listdir(plat / "vendor"):
-                if (got := _layout(triple)):
-                    out.append(got)
+    for plats in (package / "node_modules" / "@openai", package.parent):
+        for plat in _listdir(plats):
+            if plat.name.startswith("codex-") and plat != package:
+                for triple in _listdir(plat / "vendor"):
+                    if (got := _layout(triple)):
+                        out.append(got)
     for triple in _listdir(package / "vendor"):
         if (got := _layout(triple)):
             out.append(got)
-        elif (triple / "codex" / "codex").is_file():
+        elif _there(triple / "codex" / "codex"):
             out.append({"path": os.path.realpath(triple / "codex" / "codex"), "version": None})
-    return out
+    return list({x["path"]: x for x in out}.values())
 
 
 def native_binary(exe) -> str | None:
-    """The native binary a `codex` runs: itself when it is one, the one its npm package holds for this machine when it is
-    npm's node shim (several for this machine, or none: None)."""
+    """The native binary a `codex` runs: itself when it is a Mach-O or ELF binary, the one its npm package holds for this
+    machine when it is npm's node shim (several for this machine, or none: None); None for anything else (a wrapper
+    script names no binary that can be told)."""
     real = pathlib.Path(os.path.realpath(exe))
     try:
         with open(real, "rb") as f:
             head = f.read(4)
     except OSError:
         return None
-    if head[:2] != b"#!":
+    if head in _MAGIC:
         return str(real)
-    package = real.parent.parent   # <package>/bin/codex.js
+    if head[:2] != b"#!" or real.parent.name != "bin":
+        return None
     try:
-        found = [x["path"] for x in _npm_layouts(package)]
+        found = [x["path"] for x in _npm_layouts(real.parent.parent)]   # <package>/bin/codex.js
     except Unlistable:
         return None
     mine = [x for x in found if _target_ok(x)]
     return mine[0] if len(mine) == 1 else None
 
 
-def _target_ok(path: str) -> bool:
-    """Whether a vendor binary is this machine's (its triple folder names this machine's architecture and system)."""
-    import platform
-    triple = pathlib.Path(path).parts
-    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64", "amd64": "x86_64"}.get(platform.machine().lower())
-    system = "apple-darwin" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else None
-    return any(arch and part.startswith(arch + "-") and system and system in part for part in triple)
+def codex_homes(extra=()) -> list[pathlib.Path]:
+    """The Codex homes a managed daemon's releases may be in: the user's (codex_home()), the default one, and any other
+    named (the login shell's CODEX_HOME)."""
+    return list(dict.fromkeys([codex_home(), pathlib.Path.home() / ".codex", *(pathlib.Path(x) for x in extra if x)]))
 
 
-def codex_homes() -> list[pathlib.Path]:
-    """The Codex homes a managed daemon's releases may be in: the user's (codex_home()) and the default one."""
-    return list(dict.fromkeys([codex_home(), pathlib.Path.home() / ".codex"]))
+def _shell_env() -> dict[str, str]:
+    """The owner's login shell's values of _SHELL_VARS (its PATH above all: `which -a codex` on the owner's PATH, the
+    design's switch step 1). Unlistable when the shell can't be asked or doesn't answer."""
+    import pwd
+    shell = os.environ.get("SHELL") or pwd.getpwuid(os.getuid()).pw_shell
+    script = "".join(f'printf "%s\\0" "${v}";' for v in _SHELL_VARS)
+    try:
+        r = subprocess.run([shell, "-l", "-c", script], capture_output=True, timeout=SHELL_S, stdin=subprocess.DEVNULL,
+                           env={"HOME": str(pathlib.Path.home()), "USER": os.environ.get("USER", ""),
+                                "LOGNAME": os.environ.get("LOGNAME", ""), "SHELL": shell, "TERM": "dumb",
+                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Unlistable(f"the login shell {shell}: {type(e).__name__}") from e
+    vals = r.stdout.split(b"\0")
+    if r.returncode != 0 or len(vals) < len(_SHELL_VARS):
+        raise Unlistable(f"the login shell {shell} didn't answer (exit {r.returncode})")
+    return {k: os.fsdecode(v) for k, v in zip(_SHELL_VARS, vals[-len(_SHELL_VARS) - 1:-1])}
 
 
-def installs() -> list[dict] | None:
-    """Every Codex binary installed on this machine (git-broker.md switch step 1, M30): the platform's checked copy (the
-    store's current), npm's under every node nvm has and under Homebrew's prefixes, every Codex home's managed daemon
-    releases, Homebrew's formula and cask, cargo's, the desktop app's bundle, and whatever `codex` PATH names, each
-    resolved to the native binary it runs. [{kind, path, version, via}]: path None for one whose native binary can't be
-    found (it refuses), version None when no file names it (the check reads it). None when a place can't be read: the
-    enumeration doesn't answer. Reads files only; runs nothing."""
+def _walk(root: pathlib.Path, add, kind: str) -> None:
+    """Every Codex binary under root, a folder holding whole packages: each layout file's, and each Mach-O or ELF file
+    named codex not in another machine's triple folder. Skips .git; Unlistable when a folder can't be read
+    or the walk passes WALK_CAP entries."""
+    if not _there(root):
+        return
+    seen = 0
+
+    def stop(e):
+        raise Unlistable(f"{e.filename}: {e.strerror or e}")
+    for d, dirs, files in os.walk(root, onerror=stop):
+        seen += len(dirs) + len(files)
+        if seen > WALK_CAP:
+            raise Unlistable(f"{root}: over {WALK_CAP} entries")
+        dirs[:] = [x for x in dirs if x != ".git"]
+        if LAYOUT_FILE in files and (x := _layout(pathlib.Path(d))) and not _foreign(x["path"]):
+            add(kind, x["path"], x["version"], d)
+        for f in files:
+            if f in ("codex", "codex.exe"):
+                p = pathlib.Path(d) / f
+                if not p.is_symlink() and _native_file(p) and not _foreign(str(p)):
+                    add(kind, os.path.realpath(p), None, p)
+
+
+def installs(projects=None) -> list[dict] | None:
+    """Every Codex binary installed on this machine (git-broker.md switch step 1, M30; slice 2): the platform's checked
+    copy (the store's current); npm's under every node nvm has, Homebrew's and the other global prefixes (the login
+    shell's NPM_CONFIG_PREFIX too); every Codex home's managed daemon releases; Homebrew's formula and cask; cargo's; the
+    desktop app's bundle; every `codex` on the owner's login-shell PATH and this process's; and a walk of npx's cache,
+    pnpm's, bun's and volta's globals, editor extensions, and each switched-on project's own folders (projects: the
+    registry's entries, read when not given). Each resolved to the native binary it runs, another machine's left out.
+    [{kind, path, version, via}]: path None for an install whose native binary can't be told (it refuses), version None
+    when no file names it. None when a place can't be read, the login shell doesn't answer, or a walk passes its cap:
+    the enumeration doesn't answer. Reads files and asks the shell; runs no Codex."""
     import hubconf
     import shutil
     out: dict = {}
 
     def add(kind, path, version, via):
+        if path and _foreign(path):
+            return
         key = path or f"?{via}"
         if key not in out:
             out[key] = {"kind": kind, "path": path, "version": version, "via": str(via)}
+
+    def npm_package(kind, package):
+        if not _there(package):
+            return
+        found = [x for x in _npm_layouts(package) if not _foreign(x["path"])]
+        for x in found:
+            add(kind, x["path"], x["version"], package)
+        if not found:
+            add(kind, None, None, package)
     try:
+        sh = _shell_env()
+        home = pathlib.Path.home()
         try:
             import runtime_store
             cur = runtime_store.current(NAME)
@@ -2739,45 +2844,61 @@ def installs() -> list[dict] | None:
             raise Unlistable(f"the store: {e}") from e
         if cur is not None:
             add("store", os.path.realpath(cur.exe), cur.version, cur.exe)
-        nodes = [v for v in _listdir(hubconf.nvm_dir() / "versions" / "node")]
-        nodes += [pathlib.Path(p) for p in _BREW_PREFIXES]
-        for node in nodes:
-            for x in _npm_layouts(node / _NODE_PACKAGE):
-                add("npm", x["path"], x["version"], node / _NODE_PACKAGE)
-        for home in codex_homes():
-            for pkg in _listdir(home / "packages"):
+        prefixes = [*_listdir(hubconf.nvm_dir() / "versions" / "node"),
+                    *(pathlib.Path(p).expanduser() for p in (*_BREW_PREFIXES, *_NODE_PREFIXES)),
+                    *(pathlib.Path(sh[k]) for k in ("NPM_CONFIG_PREFIX",) if sh.get(k))]
+        for prefix in dict.fromkeys(prefixes):
+            npm_package("npm", prefix / _NODE_PACKAGE)
+        for codex_home_ in codex_homes([sh.get("CODEX_HOME")]):
+            for pkg in _listdir(codex_home_ / "packages"):
                 for rel in _listdir(pkg / "releases"):
                     if (x := _layout(rel)):
                         add("daemon", x["path"], x["version"], rel)
         for prefix in _BREW_PREFIXES:
             for ver in _listdir(pathlib.Path(prefix) / "Cellar" / "codex"):
-                if (ver / "bin" / "codex").exists():
+                if _there(ver / "bin" / "codex"):
                     add("homebrew", native_binary(ver / "bin" / "codex"), None, ver / "bin" / "codex")
             for ver in _listdir(pathlib.Path(prefix) / "Caskroom" / "codex"):
                 for f in _listdir(ver):
-                    if f.name.startswith("codex") and f.is_file() and os.access(f, os.X_OK):
-                        add("homebrew", native_binary(f), None, f)
-        cargo = pathlib.Path.home() / ".cargo" / "bin" / "codex"
-        if cargo.exists():
-            add("cargo", native_binary(cargo), None, cargo)
+                    if f.name.startswith("codex") and _native_file(f):
+                        add("homebrew", os.path.realpath(f), None, f)
+        for cargo in dict.fromkeys([pathlib.Path(sh.get("CARGO_HOME") or home / ".cargo"), home / ".cargo"]):
+            if _there(cargo / "bin" / "codex"):
+                add("cargo", native_binary(cargo / "bin" / "codex"), None, cargo / "bin" / "codex")
         for apps in _APP_FOLDERS:
             for app in _listdir(pathlib.Path(apps).expanduser()):
                 if app.suffix == ".app" and "codex" in app.name.lower():
-                    for found in sorted((app / "Contents").rglob(LAYOUT_FILE)) if (app / "Contents").is_dir() else []:
-                        if (x := _layout(found.parent)):
-                            add("app", x["path"], x["version"], found.parent)
-                    for f in (app / "Contents" / "Resources" / "codex", app / "Contents" / "MacOS" / "codex"):
-                        if f.is_file():
-                            add("app", native_binary(f), None, f)
-        path = os.pathsep.join(filter(None, [os.environ.get("PATH", ""), hubconf.LAUNCHD_PATH,
+                    _walk(app / "Contents", add, "app")
+        walked = [pathlib.Path(p).expanduser() for p in _WALKED]
+        walked += [pathlib.Path(sh[k]) for k in ("PNPM_HOME", "BUN_INSTALL", "VOLTA_HOME") if sh.get(k)]
+        for root in dict.fromkeys(walked):
+            _walk(root, add, "package")
+        if projects is None:
+            projects = hubconf.projects()
+        import policy
+        for name, doc in sorted((projects or {}).items()):
+            if policy.git_platform(doc):
+                for root in _project_roots(name, doc):
+                    _walk(root, add, "project")
+        path = os.pathsep.join(filter(None, [sh.get("PATH", ""), os.environ.get("PATH", ""), hubconf.LAUNCHD_PATH,
                                              str(hubconf.nvm_bin() or "")]))
         for d in dict.fromkeys(path.split(os.pathsep)):
             f = pathlib.Path(d) / "codex"
-            if d and f.exists() and shutil.which("codex", path=d):
+            if d and _there(f) and shutil.which("codex", path=d):
                 add("path", native_binary(f), None, f)
     except Unlistable:
         return None
     return list(out.values())
+
+
+def _project_roots(name: str, doc: dict) -> list[pathlib.Path]:
+    """A switched-on project's folders a Codex package could be installed in (its workspace, runtime folder and
+    allow_write places)."""
+    import git_broker
+    try:
+        return git_broker.project_roots({**doc, "name": name})
+    except Exception:   # noqa: BLE001 (can't be told: the enumeration can't answer)
+        raise Unlistable(f"{name}'s folders can't be read from its entry")
 
 
 def user_copy() -> pathlib.Path | None:

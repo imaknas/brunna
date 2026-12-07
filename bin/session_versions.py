@@ -308,7 +308,9 @@ def check_version(runtime: str, mod, version: str, st: dict, published: list[str
         raise RuntimeError(_("the copy of {version} says it is {got}", version=version, got=doc.get("version") or "-"))
     every = conformance.session_checks(runtime)
     old = runtime_ports.session_result(runtime, version)
-    if old and set(todo) != set(every):   # a part run: merged into what is there
+    # a part run: merged into what is there, only when it is of the same binary (a result of another digest, such as one
+    # recorded before digests were the native binary's, counts for nothing: the next run checks it whole)
+    if old and set(todo) != set(every) and old.get("digest") == doc.get("digest"):
         doc = {**old, "checks": {**(old.get("checks") or {}), **doc["checks"]}, "at": doc["at"],
                "binary": doc["binary"], "digest": doc["digest"]}
     if {c.name for c in conformance.checks(runtime) if c.name in every and c.kind == "safety"} <= set(todo):

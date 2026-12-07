@@ -6627,16 +6627,28 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    app's, Homebrew's, cargo's); `runtime_codex.installs()` enumerates them (or says it can't); `conformance run --exe`
    checks one; the switch-on gate reads, for every installed binary, the passes recorded for its digest, old
    version-keyed results counting when their digest is that binary's.
-   **Built 12-07:** `runtime_codex.installs()` reads files only (each kind's `codex-package.json`, npm under every
-   nvm node and Homebrew's prefixes, every Codex home's `packages/*/releases/*`, Homebrew's formula and cask, cargo's,
-   an app bundle named Codex, every `codex` on PATH resolved through `native_binary`), answers `None` when a place or a
-   layout file can't be read, and lists an install whose native binary can't be told with no path (it refuses).
+   **Built 12-07:** `runtime_codex.installs()` reads each kind's `codex-package.json` (npm under every nvm node,
+   Homebrew's and the other global prefixes and the login shell's `NPM_CONFIG_PREFIX`, platform packages nested or
+   hoisted beside the main one; every Codex home's `packages/*/releases/*`, the login shell's `CODEX_HOME` too),
+   Homebrew's formula and cask, cargo's (`CARGO_HOME` too), and every `codex` on the owner's login-shell PATH (asked
+   once, `$SHELL -l -c`, its silence refusing) and this process's, each resolved through `native_binary` (a Mach-O or
+   ELF file itself, npm's shim to its package's binary for this machine, anything else none); and it walks, bounded
+   (`WALK_CAP`, `.git` skipped), the folders that keep whole packages (npx's cache, pnpm's, bun's and volta's globals,
+   editor extensions, an app bundle named Codex) and each switched-on project's own folders (a project-local
+   `node_modules`). Another machine's triple folders are left out; a place, a layout file or a walk that can't be read
+   or passes the cap makes it answer `None` (a stray file where a folder is looked for is passed over); an install
+   whose native binary can't be told is listed with no path (it refuses). The blind code review found the npx copy on
+   this machine missed (0.165.0, hoisted beside `@openai/codex`) and the rest of that class, a stray file that made it
+   answer `None`, every machine's binary of the older layout required, an older pass able to hide a fail of the same
+   code, a part rerun of a session version merging another binary's checks under the new digest
+   (`session_versions` now merges only the same digest), and a binary changed during its checks recorded under its
+   old digest (`run` takes the digest again after the checks); each is fixed and tested.
    `conformance.run` digests the native binary; `fence_targets` lists the binaries (Codex: every install; Claude: the
    copy its sessions are counted by, as before) with their digests; `fence_gaps` reads each one's passes from
-   `digest_result` (the digest file over any version-keyed result of the same digest, each entry's code stamp
-   checked); `git-broker checks` runs what is missing once per digest and records it with `record_digest`, never
+   `digest_result` (the digest file and any version-keyed result of the same digest; for each check the entries on
+   the current code first, a non-pass among them winning, else the newest); `git-broker checks` runs what is missing once per digest and records it with `record_digest`, never
    into the version-keyed files (`merge` is gone). On this machine it lists four: the store's and npm's 0.172.0 (one
-   binary), the daemon's 0.173.0 and 0.174.0; the passes of 12-07 were recorded under the shim's digest and count for
+   binary), the daemon's 0.173.0 and 0.174.0, and npx's 0.165.0; the passes of 12-07 were recorded under the shim's digest and count for
    none of them, so `checks` runs them again. `conformance run --binary <path>` checks one installed binary (the
    design's `--exe`). The session rule (a session's version counts only through the binaries that passed) is slice
    5's, with `version_confinement`.

@@ -831,7 +831,7 @@ class Job(Instance):
         every = conformance.session_checks("claude")
         kinds = {c.name: c.kind for c in conformance.checks("claude")}
         doc = {"runtime": "claude", "version": OLD, "current": NEW, "code": conformance.code_digest("claude"),
-               "retried": session_versions._today(), "at": "x",
+               "retried": session_versions._today(), "at": "x", "digest": "d",
                "checks": {n: {"port": "p", "kind": kinds[n], "state": "pass", "reason": ""} for n in every}}
         doc.update(override)
         f = runtime_ports.session_result_file("claude", OLD)

@@ -332,6 +332,8 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
             out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": got.state, "reason": got.reason,
                                      "tries": tries, **({"login": True} if c.login else {}),
                                      **({"holds": c.holds} if c.holds else {})}
+        if binary_digest(real) != out["digest"]:
+            raise RuntimeError(_("{exe} changed while its checks ran: no result", exe=exe))
         return out
     finally:
         shutil.rmtree(top, ignore_errors=True)
@@ -443,15 +445,18 @@ def record_digest(doc: dict) -> pathlib.Path:
         checks = whole.get("checks") if isinstance(whole, dict) and isinstance(whole.get("checks"), dict) else {}
         f.parent.mkdir(parents=True, exist_ok=True)
         _write(f, {**{k: doc[k] for k in ("runtime", "version", "binary", "native", "digest", "at") if k in doc},
-                   "checks": {**checks, **{n: {**c, "code": code} for n, c in doc["checks"].items()}}})
+                   "checks": {**checks, **{n: {**c, "code": code, **({"at": doc["at"]} if doc.get("at") else {})}
+                                           for n, c in doc["checks"].items()}}})
     return f
 
 
-def digest_result(runtime: str, sha: str) -> dict:
-    """{name: entry} recorded for the binary with this digest: the version-keyed results (full and session) whose digest is
-    this one, a result with none or another counting for nothing, then its digest result over them. Each entry carries
-    the code it ran on (its own stamp, else its result's). Only reads."""
-    out: dict = {}
+def digest_result(runtime: str, sha: str, code: str | None = None) -> dict:
+    """{name: entry} recorded for the binary with this digest, from the version-keyed results (full and session) whose
+    digest is this one (a result with none or another counts for nothing) and its digest result. Each entry carries the
+    code it ran on (its own stamp, else its result's) and when (its result's `at`). Of several for one check: those made
+    on code (the platform's code as it is now, when given) first, and among them one that didn't pass wins over a pass,
+    so a pass never hides a fail of the same code whatever their times; else the newest. Only reads."""
+    found: dict = {}
     d = _results() / runtime
     files = sorted(d.glob("*.json")) if d.is_dir() else []
     f = digest_file(runtime, sha)
@@ -464,7 +469,13 @@ def digest_result(runtime: str, sha: str) -> dict:
             continue
         for n, c in doc["checks"].items():
             if isinstance(c, dict):
-                out[n] = {**c, "code": c.get("code") or doc.get("code")}
+                found.setdefault(n, []).append({**c, "code": c.get("code") or doc.get("code"),
+                                                "at": c.get("at") or doc.get("at") or ""})
+    out = {}
+    for n, entries in found.items():
+        same = [e for e in entries if code is None or e.get("code") == code] or entries
+        pool = [e for e in same if e.get("state") != "pass"] or same
+        out[n] = max(pool, key=lambda e: str(e.get("at")))
     return out
 
 
@@ -519,7 +530,7 @@ def fence_gaps(runtime: str) -> list[tuple[dict, dict[str, str]]] | None:
         if not t.get("digest"):
             out.append((t, {n: "binary not found" for n in names}))
             continue
-        got = digest_result(runtime, t["digest"])
+        got = digest_result(runtime, t["digest"], code)
         gaps = {}
         for n in names:
             c = got.get(n) or {}
