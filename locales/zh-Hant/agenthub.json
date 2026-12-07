@@ -463,5 +463,8 @@
  "no copy of {runtime} is found on this machine": "這台機器上找不到任何一份 {runtime}",
  "a {runtime} install ({kind}) can't be found or read": "有一份 {runtime} 的安裝({kind})找不到或讀不了",
  "{project} is marked ({marks}): don't run git in its workspace, and its Codex sessions aren't confined, until a clean scan of its git dir": "{project} 有標記({marks}):在它的 git dir 掃描乾淨之前，不要在它的工作資料夾裡跑 git,它的 Codex session 也不算受限",
- "brunna git-broker marks {project}": "brunna git-broker marks {project}"
+ "brunna git-broker marks {project}": "brunna git-broker marks {project}",
+ "{project}: its git goes through the platform's broker (rebuilt {time})": "{project}:它的 git 經過平台的 broker({time} 重建)",
+ "{project}: enforce.git is on but it isn't rebuilt, so its git writes fail until it is": "{project}:enforce.git 已開啟但還沒重建，所以重建之前它的 git 寫入都會失敗",
+ "brunna git-broker checks, then brunna git-broker rebuild {project} (--check says what stops it)": "先跑 brunna git-broker checks,再跑 brunna git-broker rebuild {project}(--check 會說出卡在哪裡)"
 }

@@ -370,9 +370,11 @@ class Refusals(Base):
     def only(self, plan, *words):
         return [r for r in plan.refusals if all(w in r for w in words)]
 
-    def test_step_two_always_refuses_a_real_project(self):
+    def test_an_unfinished_broker_refuses_every_project(self):
         self.old_repo()
-        self.assertTrue(self.only(self.plan(), "isn't finished"))
+        with mock.patch.object(git_broker, "FINISHED", False):
+            self.assertTrue(self.only(self.plan(), "isn't finished"))
+        self.assertFalse(self.only(self.plan(), "isn't finished"), "finished: the other conditions decide")
 
     def test_a_session_open(self):
         self.old_repo()
@@ -976,7 +978,6 @@ print("RC", rc)
         self.assertIn('LOADED []', r.stdout)
         self.assertIn("can't be rebuilt now", r.stdout)
         self.assertIn("sub/HEAD", r.stdout)
-        self.assertIn("isn't finished", r.stdout)
         self.assertEqual(tree_digest(self.tmp), before)
         # the control: the same profile refuses a write
         w = subprocess.run(["/usr/bin/sandbox-exec", "-p", prof, "/usr/bin/touch", str(self.tmp / "w")],

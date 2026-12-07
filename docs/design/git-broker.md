@@ -7345,6 +7345,21 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
 
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
+   **7 as built (12-08).**
+   - **The rules text** was already built with step 4 (`runtime_codex.rules_note`): reads in place, writes to the
+     broker or `brunna git …`, uv through `brunna cap-run --cap uv -- uv …`, and nested repos and HEAD names out of
+     reach in Codex.
+   - **`git_broker.FINISHED` is `True`**, so the rebuild no longer refuses every project.
+   - **Doctor's row** for a switched-on project follows it: ok once rebuilt. Not rebuilt, it is red, since its git
+     writes fail until then, and names `brunna git-broker checks`, then the rebuild.
+   - **No project is switched on.** Doing so is the owner's: `enforce.git: platform` in the registry entry,
+     `brunna git-broker checks`, then `brunna git-broker rebuild <project>`.
+   - **Step 6's throwaway project, switched on end to end on this machine, is the first such rebuild.** It is a
+     registry entry with a security field, so it waits for the owner.
+   - **Nested repos and submodules stay refused** while the owner's question of 12-08 is open (its default, A).
+   - **A switched-on project's Codex sessions stay unconfined** while no turn records the proxy
+     (`TURN_SHOWS_PROXY = False`, the owner's decision 4). Its Claude Code sessions, services and jobs are fenced.
+
 ### Owner-run push, built first (11-15)
 
 **What.** `brunna push <project> [<branch>] [--yes]` (`bin/git_remote.py`), run by the owner in a terminal. It pushes

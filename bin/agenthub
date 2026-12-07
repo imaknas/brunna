@@ -2153,14 +2153,23 @@ def doctor_git_platform(add) -> None:
         elif not held:
             add("bad", _("{project}: enforce.git is on, but its git dirs aren't fenced without safe.bareRepository=explicit",
                          project=project), fix)
-        else:   # until the broker is finished (step 2's slices, steps 3 to 6), switching on breaks git writes
+        else:
             import git_broker
             at = git_broker.rebuilt_at(project)
-            add("bad", _("{project}: enforce.git is on ({rebuilt}), but the platform's git broker isn't finished: git's "
-                         "own writes from its services and jobs, and the platform's git work done as the project, "
-                         "fail; its sessions aren't fenced either", project=project,
-                         rebuilt=_("rebuilt {time}", time=at) if at else _("not rebuilt")),
-                off or _("switch enforce.git off until the broker is finished (docs/design/git-broker.md)"))
+            if not git_broker.FINISHED:   # switching on breaks git writes until the broker is finished
+                add("bad", _("{project}: enforce.git is on ({rebuilt}), but the platform's git broker isn't finished: "
+                             "git's own writes from its services and jobs, and the platform's git work done as the "
+                             "project, fail; its sessions aren't fenced either", project=project,
+                             rebuilt=_("rebuilt {time}", time=at) if at else _("not rebuilt")),
+                    off or _("switch enforce.git off until the broker is finished (docs/design/git-broker.md)"))
+            elif at:
+                add("ok", _("{project}: its git goes through the platform's broker (rebuilt {time})", project=project,
+                            time=at))
+            else:   # a mismatched record is doctor_switch_records' row
+                add("bad", _("{project}: enforce.git is on but it isn't rebuilt, so its git writes fail until it is",
+                             project=project),
+                    _("brunna git-broker checks, then brunna git-broker rebuild {project} (--check says what stops it)",
+                      project=project))
     if on:   # drivers of the owner's git a switched-on project's attributes select, which the broker doesn't run
         import git_broker
         for why in git_broker.fence_check_gaps():   # what switching on refuses too (git_broker.not_ready)

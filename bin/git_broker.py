@@ -342,9 +342,11 @@ def unsupported() -> str | None:
 
 
 # Whether the broker is finished for a switched-on project: its sessions fenced (step 4), hooks through the forwarder
-# (step 3), the platform's own git flows on the broker (step 5), the service declared (step 6). Until then doctor's row
-# for a switched-on project is bad, and the rebuild refuses (open point 7).
-FINISHED = False
+# (step 3), the platform's own git flows on the broker (step 5), the service declared (step 6), and Codex's half with
+# its marks (slices 1-6 of "Step 4, Codex: what is left"). While False, doctor's row for a switched-on project is bad
+# and the rebuild refuses (open point 7). True since 12-08: switching a project on is the owner's
+# (enforce.git: platform, then `brunna git-broker checks` and `brunna git-broker rebuild <project>`).
+FINISHED = True
 
 
 def not_ready(project: str, doc: dict) -> list[str]:

@@ -154,8 +154,12 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
        running Codex, with no pass.
      Every MCP server but the platform's own must be set to ask (M34), or the switch refuses. `git-fence-turn` records
      the tools each bundled model is offered.
-     Left: the fenced file in nested repos and submodules (the owner's question of 12-08; the rebuild refuses them
-     meanwhile), the docs, then `FINISHED`.
+     **12-08, `git_broker.FINISHED` is `True`** (git-broker.md, "7 as built"). The rebuild no longer refuses every
+     project, but no project is switched on.
+     - **What is left is the owner's:** a throwaway project switched on end to end first (`enforce.git: platform`,
+       `brunna git-broker checks`, `brunna git-broker rebuild <project>`), then a first real project.
+     - **Nested repos and submodules stay refused** until the owner's question of 12-08 is answered.
+     - **Codex sessions:** a switched-on project's stay unconfined while no turn records the proxy (decision 4).
      Found while building: any deny glob refuses a folder's rename below it, so Codex sessions in a sandboxed project
      can't rename folders, fence or not. Measured 12-04 on 0.172 (M21–M30,
      four real turns with his login): the `[!/…]` class spelling broke the top `.git`, so the classes stay `[!x]`;

@@ -1,5 +1,10 @@
 # The Codex runtime adapter (`bin/runtime_codex.py`)
 
+**The git broker's fence, 12-08:** `git_broker.FINISHED` is `True` (git-broker.md, "7 as built"). A project switched
+on and rebuilt has its Codex sessions fenced and its turns, installs and MCP servers judged (the marks, slice 6). They
+still count as unconfined while no turn records the proxy (`TURN_SHOWS_PROXY = False`, decision 4 of 12-04), so B1's
+reason stands for every other sandboxed project.
+
 **The owner's decisions of 12-01** (they replace what the sections below say about D4, D10, D11 and D13): Codex does what
 Claude Code does today.
 - **D4:** a Codex session is woken for a letter under the conditions a Claude Code session is (the 11-08 "never" is

@@ -435,6 +435,27 @@ class Doctor(unittest.TestCase):
         self.git_global = {"safe.bareRepository": "all"}
         self.assertEqual(self.git_rows(), [("warn", T(self.BARE_NO), self.BARE_FIX)])
 
+    def test_a_finished_broker_says_rebuilt_or_not(self):
+        import git_broker
+        self.projects = {"boxed": {"name": "boxed", "enforce": {"sandbox": True, "git": "platform"}}}
+        self.guarantees = [*self.guarantees, "git-dirs-fenced"]
+        self.assertTrue(git_broker.FINISHED)
+        rows = [r for r in self.doctor(None) if r[1].startswith("boxed: ")]
+        self.assertIn(("bad", T("{project}: enforce.git is on but it isn't rebuilt, so its git writes fail until it is",
+                                project="boxed"),
+                       T("brunna git-broker checks, then brunna git-broker rebuild {project} (--check says what stops "
+                         "it)", project="boxed")), rows)
+        import switch_state
+        ws = self.tmp / "w"
+        (ws / ".git").mkdir(parents=True)
+        switch_state.write("boxed", switch_state.record("rebuilt", ws, git=switch_state.git_identity(ws),
+                                                        at="2026-11-15T10:00:00+08:00"), self.tmp / "state")
+        with mock.patch.object(git_broker, "rebuilt_at", lambda p, state=None: "2026-11-15T10:00:00+08:00"):
+            rows = [r for r in self.doctor(None) if r[1].startswith("boxed: ")]
+        self.assertIn(("ok", T("{project}: its git goes through the platform's broker (rebuilt {time})",
+                               project="boxed", time="2026-11-15T10:00:00+08:00"), ""), rows)
+
+    @mock.patch("git_broker.FINISHED", False)
     def test_a_switched_on_project_is_red_until_the_broker_exists(self):
         """Through all of step 2, rebuilt or not (docs/design/git-broker.md, "Step 2 build list", slice a's doctor)."""
         self.projects = {"boxed": {"name": "boxed", "enforce": {"sandbox": True, "git": "platform"}}}
