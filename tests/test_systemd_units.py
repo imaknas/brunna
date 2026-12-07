@@ -172,5 +172,18 @@ class RenderServicesOnSystemd(unittest.TestCase):
         self.assertFalse((self.tmp / "units" / "local.demo.web.service").exists())
 
 
+class Linger(unittest.TestCase):
+    def test_no_loginctl_is_cant_tell(self):
+        """A system without logind (a container) has no loginctl: init says nothing of linger there, never fails."""
+        with mock.patch.object(systemd_units.subprocess, "run", side_effect=FileNotFoundError("loginctl")):
+            self.assertIsNone(systemd_units.linger())
+
+    def test_its_answer(self):
+        for out, want in (("Linger=yes\n", True), ("Linger=no\n", False)):
+            with mock.patch.object(systemd_units.subprocess, "run",
+                                   return_value=subprocess.CompletedProcess([], 0, out, "")):
+                self.assertIs(systemd_units.linger(), want)
+
+
 if __name__ == "__main__":
     unittest.main()

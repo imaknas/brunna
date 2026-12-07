@@ -239,6 +239,9 @@ def fragment(label: str) -> str | None:
 
 def linger() -> bool | None:
     """Whether user units keep running after logout (loginctl enable-linger); can't tell = None."""
-    r = subprocess.run(["loginctl", "show-user", os.environ.get("USER") or str(os.getuid()), "-p", "Linger"],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(["loginctl", "show-user", os.environ.get("USER") or str(os.getuid()), "-p", "Linger"],
+                           capture_output=True, text=True)
+    except OSError:   # no loginctl (a system without logind, a container)
+        return None
     return None if r.returncode != 0 else r.stdout.strip() == "Linger=yes"
