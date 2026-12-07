@@ -707,7 +707,7 @@ class Doctor(unittest.TestCase):
                     mock.patch.object(runtime_codex, "trust_problems", lambda p, w: []), \
                     mock.patch.object(runtime_ports, "session_confinement",
                                       lambda n, p, ws, cwd, *a: asked.append((n, p)) or (True, None)), \
-                    mock.patch.object(conformance, "fence_targets", lambda r: [
+                    mock.patch.object(conformance, "fence_targets", lambda r, project=None: asked.append(("targets", project)) or [
                         {"kind": "npm", "path": "/a/codex", "version": "0.172.0"},
                         {"kind": "daemon", "path": "/b/codex", "version": "0.174.0"}]), \
                     mock.patch.object(runtime_codex, "confinement",
@@ -716,6 +716,8 @@ class Doctor(unittest.TestCase):
                 ah.doctor_confined(lambda *a: rows.append(a), ["claude", "codex"])
         self.assertEqual([a for a in asked if a[0] == "codex"], [("codex", "on", "/a/codex"), ("codex", "on", "/b/codex")],
                          "every binary its sessions may run, never doctor's own process; plain isn't switched on")
+        self.assertEqual([a for a in asked if a[0] == "targets"], [("targets", "on")],
+                         "the binaries judged are that project's: the machine's and its own installs, not another's")
         texts = [r[1] for r in rows]
         self.assertIn(i18n.translate("agenthub", "{project}: {runtime} sessions confined", {"project": "on",
                                                                                            "runtime": "codex"}), texts)

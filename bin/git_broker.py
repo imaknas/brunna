@@ -430,7 +430,10 @@ def fence_check_gaps(project: str | None = None) -> list[str]:
         for t, gaps in got:
             if not gaps:
                 continue
-            if t.get("project"):
+            if t.get("project") and t.get("why"):
+                out.append(_("{project}'s folders can't be listed for {runtime} installs ({why}): its sessions can't be "
+                             "checked to be fenced", project=t["project"], runtime=rt, why=t["why"]))
+            elif t.get("project"):
                 out.append(_("{project}'s own {runtime} install ({path}) has no pass recorded for its binary, and the "
                              "platform never runs a project's binary as you: remove it from the project, or install "
                              "the same version machine-wide and run `brunna git-broker checks {runtime}`",

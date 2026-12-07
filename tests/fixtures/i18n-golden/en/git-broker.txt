@@ -307,7 +307,7 @@ scratch-remove takes the repo's folder; nothing was removed
 only a hook repo of the pre-commit framework's (<home>/<repo>) is removed this way; nothing was removed
 <path> isn't a scratch repo the platform made for <project> (its workspace's repo is never removed); nothing was removed
 git init failed: <why>
-<project>'s own <runtime> install (<path>) has no pass recorded for its binary, and the platform never runs a project's binary as you: remove it from the project, or install the same version machine-wide and run `brunna git-broker checks <runtime>`
+<project>'s folders can't be listed for <runtime> installs (<why>): its sessions can't be checked to be fenced
 another git broker is serving this platform (process <pid>); this one waits
 git through the platform can't start: its hooks don't run here (the check commit's hook and result: <seen>)
 git through the platform can't start: its ref guard doesn't hold here (refused <refused>, landed <landed>)
@@ -337,7 +337,7 @@ error: remote <name> already exists.
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
 <runtime> can't render <project>'s fenced session files here (<why>): an older, unfenced one would stay in place
-no copy of <runtime> can be found to check: its sessions in a project switched on can't be checked to be fenced
+<project>'s own <runtime> install (<path>) has no pass recorded for its binary, and the platform never runs a project's binary as you: remove it from the project, or install the same version machine-wide and run `brunna git-broker checks <runtime>`
 info/exclude couldn't be written (<why>); nothing was changed
 land's merge isn't served (<why>); nothing was landed
 the message on stdin is over <n> bytes; nothing was run
@@ -351,8 +351,7 @@ a git call is running in <path>; nothing was removed
 <path> couldn't be removed whole (<why>); its record was kept
 <path> holds another repo or worktree (<inside>): it isn't removed with it; nothing was removed
 the config couldn't be written: <why>
-<runtime> at <path>: the binary it runs can't be found or read, so it can't be checked
-<runtime> <version> at <path> has no pass recorded for <checks>: run `brunna git-broker checks <runtime>` first
+no copy of <runtime> can be found to check: its sessions in a project switched on can't be checked to be fenced
  (named in enforce.git_drivers, but running a named driver isn't built yet)
 calls running
 <ref> is already at <commit>
@@ -362,6 +361,8 @@ git: <why>; the commit <oid> couldn't be taken back (<ref> moved meanwhile)
 submodules aren't served (the owner's decision): this repo has one (<path>)
 <path>'s git dir was replaced since the platform recorded it; nothing was removed
 <path> has linked worktrees: remove them first (git worktree remove); nothing was removed
+<runtime> at <path>: the binary it runs can't be found or read, so it can't be checked
+<runtime> <version> at <path> has no pass recorded for <checks>: run `brunna git-broker checks <runtime>` first
 <key> says how the repo is stored
 the worktree can't be read without following a link (<why>)
 --- git_compose.py
@@ -617,6 +618,7 @@ programs run in <project>'s folders (<who>): close its sessions and stop what ru
 <runtime>: no check holds a switched-on project's sessions
 <runtime>: its installs on this machine can't be listed (<why>)
 <runtime> <version> (<path>): running <checks> (this may take long, and makes model runs)
+<runtime> <version> (<path>) is <project>'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again
 git-broker: <root> is a linked worktree of the hub; checks are recorded only from the main checkout (<main>)
 <project> can't be rebuilt now:
 <project> can be rebuilt (the branches' trees are checked during the rebuild):
@@ -627,9 +629,9 @@ git-broker: <root> is a linked worktree of the hub; checks are recorded only fro
 <path>: an admin dir's name holds a control character
 <path> isn't on the same volume as the platform's state: the swap can't be one rename
 the platform's state can't be compared with <path> (<why>)
+<runtime>: <project>'s folders can't be listed (<why>)
 <runtime>: no copy of it can be found to check
 <runtime> at <path>: the binary it runs can't be found or read
-<runtime> <version> (<path>) is <project>'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again
 <runtime> <version> (<path>): every check that holds switched-on projects has passed
 a split index
 a sparse index

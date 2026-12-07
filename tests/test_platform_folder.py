@@ -347,9 +347,40 @@ class SwitchOn(unittest.TestCase):
             with mock.patch.object(self.conformance, "run", lambda *a, **k: ran.append(a) or {}):
                 self.assertEqual(git_rebuild.checks_command(["codex"]), 1)
             self.assertEqual(ran, [], "never run as the owner")
-            # the same binary as a machine copy that passed: counted by its digest, nothing to run
-            self.codex = [("npm", npm, "0.172.0"), ("project", npm, "0.172.0", "a")]
+            # the same binary as a machine copy that passed, at another path: counted by its digest, nothing to run
+            copy = self.binary("codex-copy", b"codex 0.172.0")
+            self.codex = [("npm", npm, "0.172.0"), ("project", copy, "0.172.0", "a")]
             self.assertEqual(self.gb.fence_check_gaps("a"), [])
+            # a project's folders that can't be listed: said as that, for it alone
+            self.codex = [("npm", npm, "0.172.0")]
+            listing = self.codex_installs
+            with mock.patch.object(runtime_codex, "installs", lambda: listing() + [
+                    {"kind": "project", "path": None, "version": None, "via": None, "project": "a", "why": "boom"}]):
+                got = self.gb.fence_check_gaps("a")
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("a's folders can't be listed", got[0])
+                self.assertEqual(self.gb.fence_check_gaps("b"), [])
+            # in either order, and whatever listed it: a binary inside a sandboxed project's folders never runs as you
+            ws = self.tmp / "ws-a"
+            ws.mkdir()
+            reached = ws / "node_modules" / ".bin" / "codex"
+            reached.parent.mkdir(parents=True)
+            reached.write_bytes(b"reached through the owner's PATH")
+            fresh = self.binary("codex-fresh", b"codex 0.180.0")
+            docs = {"a": {"name": "a", "paths": {"workspace": str(ws)}, "enforce": {"sandbox": True}}}
+            for order in ([("path", reached, "0.180.0"), ("npm", npm, "0.172.0")],
+                          [("project", fresh, "0.180.0", "a"), ("npm", fresh, "0.180.0")]):
+                self.codex = order
+                ran = []
+                with mock.patch.object(hubconf, "projects", lambda: docs), \
+                        mock.patch.object(self.conformance, "run", lambda rt, path, **k: ran.append(path) or
+                                          {"digest": self.sha(path), "runtime": rt, "version": "0.180.0", "checks": {}}), \
+                        mock.patch.object(self.conformance, "record_digest", lambda doc: None):
+                    code = git_rebuild.checks_command(["codex"])
+                self.assertNotIn(str(reached), ran, order)
+                if order[0][0] == "project":
+                    self.assertEqual(ran, [str(fresh)], "the machine's copy of the same binary runs, as the machine's")
+                    self.assertEqual(code, 1, "its checks recorded nothing here (record_digest stood in)")
 
     def test_a_codex_found_counts_whatever_runtime_installed_says(self):
         self.result(**{"git-fence": {"kind": "safety", "state": "pass", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})

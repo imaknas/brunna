@@ -307,7 +307,7 @@ scratch-remove 要給 repo 的資料夾;什麼都沒移除
 這樣只能移除 pre-commit 框架的 hook repo(<home>/<repo>);什麼都沒移除
 <path> 不是平台替 <project> 建的暫用 repo(工作區本身的 repo 從不移除);什麼都沒移除
 git init 失敗:<why>
-<project> 自己裝的 <runtime>(<path>)沒有通過的紀錄，而平台從不用你的身分執行專案的執行檔：把它從專案裡移掉，或在整台機器上裝同一個版本，再跑 `brunna git-broker checks <runtime>`
+列不出 <project> 資料夾裡的 <runtime> 安裝(<why>):沒辦法確認它的 session 有在圍欄裡
 已經有另一個 git broker 在服務這個平台(process <pid>),所以這個先等著
 經由平台的 git 無法啟動:它的 hook 在這裡跑不起來(檢查用 commit 的 hook 與結果:<seen>)
 經由平台的 git 無法啟動：它的 ref guard 在這裡守不住(拒絕 <refused>,land <landed>)
@@ -337,7 +337,7 @@ error:remote <name> 已經存在。
 error:無法鎖定設定檔:config.lock 已存在(另一個 git 正在改它);什麼都沒執行
 <path> 裡已經有 .git;什麼都沒執行
 <runtime> 在這裡沒辦法為 <project> 產生有圍欄的 session 設定檔(<why>):舊的、沒有圍欄的那份會留在原地
-找不到可以拿來檢查的 <runtime>,所以沒辦法確認它在開啟的專案裡的 session 有圍欄
+<project> 自己裝的 <runtime>(<path>)沒有通過的紀錄，而平台從不用你的身分執行專案的執行檔：把它從專案裡移掉，或在整台機器上裝同一個版本，再跑 `brunna git-broker checks <runtime>`
 info/exclude 寫不進去(<why>);什麼都沒改
 land 的 merge 不被服務(<why>);什麼都沒 land
 stdin 上的訊息超過 <n> 位元組;什麼都沒執行
@@ -351,8 +351,7 @@ fatal:無法建立 '<path>':檔案已存在(這個 repository 裡似乎有另一
 <path> 沒辦法整個移除(<why>);它的紀錄保留著
 <path> 裡面還有另一個 repo 或 worktree(<inside>):不會跟著它一起移除;什麼都沒移除
 設定寫不進去:<why>
-<path> 的 <runtime>:找不到或讀不了它實際執行的 binary,所以沒辦法檢查
-<path> 的 <runtime> <version> 在 <checks> 還沒有記錄到通過：先跑 `brunna git-broker checks <runtime>`
+找不到可以拿來檢查的 <runtime>,所以沒辦法確認它在開啟的專案裡的 session 有圍欄
 (enforce.git_drivers 裡有列，但執行列出的 driver 還沒做)
 還有呼叫在跑
 <ref> 已經在 <commit>
@@ -362,6 +361,8 @@ git:<why>;commit <oid> 撤不回來(<ref> 在這段時間又動了)
 不支援 submodule(擁有者的決定):這個 repo 有一個(<path>)
 平台記錄之後,<path> 的 git dir 被換掉了;什麼都沒移除
 <path> 還有連結的 worktree:請先移除它們(git worktree remove);什麼都沒移除
+<path> 的 <runtime>:找不到或讀不了它實際執行的 binary,所以沒辦法檢查
+<path> 的 <runtime> <version> 在 <checks> 還沒有記錄到通過：先跑 `brunna git-broker checks <runtime>`
 <key> 決定 repo 的儲存方式
 不跟隨連結就讀不到這個 worktree(<why>)
 --- git_compose.py
@@ -617,6 +618,7 @@ git-broker:<root> 是 hub 的 linked worktree;重建、還原和 off 只能在�
 <runtime>:沒有哪項檢查是管開啟專案的 session 的
 <runtime>:列不出它在這台機器上的安裝(<why>)
 <runtime> <version>(<path>):正在跑 <checks>(可能會跑很久，而且會呼叫模型)
+<runtime> <version>(<path>)是 <project> 自己裝的：不會用你的身分執行；把它從專案裡移掉，或在整台機器上裝同一個版本，再跑一次
 git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<main>)記錄
 <project> 現在不能重建:
 <project> 可以重建(各分支的 tree 在重建時檢查):
@@ -627,9 +629,9 @@ git-broker:<root> 是 hub 的 linked worktree;檢查結果只從主 checkout(<ma
 <path>:有個 admin dir 的名字含控制字元
 <path> 跟平台的狀態不在同一個磁碟區:交換沒辦法一次 rename 完成
 沒辦法拿平台的狀態跟 <path> 比對(<why>)
+<runtime>:列不出 <project> 的資料夾(<why>)
 <runtime>:找不到可以檢查的 copy
 <path> 的 <runtime>:找不到或讀不了它實際執行的 binary
-<runtime> <version>(<path>)是 <project> 自己裝的：不會用你的身分執行；把它從專案裡移掉，或在整台機器上裝同一個版本，再跑一次
 <runtime> <version>(<path>):擋住開啟專案的檢查都通過了
 split index
 sparse index

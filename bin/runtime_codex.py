@@ -3126,7 +3126,8 @@ def installs(projects=None) -> list[dict] | None:
                 str(hubconf.nvm_bin() or "")]
         for d in dict.fromkeys(path):
             f = pathlib.Path(d) / "codex"
-            if d and _there(f) and shutil.which("codex", path=d):
+            # a relative entry names whatever folder the caller stands in (a project's node_modules/.bin): never one
+            if d and os.path.isabs(d) and _there(f) and shutil.which("codex", path=d):
                 add("path", native_binary(f), None, f)
         if projects is None:
             projects = hubconf.projects()
@@ -3140,7 +3141,7 @@ def installs(projects=None) -> list[dict] | None:
                             if _there(nm / ".bin" / "codex"):
                                 add("project", native_binary(nm / ".bin" / "codex"), None, nm / ".bin" / "codex", name)
                 except Unlistable as e:   # this project's folders alone can't be listed: it, not the machine, answers
-                    out[f"?project:{name}"] = {"kind": "project", "path": None, "version": None, "via": name,
+                    out[f"?project:{name}"] = {"kind": "project", "path": None, "version": None, "via": None,
                                                "project": name, "why": str(e)}
     except Unlistable as e:
         _LAST_WHY[0] = str(e)

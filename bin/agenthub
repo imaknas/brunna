@@ -1941,7 +1941,7 @@ def _switched_confinement(name: str, mod, project: str, ws) -> tuple[bool, str |
         takes = False
     if not takes:
         return runtime_ports.session_confinement(name, project, ws, ws)
-    targets = conformance.fence_targets(name)
+    targets = conformance.fence_targets(name, project)
     if targets is None:
         return False, _("the installs of {runtime} can't be listed", runtime=name)
     if not targets:

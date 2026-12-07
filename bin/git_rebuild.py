@@ -789,9 +789,15 @@ def checks_command(runtimes: list[str]) -> int:
                   file=sys.stderr)
             code = 1
             continue
-        done = set()
+        done, theirs = set(), []
+        inside = _inside_sandboxed()
         for t, gaps in got:
             where = t.get("path") or t.get("via") or "-"
+            if t.get("why"):
+                print(_("{runtime}: {project}'s folders can't be listed ({why})", runtime=rt, project=t.get("project"),
+                        why=t["why"]), file=sys.stderr)
+                code = 1
+                continue
             if t["kind"] == "none":
                 print(_("{runtime}: no copy of it can be found to check", runtime=rt), file=sys.stderr)
                 code = 1
@@ -804,11 +810,9 @@ def checks_command(runtimes: list[str]) -> int:
             if t["digest"] in done:
                 continue
             version = t.get("version") or "?"
-            if t.get("project") and gaps:   # never run as the owner: what the project planted would run as them
-                print(_("{runtime} {version} ({path}) is {project}'s own install: not run as you; remove it from the "
-                        "project, or install the same version machine-wide and run this again", runtime=rt,
-                        version=version, path=where, project=t["project"]), file=sys.stderr)
-                code = 1
+            owner = t.get("project") or inside(t["path"])
+            if owner and gaps:   # never run as the owner: what the project planted would run as them (decided after
+                theirs.append((t, version, where, owner))   # the loop: a machine copy of the same binary may pass)
                 continue
             done.add(t["digest"])
             if not gaps:
@@ -831,7 +835,36 @@ def checks_command(runtimes: list[str]) -> int:
                 print(f"  {c.get('state', '?'):<13} {n}" + (f": {c['reason']}" if c.get("reason") else ""))
                 if c.get("state") != "pass":
                     code = 1
+        for t, version, where, owner in theirs:
+            if t["digest"] in done:   # a machine copy of the same binary ran (or had passed): nothing of theirs runs
+                continue
+            print(_("{runtime} {version} ({path}) is {project}'s own install: not run as you; remove it from the "
+                    "project, or install the same version machine-wide and run this again", runtime=rt,
+                    version=version, path=where, project=owner), file=sys.stderr)
+            code = 1
     return code
+
+
+def _inside_sandboxed():
+    """A function telling which sandboxed project's folders a binary's path lies in (its name), else None: such a
+    binary is the project's whatever listed it (a PATH entry may reach it), and is never run as the owner. A project
+    whose folders can't be read answers for every path ("?"), so nothing runs."""
+    import git_broker
+    roots, unread = [], False
+    for name, doc in hubconf.projects().items():
+        if (doc.get("enforce") or {}).get("sandbox") is True:
+            try:
+                roots += [(name, r) for r in git_broker.project_roots({**doc, "name": name})]
+            except Exception:   # noqa: BLE001 (can't be told: refused)
+                unread = True
+
+    def inside(path):
+        real = pathlib.Path(os.path.realpath(path))
+        for name, r in roots:
+            if git_broker.within(real, r):
+                return name
+        return "?" if unread else None
+    return inside
 
 
 def parse(argv: list[str]) -> tuple[str, str, dict] | None:

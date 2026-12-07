@@ -58,5 +58,6 @@
  "the binary changed while the checks ran: not recorded": "檢查跑的時候 binary 變了，所以沒有記錄",
  "{runtime}: its installs on this machine can't be listed ({why})": "{runtime}:列不出它在這台機器上的安裝({why})",
  "{project}'s folders hold over {cap} entries: the check for repos and worktrees inside them didn't finish": "{project} 的資料夾裡超過 {cap} 個項目:檢查裡面的 repo 和 worktree 沒有跑完",
- "{runtime} {version} ({path}) is {project}'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again": "{runtime} {version}({path})是 {project} 自己裝的：不會用你的身分執行；把它從專案裡移掉，或在整台機器上裝同一個版本，再跑一次"
+ "{runtime} {version} ({path}) is {project}'s own install: not run as you; remove it from the project, or install the same version machine-wide and run this again": "{runtime} {version}({path})是 {project} 自己裝的：不會用你的身分執行；把它從專案裡移掉，或在整台機器上裝同一個版本，再跑一次",
+ "{runtime}: {project}'s folders can't be listed ({why})": "{runtime}:列不出 {project} 的資料夾({why})"
 }
