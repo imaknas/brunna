@@ -258,8 +258,7 @@ submodules aren't served (the owner's decision)
 <project> is in service_sandbox_exempt: its services and jobs run with no sandbox
 <project> is in service_sandbox_exempt, which doesn't apply while its switch record stands: take it out of service_sandbox_exempt first
 <project>'s session files can't be checked (<why>)
-no copy of <runtime> can be found to check: its sessions in a project switched on can't be checked to be fenced
-<runtime> <version> has no pass recorded for <checks>: run `brunna git-broker checks <runtime>` first
+the installs of <runtime> on this machine can't be listed: its sessions in a project switched on can't be checked to be fenced
 the platform's git broker refuses <project>'s <kind> socket: <why>
 (the published registry doesn't have the switch on yet: run `brunna config apply`)
 the platform's git broker isn't running, or hasn't bound <project>'s sockets yet
@@ -308,6 +307,7 @@ scratch-remove takes the repo's folder; nothing was removed
 only a hook repo of the pre-commit framework's (<home>/<repo>) is removed this way; nothing was removed
 <path> isn't a scratch repo the platform made for <project> (its workspace's repo is never removed); nothing was removed
 git init failed: <why>
+no copy of <runtime> can be found to check: its sessions in a project switched on can't be checked to be fenced
 another git broker is serving this platform (process <pid>); this one waits
 git through the platform can't start: its hooks don't run here (the check commit's hook and result: <seen>)
 git through the platform can't start: its ref guard doesn't hold here (refused <refused>, landed <landed>)
@@ -337,6 +337,8 @@ error: remote <name> already exists.
 error: could not lock config file: config.lock exists (another git is changing it); nothing was run
 <path> already holds a .git; nothing was run
 <runtime> can't render <project>'s fenced session files here (<why>): an older, unfenced one would stay in place
+<runtime> at <path>: the binary it runs can't be found or read, so it can't be checked
+<runtime> <version> at <path> has no pass recorded for <checks>: run `brunna git-broker checks <runtime>` first
 info/exclude couldn't be written (<why>); nothing was changed
 land's merge isn't served (<why>); nothing was landed
 the message on stdin is over <n> bytes; nothing was run
@@ -590,7 +592,6 @@ which programs run in <project>'s folders can't be found out (the process listin
 <project>'s folders hold over <cap> entries: the check for files named HEAD didn't finish
 --accept <path>: the check lists no such entry
 --accept-detached <path>: the check lists no such worktree
-<runtime> <version>: running <checks> (this may take long, and makes model runs)
 <path>: <n> linked worktree(s) carried, <d> left detached
 git-broker: <root> is a linked worktree of the hub; the rebuild, the restore and off run only from the main checkout (<main>); --check works here
 <project> wasn't rebuilt; nothing was changed:
@@ -612,8 +613,8 @@ programs run in <project>'s folders (<who>): close its sessions and stop what ru
 <path> is named HEAD (a git-dir shape the fence refuses): remove it, or accept it with --accept <path>
 <runtime>: no such runtime
 <runtime>: no check holds a switched-on project's sessions
-<runtime>: no copy of it can be found to check (the platform's checked copy for a runtime its own work uses, else your own)
-<runtime> <version>: every check that holds switched-on projects has passed
+<runtime>: its installs on this machine can't be listed
+<runtime> <version> (<path>): running <checks> (this may take long, and makes model runs)
 git-broker: <root> is a linked worktree of the hub; checks are recorded only from the main checkout (<main>)
 <project> can't be rebuilt now:
 <project> can be rebuilt (the branches' trees are checked during the rebuild):
@@ -624,13 +625,16 @@ git-broker: <root> is a linked worktree of the hub; checks are recorded only fro
 <path>: an admin dir's name holds a control character
 <path> isn't on the same volume as the platform's state: the swap can't be one rename
 the platform's state can't be compared with <path> (<why>)
-the copy changed while the checks ran (<old> → <new>): not recorded
+<runtime>: no copy of it can be found to check
+<runtime> at <path>: the binary it runs can't be found or read
+<runtime> <version> (<path>): every check that holds switched-on projects has passed
 a split index
 a sparse index
 <path> isn't a folder the rebuild can open without following a link
 <path>: its gitdir or HEAD isn't as git writes them
 <path>: an operation is in progress in the worktree <wt> (<what>): finish or abort it first
 the worktree <wt> isn't one the platform knows (not .agent-memory, a coding agent's worktree folder or a registry path): remove it, or leave it detached with --accept-detached <wt> (its gitfile then points nowhere; re-attach it later with git worktree add at the same path)
+the binary changed while the checks ran: not recorded
 <path>: <why>
 --- git_rebuild_write.py
 <project>'s services <labels> were left stopped: their units aren't the sandboxed ones

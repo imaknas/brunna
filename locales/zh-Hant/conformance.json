@@ -23,6 +23,6 @@
  "the check didn't finish in {s} s": "檢查沒有在 {s} 秒內跑完",
  "usage: conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n       conformance.py host <name> [--report]\n       conformance.py hosts": "用法:conformance.py run <runtime> [--binary <exe>] [--pair <exe>] [--only <check>]... [--report]\n      conformance.py host <name> [--report]\n      conformance.py hosts",
  "no project's git goes through the platform here": "這裡沒有專案的 git 經過平台",
- "{runtime} {version} has no recorded result to add these checks to (the nightly update-runtimes records one)": "{runtime} {version} 還沒有記錄過的結果，所以這幾項檢查沒地方加進去(每晚的 update-runtimes 會先記錄一份)",
- "{runtime} {version}'s recorded result is of another binary: not merged": "{runtime} {version} 記錄的結果是另一個執行檔的，所以沒有合併進去"
+ "the result names no binary digest: not recorded": "這份結果沒有寫出 binary 的 digest,所以沒有記錄",
+ "{exe}: the native binary it runs can't be found": "{exe}:找不到它實際執行的 native binary"
 }

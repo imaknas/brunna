@@ -50,9 +50,11 @@
  "usage: brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n       brunna git-broker restore <project> --at <time>\n       brunna git-broker off <project>\n       brunna git-broker checks [<runtime>]…": "用法:brunna git-broker rebuild <project> [--check] [--accept <path>]… [--accept-detached <path>]…\n      brunna git-broker restore <project> --at <time>\n      brunna git-broker off <project>\n      brunna git-broker checks [<runtime>]…",
  "{runtime}: no such runtime": "{runtime}:沒有這個 runtime",
  "{runtime}: no check holds a switched-on project's sessions": "{runtime}:沒有哪項檢查是管開啟專案的 session 的",
- "{runtime} {version}: every check that holds switched-on projects has passed": "{runtime} {version}:管開啟專案的檢查都已經通過了",
- "{runtime} {version}: running {checks} (this may take long, and makes model runs)": "{runtime} {version}:正在跑 {checks}(可能會跑很久，而且會呼叫模型)",
  "git-broker: {root} is a linked worktree of the hub; checks are recorded only from the main checkout ({main})": "git-broker:{root} 是 hub 的 linked worktree;檢查結果只從主 checkout({main})記錄",
- "{runtime}: no copy of it can be found to check (the platform's checked copy for a runtime its own work uses, else your own)": "{runtime}:找不到可以拿來檢查的版本(平台自己的工作用到的 runtime 看平台檢查過的那份，其他的看你自己的)",
- "the copy changed while the checks ran ({old} → {new}): not recorded": "檢查跑的時候版本換了({old} → {new}),所以沒有記錄"
+ "{runtime}: its installs on this machine can't be listed": "{runtime}:列不出它在這台機器上的安裝",
+ "{runtime}: no copy of it can be found to check": "{runtime}:找不到可以檢查的 copy",
+ "{runtime} at {path}: the binary it runs can't be found or read": "{path} 的 {runtime}:找不到或讀不了它實際執行的 binary",
+ "{runtime} {version} ({path}): every check that holds switched-on projects has passed": "{runtime} {version}({path}):擋住開啟專案的檢查都通過了",
+ "{runtime} {version} ({path}): running {checks} (this may take long, and makes model runs)": "{runtime} {version}({path}):正在跑 {checks}(可能會跑很久，而且會呼叫模型)",
+ "the binary changed while the checks ran: not recorded": "檢查跑的時候 binary 變了，所以沒有記錄"
 }

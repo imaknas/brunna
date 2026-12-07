@@ -715,11 +715,12 @@ def usage() -> str:
 
 
 def checks_command(runtimes: list[str]) -> int:
-    """`brunna git-broker checks [<runtime>]…` (docs/design/git-broker.md step 6d): for each runtime (by default every
-    one sessions may use), the checks that hold switched-on projects and lack a recorded pass on the platform's code as
-    it is now are run against the copy its sessions are counted by (conformance.fence_source) and merged into that
-    version's result (conformance.merge); what passes already isn't run again. The owner runs it before the rebuild,
-    which only reads: a check may run long and make billed model runs."""
+    """`brunna git-broker checks [<runtime>]…` (docs/design/git-broker.md step 6d, and "Step 4, Codex: what is left"
+    slice 2): for each runtime (by default every one sessions may use), the checks that hold switched-on projects and
+    lack a recorded pass on the platform's code as it is now are run against each binary its sessions may run
+    (conformance.fence_targets) and recorded by that binary's digest (conformance.record_digest); what passes already
+    isn't run again, and a binary two installs share runs once. The owner runs it before the rebuild, which only reads:
+    a check may run long and make billed model runs."""
     import conformance
     import runtime_ports
     names = runtimes or list(dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]))
@@ -732,33 +733,47 @@ def checks_command(runtimes: list[str]) -> int:
         if not conformance.git_platform_checks(rt):
             print(_("{runtime}: no check holds a switched-on project's sessions", runtime=rt))
             continue
-        src, gaps = conformance.fence_gaps(rt)
-        if src is None:
-            print(_("{runtime}: no copy of it can be found to check (the platform's checked copy for a runtime its own "
-                    "work uses, else your own)", runtime=rt), file=sys.stderr)
+        got = conformance.fence_gaps(rt)
+        if got is None:
+            print(_("{runtime}: its installs on this machine can't be listed", runtime=rt), file=sys.stderr)
             code = 1
             continue
-        if not gaps:
-            print(_("{runtime} {version}: every check that holds switched-on projects has passed", runtime=rt,
-                    version=src["version"]))
-            continue
-        print(_("{runtime} {version}: running {checks} (this may take long, and makes model runs)", runtime=rt,
-                version=src["version"], checks=", ".join(sorted(gaps))), flush=True)
-        try:
-            doc = conformance.run(rt, src["exe"], only=sorted(gaps), named=sorted(gaps))
-            if doc["version"] != src["version"]:
-                raise RuntimeError(_("the copy changed while the checks ran ({old} → {new}): not recorded",
-                                     old=src["version"], new=doc["version"]))
-            conformance.merge(doc, src)
-        except (RuntimeError, OSError, runtime_ports.Unsupported) as e:
-            print(f"git-broker: {rt}: {e}", file=sys.stderr)
-            code = 1
-            continue
-        for n in sorted(gaps):
-            c = doc["checks"].get(n) or {}
-            print(f"  {c.get('state', '?'):<13} {n}" + (f": {c['reason']}" if c.get("reason") else ""))
-            if c.get("state") != "pass":
+        done = set()
+        for t, gaps in got:
+            where = t.get("path") or t.get("via") or "-"
+            if t["kind"] == "none":
+                print(_("{runtime}: no copy of it can be found to check", runtime=rt), file=sys.stderr)
                 code = 1
+                continue
+            if not t.get("digest"):
+                print(_("{runtime} at {path}: the binary it runs can't be found or read", runtime=rt, path=where),
+                      file=sys.stderr)
+                code = 1
+                continue
+            if t["digest"] in done:
+                continue
+            done.add(t["digest"])
+            version = t.get("version") or "?"
+            if not gaps:
+                print(_("{runtime} {version} ({path}): every check that holds switched-on projects has passed",
+                        runtime=rt, version=version, path=where))
+                continue
+            print(_("{runtime} {version} ({path}): running {checks} (this may take long, and makes model runs)",
+                    runtime=rt, version=version, path=where, checks=", ".join(sorted(gaps))), flush=True)
+            try:
+                doc = conformance.run(rt, t["path"], only=sorted(gaps), named=sorted(gaps))
+                if doc.get("digest") != t["digest"]:
+                    raise RuntimeError(_("the binary changed while the checks ran: not recorded"))
+                conformance.record_digest(doc)
+            except (RuntimeError, OSError, runtime_ports.Unsupported) as e:
+                print(f"git-broker: {rt}: {e}", file=sys.stderr)
+                code = 1
+                continue
+            for n in sorted(gaps):
+                c = doc["checks"].get(n) or {}
+                print(f"  {c.get('state', '?'):<13} {n}" + (f": {c['reason']}" if c.get("reason") else ""))
+                if c.get("state") != "pass":
+                    code = 1
     return code
 
 

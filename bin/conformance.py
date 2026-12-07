@@ -34,7 +34,11 @@ Results: <state>/runtime-conformance/<runtime>/<version>.json: {runtime, version
 {name: {port, kind, state, reason, tries}}}: what promotion reads (bin/update-runtimes.py). A version seen in the user's
 sessions has its session-side checks (Check.side "session") recorded beside it as <version>.session.json, with the
 version of the platform's copy it was paired with (current), by bin/session-versions.py (record_session; read by
-runtime_ports.gated and fork_refusal). Neither overwrites the other.
+runtime_ports.gated and fork_refusal). Neither overwrites the other. A result's digest is of the native binary the
+executable runs (the adapter's native_binary: npm's node shim names no binary). The checks that hold switched-on projects,
+as `brunna git-broker checks` runs them for every binary on the machine, go by that digest into
+<runtime>/by-digest/<sha256>.json (record_digest); switching on reads them there and from any version-keyed result of the
+same digest (digest_result, fence_gaps; docs/design/git-broker.md, "Step 4, Codex: what is left", slice 2).
 """
 from __future__ import annotations
 
@@ -177,6 +181,27 @@ def digest(exe) -> str:
     return h.hexdigest()
 
 
+_DIGESTS: dict = {}
+
+
+def binary_digest(path) -> str:
+    """digest(path), remembered in this process while the file's identity, size and change time stay the same (doctor
+    and the rebuild ask it of every install; a Codex binary is large)."""
+    real = os.path.realpath(path)
+    st = os.stat(real)
+    key = (real, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if key not in _DIGESTS:
+        _DIGESTS[key] = digest(real)
+    return _DIGESTS[key]
+
+
+def native(runtime: str, exe) -> str | None:
+    """The native binary a runtime's executable runs (the adapter's native_binary: npm's node shim is resolved to the binary
+    its package holds), the executable itself for an adapter without one; None when it can't be found."""
+    fn = getattr(runtime_ports._module(runtime), "native_binary", None)
+    return fn(exe) if callable(fn) else os.path.realpath(exe)
+
+
 def _short(reason) -> str:
     return " ".join(str(reason or "").split())[:REASON_MAX]
 
@@ -267,7 +292,11 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
         version = mod.version_of(resolved, env=World(top / "version").create().env())
         if not version:
             raise RuntimeError(_("{exe} does not say its version", exe=exe))
-        out = {"runtime": runtime, "version": version, "binary": str(resolved), "digest": digest(resolved),
+        real = native(runtime, resolved)
+        if not real:
+            raise RuntimeError(_("{exe}: the native binary it runs can't be found", exe=exe))
+        out = {"runtime": runtime, "version": version, "binary": str(resolved), "digest": binary_digest(real),
+               **({"native": real} if real != os.path.realpath(resolved) else {}),
                "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                "code": code_digest(runtime), "checks": {}}
         # the checks that need the user's login last, and none of them after a safety fail or when the adapter says a
@@ -386,29 +415,57 @@ def fence_source(runtime: str) -> dict | None:
         return None
 
 
-def merge(doc: dict, src: dict) -> pathlib.Path:
-    """Some checks' results (a run with only=…, against src's exe) put into src's result file, the others kept, each
-    merged entry stamped with the code it ran on (code_digest): only into a result of the same binary (its digest). A
-    platform copy's full result must exist (promotion reads it whole, never a part standing alone); a session result
-    may be new. Raises RuntimeError, writing nothing, otherwise."""
-    f, rt = pathlib.Path(src["file"]), doc["runtime"]
+_SHA = __import__("re").compile(r"^[0-9a-f]{64}$")
+
+
+def digest_file(runtime: str, sha: str) -> pathlib.Path | None:
+    """Where checks recorded for one binary by its digest go (docs/design/git-broker.md, "Step 4, Codex: what is left",
+    slice 2): <results>/<runtime>/by-digest/<sha256>.json, beside the version-keyed results, which stay as they are. None
+    for a name that isn't a runtime or a digest."""
+    if runtime not in runtime_ports.RUNTIMES or not isinstance(sha, str) or not _SHA.match(sha):
+        return None
+    return _results() / runtime / "by-digest" / f"{sha}.json"
+
+
+def record_digest(doc: dict) -> pathlib.Path:
+    """Put a run's checks (one with only=…) into its binary's digest result, the others kept, each entry stamped with the
+    code it ran on (code_digest). Raises RuntimeError, writing nothing, for a document with no digest."""
+    rt = doc.get("runtime")
+    f = digest_file(rt, doc.get("digest"))
+    if f is None:
+        raise RuntimeError(_("the result names no binary digest: not recorded"))
     code = code_digest(rt)
     with _results_lock(rt):
         try:
             whole = json.loads(f.read_text())
         except (OSError, ValueError):
             whole = None
-        if not isinstance(whole, dict) or not isinstance(whole.get("checks"), dict):
-            if src["kind"] == "platform":
-                raise RuntimeError(_("{runtime} {version} has no recorded result to add these checks to (the nightly "
-                                     "update-runtimes records one)", runtime=rt, version=doc["version"]))
-            whole = {**doc, "checks": {}, "side": "session", "current": None}
-        elif whole.get("digest") != doc.get("digest"):
-            raise RuntimeError(_("{runtime} {version}'s recorded result is of another binary: not merged",
-                                 runtime=rt, version=doc["version"]))
+        checks = whole.get("checks") if isinstance(whole, dict) and isinstance(whole.get("checks"), dict) else {}
         f.parent.mkdir(parents=True, exist_ok=True)
-        _write(f, {**whole, "checks": {**whole["checks"], **{n: {**c, "code": code} for n, c in doc["checks"].items()}}})
+        _write(f, {**{k: doc[k] for k in ("runtime", "version", "binary", "native", "digest", "at") if k in doc},
+                   "checks": {**checks, **{n: {**c, "code": code} for n, c in doc["checks"].items()}}})
     return f
+
+
+def digest_result(runtime: str, sha: str) -> dict:
+    """{name: entry} recorded for the binary with this digest: the version-keyed results (full and session) whose digest is
+    this one, a result with none or another counting for nothing, then its digest result over them. Each entry carries
+    the code it ran on (its own stamp, else its result's). Only reads."""
+    out: dict = {}
+    d = _results() / runtime
+    files = sorted(d.glob("*.json")) if d.is_dir() else []
+    f = digest_file(runtime, sha)
+    for doc_file in [*files, *([f] if f else [])]:
+        try:
+            doc = json.loads(doc_file.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict) or doc.get("digest") != sha or not isinstance(doc.get("checks"), dict):
+            continue
+        for n, c in doc["checks"].items():
+            if isinstance(c, dict):
+                out[n] = {**c, "code": c.get("code") or doc.get("code")}
+    return out
 
 
 def git_platform_checks(runtime: str) -> list[str]:
@@ -418,32 +475,62 @@ def git_platform_checks(runtime: str) -> list[str]:
     return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_GIT_PLATFORM]
 
 
-def fence_gaps(runtime: str) -> tuple[dict | None, dict[str, str]]:
-    """For switching a project on (docs/design/git-broker.md step 6d): the runtime's source (fence_source), and each check
-    that holds switched-on projects without a recorded pass there made on the platform's code as it is now (the
-    entry's own code stamp, or the result's: a fix to the fence makes it run again), with why. No source: (None, every
-    such check). Only reads."""
+def fence_targets(runtime: str) -> list[dict] | None:
+    """The binaries a switched-on project's sessions may run, each to hold a pass of the fence checks (git-broker.md
+    switch step 1, "Step 4, Codex: what is left" slice 2): for an adapter that lists its installs (installs()), every one
+    on the machine; for another, the copy its sessions are counted by (fence_source). [{kind, path, version, via,
+    digest}], digest None when the binary can't be found or read; None when the installs can't be listed."""
+    mod = runtime_ports._module(runtime)
+    fn = getattr(mod, "installs", None)
+    if callable(fn):
+        got = fn()
+        if got is None:
+            return None
+        got = [dict(t) for t in got]
+    else:
+        src = fence_source(runtime)
+        got = [] if src is None else [{"kind": src["kind"], "path": native(runtime, src["exe"]),
+                                       "version": src["version"], "via": src["exe"]}]
+    for t in got:
+        try:
+            t["digest"] = binary_digest(t["path"]) if t.get("path") else None
+        except OSError:
+            t["digest"] = None
+    return got
+
+
+def fence_gaps(runtime: str) -> list[tuple[dict, dict[str, str]]] | None:
+    """For switching a project on (git-broker.md step 6d, slice 2): each binary its sessions may run (fence_targets) with
+    each check that holds switched-on projects and has no recorded pass for that binary's digest made on the platform's
+    code as it is now (a fix to the fence makes it run again), with why; a binary with none left has {}. No binary at
+    all: one entry of kind "none" with every such check. None when the installs can't be listed. Only reads."""
     names = git_platform_checks(runtime)
     if not names:
-        return None, {}
-    src = fence_source(runtime)
-    if src is None:
-        return None, {n: "no copy" for n in names}
-    try:
-        whole = json.loads(pathlib.Path(src["file"]).read_text())
-        whole = whole if isinstance(whole, dict) else {}
-    except (OSError, ValueError):
-        whole = {}
-    got = whole.get("checks") if isinstance(whole.get("checks"), dict) else {}
+        return []
+    targets = fence_targets(runtime)
+    if targets is None:
+        return None
+    if not targets:
+        return [({"kind": "none", "path": None, "version": None, "via": None, "digest": None},
+                 {n: "no copy" for n in names})]
     code = code_digest(runtime)
-    out = {}
-    for n in names:
-        c = got.get(n) if isinstance(got.get(n), dict) else {}
-        if c.get("state") != "pass":
-            out[n] = c.get("state") or "not run"
-        elif (c.get("code") or whole.get("code")) != code:
-            out[n] = "passed on older code"
-    return src, out
+    out = []
+    for t in targets:
+        if not t.get("digest"):
+            out.append((t, {n: "binary not found" for n in names}))
+            continue
+        got = digest_result(runtime, t["digest"])
+        gaps = {}
+        for n in names:
+            c = got.get(n) or {}
+            if c.get("state") != "pass":
+                gaps[n] = c.get("state") or "not run"
+            elif c.get("code") != code:
+                gaps[n] = "passed on older code"
+        out.append((t, gaps))
+    return out
+
+
 def record_session(doc: dict, current: str | None) -> pathlib.Path:
     """Write a session version's result (its session-side checks), with the version of the platform's copy it was
     paired with: <version>.session.json, beside and never over the full result promotion reads."""

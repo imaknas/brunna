@@ -230,9 +230,9 @@ class Rendering(Workspaces):
 
 class SwitchOn(unittest.TestCase):
     """Switching on needs, for each runtime its sessions may use, a recorded pass of every check that holds switched-on
-    projects, made on the platform's code as it is now, on the copy its sessions are counted by: the platform's checked
-    copy for a runtime its own work uses, the user's own for one only installed (git-broker.md step 6d). The owner's
-    `brunna git-broker checks` runs what lacks one and merges it into that version's result."""
+    projects, made on the platform's code as it is now, for every binary its sessions may run, by that binary's digest
+    (git-broker.md step 6d, "Step 4, Codex: what is left" slice 2): Codex's every install on the machine, Claude's
+    checked copy. The owner's `brunna git-broker checks` runs what lacks one and records it by digest."""
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
@@ -241,17 +241,17 @@ class SwitchOn(unittest.TestCase):
         import git_broker
         import runtime_store
         self.gb, self.conformance = git_broker, conformance
-        entry = type("E", (), {"version": "2.1.400", "exe": pathlib.Path("/fake/claude")})()
-        self.user_codex = None
+        self.claude = self.binary("claude", b"claude-2.1.400")
+        entry = type("E", (), {"version": "2.1.400", "exe": self.claude})()
+        self.codex = None   # Codex's installs: None can't be listed, else [(kind, path, version)]
         for target, name, value in ((runtime_store, "current", lambda rt: entry if rt == "claude" else None),
-                                    (conformance, "_results", lambda: self.tmp),
+                                    (conformance, "_results", lambda: self.tmp / "results"),
                                     (hubconf, "STATE", self.tmp / "state"),
                                     (conformance, "code_digest", lambda rt: "code1"),
                                     (runtime_ports, "installed", lambda: ["claude"]),
                                     (runtime_ports, "platform_work", lambda: ["claude"]),
                                     (runtime_ports, "default_name", lambda: "claude"),
-                                    (runtime_codex, "user_copy", lambda: self.user_codex),
-                                    (runtime_codex, "version_of", lambda exe, env=None: "0.180.0")):
+                                    (runtime_codex, "installs", self.codex_installs)):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -259,19 +259,29 @@ class SwitchOn(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def result(self, digest="d1", code="code1", **checks):
+    def binary(self, name, body) -> pathlib.Path:
+        f = self.tmp / "bin" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(body)
+        return f
+
+    def codex_installs(self):
+        if self.codex is None:
+            return None
+        return [{"kind": k, "path": str(p) if p else None, "version": v, "via": str(p or "/somewhere")}
+                for k, p, v in self.codex]
+
+    def sha(self, path) -> str:
+        return self.conformance.digest(path)
+
+    def result(self, digest=None, code="code1", **checks):
+        """The claude copy's version-keyed full result (what the nightly job records)."""
         f = self.conformance.results_file("claude", "2.1.400")
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": digest, "code": code,
-                                 "checks": checks}))
+        f.write_text(json.dumps({"runtime": "claude", "version": "2.1.400", "digest": digest or self.sha(self.claude),
+                                 "code": code, "checks": checks}))
 
-    def recorded(self):
-        return json.loads(self.conformance.results_file("claude", "2.1.400").read_text())["checks"]
-
-    def src(self):
-        return self.conformance.fence_source("claude")
-
-    def test_only_a_recorded_pass_on_this_code_counts(self):
+    def test_only_a_recorded_pass_on_this_code_for_this_binary_counts(self):
         held = {"port": "control", "kind": "safety", "holds": runtime_ports.HOLDS_GIT_PLATFORM}
         got = self.gb.fence_check_gaps()
         self.assertEqual(len(got), 1, "no result recorded refuses too")
@@ -287,17 +297,33 @@ class SwitchOn(unittest.TestCase):
         self.assertEqual(self.gb.fence_check_gaps(), [], "another check's fail isn't this")
         self.result(code="older", **{"git-fence": {**held, "state": "pass"}})
         self.assertIn("passed on older code", self.gb.fence_check_gaps()[0])
+        self.result(digest="0" * 64, **{"git-fence": {**held, "state": "pass"}})
+        self.assertIn("git-fence (not run)", self.gb.fence_check_gaps()[0], "a result of another binary counts for nothing")
 
-    def test_a_runtime_only_installed_is_counted_by_the_users_own_copy(self):
+    def test_every_codex_install_needs_its_own_pass(self):
+        npm = self.binary("codex-npm", b"codex 0.172.0")
+        daemon = self.binary("codex-daemon", b"codex 0.174.0")
+        same = self.binary("codex-store", b"codex 0.172.0")   # another copy of npm's binary: one digest
         with mock.patch.object(runtime_ports, "installed", lambda: ["claude", "codex"]):
+            self.result(**{"git-fence": {"kind": "safety", "state": "pass", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
             got = self.gb.fence_check_gaps()
-            self.assertTrue(any("no copy of codex" in w for w in got), got)
-            self.user_codex = pathlib.Path("/fake/codex")
-            src = self.conformance.fence_source("codex")
-            self.assertEqual((src["kind"], src["version"], src["exe"]), ("session", "0.180.0", "/fake/codex"))
-            self.assertEqual(src["file"], runtime_ports.session_result_file("codex", "0.180.0"))
+            self.assertTrue(any("installs of codex" in w and "can't be listed" in w for w in got), got)
+            self.codex = []
+            self.assertTrue(any("no copy of codex" in w for w in self.gb.fence_check_gaps()))
+            self.codex = [("npm", npm, "0.172.0"), ("store", same, "0.172.0"), ("daemon", daemon, "0.174.0"),
+                          ("app", None, None)]
             got = self.gb.fence_check_gaps()
-            self.assertTrue(any(w.startswith("codex 0.180.0 has no pass") for w in got), got)
+            self.assertEqual(len([w for w in got if w.startswith("codex 0.172.0 at")]), 2, got)
+            self.assertTrue(any(w.startswith("codex 0.174.0 at") for w in got), got)
+            self.assertTrue(any("can't be found or read" in w for w in got), got)
+            self.codex = self.codex[:3]
+            # a pass recorded for npm's digest covers the store's copy of the same binary, never the daemon's
+            for n in self.conformance.git_platform_checks("codex"):
+                self.conformance.record_digest({"runtime": "codex", "version": "0.172.0", "digest": self.sha(npm),
+                                                "checks": {n: {"state": "pass"}}})
+            got = self.gb.fence_check_gaps()
+            self.assertEqual([w for w in got if w.startswith("codex")], [w for w in got if "0.174.0" in w], got)
+            self.assertEqual(len(got), 1, got)
 
     def test_not_ready_says_it(self):
         self.result(**{"git-fence": {"kind": "safety", "state": "fail", "holds": runtime_ports.HOLDS_GIT_PLATFORM}})
@@ -307,57 +333,66 @@ class SwitchOn(unittest.TestCase):
             why = self.gb.not_ready("proj", {"name": "proj", **ON})
         self.assertTrue(any("git-fence" in w for w in why), why)
 
-    def test_merge_keeps_the_other_checks_stamps_the_code_and_only_the_same_binary(self):
-        self.result(**{"control": {"state": "pass"}, "git-fence": {"state": "error"}})
-        doc = {"runtime": "claude", "version": "2.1.400", "digest": "d1", "checks": {"git-fence": {"state": "pass"}}}
-        self.conformance.merge(doc, self.src())
-        self.assertEqual(self.recorded(), {"control": {"state": "pass"}, "git-fence": {"state": "pass", "code": "code1"}})
-        with self.assertRaises(RuntimeError):
-            self.conformance.merge({**doc, "digest": "d2", "checks": {"control": {"state": "fail"}}}, self.src())
-        self.assertEqual(self.recorded()["control"], {"state": "pass"}, "nothing written")
-        self.conformance.results_file("claude", "2.1.400").unlink()
-        with self.assertRaises(RuntimeError):   # never a partial platform result standing alone
-            self.conformance.merge(doc, self.src())
-        self.assertFalse(self.conformance.results_file("claude", "2.1.400").exists())
+    def test_record_digest_keeps_the_other_checks_stamps_the_code_and_needs_a_digest(self):
+        sha = self.sha(self.claude)
+        self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": sha,
+                                        "checks": {"control": {"state": "pass"}}})
+        self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": sha,
+                                        "checks": {"git-fence": {"state": "pass"}}})
+        got = json.loads(self.conformance.digest_file("claude", sha).read_text())
+        self.assertEqual(got["checks"], {"control": {"state": "pass", "code": "code1"},
+                                         "git-fence": {"state": "pass", "code": "code1"}})
+        self.assertFalse(self.conformance.results_file("claude", "2.1.400").exists(), "the version's result untouched")
+        for bad in (None, "d1", "../" + "0" * 61):
+            with self.assertRaises(RuntimeError):
+                self.conformance.record_digest({"runtime": "claude", "version": "2.1.400", "digest": bad,
+                                                "checks": {"git-fence": {"state": "pass"}}})
+        # the digest result over a version-keyed one of the same binary, each entry with its own code
+        self.result(code="old", **{"git-fence": {"state": "fail"}, "other": {"state": "pass"}})
+        got = self.conformance.digest_result("claude", sha)
+        self.assertEqual(got["git-fence"], {"state": "pass", "code": "code1"})
+        self.assertEqual(got["other"], {"state": "pass", "code": "old"})
 
-    def test_a_session_result_may_be_started_by_a_merge(self):
-        self.user_codex = pathlib.Path("/fake/codex")
-        src = self.conformance.fence_source("codex")
-        doc = {"runtime": "codex", "version": "0.180.0", "digest": "c1", "checks": {"git-fence": {"state": "pass"}}}
-        self.conformance.merge(doc, src)
-        got = json.loads(pathlib.Path(src["file"]).read_text())
-        self.assertEqual(got["checks"], {"git-fence": {"state": "pass", "code": "code1"}})
-        self.assertEqual(got["side"], "session")
-
-    def test_the_checks_command_runs_only_what_lacks_a_pass_and_merges_it(self):
+    def test_the_checks_command_runs_only_what_lacks_a_pass_once_per_binary(self):
         import git_rebuild
+        npm = self.binary("codex-npm", b"codex 0.172.0")
+        store = self.binary("codex-store", b"codex 0.172.0")
+        self.codex = [("npm", npm, "0.172.0"), ("store", store, "0.172.0")]
         self.result(**{"control": {"state": "pass"}})
         asked = []
 
         def run(rt, exe, only=None, pair=None, named=None):
             asked.append((rt, exe, only, named))
-            return {"runtime": rt, "version": "2.1.400", "digest": "d1",
+            return {"runtime": rt, "version": "x", "digest": self.sha(exe),
                     "checks": {n: {"state": "pass", "reason": ""} for n in only}}
-        with mock.patch.object(self.conformance, "run", run), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(runtime_ports, "installed", lambda: ["claude", "codex"]), \
+                mock.patch.object(self.conformance, "run", run), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(git_rebuild.checks_command([]), 0)
-            self.assertEqual(asked, [("claude", "/fake/claude", ["git-fence"], ["git-fence"])])
-            self.assertEqual(self.recorded()["git-fence"]["state"], "pass")
-            self.assertEqual(self.recorded()["control"], {"state": "pass"})
-            self.assertEqual(git_rebuild.checks_command(["claude"]), 0)
-        self.assertEqual(len(asked), 1, "a pass isn't run again")
+            self.assertEqual(asked[0], ("claude", str(self.claude), ["git-fence"], ["git-fence"]))
+            self.assertEqual([a[1] for a in asked[1:]], [str(npm)], "npm's and the store's binary are one: run once")
+            self.assertEqual(self.conformance.digest_result("claude", self.sha(self.claude))["git-fence"]["state"], "pass")
+            self.assertEqual(self.gb.fence_check_gaps(), [])
+            self.assertEqual(git_rebuild.checks_command(["claude", "codex"]), 0)
+        self.assertEqual(len(asked), 2, "a pass isn't run again")
 
-    def test_the_checks_command_fails_on_a_check_that_didnt_pass(self):
+    def test_the_checks_command_fails_on_a_check_that_didnt_pass_or_a_binary_that_changed(self):
         import git_rebuild
         self.result()
 
         def run(rt, exe, only=None, pair=None, named=None):
-            return {"runtime": rt, "version": "2.1.400", "digest": "d1",
+            return {"runtime": rt, "version": "2.1.400", "digest": self.sha(exe),
                     "checks": {n: {"state": "not-checkable", "reason": "no room"} for n in only}}
         out = io.StringIO()
         with mock.patch.object(self.conformance, "run", run), contextlib.redirect_stdout(out):
             self.assertEqual(git_rebuild.checks_command(["claude"]), 1)
         self.assertIn("not-checkable", out.getvalue())
         self.assertIn("no room", out.getvalue())
+        err = io.StringIO()
+        with mock.patch.object(self.conformance, "run", lambda rt, exe, **k: {**run(rt, exe, **k), "digest": "f" * 64}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(git_rebuild.checks_command(["claude"]), 1)
+        self.assertIn("changed while the checks ran", err.getvalue())
+        self.assertFalse(self.conformance.digest_file("claude", "f" * 64).exists(), "nothing recorded")
 
 
 class BrokerAnswers(unittest.TestCase):

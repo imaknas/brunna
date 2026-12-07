@@ -6627,6 +6627,19 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
    app's, Homebrew's, cargo's); `runtime_codex.installs()` enumerates them (or says it can't); `conformance run --exe`
    checks one; the switch-on gate reads, for every installed binary, the passes recorded for its digest, old
    version-keyed results counting when their digest is that binary's.
+   **Built 12-07:** `runtime_codex.installs()` reads files only (each kind's `codex-package.json`, npm under every
+   nvm node and Homebrew's prefixes, every Codex home's `packages/*/releases/*`, Homebrew's formula and cask, cargo's,
+   an app bundle named Codex, every `codex` on PATH resolved through `native_binary`), answers `None` when a place or a
+   layout file can't be read, and lists an install whose native binary can't be told with no path (it refuses).
+   `conformance.run` digests the native binary; `fence_targets` lists the binaries (Codex: every install; Claude: the
+   copy its sessions are counted by, as before) with their digests; `fence_gaps` reads each one's passes from
+   `digest_result` (the digest file over any version-keyed result of the same digest, each entry's code stamp
+   checked); `git-broker checks` runs what is missing once per digest and records it with `record_digest`, never
+   into the version-keyed files (`merge` is gone). On this machine it lists four: the store's and npm's 0.172.0 (one
+   binary), the daemon's 0.173.0 and 0.174.0; the passes of 12-07 were recorded under the shim's digest and count for
+   none of them, so `checks` runs them again. `conformance run --binary <path>` checks one installed binary (the
+   design's `--exe`). The session rule (a session's version counts only through the binaries that passed) is slice
+   5's, with `version_confinement`.
 3. **`codex_processes()` and the rebuild's order** (item 4): the process superset, `process_cwds`' fail-open fixed to
    refuse, the render from the plan before the process check, the user's config and trust checks, the `codex-installs`
    job.

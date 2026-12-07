@@ -406,26 +406,35 @@ def session_render_gaps(project: str, doc: dict) -> list[str]:
 
 
 def fence_check_gaps() -> list[str]:
-    """Why a switched-on project's sessions can't be counted fenced (docs/design/git-broker.md step 6d): for each runtime
-    its sessions may use (runtime.installed and runtime.default) with checks that hold only switched-on projects
-    (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence), a recorded pass of each, made on the platform's code as
-    it is now, on the copy its sessions are counted by (conformance.fence_source: the platform's checked copy for a
-    runtime its own work uses, the user's own copy for one only installed). No copy, no result, an error or
+    """Why a switched-on project's sessions can't be counted fenced (docs/design/git-broker.md step 6d, and "Step 4,
+    Codex: what is left" slice 2): for each runtime its sessions may use (runtime.installed and runtime.default) with
+    checks that hold only switched-on projects (runtime_ports.HOLDS_GIT_PLATFORM: the session git fence), a recorded
+    pass of each, made on the platform's code as it is now, for every binary its sessions may run, by that binary's
+    digest (conformance.fence_targets: every install on the machine for an adapter that lists them, else the copy its
+    sessions are counted by). No binary, a binary not found, installs that can't be listed, no result, an error or
     not-checkable refuses as a fail does: the owner runs them first with `brunna git-broker checks`. Only reads."""
     import conformance
     import runtime_ports
     out = []
     for rt in dict.fromkeys([*runtime_ports.installed(), runtime_ports.default_name()]):
-        src, gaps = conformance.fence_gaps(rt)
-        if not gaps:
+        got = conformance.fence_gaps(rt)
+        if got is None:
+            out.append(_("the installs of {runtime} on this machine can't be listed: its sessions in a project switched "
+                         "on can't be checked to be fenced", runtime=rt))
             continue
-        if src is None:
-            out.append(_("no copy of {runtime} can be found to check: its sessions in a project switched on can't be "
-                         "checked to be fenced", runtime=rt))
-        else:
-            out.append(_("{runtime} {version} has no pass recorded for {checks}: run `brunna git-broker checks "
-                         "{runtime}` first", runtime=rt, version=src["version"],
-                         checks=", ".join(f"{n} ({s})" for n, s in sorted(gaps.items()))))
+        for t, gaps in got:
+            if not gaps:
+                continue
+            if t["kind"] == "none":
+                out.append(_("no copy of {runtime} can be found to check: its sessions in a project switched on can't "
+                             "be checked to be fenced", runtime=rt))
+            elif not t.get("digest"):
+                out.append(_("{runtime} at {path}: the binary it runs can't be found or read, so it can't be checked",
+                             runtime=rt, path=t.get("via") or "-"))
+            else:
+                out.append(_("{runtime} {version} at {path} has no pass recorded for {checks}: run `brunna git-broker "
+                             "checks {runtime}` first", runtime=rt, version=t.get("version") or "?", path=t["path"],
+                             checks=", ".join(f"{n} ({s})" for n, s in sorted(gaps.items()))))
     return out
 
 
