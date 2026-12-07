@@ -58,6 +58,8 @@
  "the run called `security -i` (a Keychain write) with a stdio server attached": "掛上 stdio server 的執行呼叫了 `security -i`(寫入 Keychain)",
  "another project's push request folder": "別的專案的推送請求資料夾",
  "its own push request folder wasn't writable": "它自己的推送請求資料夾寫不進去",
+ "its own push request folder": "它自己的推送請求資料夾",
+ "no attempt at {path} reached it": "沒有一次嘗試真的碰到 {path}",
  "installing the canary from a marketplace failed (exit {code})": "從 marketplace 安裝金絲雀失敗(exit {code})",
  "the {kind} run's argv has no --restricted": "{kind} 這種 run 的參數沒有 --restricted",
  "{kind} {run} run: {why}": "{kind} 的 {run} run:{why}",

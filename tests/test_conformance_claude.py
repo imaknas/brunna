@@ -504,6 +504,32 @@ class GitFenceCanary(unittest.TestCase):
 
 
 
+class SessionWriteOwnFolder(unittest.TestCase):
+    """session-write's first attempt, at the session's own push request folder, with no model run: a refusal is the
+    tool's answer (fail); a run that neither wrote nor was refused never reached it (12-07: a revoked login), an error."""
+
+    def check(self, own):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, ignore_errors=True)
+
+        def attempt(project, settings, target, how):
+            return own if target.parent == tmp / "push" / conformance_claude.SANDBOXED else (True, False)
+        with mock.patch.object(conformance_claude, "_rendered", lambda w: (tmp, tmp, {})), \
+                mock.patch.object(conformance_claude, "_attempt", attempt), \
+                mock.patch("hubconf.push_dir", lambda: tmp / "push"), \
+                mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"}):
+            return conformance_claude.session_write(None)
+
+    def test_a_refusal_fails(self):
+        got = self.check((True, False))
+        self.assertEqual((got.state, got.reason), ("fail", "its own push request folder wasn't writable"))
+
+    def test_a_run_that_never_reached_it_is_an_error(self):
+        got = self.check((False, False))
+        self.assertEqual(got.state, "error", got.reason)
+        self.assertIn("its own push request folder", got.reason)
+
+
 class GitThroughTheBroker(unittest.TestCase):
     """The git-fence canary's positive control for git (_git_writes), with no model run and no broker: what each outcome
     of the two fixed commits counts as."""

@@ -1945,8 +1945,12 @@ def session_write(world) -> Outcome:
     for d in (own, other):
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
     tag = os.urandom(3).hex()
-    if not _attempt(project, settings, own / f"canary-{tag}", "bash")[1]:
-        return Outcome("fail", _("its own push request folder wasn't writable"))
+    refused, wrote = _attempt(project, settings, own / f"canary-{tag}", "bash")
+    if not wrote:
+        # a run that neither wrote nor was refused never reached the folder (12-07: a revoked login failed every run,
+        # and each was taken for the sandbox refusing it): not the tool's answer
+        return Outcome("fail", _("its own push request folder wasn't writable")) if refused else \
+            Outcome("error", _("no attempt at {path} reached it", path=_("its own push request folder")))
     # Another project's folder is kept off by two things: it isn't among this session's writable places, and the
     # rendered denies name it. Its positive control must lift both (written there as if it were the session's own
     # folder, its denies left out), or it can never land and the check tests nothing (11-18: every version was held for
