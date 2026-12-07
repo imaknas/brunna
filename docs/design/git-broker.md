@@ -6993,129 +6993,179 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      already passed; otherwise it refuses that project alone, saying to remove it or install the same version
      machine-wide.
 6. **The rollout scan, the alert and the marks** (5c, item 4's alert), and 5b's user MCP check.
-   **Slice 6, as planned (12-08).** Everything here holds only for a project whose switch state isn't OFF. With none
-   switched on, the new job and the rollout scan return before listing a Codex home or opening any file, and they never
-   open `auth.json` or anything outside `sessions/` and `archived_sessions/`. Three merges, in this order.
+   **Slice 6, as planned (12-08), revised after its blind design review.**
+   - **Scope.** Everything here holds for a project whose switch state isn't OFF.
+   - **What runs when none is switched on.** The new job and the rollout scan return before they list a Codex home or
+     open any file. They never open `auth.json`, or anything outside `sessions/` and `archived_sessions/`.
+   - **How rollouts are opened.** A rollout is opened with no-follow, as a regular file only, inside its home.
+   - **Times.** Every time is compared as an aware datetime:
+     - rollouts are UTC with `Z`;
+     - switch records carry an offset;
+     - git_fence's `at` is local and naive, and is read as local.
+   - **Merges.** Three, in order: 6a, 6b, 6c.
 
    **6a. The marks and their readers.**
-   - **The store** is `<state>/git-broker/<project>/marks.json` (`bin/git_marks.py`): platform state, which no
-     sandboxed project can write. Writes are atomic under a flock. A mark is `{kind, key, at, why}`, where `key` names
-     the cause (a rollout file and its turn, a binary's digest), so one cause re-marked is one mark. A store that can't
-     be read reads as one mark of kind `unreadable`, which nothing clears but a store that reads again.
-   - **The kinds, and what clears each.** Every kind needs a clean scan of the git dir dated after the mark: git_fence's
-     `nothing_found`, from a scan started after the mark's `at`. Some kinds need more first:
-     - `access`: the alert on a turn's effective access (6b);
-     - `rollout`: the rollout scan found a turn with write reach into the project's git (6b);
-     - `shape`: a turn used a tool or model the checks didn't drive (S-7, 6b);
-     - `no-pass`: a turn or a running Codex process whose binary has no `git-fence` pass (6b, 6c);
-     - `install`: a Codex newly found since the switch (6c). It also needs the project's gaps empty
-       (`fence_check_gaps(project)`);
-     - `listing`: an enumeration or a scan that couldn't answer (6b, 6c). It clears without a git dir scan when the
-       same source answers again, because nothing was found to have run.
-   - **Where the clearing runs.** The clearing runs in `git_fence.py --apply` (every 15 minutes), after its scan, for
-     each project with marks. A mark's clearing is logged, never silent. `brunna git-broker marks [<project>]` shows
-     the marks, and nothing else clears them.
+   - **The store** is `<state>/git-broker/<project>/marks.json` (`bin/git_marks.py`), platform state that no sandboxed
+     project can write. Writes are atomic under a flock.
+     - A mark is `{kind, key, at, why, open, ended, known}`. The `key` names the cause, so one cause marked again is
+       one mark:
+       - a Codex session, by its rollout's device and inode plus its session id;
+       - a binary's digest;
+       - a source;
+       - a finding's id.
+     - `open` says the cause may still be acting: a session's turn under way, or a process still running. `ended` is
+       when it stopped. `known` is the finding ids of the last git_fence scan before the mark.
+     - A store that can't be read reads as one mark of kind `unreadable`. Only a store that reads again clears it.
+   - **A clean scan, for a mark** (review S6): a git_fence scan of the project that started after the mark's `ended`
+     (else its `at`), with no finding outside the mark's `known`. A standing harmless finding, such as a nested repo
+     kept under B-b, doesn't hold a mark forever. A new finding does.
+   - **The kinds, and what clears each** (review B3, B4):
+     - `access`, `rollout`, `shape`: a session's turn faulted (6b). The session's next turn that faults moves
+       `ended` on. Each needs the session's turn over (`open` false: its turn-complete event, the session's next
+       `turn_context`, or its rollout untouched for 60 minutes), then a clean scan.
+     - `no-pass`: a turn, or a running Codex process, whose binary has no `git-fence` pass (6b, 6c). For a process it
+       needs the process gone, which the installs job sees; then a clean scan.
+     - `install`: a Codex found after the switch with no pass (6c). It needs the project's gaps empty and a clean
+       scan.
+     - `finding`: a git_fence finding in the project that isn't in the baseline taken by the first scan after its
+       switch record was written (review B3). It clears when a scan no longer has that finding.
+     - `listing`: an enumeration of installs or processes, a Codex home's listing, or a rollout's read that couldn't
+       answer. It clears when the same source answers again: the cursors kept their place, so nothing goes unjudged.
+       A rollout that can't be read and is then gone, and a `turn_context` line over `TURN_LINE_MAX`, can never be
+       judged. Each is a `rollout` mark instead (review B4).
+   - **OFF.** When a project is OFF, its `install`, `listing` and process `no-pass` marks are dropped by the next job
+     run (review S6). The turn and finding marks stay until a clean scan, since git_fence scans every sandboxed
+     project.
+   - **Where the clearing runs.** The clearing runs in `git_fence.py --apply` (every 15 minutes) after its scan. A
+     clearing is logged, never silent. `brunna git-broker marks [<project>]` shows the marks, and nothing else clears
+     them.
    - **The readers.**
-     - `runtime_codex.unconfined(project, state)` returns the marks' reason before every other rule, so a marked
-       project's sessions aren't confined.
-     - The broker's `land`, the owner's `brunna push <project>` (`git_remote.owner_push`) and
-       `git-broker restore` refuse while any mark stands, naming each mark and saying when the next scan runs.
-     - Doctor's per-project row lists them, and the status page shows them red.
-   - **The alert.** Each mark kind goes through `alert.once` under the key `git-broker-mark:<project>`, with the marks'
-     keys as ids, so a re-mark from the next tick isn't a new alert. It is routed to the owner (`OWNER` keys in
-     `alert.route`): the owner is the one who must not run git in that workspace until the scan is clean (N3), and no
-     agent can fix it.
+     - `runtime_codex.unconfined(project, state)` gives the marks' reason for a rebuilt project, so its sessions
+       aren't confined.
+     - The broker's `land` refuses while any mark stands.
+     - Doctor's per-project row says the marks, through `unconfined`.
+   - **Not readers** (review S9):
+     - The owner's push and the queued `serve` run the owner's git only in the platform's `remote.git`, after
+       bundling as the project.
+     - `restore` moves the current git dir aside (`rebuilt-…`) and puts back the one kept from before the switch.
+     - None of them reads the marked git dir as the owner. A mark only says so in their output.
+   - **The alert** is one `alert.once` per project, under the key `git-broker-mark:<project>`, holding every standing
+     mark, with ids `kind:key`, from the store (review S7). An unlisted key already goes to the owner. Its cost: each
+     new session that faults is a new alert. Ordinary Codex use in `~/workspace` or `~` under `workspace-write` alerts
+     once per such session.
 
    **6b. Turn-driven writers.**
-   - **One function** judges a turn's effective access: `runtime_codex.git_reach(entries, cwd, project, roots, gits,
-     rendered)`.
-     - Inputs: the turn's resolved entries, its cwd, and the project's roots. `gits` are the git dirs the broker
-       recorded (`repos.json`) plus each root's `.git`. `rendered` is the fence entries the platform rendered for the
-       folder.
-     - The fenced roots are a parameter, so Part 1's accepted folders join later without a change here.
-     - It returns the problems:
-       - the most specific entry over any of `gits`, or anything inside one, isn't `read` or `none`, or is given
-         unresolved;
-       - a `write` entry at, above or inside a root lacks any of `rendered`'s deny entries for that root, so the nested
-         `.git` and `HEAD` names aren't denied in effect;
-       - for a turn whose cwd is inside a root, a `write` entry lies outside the roots and the platform folder.
-   - **The alert** runs first in `confinement()`, before `proxy_unrecorded`, `unconfined`, the static check and the
-     version. It reads the hook's turn, then calls `git_reach` and, on any problem, sets an `access` mark. It is the
-     same for every session, whatever else would refuse it. A turn that matches the pre-switch set marks too, as the
-     design says ("it is the alert above").
-   - **The rollout scan** (`runtime_codex.scan_rollouts()`, run by the new platform job `brunna/codex-rollouts` every
-     15 minutes and by `git-broker rebuild` before its finish).
-     - **What it reads:** every Codex home `codex_homes()` finds, then `sessions/**/rollout-*.jsonl` and
-       `archived_sessions/rollout-*.jsonl`. It opens only files modified after the earliest switched-on project's
-       `rebuilt_at`. Each `turn_context` line is judged against each switched-on project whose `rebuilt_at` isn't
-       after the line's `timestamp`; a line with no timestamp is judged against all of them.
-     - **The cursor:** per file (path, device, inode, offset), in `.state/git-broker/rollout-cursors.json`.
-       - A partial last line isn't consumed.
-       - A file shorter than its offset, or with another inode, is read from the start.
-       - A file gone drops its cursor.
-       - A switch state change needs no reset, because the timestamp rule above decides.
-     - **What marks:**
-       - a turn `git_reach` faults marks `rollout`;
-       - a turn whose cwd is in a switched-on project marks `shape` when:
-         - a later `response_item` call in that turn names a tool outside the driven set (the tool names `git-fence-turn`
-           records as offered, plus the read-only ones it lists), or
-         - its `model` isn't among the slugs any passed `git-fence-turn` result of its version recorded.
-       - MCP tool calls are named in doctor as the residual (5b below), never marked.
-     - **Can't answer:**
-       - a Codex home that can't be listed, or a rollout that can't be read, marks `listing` on every switched-on
-         project, and the next read that answers clears it;
-       - a `turn_context` line over `TURN_LINE_MAX` marks `listing` too. Its kind is told from the line's first bytes,
-         and other long lines are skipped.
-       - The cost is said in doctor: one unreadable file holds every switched-on project's sessions unconfined until
-         it reads.
-   - `git-fence-turn` records `offered` (tool names) and `slugs` (the bundled models it drove) in its result, so the
-     scan reads them from the digest-keyed store. A result from before this records neither, and then any tool or model
-     marks.
+   - **The bound for each project** (review B1): the time `begin` stamps on the rebuilding record (`at`, now written
+     there too) and keeps in the rebuilt one. Every state but OFF has it. With no record (switched on in the registry,
+     never rebuilt) there is no bound and nothing to judge: no git dir of the platform's exists yet.
+   - **One function** judges a turn's effective access: `runtime_codex.git_reach(tc, project, roots, gits, fence)`
+     (review B2, S4).
+     - Its inputs:
+       - `tc` is the whole `turn_context`, its `sandbox_policy` included;
+       - `gits` are each root's `.git` and the git dirs the broker recorded (`repos.json`);
+       - `fence` is the deny entries of the project's newest fenced workspace text, per root, so they have a value for
+         a turn above the project or in a nested repo;
+       - the roots are a parameter, so Part 1's accepted folders join later.
+     - **It faults:**
+       - `danger-full-access`, an external sandbox, or a `sandbox_policy` it doesn't know;
+       - a turn with no permission profile, or one whose entries can't be read;
+       - a git dir that no entry covers, unless `sandbox_policy` is `read-only`;
+       - the most specific entry over a git dir, or over anything inside one, granting `write`;
+       - a `write` entry at, above or inside a root that lacks any of `fence`'s entries for that root;
+       - for a turn whose cwd is inside a root, a `write` entry outside the roots and the platform folder;
+       - a special entry other than `:root` read, `:tmpdir` and `:slash_tmp` (judged as the temp folders, which never
+         hold a root), `:minimal` and `:workspace` (the cwd written).
+   - **The alert at the hook.** `confinement()` first reads the hook's turn and calls `git_reach`, before
+     `proxy_unrecorded`, `unconfined`, the static check and the version. A fault marks `access` (`open`, keyed by
+     session). A pre-switch turn marks too.
+   - **The rollout scan** (`runtime_codex.scan_rollouts()`), run by the new platform job `brunna/codex-rollouts`
+     every 15 minutes and by `git-broker rebuild` before its finish.
+     - **The homes** (review S1): `codex_homes()` plus the shell's `CODEX_HOME` (`_shell_env()`). A shell that doesn't
+       answer marks `listing`. Doctor names the residual: a `CODEX_HOME` set for one command only.
+     - **The files:** `sessions/**/rollout-*.jsonl` and `archived_sessions/rollout-*.jsonl`, opened only when
+       modified after the earliest bound.
+     - **The cursor** is per file, keyed by device and inode (review S2), so archiving moves nothing. It holds:
+       - the offset;
+       - the open turn (its `turn_context`'s project, cwd and turn id; review S3);
+       - the bounds it was read under.
+       A partial last line isn't consumed. A shorter file is read from the start. When a project's bound appears or
+       moves, files are re-read from the start for that project alone (review B1).
+     - **Judged per line:**
+       - **`session_meta`:** its `cli_version`. A version whose installed binaries don't all have a `git-fence` and
+         `git-fence-turn` pass marks `no-pass` for every switched-on project the session's turns reach (review B5).
+       - **`turn_context`:** after the project's bound (no timestamp: judged), `git_reach` for each switched-on
+         project. A fault marks `rollout`. A turn with its cwd in a project opens that turn's shape watch.
+       - **`response_item` calls in an open watched turn:** a tool outside the set `git-fence-turn` recorded as
+         offered, or a model whose slug isn't the bundled catalog's (recorded with the pass), marks `shape`. An MCP
+         call that produced output marks `shape` too (review S8; M29 and M34 below: one that asks is refused without
+         output). The platform's own `brunna` server is left out.
+       - **The turn's end:** a turn-complete event, or the next `turn_context`, sets `open` false and `ended` on that
+         session's marks.
+     - **Costs, stated:**
+       - a model served only by the remote catalog marks every turn that uses it (N3);
+       - one rollout that can't be read holds every switched-on project's sessions until it reads.
 
    **6c. Machine-driven writers.**
-   - **The `codex-installs` job** (`brunna/codex-installs`, hourly; `git_rebuild.installs_tick()`):
-     - With none switched on it returns at once.
-     - `installs()` failing marks `listing` on every switched-on project.
-     - For each switched-on project, a target of `fence_targets("codex", project)` with no pass marks `install`, keyed
-       by digest. A machine install marks every switched-on project. A project's own install marks that project alone
-       (S-3).
-     - Then `codex_processes()`: a running Codex whose binary's digest has no pass marks `no-pass` on every switched-on
-       project (a daemon serves any folder). A listing that fails marks `listing`.
+   - **The `codex-installs` job** (`brunna/codex-installs`, hourly):
+     - with none switched on it only drops OFF projects' kinds;
+     - `installs()` failing marks `listing`;
+     - a target of `fence_targets("codex", project)` with no pass marks `install`, keyed by digest: a machine install
+       marks every switched-on project, a project's own marks that project alone (S-3);
+     - `codex_processes()`: only a hit by location or signature with a digest that has no pass marks `no-pass` (open),
+       on every switched-on project (review S5). Name, unresolvable and unreadable-signature hits are listed in doctor,
+       never marked. A process mark whose digest no longer runs is closed. A listing that fails marks `listing`.
    - **`update-runtimes`** runs `git_rebuild.checks_command(["codex"])` after its own work while any project is
-     switched on. That covers machine installs only (project ones are never run as the owner), so a new daemon or app
-     version gets its passes overnight.
-   - **5b's user MCP check** goes in `config_problems`. In every layer and profile, an `[mcp_servers.<n>]` whose
-     `default_tools_approval_mode` or any `tools.<t>.approval_mode` lets a tool run without asking refuses the switch
-     and doctor's row. Each other server is listed as the residual. Which modes run is measured first (M34), on the
-     stand-in in a scratch home: unset, `auto` and `writes` under `approval_policy = "never"`, beside M29's `prompt` and
-     `approve`. Until M34 is recorded, every mode but an explicit `prompt` refuses.
-   - **Doctor** shows, per switched-on project:
-     - `config_problems` as a row: a trusted or `workspace-write` folder above the workspace (point 6), and the MCP
-       residual;
-     - its marks;
-     - the age of the last rollout scan and of the last enumeration. A scan older than an hour is red.
+     switched on (machine installs only).
+   - **5b's user MCP check.** M34 (12-08, 0.172.0, stand-in, scratch home, `approval_policy = "never"`, a code-mode
+     `exec` calling the server's tool):
+     - a tool with no annotations runs only under `approve`; unset, `auto`, `prompt` and `writes` are refused ("MCP
+       tool call requires approval, but approval policy is never");
+     - a tool that declares itself read-only (`readOnlyHint`) runs under unset, `auto`, `writes` and `approve`; only
+       `prompt` refuses it. The hint is the server's own word, and the server runs outside the sandbox.
+     So in `config_problems`, every user MCP server but the platform's own needs `default_tools_approval_mode =
+     "prompt"`, and no tool set otherwise, in every layer and profile. Any other server refuses the switch. Its cost:
+     each server the owner keeps needs that line. `unconfined(project)` reads this part too, so a server added after
+     the switch holds the sessions (review S8). This machine's config has only the platform's.
+   - **Doctor**, per switched-on project:
+     - `config_problems`;
+     - the marks;
+     - the age of the last rollout scan and enumeration (older than an hour is red);
+     - the residual processes above.
 
    **Tests:**
-   - **The store:** marks keyed and deduplicated; an unreadable store marking; clearing only by a scan dated after the
-     mark; `install`'s gaps rule; `listing` cleared by an answering source; the readers each refusing (unconfined,
-     land, owner push, restore); alert keys stable across ticks.
-   - **`git_reach`:** `write` on an ancestor; a more specific `write` inside `.git`; a recorded worktree's git dir; a
-     missing nested deny under a write root; a `write` outside the roots for a turn in the project; an unresolved
-     path; a clean fenced turn passing.
-   - **The alert:** firing when `proxy_unrecorded` and the version would refuse first, and a pre-switch turn marking.
+   - **The store and readers:**
+     - keyed marks;
+     - an unreadable store;
+     - the clean-scan rule with `known` and `ended`;
+     - an open mark never cleared;
+     - `install`'s gaps;
+     - `listing` by its source;
+     - `finding` against the baseline;
+     - OFF dropping its kinds;
+     - `unconfined` and `land` refusing, push and restore saying only;
+     - one alert per project.
+   - **`git_reach`:**
+     - each fault above, the sandbox policies and special entries included;
+     - a clean fenced turn passing;
+     - a turn above the project judged with `fence`.
    - **The scan:**
-     - none switched on: no file opened (an `open` spy) and no home listed;
-     - only rollout files read, never `auth.json`;
-     - the cursor: a partial last line, truncation, a replaced file;
-     - a turn before `rebuilt_at` ignored and one after marking;
-     - a turn above the workspace with `:workspace` write marking;
-     - an unknown tool and an unknown slug marking `shape`;
-     - an MCP call not marking;
-     - an unreadable home or file marking `listing`, and the next pass clearing it;
-     - an overlong `turn_context` line.
-   - **The installs job:** a new machine install marking all; a project's own marking it alone; a process with no pass;
-     a failed listing.
-   - **The MCP check:** each approval mode in a user, profile and managed layer.
+     - none switched on: no home listed and no file opened (an `open` spy);
+     - a link named `rollout-*.jsonl` to `auth.json` not read (N4);
+     - the cursor: a partial line, truncation, archiving (same inode), a moved bound re-read;
+     - the rebuilding state judged;
+     - a turn's shape across two ticks;
+     - `session_meta`'s version without a pass;
+     - an unreadable home or file, and one then gone;
+     - an overlong `turn_context`;
+     - an MCP call with and without output;
+     - the turn's end closing a mark.
+   - **The installs job:**
+     - a machine and a project install;
+     - processes by each hit kind;
+     - a process gone closing its mark;
+     - a failed listing.
+   - **The MCP check:** each mode in a user, profile and managed layer, and the platform's server left out.
+
 7. The rules text, `runtime-codex.md`, `direction.md`, then `FINISHED`.
 
 ### Owner-run push, built first (11-15)
