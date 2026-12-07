@@ -27,5 +27,6 @@
  "update the tool and open new sessions; if a check was wrong: brunna runtimes recheck {runtime} {version}": "更新工具並開新的 session;如果是檢查判錯:brunna runtimes recheck {runtime} {version}",
  "{runtime}: no failed session check now": "{runtime}:現在沒有沒通過的 session 檢查",
  "{runtime} {versions}, which your sessions run, failed the platform's {check} check: {reason}. The platform delivers no letters to their sessions in sandboxed projects and wakes them for none; in other projects nothing is held back. Update the tool and open new sessions; if the check was wrong, `brunna runtimes recheck {runtime} <version>` runs it again": "你的 session 在跑的 {runtime} {versions} 沒通過平台的 {check} 檢查:{reason}。平台不會把信送進沙箱專案裡這些版本的 session,也不會喚醒它們;其他專案不受影響。請更新工具並開新的 session;如果是檢查判錯,`brunna runtimes recheck {runtime} <版本>` 會重跑",
- "{runtime} {version}: from now on said in one alert per failed check, not per version": "{runtime} {version}:之後改成每項沒通過的檢查一則警示,不再每個版本一則"
+ "{runtime} {version}: from now on said in one alert per failed check, not per version": "{runtime} {version}:之後改成每項沒通過的檢查一則警示,不再每個版本一則",
+ "{runtime}: whether {version} is published can't be told: {error}": "{runtime}:查不出 {version} 有沒有發布:{error}"
 }

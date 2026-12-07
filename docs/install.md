@@ -72,8 +72,12 @@ your own Anthropic API key. Make one in the [Claude Console](https://platform.cl
 - Optional:
   - a coding agent, such as [Claude Code](https://claude.com/claude-code) or any headless CLI agent. Without one, init
     sets `runtime.default: none`: agent features (dispatching agents to mailbox requests, session hooks) are then off,
-    and `brunna doctor` lists each one. Claude Code needs [nvm](https://github.com/nvm-sh/nvm) with a default node
-    (`nvm install --lts`): brunna keeps a checked copy of it under nvm's npm, and looks for node nowhere else;
+    and `brunna doctor` lists each one. Your own Claude Code can be installed any way you like (Anthropic's installer,
+    which `brunna init` offers, npm, Homebrew or the desktop app); brunna's background work runs a checked copy of its
+    own, the same native build Anthropic's installer downloads, and needs no node for it. Only a copy installed with nvm's
+    npm is raised by brunna to the version it has checked; the others update themselves (the installer's and the desktop
+    app's) or are yours to update. Codex's checked copy is still
+    installed with [nvm](https://github.com/nvm-sh/nvm)'s npm, so Codex needs nvm with a default node (`nvm install --lts`);
   - `gh`, logged in (`gh auth login`) before `brunna init`, to create GitHub repos on onboarding (a folder with no history
     yet starts with an empty commit: none of its files is committed or published until you or an agent does): init reads
     `github.owner` from it. Without it, `brunna onboard` keeps a new project on this machine and says so (`--public`

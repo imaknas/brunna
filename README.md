@@ -78,8 +78,7 @@ By hand, requirements, machines that sleep and where things are kept: [docs/inst
    brunna connect ~/code
    ```
 
-2. Open your agent in a project's folder (`claude` or `codex`; brunna runs Claude Code through
-   [nvm's node](docs/install.md#requirements)). Claude Code picks up the project's setup when the
+2. Open your agent in a project's folder (`claude` or `codex`). Claude Code picks up the project's setup when the
    session starts, and writes notes as it works; Codex reaches the mailbox and the notes through brunna's tools (MCP)
    for now.
 3. `brunna doctor` says what is still missing, each with how to fix it. The status page, whose address `brunna glance` prints,

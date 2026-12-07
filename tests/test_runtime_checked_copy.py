@@ -511,9 +511,10 @@ class InitFindsTheAgent(unittest.TestCase):
         loader = importlib.machinery.SourceFileLoader("agenthub_checked_copy", str(BIN / "agenthub"))
         self.ah = importlib.util.module_from_spec(importlib.util.spec_from_loader("agenthub_checked_copy", loader))
         loader.exec_module(self.ah)
-        self.info = runtime_claude.install_info()
         self.user = pathlib.Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(__import__("shutil").rmtree, self.user, True)
+        # where the native installer puts it, never the machine's own ~/.local/bin
+        self.info = {**runtime_claude.install_info(), "bins": [str(self.user / "local-bin")]}
         for p in (mock.patch.object(hubconf, "nvm_bin", lambda: None),
                   mock.patch.dict(os.environ, {"PATH": str(self.user)})):
             p.start()
@@ -526,6 +527,14 @@ class InitFindsTheAgent(unittest.TestCase):
         (self.user / "claude").chmod(0o755)
         self.assertEqual(self.ah.agent_found(self.info, "claude"), self.user / "claude", "the user's own, empty store")
         (self.user / "claude").unlink()
+        native = self.user / "local-bin" / "claude"
+        native.parent.mkdir()
+        native.write_text("#!/bin/sh\n")
+        native.chmod(0o755)
+        self.assertEqual(self.ah.agent_found(self.info), native, "the native installer's, not on this shell's PATH yet")
+        self.assertIn(str(native.parent), self.ah.agent_env(self.info)["PATH"].split(":"),
+                      "what then runs it by name (the MCP registration, a login) finds it too")
+        native.unlink()
         exe = store_fixture.stand_in(self)
         self.assertEqual(self.ah.agent_found(self.info, "claude"), exe, "the store's")
         self.assertIsNone(self.ah.agent_found(self.info), "what runs a command by name needs the user's own")
@@ -553,10 +562,12 @@ class InitFindsTheAgent(unittest.TestCase):
         import io
         import contextlib
         out = io.StringIO()
-        with mock.patch.object(self.ah.subprocess, "run") as run, contextlib.redirect_stdout(out):
+        with mock.patch.object(self.ah.subprocess, "run") as run, contextlib.redirect_stdout(out), \
+                mock.patch.object(runtime_claude, "_platform", lambda: None):
             self.assertFalse(self.ah.store_install("claude"))
+            said = runtime_claude.install_blocker()
         run.assert_not_called()
-        self.assertIn(runtime_claude.install_blocker(), out.getvalue(), "no nvm here: said, nothing run")
+        self.assertIn(said, out.getvalue(), "no build for this machine: said, nothing run")
         store_fixture.stand_in(self)
         with mock.patch.object(self.ah.subprocess, "run") as run:
             self.assertTrue(self.ah.store_install("claude"))

@@ -190,12 +190,28 @@ def _unanswered(r, got) -> Outcome | None:
 # ---------- the checks ----------
 
 def distribution(world) -> Outcome:
-    """A copy installed by the distribution port (a folder of its own with its lockfile) has an integrity hash for every
-    package it resolved. A copy installed some other way (nvm's global one) has no lockfile to read."""
+    """A copy installed by the distribution port is what the vendor published: the native executable's sha256 and size
+    are the ones recorded from the vendor's manifest when it was installed (bin/claude beside native.json); a copy npm
+    installed into a folder of its own before 12-08 has an integrity hash for every package it resolved. A copy
+    installed some other way (nvm's global one) has neither to read."""
     exe = pathlib.Path(rc.binary()).resolve()
+    record = exe.parent.parent / rc.NATIVE_RECORD
+    if exe.parent.name == "bin" and record.is_file():
+        try:
+            want = json.loads(record.read_text())
+            import hashlib
+            h = hashlib.sha256()
+            with open(exe, "rb") as f:
+                while chunk := f.read(1 << 20):
+                    h.update(chunk)
+        except (OSError, ValueError):
+            return Outcome("fail", _("its record or executable can't be read"))
+        if not isinstance(want, dict) or (h.hexdigest(), exe.stat().st_size) != (want.get("checksum"), want.get("size")):
+            return Outcome("fail", _("the executable isn't the one the vendor's manifest named"))
+        return Outcome("pass")
     prefix = next((p for p in exe.parents if (p / "package-lock.json").is_file() and (p / "node_modules").is_dir()), None)
     if prefix is None:
-        return Outcome("not-checkable", _("not a copy installed by the platform (no lockfile beside it)"))
+        return Outcome("not-checkable", _("not a copy installed by the platform (no record or lockfile beside it)"))
     try:
         lock = json.loads((prefix / "package-lock.json").read_text())
     except (OSError, ValueError):

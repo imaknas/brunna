@@ -696,7 +696,8 @@ PORTS = {
 # (the copy, None) or (None, why there is none): load() refuses the ports that start platform runs while it says why
 # (NoCheckedCopy, below), and no_checked_copy() tells doctor, the status page and llm_ready. Optional beside it too, for
 # the user's sessions' versions (docs/design/runtime-versions.md section 6): published() → every version the vendor
-# publishes (raises RuntimeError when it can't be told), and session_version(pid) → (version, build) of the tool a
+# publishes, or publishes(version) → whether it publishes that one, for a vendor with no list (either raises
+# RuntimeError when it can't be told), and session_version(pid) → (version, build) of the tool a
 # session's process runs, read from its executable's files and never by running it (version UNREADABLE when its layout
 # isn't one the adapter knows; build: the vendor's build id when the layout names one, else None). A runtime whose
 # sessions share one process (Codex's daemon) takes session_version(pid, raw=<the hook's input>) and reads the

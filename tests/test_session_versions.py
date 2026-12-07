@@ -733,6 +733,26 @@ class Job(Instance):
         self.assertEqual(self.runs, [])
         self.assertNotIn(OLD, session_versions.load("claude").get("not_installable") or {})
 
+    def test_a_vendor_with_no_list_is_asked_per_version(self):
+        """publishes(version) (Claude Code's native builds have no list): asked for each version to install, a no marks
+        it not installable, a vendor that can't be asked marks nothing."""
+        asked = []
+
+        def publishes(version):
+            asked.append(version)
+            if version == "2.1.302":
+                raise RuntimeError("offline")
+            return version != "2.1.303"
+        self.dist.publishes = publishes
+        self.dist.published = lambda: self.fail("the list isn't asked when publishes is there")
+        for i, v in enumerate(["2.1.301", "2.1.302", "2.1.303"]):
+            self.live_session(f"S{i}", v)
+        self.run_job()
+        self.assertEqual(sorted(asked), ["2.1.301", "2.1.302", "2.1.303"])
+        self.assertEqual([v for v, _o, _p in self.runs], ["2.1.301"])
+        bad = session_versions.load("claude").get("not_installable") or {}
+        self.assertEqual(sorted(bad), ["2.1.303"], "the offline one is asked again next run, unmarked")
+
     def test_a_failed_safety_check_alerts_per_check_and_reason_until_no_version_seen_fails_it(self):
         self.outcome["control"] = "fail"
         self.live_session("S1", OLD)

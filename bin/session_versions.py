@@ -14,7 +14,8 @@ For each runtime the user opens sessions with (runtime_ports.installed) that has
 2. Hook payloads the platform couldn't read (hub-event.log's unusable= lines) of an event letters depend on
    (MAIL_EVENTS), UNUSABLE_ALERT or more of one event and reason from one version in SEEN_DAYS days: an alert keyed by
    event and reason, and doctor's row.
-3. Each version with no session result: checked against the vendor's published list (the runtime's published()); not
+3. Each version with no session result: checked against the vendor's published list (the runtime's published(), or
+   publishes(version) for a vendor with no list, asked per version that has to be installed); not
    published, or not installable → not-installable, tried again after RETRY_DAYS. Else installed exactly into the store
    as a session copy (never promoted by this; runtime_store), at most INSTALLS_PER_DAY a day per runtime, and its
    session-side checks (Check.side "session") run against it, paired with the platform's current copy, under section
@@ -395,11 +396,23 @@ def run_runtime(runtime: str, now: datetime.datetime | None = None) -> list[str]
     alert_failed(runtime, st)   # versions no longer seen leave it
     save(runtime, st)
     published, asked = None, False
+    one = getattr(mod, "publishes", None)   # a vendor with no list is asked per version (Claude Code's native builds)
     for version in todo:
         cur = runtime_store.current(runtime)
         if what_to_run(runtime, version, cur.version if cur else None) is None:
             continue
-        if not asked and not runtime_store.installed(runtime, version):
+        if callable(one) and not runtime_store.installed(runtime, version):
+            bad = (st.get("not_installable") or {}).get(version)
+            if (bad and _age_days(bad.get("at"), _now()) < RETRY_DAYS) or installs_left(st) <= 0:
+                published = []   # not asked: check_version stops at the wait or the day's cap before reading it
+            else:
+                try:
+                    published = [version] if one(version) else []
+                except Exception as e:   # any failure of the vendor's answer: this version waits, the turn goes on
+                    published = None
+                    out.append(_("{runtime}: whether {version} is published can't be told: {error}", runtime=runtime,
+                                 version=version, error=e))
+        elif not callable(one) and not asked and not runtime_store.installed(runtime, version):
             asked = True   # once a run, and only when a version has to be installed
             try:
                 published = list(mod.published())

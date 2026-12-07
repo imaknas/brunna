@@ -72,7 +72,8 @@ From then on the user just talks to their agent.
 - **claude must come from nvm's npm.** `hubconf.nvm_bin()`, known-issues.md, and the nightly `update-claude` that keeps
   that copy current all assume it. A second copy, e.g. from Anthropic's native installer, drifts. (11-14: `update-claude`
   is replaced by `brunna/update-runtimes`, which keeps a checked copy in the platform's store and raises nvm's copy to
-  it; runtime-versions.md.)
+  it; runtime-versions.md. 12-08: the store's copy is the vendor's native build, downloaded with no node, and init offers
+  the vendor's installer for the user's own copy; the rule no longer holds, runtime-versions.md "12-08: the native builds".)
 - **Codex works today only through `runtime_command`** with a command template. That gives agent runs and judgment
   calls, but no hooks, sessions or credentials.
 - **The desktop apps:**
@@ -284,9 +285,10 @@ Which AI agent should agent-hub use for its own work (nightly tidy-up, the mailb
 ```
 
 **Claude Code:**
-- The platform's copy comes from nvm (the rule above). Claude Desktop's built-in copy doesn't count.
+- The platform's copy comes from nvm (the rule above; since 12-08 the store's native build, with no node). Claude
+  Desktop's built-in copy doesn't count.
 - If `claude` from nvm is missing, init offers the steps (install nvm, then node, then `npm i -g` the CLI) and runs them
-  on yes. All are user-level, nothing needs sudo. In story 2 the agent runs them for the user.
+  on yes (since 12-08: the vendor's installer, one line). All are user-level, nothing needs sudo. In story 2 the agent runs them for the user.
 - **Credential.** The token from `claude setup-token` is the documented route for unattended runs, and the owner's
   10-24 decision. **agent-hub never asks for, writes or shows it** (decided 11-02; it reads the saved file, below): Claude Code's legal and compliance
   page says developers "may not collect, store, or intermediate Claude.ai credentials or session tokens". init tells

@@ -5,7 +5,6 @@
  "the probe could not run: {why}": "探測跑不起來:{why}",
  "the probe no longer tests anything: without the variable claude didn't run the filter either, so its git status has moved or gone; look again at what stops it (runtime_claude.py NO_FOLDER_GIT)": "這個探測已經測不到東西:沒有那個變數時 claude 也沒跑 filter,表示它的 git status 換了地方或拿掉了;重新看是什麼擋住它(runtime_claude.py NO_FOLDER_GIT)",
  "no headless token at {file}: the checks log in with it and nothing else": "{file} 沒有 headless token:檢查只用它登入,不用別的",
- "not a copy installed by the platform (no lockfile beside it)": "不是平台裝的那份(旁邊沒有 lockfile)",
  "packages with no integrity hash: {names}": "沒有 integrity 雜湊的套件:{names}",
  "result lacks {fields}": "結果少了 {fields}",
  "no model answered": "沒有任何模型回答",
@@ -125,5 +124,8 @@
  "{n} {n:line|lines} skipped ({why}), {t} {t:turn|turns} read": "跳過 {n} 行({why}),讀到 {t} 個 turn",
  "not JSON": "不是 JSON",
  "type {kind}": "型別 {kind}",
- "malformed {kind}": "格式不對的 {kind}"
+ "malformed {kind}": "格式不對的 {kind}",
+ "not a copy installed by the platform (no record or lockfile beside it)": "不是平台裝的副本(旁邊沒有紀錄,也沒有 lockfile)",
+ "the executable isn't the one the vendor's manifest named": "這個執行檔不是官方清單寫的那一個",
+ "its record or executable can't be read": "它的紀錄或執行檔讀不到"
 }

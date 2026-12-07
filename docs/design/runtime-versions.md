@@ -71,7 +71,8 @@ and say why") applied over time.
 
 Getting, installing and pinning a tool is tool syntax, so it lives in the adapter as a new port, `distribution`:
 `latest()` (the newest version the vendor publishes), `install(version, folder)` (the exact version from the vendor's source, its
-integrity checked as the vendor publishes it: npm's `dist.integrity`), `version(binary)`, `pin_env()` / `pin_config()` (what turns
+integrity checked as the vendor publishes it: npm's `dist.integrity` for Codex, the native manifest's sha256 for Claude Code since
+12-08, below), `version(binary)`, `pin_env()` / `pin_config()` (what turns
 the tool's own updater off for a run of this copy: Claude `DISABLE_AUTOUPDATER=1` plus `npm_config_prefix` at a sink folder of
 the store's own beside the copies (`<store>/claude/.npm-sink`), since its updater writes npm's global prefix, not the running copy; Codex `check_for_update_on_startup`, `features.daemon_auto_start`
 and `features.in_app_updates` off in the platform home; V-M5), and `MIN_VERSION`. The neutral job and runner only call these. A runtime without the port (ACP, a
@@ -148,8 +149,8 @@ check counts at once.
   the same way: today it loads `("agent", "sessions")` and returns before any hold, route or wake when that fails (hubbus:2898-2906);
   routing, holds and wakes need only `sessions` (and `wake`), and only forks, resumes and triage need `agent` from a checked copy, so
   letters keep reaching live sessions with no copy in the store. `hubconf.tool` is no longer used
-  for runtimes; `_env` puts the store copy's bin first on PATH and nvm's after it (plugin hooks need nvm's `node`,
-  runtime_claude.py:666-680), so nothing a run starts finds the user's `claude` by name; `agenthub.agent_found` reports the store copy.
+  for runtimes; `_env` puts the store copy's bin first on PATH and nvm's after it when there is one (plugin hooks need a `node`;
+  the platform's PATH also has Homebrew's and /usr/local's), so nothing a run starts finds the user's `claude` by name; `agenthub.agent_found` reports the store copy.
 - **First install** (init, `brunna llm setup`, a restore): install the latest version into the store, log in (section 3a), run the
   checks, promote; until then the features say "no checked copy of Claude Code yet" and init says it is running the checks.
   init's agent question (`choose_agent`, bin/agenthub:517) keeps its options and stays the one place the runtime is chosen; what
@@ -333,6 +334,36 @@ prefix, the vendor's integrity checked) when nvm's is older, never downgrading o
 install is an alert keyed by runtime and reason, as `update-claude`'s are today. The same holds for Codex's npm CLI. Desktop's
 copies and the Codex daemon update themselves and are only checked (section 6). Anything else on the machine that runs nvm's
 `claude` itself (the assistant, for one) gets the checked version this way, with no change of its own.
+Since 12-08 the user's Claude Code may come from anywhere (below): only nvm's global copy is raised this way; the native
+installer's and Desktop's update themselves, and one from Homebrew is the user's to update.
+
+## 12-08: the native builds (Claude Code's store needs no node)
+
+The owner asked (12-08) why brunna needs nvm for Claude Code, and chose to drop the need. Measured first:
+
+- The executable npm installs (`node_modules/@anthropic-ai/claude-code/bin/claude.exe`, 2.1.336, darwin-arm64) has the same
+  sha256 and size as the vendor's native build of that version (`downloads.claude.ai/claude-code-releases/2.1.336/manifest.json`,
+  `darwin-arm64`). npm was only the transport: the copy never ran on node.
+- A copy of it moved out of `node_modules` and run `-p` in a throwaway home (with and without `DISABLE_AUTOUPDATER`, with
+  `npm_config_prefix` at a sink) wrote nothing outside that home's `.claude`, nothing under `~/.local`, nothing in the sink, and no
+  updater line in its debug log: as V-M5 found for the npm copy, `-p` and stream-json runs never start the CLI updater. `pin_env`
+  is kept as it is.
+- The vendor serves `<base>/latest` (also `stable`, older), `<base>/<version>/manifest.json` (each platform's `checksum`, sha256,
+  and `size`; darwin-arm64/x64, linux-arm64/x64 and their -musl builds, win32), and `<base>/<version>/<platform>/claude`. Versions
+  Desktop's sessions ran (2.1.308, .317) are there too. There is no list of versions.
+
+So `runtime_claude`'s distribution port gets the native build: `latest()` reads `<base>/latest`; `install(version, folder)` reads
+the manifest, downloads this machine's build into `<folder>/bin/claude`, refusing it unless its size and sha256 are the
+manifest's, records both beside it (`native.json`) and asks it its version in a home of its own, as before; nothing of the
+vendor's runs to install it (npm ran the package's install script). `publishes(version)` (whether the manifest names a build for
+here; 403/404 is no) replaces `published()` for Claude Code, since there is no list: session-versions asks it per version it
+must install (the port allows either). `install_blocker()` says only "no build for this machine". The distribution check reads
+`native.json` (sha256 and size of the executable), and still reads the lockfile of a copy npm installed before, which the store
+keeps until it is pruned. The platform name follows the vendor's installer (Rosetta on Apple silicon takes arm64; musl on Linux
+by its loader). The manifest is also PGP-signed (`manifest.json.sig`); checking it needs gpg and the vendor's key, left as later
+hardening: the checksum over HTTPS is what npm's integrity gave. init offers the vendor's installer for the user's own copy
+(`~/.local/bin/claude`, which `agent_found` also looks in, since a shell started before it may not have it on PATH yet).
+Codex's store still installs with nvm's npm.
 
 ## Steps
 

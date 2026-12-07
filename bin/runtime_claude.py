@@ -773,8 +773,8 @@ _SESSION_PROCESS = re.compile(r"(?:^|/)claude(?:\s|$)|/claude-code/|@anthropic-a
 
 def session_process(command: str) -> bool:
     """Whether a process with this command line is a Claude Code session (runtime_ports.current_session asks, walking
-    up from the current process, only when more than one runtime is installed): the claude executable, or the npm
-    package's entry point."""
+    up from the current process, only when more than one runtime is installed): a claude executable (the store's native
+    build, the native install's, Desktop's), or the npm package's entry point."""
     return bool(_SESSION_PROCESS.search(command or ""))
 
 
@@ -3433,15 +3433,16 @@ def _creds_file() -> pathlib.Path:
 
 def install_info() -> dict:
     """What `agenthub init`'s agent step needs to offer Claude Code (docs/design/newcomer-path.md B4): how to find it,
-    how to install it (through nvm only: the platform's one copy, kept current by brunna/update-runtimes), its credential for
+    how to install it (the user's own copy, through the vendor's native installer, which keeps it current itself; the
+    platform's runs use the store's checked copy, section 3, whichever way the user's was installed), its credential for
     unattended runs, and the settings that make it the platform's agent. The steps are shell lines run on the owner's
     yes, user level only."""
     return {"label": "Claude Code",
             "gives": _("everything: letters and note reminders inside your chats, and work in the background"),
             "find": "claude",
-            "install": ['[ -s "$HOME/.nvm/nvm.sh" ] || curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash',
-                        '. "$HOME/.nvm/nvm.sh" && nvm install --lts && nvm alias default "lts/*" '
-                        '&& npm install -g @anthropic-ai/claude-code'],
+            # where the native installer puts the command, which a shell started before it may not have on PATH yet
+            "bins": [str(pathlib.Path.home() / ".local" / "bin")],
+            "install": ["curl -fsSL https://claude.ai/install.sh | bash"],
             # the owner's own key, made in the Claude Console, entered hidden (init, brunna llm set-key --agent)
             "credential": {"kind": "api-key", "secret": KEY_FILE, "login": "key", "name": _("Anthropic API key"),
                            "where": "https://platform.claude.com/settings/keys",
@@ -3940,19 +3941,82 @@ def resume_exec(sid: str, env=None, written_by: str | None = None) -> tuple[list
 
 
 def install_blocker() -> str | None:
-    """Why the store's copies of Claude Code can't be installed on this machine (npm, from nvm's node, is what installs
-    them), or None."""
-    import hubconf
-    nb = hubconf.nvm_bin()
-    if nb and (nb / "npm").exists():
+    """Why the store's copies of Claude Code can't be installed on this machine (the vendor publishes no build for it),
+    or None. Nothing else is needed: the copy is the vendor's native executable, downloaded (no node, no npm)."""
+    if _platform() is None:
+        import platform
+        return _("Claude Code publishes no build for this machine ({system} {machine})", system=sys.platform,
+                 machine=platform.machine())
+    return None
+
+
+# The vendor's native builds (what its own installer downloads): <DOWNLOADS>/latest says the newest version,
+# <DOWNLOADS>/<version>/manifest.json each platform's executable's sha256 and size, <DOWNLOADS>/<version>/<platform>/claude
+# the executable. The same bytes as npm's platform package (measured 12-08 on 2.1.336, darwin-arm64), with no node to run
+# them. The manifest is also PGP-signed (manifest.json.sig), which isn't checked yet: like npm's integrity hash, the
+# checksum comes over HTTPS from the vendor (runtime-versions.md, "12-08: the native builds")
+DOWNLOADS = "https://downloads.claude.ai/claude-code-releases"
+NATIVE_EXE = pathlib.Path("bin") / "claude"   # where install() puts it inside the version folder (beside .lock, installed.json)
+NATIVE_RECORD = "native.json"   # beside it: the manifest's sha256 and size it was checked against
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class _NotThere(RuntimeError):
+    """The vendor answered 404: no such file (a version or a build it doesn't publish). Any other failure, a 403 among
+    them (a block, a limit), is a plain RuntimeError: it can't be told."""
+
+
+def _platform() -> str | None:
+    """The vendor's name for this machine's build (darwin-arm64, linux-x64-musl…), as its installer works it out, or None."""
+    import platform
+    system = {"darwin": "darwin", "linux": "linux"}.get(sys.platform)
+    arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
+    if system is None or arch is None:
         return None
-    return _("no npm from nvm's node on this machine: the platform installs its own copy of Claude Code with it. Install "
-             "nvm and a node version (nvm install --lts), then run brunna runtimes install claude")
+    if system == "darwin" and arch == "x64":   # an x64 process under Rosetta on Apple silicon: the native build
+        try:
+            r = subprocess.run(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True,
+                               timeout=10, stdin=subprocess.DEVNULL)
+            arch = "arm64" if r.stdout.strip() == "1" else arch
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if system == "linux" and _musl():
+        return f"linux-{arch}-musl"
+    return f"{system}-{arch}"
+
+
+def _musl() -> bool:
+    """A musl Linux, as the vendor's installer tells it: its loader, else ldd's own words about /bin/ls."""
+    if pathlib.Path("/lib/libc.musl-x86_64.so.1").exists() or pathlib.Path("/lib/libc.musl-aarch64.so.1").exists():
+        return True
+    try:
+        r = subprocess.run(["ldd", "/bin/ls"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "musl" in (r.stdout + r.stderr)
+
+
+def _get(url: str, limit: int = 1 << 20) -> bytes:
+    """A small file from the vendor (a version, a manifest). Raises _NotThere on a 404, else RuntimeError: the error's
+    kind only, never a body."""
+    import http.client
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "brunna"}), timeout=60) as r:
+            body = r.read(limit + 1)
+    except urllib.error.HTTPError as e:
+        raise (_NotThere if e.code == 404 else RuntimeError)(_("{url}: HTTP {code}", url=url, code=e.code)) from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise RuntimeError(_("{url} could not be read: {error}", url=url, error=type(e).__name__)) from None
+    if len(body) > limit:
+        raise RuntimeError(_("{url}: larger than expected", url=url))
+    return body
 
 
 def _npm_env() -> dict:
-    """npm is a `#!/usr/bin/env node` script: PATH must find nvm's node. None of the caller's npm settings (a sandboxed
-    session points npm's cache into its own repo): the cache is the store's."""
+    """For raising the user's own nvm copy (install_global): npm is a `#!/usr/bin/env node` script, so PATH must find
+    nvm's node. None of the caller's npm settings (a sandboxed session points npm's cache into its own repo)."""
     import hubconf
     env = {k: v for k, v in os.environ.items() if not k.lower().startswith("npm_config_")}
     env.update(PATH=hubconf.LAUNCHD_PATH, npm_config_cache=str(hubconf.runtimes_dir() / ".npm-cache"))
@@ -3992,64 +4056,90 @@ def _npm() -> str:
 
 
 def latest() -> str:
-    """The newest version npm publishes. Raises RuntimeError with the reason when it can't be told."""
-    try:
-        r = subprocess.run([_npm(), "view", PACKAGE, "version"], capture_output=True, text=True, timeout=120,
-                           env=_npm_env(), stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise RuntimeError(_("npm could not be asked for the latest version: {error}", error=type(e).__name__)) from e
-    got = r.stdout.strip()
-    if r.returncode != 0 or not re.fullmatch(r"\d+\.\d+\.\d+", got):
-        raise RuntimeError(_("npm could not say the latest version (exit {code})", code=r.returncode))
+    """The newest version the vendor publishes (its `latest`, npm's latest tag too). Raises RuntimeError with the reason
+    when it can't be told."""
+    got = _get(f"{DOWNLOADS}/latest", 64).decode("utf-8", "replace").strip()
+    if not _SEMVER.match(got):
+        raise RuntimeError(_("the vendor's latest version can't be read"))
     return got
 
 
-def published() -> list[str]:
-    """Every version npm publishes (a session's version is installed into the store only when it is one of them,
-    runtime-versions.md section 6). Raises RuntimeError with the reason when it can't be told."""
+def _manifest(version: str) -> dict | None:
+    """This version's entry for this machine in the vendor's manifest ({checksum, size}), None when the vendor doesn't
+    publish the version (HTTP 404) or no build of it for here. Raises RuntimeError when it can't be told."""
+    plat = _platform()
+    if plat is None:
+        return None
     try:
-        r = subprocess.run([_npm(), "view", PACKAGE, "versions", "--json"], capture_output=True, text=True, timeout=120,
-                           env=_npm_env(), stdin=subprocess.DEVNULL)
-        got = json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        raise RuntimeError(_("npm could not list the published versions: {error}", error=type(e).__name__)) from e
-    if not isinstance(got, list):
-        raise RuntimeError(_("npm could not list the published versions (exit {code})", code=r.returncode))
-    return [v for v in got if isinstance(v, str) and _SEMVER.match(v)]
+        doc = json.loads(_get(f"{DOWNLOADS}/{version}/manifest.json"))
+    except _NotThere:
+        return None
+    except ValueError:
+        raise RuntimeError(_("the vendor's manifest of {version} can't be read", version=version)) from None
+    platforms = doc.get("platforms") if isinstance(doc, dict) and doc.get("version") == version else None
+    if not isinstance(platforms, dict):
+        raise RuntimeError(_("the vendor's manifest of {version} can't be read", version=version))
+    got = platforms.get(plat)
+    if not isinstance(got, dict):
+        return None
+    if not _SHA256.match(str(got.get("checksum") or "")) or not isinstance(got.get("size"), int) or got["size"] <= 0 \
+            or got.get("binary", "claude") != "claude":
+        raise RuntimeError(_("the vendor's manifest of {version} has no usable checksum for {platform}", version=version,
+                             platform=plat))
+    return {"checksum": got["checksum"], "size": got["size"]}
+
+
+def publishes(version: str) -> bool:
+    """Whether the vendor publishes this version for this machine (a session's version is installed into the store only
+    then, runtime-versions.md section 6). Raises RuntimeError when it can't be told."""
+    return bool(_SEMVER.match(version or "")) and _manifest(version) is not None
+
+
+def _download(url: str, dest: pathlib.Path, size: int, checksum: str) -> None:
+    """The executable into dest, refused unless exactly size bytes with this sha256. Raises RuntimeError."""
+    import hashlib
+    import http.client
+    import urllib.error
+    import urllib.request
+    h, got = hashlib.sha256(), 0
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "brunna"}), timeout=120) as r, \
+                open(dest, "wb") as f:
+            while chunk := r.read(1 << 20):
+                got += len(chunk)
+                if got > size:
+                    raise RuntimeError(_("the download is larger than the manifest says"))
+                h.update(chunk)
+                f.write(chunk)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(_("{url}: HTTP {code}", url=url, code=e.code)) from None
+    except (OSError, http.client.HTTPException) as e:
+        raise RuntimeError(_("the download failed: {error}", error=type(e).__name__)) from None
+    if got != size or h.hexdigest() != checksum:
+        raise RuntimeError(_("the download doesn't match the vendor's checksum"))
 
 
 def install(version: str, folder) -> pathlib.Path:
-    """Install exactly this version from npm into folder (its own prefix, nothing global) and return its claude. npm checks
-    each tarball against the registry's integrity hash as it installs; this also refuses an install whose lockfile lacks
-    one for any package it resolved (the wrapper and the platform package with the executable, optional ones included).
-    Raises RuntimeError with the reason."""
+    """Install exactly this version, the vendor's native executable for this machine, into folder (bin/claude) and return
+    it. Its size and sha256 are checked against the vendor's manifest as it downloads, and recorded beside it
+    (native.json) for the distribution check. Nothing of the vendor's runs to install it; asking it its version then
+    runs it with a home of its own. Raises RuntimeError with the reason."""
     folder = pathlib.Path(folder)
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version or ""):
+    if not _SEMVER.match(version or ""):
         raise RuntimeError(_("not a version: {version!r}", version=version))
-    folder.mkdir(parents=True, exist_ok=True)
-    try:
-        # the package's own install script (the native binary's link) is the candidate's code: it runs with a home of
-        # its own and no login of any kind in its environment (runtime-versions.md section 3a)
-        env = {k: v for k, v in _npm_env().items() if k != TOKEN_VAR and k not in METERED_VARS
-               and not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))}
-        env["HOME"] = str(folder)
-        r = subprocess.run([_npm(), "install", "--prefix", str(folder), f"{PACKAGE}@{version}", "--no-audit", "--no-fund",
-                            "--save-exact"], capture_output=True, text=True, timeout=900, env=env,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise RuntimeError(_("npm install did not run: {error}", error=type(e).__name__)) from e
-    if r.returncode != 0:
-        raise RuntimeError(_("npm install failed (exit {code})", code=r.returncode))
-    try:
-        lock = json.loads((folder / "package-lock.json").read_text())
-    except (OSError, ValueError):
-        raise RuntimeError(_("the install left no readable package-lock.json")) from None
-    packages = {k: v for k, v in (lock.get("packages") or {}).items() if k and isinstance(v, dict)}
-    unhashed = sorted(k for k, v in packages.items() if v.get("resolved") and not v.get("integrity"))
-    if not packages or unhashed:
-        raise RuntimeError(_("the install resolved packages with no integrity hash: {names}",
-                             names=", ".join(unhashed) or _("(none resolved)")))
-    exe = folder / "node_modules" / ".bin" / "claude"
+    if (why := install_blocker()):
+        raise RuntimeError(why)
+    entry = _manifest(version)
+    if entry is None:
+        raise RuntimeError(_("the vendor publishes no build of {version} for {platform}", version=version,
+                             platform=_platform()))
+    exe = folder / NATIVE_EXE
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    part = exe.with_name(".claude.part")
+    _download(f"{DOWNLOADS}/{version}/{_platform()}/claude", part, entry["size"], entry["checksum"])
+    part.chmod(0o755)
+    part.rename(exe)
+    (folder / NATIVE_RECORD).write_text(json.dumps({"version": version, "platform": _platform(), **entry}) + "\n")
     # asking it its version runs the candidate's code: with a home of its own and the updater off, never the live home
     if version_of(exe, env={"HOME": str(folder), "DISABLE_AUTOUPDATER": "1", "LANG": os.environ.get("LANG", "C")}) != version:
         raise RuntimeError(_("the installed claude does not say version {version}", version=version))

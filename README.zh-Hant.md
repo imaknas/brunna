@@ -75,8 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/imaknas/brunna/main/install.sh | sh
    brunna connect ~/code
    ```
 
-2. 在專案資料夾裡打開你的 agent(`claude` 或 `codex`;brunna 用
-   [nvm 的 node](docs/install.md#requirements) 跑 Claude Code)。session 開始時，Claude Code 會載入這個專案的設定，邊做事邊寫筆記;Codex 目前透過 brunna 的工具
+2. 在專案資料夾裡打開你的 agent(`claude` 或 `codex`)。session 開始時，Claude Code 會載入這個專案的設定，邊做事邊寫筆記;Codex 目前透過 brunna 的工具
    (MCP)用信箱和筆記。
 3. `brunna doctor` 會列出還缺什麼，每項都附上怎麼補。狀態頁(網址用 `brunna glance` 看)讓你不開終端機也能看到
    一切是否正常([從別台電腦看](docs/install.md#the-status-page-from-another-computer)、

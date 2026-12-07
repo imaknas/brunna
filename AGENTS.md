@@ -426,9 +426,10 @@ memory tracking and runs nothing long-lived (most projects) needs nothing under 
   on change; when a command cannot be found it leaves the working one alone (a sandboxed project's unit is always its
   skeleton, never an older one: `docs/design/capabilities.md` "11-25"), a unit file it didn't write is never touched, and it
   alerts when a service is not running.
-  **node (and claude) are managed only by nvm**: services and schedules use the nvm default version
+  **node is managed only by nvm**: services and schedules use the nvm default version
   (`hubconf.nvm_bin()`, `$PLATFORM_PATH` in env); don't install node with Homebrew (the reason is in known-issues.md
-  "Settings, installs, credentials").
+  "Settings, installs, credentials"). Claude Code's checked copy is the vendor's native build and needs no node; Codex's
+  is still installed with nvm's npm.
   **The coding agents' versions** (docs/design/runtime-versions.md): `brunna/update-runtimes` (nightly,
   `bin/update-runtimes.py`) keeps each runtime the platform uses on a checked copy in the store (`bin/runtime_store.py`,
   `<instance>/runtimes`): a new version is installed, run through its conformance checks (`bin/conformance.py`, the

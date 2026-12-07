@@ -38,7 +38,7 @@ $ agenthub doctor    # launchd, problems
 ✓ a project's own agent calls (brunna agent): available
 ✓ unattended jobs on the platform's own MCP grants (credentials:): available
 ✗ the runtime claude starts no platform run: no checked copy of Claude Code yet: brunna runtimes install claude makes one (the nightly brunna/update-runtimes does too)
-    → no npm from nvm's node on this machine: the platform installs its own copy of Claude Code with it. Install nvm and a node version (nvm install --lts), then run brunna runtimes install claude
+    → brunna runtimes install claude (it downloads the tool and runs its checks, for some minutes)
 · no session host is in use (hub.json session_hosts is empty): panes of an app that runs your agents' terminals aren't shown
     → to use one, name it in hub.json session_hosts (adapters here: herdr)
 ! agent login (no login chosen for the platform's runs): missing

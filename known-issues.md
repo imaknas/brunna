@@ -106,14 +106,15 @@
 - **Don't hand-edit installed packages or production settings to demo/test an unreleased feature**: this once caused a
   crash loop of 20+ restarts. Use a separate test account/environment; to recover, go back to the last good settings
   and reinstall the unmodified files.
-- **node (and the claude installed under it) are managed only by nvm**: the autoremove that `brew install <something
+- **The node that services run is managed only by nvm**: the autoremove that `brew install <something
   else>` runs along the way deletes a Homebrew `node` that "was installed as a dependency of another package and is no
   longer depended on", and services pointing at `/opt/homebrew/bin/node` stopped, unnoticed for days.
   Background services and schedules have no shell nvm setup, so the platform uses `hubconf.nvm_bin()` to work out the
-  full path of the nvm default version (first in `LAUNCHD_PATH`; a service's env writes `$PLATFORM_PATH`, `llm.py` uses
-  `hubconf.tool("claude")`), and render-services follows when nvm is upgraded.
+  full path of the nvm default version (first in `LAUNCHD_PATH`; a service's env writes `$PLATFORM_PATH`), and
+  render-services follows when nvm is upgraded.
   **Don't install node with Homebrew or install global CLIs with its npm** (that copy of claude stayed on an old version
-  and never updated once node was deleted).
+  and never updated once node was deleted). The platform's own Claude Code needs no node since 12-08: its checked copy is
+  the vendor's native build, downloaded and checked against the vendor's manifest (docs/design/runtime-versions.md).
 - **Read the whole output of `brew install/uninstall`**: it autoremoves dependencies along the way, and `| tail -2`
   hides the "Uninstalling node…". Afterwards run `brew missing` to confirm nothing else broke; to keep a formula,
   `brew install` it once (marked installed on request, so autoremove won't delete it).
