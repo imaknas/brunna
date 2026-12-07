@@ -408,6 +408,15 @@ class Installs(Base):
         self.run_()
         self.assertEqual(self.keyed(), [("no-pass", "process:d-other", False)])
 
+    def test_a_marked_process_seen_only_as_a_residual_hit_stays_open(self):
+        """Replaced while it ran it is unresolvable; a signature read that timed out is unreadable: either may be the
+        unpassed binary still running."""
+        self.procs = [{"pid": 2, "exe": "/y/other", "command": "other", "why": "signature"}]
+        self.run_()
+        self.procs = [{"pid": 2, "exe": None, "command": "other", "why": "unresolvable"}]
+        self.run_()
+        self.assertEqual(self.keyed(), [("no-pass", "process:d-other", True)])
+
     def test_listings_that_fail_mark_until_they_answer(self):
         self.gaps = None
         self.run_()
@@ -451,6 +460,20 @@ class Doctor(Base):
         self.assertTrue([r for r in rows if r[0] == "warn" and "x (9, name)" in r[1]])
 
 
+class ShellHomes(Base):
+    def test_the_config_check_reads_the_homes_the_shell_named(self):
+        """The config is read in the shell's CODEX_HOME too, by the scan and by later processes from its record."""
+        seen = []
+        with mock.patch.object(rx, "_shell_env", lambda: {"CODEX_HOME": [str(self.home)]}), \
+                mock.patch.object(rx, "codex_homes", lambda extra=(): [pathlib.Path(h) for h in extra]), \
+                mock.patch.object(rx, "project_config_problems", lambda p: seen.append(rx._known_homes()) or []), \
+                mock.patch.object(rx, "_LAST_HOMES", []):
+            self.assertEqual(rx.scan_turns(state=self.state, now=time.time()), 0)
+        self.assertEqual(seen, [[str(self.home)]])
+        got = json.loads((self.state / "git-broker" / rx.SCAN_RESULT).read_text())
+        self.assertEqual(got["shell_homes"], [str(self.home)])
+
+
 class Unconfined(unittest.TestCase):
     def test_a_rebuilt_project_with_an_mcp_server_unasked_isnt_confined(self):
         import git_marks as gm
@@ -461,6 +484,9 @@ class Unconfined(unittest.TestCase):
         with mock.patch.object(rx.sys, "platform", "darwin"), mock.patch.object(gm, "reason", lambda p, s=None: None), \
                 mock.patch.object(rx, "mcp_problems", lambda: []):
             self.assertIsNone(rx.unconfined("p", gb.REBUILT))
+        with mock.patch.object(rx.sys, "platform", "darwin"), mock.patch.object(gm, "reason", lambda p, s=None: None), \
+                mock.patch.object(rx, "mcp_problems", side_effect=ValueError("odd")):
+            self.assertIn("can't be read", rx.unconfined("p", gb.REBUILT), "the hook path gets a reason, not a raise")
 
 
 class Names(unittest.TestCase):

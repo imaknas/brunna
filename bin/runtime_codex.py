@@ -1607,6 +1607,7 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
         extra = []
         try:
             extra = _shell_env().get("CODEX_HOME") or []
+            _LAST_HOMES[:] = extra   # the config check below reads the same homes
             answered.add("shell")
         except Unlistable as e:
             problems["shell"] = _("the login shell's CODEX_HOME can't be read ({why})", why=e)
@@ -1684,7 +1685,8 @@ def _scan_locked(root, targets, state, now, homes, stamp, git_broker) -> int:
     tmp = cfile.with_name(f".{cfile.name}.{os.getpid()}")
     tmp.write_text(json.dumps(cursors, sort_keys=True))
     os.replace(tmp, cfile)
-    (root / SCAN_RESULT).write_text(json.dumps({"at": stamp, "files": len(files), "problems": sorted(problems)}))
+    (root / SCAN_RESULT).write_text(json.dumps({"at": stamp, "files": len(files), "problems": sorted(problems),
+                                                "shell_homes": list(_LAST_HOMES)}))
     return 0
 
 
@@ -1938,7 +1940,7 @@ def scan_installs(state=None) -> int:
                 git_broker.mark(p, "no-pass", key, _("a running Codex ({exe}, {pid}) has no pass of the fence checks",
                                                     exe=x["exe"], pid=x["pid"]), open=True, state=state)
     for p in targets:
-        if running is not None:
+        if running is not None and not residual:   # a residual hit may be a marked one seen differently this time
             for m in git_marks.read(p, state):
                 if m["kind"] == "no-pass" and m["key"].startswith("process:") and m["open"] and m["key"] not in running:
                     git_marks.close(p, m["key"], ended=stamp, state=state)
@@ -2225,7 +2227,10 @@ def unconfined(project: str | None = None, state: str | None = None) -> str | No
                 return _("{project} is marked: {marks}; its Codex sessions count as confined again once a clean scan of "
                          "its git dir clears the marks (brunna git-broker marks {project})", project=project,
                          marks=marks)
-            mcp = mcp_problems()   # a server added after the switch (second review S8)
+            try:
+                mcp = mcp_problems()   # a server added after the switch (second review S8)
+            except Exception as e:   # noqa: BLE001 (on the hook path: can't be told is not confined)
+                mcp = [_("Codex's config can't be read ({why})", why=f"{type(e).__name__}: {e}"[:200])]
             return _("{project}'s Codex sessions could call an MCP server that runs with your authority: {problems}",
                      project=project, problems="; ".join(mcp[:3])) if mcp else None
         base = unconfined()
@@ -3909,6 +3914,19 @@ _SEALED = ("/System/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/bin/", "/sb
 _UNSEALED = ("/System/Volumes/",)   # the data volume's firmlinks: written like any folder
 PS_TIMEOUT_S = 30
 _LAST_HOMES: list[str] = []   # the Codex homes the shell named at the last installs() (its CODEX_HOME)
+
+
+def _known_homes() -> list[str]:
+    """The shell's CODEX_HOME as last found: this process's installs(), else the last rollout scan's record (the hook
+    path and doctor never ask the login shell themselves)."""
+    if _LAST_HOMES:
+        return list(_LAST_HOMES)
+    import hubconf
+    try:
+        got = json.loads((hubconf.STATE / "git-broker" / SCAN_RESULT).read_text()).get("shell_homes")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [str(h) for h in got if isinstance(h, str)] if isinstance(got, list) else []
 CODESIGN_TIMEOUT_S = 30
 
 
@@ -4037,10 +4055,13 @@ def _config_layers() -> list[tuple[str, dict | None, str | None]]:
             out.append((where, tomllib.loads(text), None))
         except ValueError as e:
             out.append((where, None, str(e)[:200]))
-    for f in [h / "config.toml" for h in codex_homes(_LAST_HOMES)] + [pathlib.Path(x) for x in SYSTEM_LAYERS]:
+    for f in [h / "config.toml" for h in codex_homes(_known_homes())] + [pathlib.Path(x) for x in SYSTEM_LAYERS]:
         try:
             text = f.read_text()
         except FileNotFoundError:
+            continue
+        except UnicodeDecodeError as e:
+            out.append((str(f), None, str(e)[:200]))
             continue
         except OSError as e:
             out.append((str(f), None, e.strerror or type(e).__name__))
@@ -4165,13 +4186,38 @@ def _profile_problems(where: str, name: str, perms: dict, roots: list[str]) -> l
 
 
 def _platform_server(name, s) -> bool:
-    """The platform's own MCP server, as `brunna init` registers it: named as the CLI, running `<cli> mcp`."""
+    """The platform's own MCP server, as mcp_server.config registers it: named as the CLI, running this hub's CLI (its
+    link in ~/.local/bin, or bin/ itself) with `mcp`, or bin/py with the CLI script and `mcp`, each compared by where it
+    resolves; a server with the name that runs anything else is any server."""
     import names
-    return str(name) in names.all("cli") and isinstance(s, dict) and s.get("args") == ["mcp"] \
-        and os.path.basename(str(s.get("command") or "")) in names.all("cli")
+    if str(name) not in names.all("cli") or not isinstance(s, dict) or not isinstance(s.get("command"), str):
+        return False
+    here = pathlib.Path(__file__).resolve().parent
+    real = os.path.realpath(os.path.expanduser(s["command"]))
+    clis = {os.path.realpath(d / n) for n in names.all("cli") for d in (pathlib.Path.home() / ".local" / "bin", here)}
+    clis |= {os.path.realpath(here / "agenthub")}
+    args = s.get("args")
+    if args == ["mcp"]:
+        return real in clis
+    return real == os.path.realpath(here / "py") and isinstance(args, list) and len(args) == 2 and args[1] == "mcp" \
+        and isinstance(args[0], str) and os.path.realpath(args[0]) in clis
 
 
-def _mcp_problems(where: str, doc: dict, profiles: dict) -> list[str]:
+def _mcp_off(layers) -> set[str]:
+    """The MCP servers every layer and profile that names them leaves disabled (Codex merges the layers: one that
+    enables a server, or doesn't say, keeps it on)."""
+    seen: dict = {}
+    for _w, doc, _why in layers:
+        if not isinstance(doc, dict):
+            continue
+        profiles = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {}
+        for servers in [doc.get("mcp_servers")] + [x.get("mcp_servers") for x in profiles.values() if isinstance(x, dict)]:
+            for n, sv in (servers or {}).items() if isinstance(servers, dict) else []:
+                seen[n] = seen.get(n, True) and isinstance(sv, dict) and sv.get("enabled") is False
+    return {n for n, off in seen.items() if off}
+
+
+def _mcp_problems(where: str, doc: dict, profiles: dict, off=frozenset()) -> list[str]:
     """Each MCP server in a config layer (or one of its profiles) that a session could call without asking (M34: under
     approval_policy never, only `prompt` refuses every tool, a read-only hint included): every server but the
     platform's own needs default_tools_approval_mode = "prompt" and no tool set otherwise; a disabled one is left."""
@@ -4188,7 +4234,7 @@ def _mcp_problems(where: str, doc: dict, profiles: dict) -> list[str]:
             if not isinstance(sv, dict):
                 out.append(_("{where}: [mcp_servers.{server}] can't be read", where=w, server=name))
                 continue
-            if _platform_server(name, sv) or sv.get("enabled") is False:
+            if _platform_server(name, sv) or name in off:
                 continue
             tools = sv.get("tools")
             loose = sorted(str(t) for t, v in tools.items() if not isinstance(v, dict) or
@@ -4206,12 +4252,14 @@ def mcp_problems() -> list[str]:
     """_mcp_problems over every user, system and managed layer (what unconfined reads for a rebuilt project, so a
     server added after the switch holds its sessions); a layer that can't be read is one too."""
     out = []
-    for where, doc, why in _config_layers():
+    layers = _config_layers()
+    off = _mcp_off(layers)
+    for where, doc, why in layers:
         if doc is None:
             out.append(_("{where} can't be read ({why})", where=where, why=why))
             continue
         profiles = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {}
-        out += _mcp_problems(where, doc, {n: x for n, x in profiles.items() if isinstance(x, dict)})
+        out += _mcp_problems(where, doc, {n: x for n, x in profiles.items() if isinstance(x, dict)}, off)
     return out
 
 
@@ -4250,6 +4298,7 @@ def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
             layers.append((str(f), tomllib.loads(text), None))
         except ValueError as e:
             layers.append((str(f), None, str(e)[:200]))
+    mcp_off = _mcp_off(layers)
     perms: dict = {}
     for _where, doc, _why in layers:
         if isinstance(doc, dict) and isinstance(doc.get("permissions"), dict):
@@ -4272,7 +4321,7 @@ def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
             out += _settings_problems(w, st, perms, roots)
         for name in (doc.get("permissions") or {}) if isinstance(doc.get("permissions"), dict) else []:
             out += _profile_problems(where, name, perms, roots)
-        out += _mcp_problems(where, doc, profiles)
+        out += _mcp_problems(where, doc, profiles, mcp_off)
         for key, entry in (doc.get("projects") or {}).items() if isinstance(doc.get("projects"), dict) else []:
             if not isinstance(entry, dict) or entry.get("trust_level") != "trusted":
                 continue

@@ -537,10 +537,22 @@ class Configs(unittest.TestCase):
                        '[mcp_servers.t.tools.w]\napproval_mode = "approve"\n')
         self.assertTrue(any("(w)" in w for w in got), got)
         self.assertEqual(self.got('[mcp_servers.t]\ncommand = "t"\nenabled = false\n'), [], "disabled")
-        self.assertEqual(self.got('[mcp_servers.brunna]\ncommand = "/x/bin/brunna"\nargs = ["mcp"]\n'), [],
-                         "the platform's own")
-        self.assertTrue(self.got('[mcp_servers.brunna]\ncommand = "/x/bin/other"\nargs = ["mcp"]\n'),
-                        "named as the platform's, but running something else")
+        (self.tmp / "etc.toml").write_text('[mcp_servers.t]\nenabled = true\n')
+        self.assertTrue(any("MCP server t" in w for w in self.got('[mcp_servers.t]\ncommand = "t"\nenabled = false\n')),
+                        "another layer enables it: the layers merge")
+        (self.tmp / "etc.toml").unlink()
+        import names
+        here = pathlib.Path(rx.__file__).resolve().parent
+        cli = names.current("cli")
+        for cmd, args in ((str(here / cli), '["mcp"]'), (str(here / "py"), f'["{here / "agenthub"}", "mcp"]')):
+            self.assertEqual(self.got(f'[mcp_servers.{cli}]\ncommand = "{cmd}"\nargs = {args}\n'), [],
+                             "the platform's own")
+        for cmd in ("/x/bin/" + cli, "/x/bin/other"):
+            self.assertTrue(self.got(f'[mcp_servers.{cli}]\ncommand = "{cmd}"\nargs = ["mcp"]\n'),
+                            "named as the platform's, but running something else")
+        (self.homes[1] / "config.toml").write_bytes(b"model = \"\xff\"\n")
+        self.assertTrue(any("can't be read" in w for w in rx.mcp_problems()), "a file not UTF-8")
+        (self.homes[1] / "config.toml").unlink()
         f = self.tmp / "managed" / "com.openai.codex.plist"
         f.write_bytes(plistlib.dumps({"config_toml_base64": base64.b64encode(b'[mcp_servers.m]\ncommand = "m"\n')
                                       .decode()}))

@@ -7299,6 +7299,18 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      - **`unconfined`** reads `mcp_problems()` for a rebuilt project.
      - **The rollout scan** runs the project's whole `config_problems` each tick (`project_config_problems`: its
        folders and its rendered ones) and marks `listing` under the key `config` until it reads clean.
+   - **What the code review changed (12-08).**
+     - While any process is seen only as a residual hit, no `process:` mark closes: a binary replaced while it ran
+       reads as unresolvable, and a signature read that timed out as unreadable, so either may be the marked one.
+     - The config is read in the shell's `CODEX_HOME` too. The rollout scan asks the shell and records what it
+       named, and the hook path and doctor read that record.
+     - The platform's own server is compared by where its command resolves: this hub's CLI (its link in
+       `~/.local/bin`, or `bin/`), or `bin/py` with the CLI script. A server elsewhere with the platform's name is any
+       server.
+     - Codex merges the layers, so a server counts as disabled only when every layer and profile that names it
+       disables it.
+     - A config that isn't UTF-8 is one that can't be read. On the hook path, an error in the check is a reason, never
+       a raise.
    - **Doctor** (`doctor_git_marks`, then each runtime's `broker_doctor`):
      - each switched-on project's marks;
      - its Codex config problems;
