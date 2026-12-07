@@ -631,18 +631,23 @@ def switch_refusals(project: str, own: dict | None, projects: dict, state) -> li
     return out
 
 
-def runtime_refusals(project: str, doc: dict, rendered: bool = False) -> list[str]:
+def worktree_paths(plan) -> list[str]:
+    """The linked worktrees of the plan's repos that are there (known to the broker or not)."""
+    return [str(w.path) for rep in plan.repos for w in rep.worktrees if not w.gone]
+
+
+def runtime_refusals(project: str, doc: dict, rendered: bool = False, worktrees=()) -> list[str]:
     """Each runtime's own reasons the project can't be rebuilt now (an adapter's switch_refusals: for Codex, its
     processes, its installs and the trust), for every runtime that has them; found: whether a switched-on project's
     sessions may use it (runtime_ports.switch_runtimes). rendered: after the rebuild's render, the rendered files checked
-    too."""
+    too. worktrees: the linked worktrees of the project's repos (a runtime may refuse one it renders nothing into)."""
     import runtime_ports
     out = []
     found = runtime_ports.switch_runtimes()
     for rt in runtime_ports.RUNTIMES:
         fn = getattr(runtime_ports._module(rt), "switch_refusals", None)
         if callable(fn):
-            out += fn(project, doc, rendered=rendered, found=rt in found)
+            out += fn(project, doc, rendered=rendered, found=rt in found, worktrees=worktrees)
     return out
 
 
@@ -677,8 +682,6 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
         say(why)
     for why in unit_refusals(project, doc) if policy.git_platform(doc) else []:
         say(why)
-    for why in runtime_refusals(project, doc):
-        say(why)
     but = service_pids(project, doc) if procs_but is None else procs_but
     if (who := users(doc, but)) is None:
         say(_("which programs run in {project}'s folders can't be found out (the process listing failed): try again",
@@ -702,6 +705,8 @@ def preconditions(project: str, accepted=(), detached=(), projects=None, state=N
                       path=root / ".git"))
         except OSError as e:
             say(_("the platform's state can't be compared with {path} ({why})", path=root / ".git", why=e.strerror))
+    for why in runtime_refusals(project, doc, worktrees=worktree_paths(plan)):
+        say(why)
     heads, capped = head_entries(roots_of(doc))
     plan.heads = heads
     if capped:

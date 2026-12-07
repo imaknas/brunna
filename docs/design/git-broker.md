@@ -6707,9 +6707,26 @@ merged on its own with a blind code review before it, `FINISHED` staying `False`
      Each is fixed and tested; the tests no longer read the machine's real installs or process table.
    - `hubconf.process_cwds`' fail-open was already closed (`None`, never an empty list).
 
-   Left in this slice: the user's Codex configs (every Codex home's `config.toml`, its `[profiles.*]`, the system and
-   managed layers) against the criterion above. The `codex-installs` job and its mark for a newly found install wait
-   for slice 5's marks.
+   **Built 12-07 (the user's configs):** `runtime_codex.config_problems`, asked by `switch_refusals` while Codex is
+   found or listed (in `--check` against the folders the render will make, inside the hold against the record).
+   - **The layers it reads:** every Codex home's `config.toml` (the shell's `CODEX_HOME` too), `/etc/codex/config.toml`,
+     `/etc/codex/managed_config.toml`, and the macOS managed preferences' `config_toml_base64`. Requirements only
+     narrow what may be chosen, so they aren't read.
+   - **Each layer is judged** at its top level, in each `[profiles.*]` laid over it, and in each `[permissions.*]`
+     profile with what it extends, against every project root (its workspace, runtime folder and `allow_write`).
+   - **It refuses:**
+     - a layer that can't be read;
+     - `danger-full-access`;
+     - a mode or built-in profile whose reach isn't measured (only `read-only`, `workspace-write`, `:read-only` and
+       `:workspace` pass);
+     - a `writable_roots` or a profile's `write` entry over, at or inside a root, or one whose path can't be told;
+     - a trusted `[projects]` entry above a root (M25);
+     - a trusted entry inside a root at a folder with no rendered profile;
+     - each linked worktree inside a root with no rendered profile (the rebuild passes its repos' worktrees, M22).
+   - On this machine it found nothing for a workspace under `~/workspace`.
+   - **Not seen:** the cloud-managed config, which can't be read without a login (doctor says so).
+   - **Left for slice 5's marks:** a worktree made inside a root after the switch, and the `codex-installs` job with its
+     mark for a newly found install.
 4. **`profile-reread` and `git-fence-turn`** (item 5): the first no-login; the second with the owner's login (decision
    3), the stand-in endpoint measured first and code mode's `exec` path covered or the targets left login-only.
 5. **Confinement** (item 6): `unconfined(project)`, the `fenced` mark and pre-switch set, `HOLDS_SESSIONS_UNFENCED`

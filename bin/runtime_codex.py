@@ -3108,20 +3108,188 @@ def codex_processes(found: list[dict] | None = None) -> list[dict] | None:
     return out
 
 
+# ---------- the user's Codex configs (git-broker.md, "A Codex session in a folder with no rendered file", r4 S1, r6 S3/S4) ----------
+# A session in a folder that loads no rendered file runs under the user's own config. The criterion: a config refuses if
+# a session under it, in any folder, could write a switched-on project's git dir or a fence name in its folders; one
+# that can't be read, or holds a construct whose reach isn't measured, refuses too. Requirements (/etc/codex/
+# requirements.toml, the managed preferences' requirements) only narrow what may be chosen, so they aren't read.
+SYSTEM_LAYERS = ("/etc/codex/config.toml", "/etc/codex/managed_config.toml")
+MANAGED_PREFS = "com.openai.codex"
+MANAGED_DIR = "/Library/Managed Preferences"
+_SAFE_MODES = (None, "read-only", "workspace-write")
+_SAFE_BUILTINS = (":read-only", ":workspace")   # a session's own folder and the temp folders: measured (M19, M22, M25)
+
+
+def _config_layers() -> list[tuple[str, dict | None, str | None]]:
+    """(where, its settings, why it can't be read) for every Codex config a session may layer: each Codex home's
+    config.toml (the shell's CODEX_HOME too), the system ones, and the macOS managed preferences' config_toml_base64."""
+    import base64
+    import plistlib
+    import tomllib
+    out = []
+
+    def toml(where, text):
+        try:
+            out.append((where, tomllib.loads(text), None))
+        except ValueError as e:
+            out.append((where, None, str(e)[:200]))
+    for f in [h / "config.toml" for h in codex_homes(_LAST_HOMES)] + [pathlib.Path(x) for x in SYSTEM_LAYERS]:
+        try:
+            text = f.read_text()
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            out.append((str(f), None, e.strerror or type(e).__name__))
+            continue
+        toml(str(f), text)
+    if sys.platform == "darwin":
+        base = pathlib.Path(MANAGED_DIR)
+        for f in (base / f"{MANAGED_PREFS}.plist", base / pathlib.Path.home().name / f"{MANAGED_PREFS}.plist"):
+            try:
+                prefs = plistlib.loads(f.read_bytes())
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError, plistlib.InvalidFileException) as e:
+                out.append((str(f), None, str(e)[:200] or type(e).__name__))
+                continue
+            raw = prefs.get("config_toml_base64") if isinstance(prefs, dict) else None
+            if raw is None:
+                continue
+            try:
+                text = base64.b64decode(raw, validate=True).decode()
+            except (ValueError, TypeError) as e:
+                out.append((f"{f} config_toml_base64", None, str(e)[:200]))
+                continue
+            toml(f"{f} config_toml_base64", text)
+    return out
+
+
+def _under(a: str, b: str) -> bool:
+    """Whether real path a is b or inside it (b may be /)."""
+    return a == b or a.startswith(b.rstrip("/") + "/")
+
+
+def _overlaps(path: str, roots: list[str]) -> bool:
+    p = os.path.realpath(path)
+    return any(_under(p, r) or _under(r, p) for r in roots)
+
+
+def _entry_path(key: str) -> str | None:
+    """A permission profile's filesystem key as a path: absolute ones, `~/…`, and the specials measured (`:root`,
+    `:slash_tmp`, `:tmpdir`); None for anything else (its reach can't be told)."""
+    import tempfile
+    special = {":root": "/", ":slash_tmp": "/tmp", ":tmpdir": os.environ.get("TMPDIR") or tempfile.gettempdir()}
+    if key in special:
+        return special[key]
+    key = os.path.expanduser(key)
+    return key if os.path.isabs(key) else None
+
+
+def _settings_problems(where: str, s: dict, perms: dict, roots: list[str]) -> list[str]:
+    out = []
+    mode = s.get("sandbox_mode")
+    if mode == "danger-full-access":
+        out.append(_("{where}: sandbox_mode = \"danger-full-access\" lets a session write anywhere", where=where))
+    elif mode not in _SAFE_MODES:
+        out.append(_("{where}: sandbox_mode = {mode} isn't a mode whose reach is known", where=where, mode=mode))
+    ww = s.get("sandbox_workspace_write") or {}
+    for r in (ww.get("writable_roots") or []) if isinstance(ww, dict) else [None]:
+        p = _entry_path(r) if isinstance(r, str) else None
+        if p is None or _overlaps(p, roots):
+            out.append(_("{where}: writable_roots holds {root}, which reaches into a switched-on project's folders "
+                         "(or can't be told)", where=where, root=r))
+    dp = s.get("default_permissions")
+    if dp is not None and (not isinstance(dp, str) or (dp.startswith(":") and dp not in _SAFE_BUILTINS)):
+        out.append(_("{where}: default_permissions = {name} isn't a profile whose reach is known", where=where, name=dp))
+    elif isinstance(dp, str) and not dp.startswith(":") and dp not in perms:
+        out.append(_("{where}: default_permissions names {name}, which no layer defines", where=where, name=dp))
+    return out
+
+
+def _profile_problems(where: str, name: str, perms: dict, roots: list[str]) -> list[str]:
+    """A [permissions.<name>] profile, with what it extends: any write entry reaching into a root refuses."""
+    seen, out = set(), []
+    while isinstance(name, str) and not name.startswith(":"):
+        if name in seen or name not in perms or not isinstance(perms[name], dict):
+            return out + [_("{where}: the permission profile {name} can't be followed", where=where, name=name)]
+        seen.add(name)
+        fs = perms[name].get("filesystem") or {}
+        if not isinstance(fs, dict):
+            return out + [_("{where}: the permission profile {name} can't be read", where=where, name=name)]
+        for key, val in fs.items():
+            if not isinstance(val, str):
+                out.append(_("{where}: [permissions.{name}.filesystem] {key} isn't an entry whose reach is known",
+                             where=where, name=name, key=key))
+            elif val == "write" and ((p := _entry_path(key)) is None or _overlaps(p, roots)):
+                out.append(_("{where}: [permissions.{name}.filesystem] {key} = \"write\" reaches into a switched-on "
+                             "project's folders (or can't be told)", where=where, name=name, key=key))
+        name = perms[name].get("extends")
+    if name is not None and name not in _SAFE_BUILTINS:
+        out.append(_("{where}: a permission profile extends {name}, whose reach isn't known", where=where, name=name))
+    return out
+
+
+def config_problems(roots, rendered=(), worktrees=()) -> list[str]:
+    """Why the user's Codex configs could let a session write a switched-on project's git dir or a fence name in its
+    folders (roots: the project's folders), each said with where: a layer that can't be read; danger-full-access, or an
+    unknown mode or built-in profile; writable_roots or a permission profile's write entry over, at or inside a root;
+    a trusted [projects] entry above a root (a session there writes the root's .git, M25), or inside one at a folder
+    with no rendered file (rendered: the folders that have one); and each linked worktree inside a root with no rendered
+    file (worktrees: a project of its own, it loads none, M22). Only reads."""
+    roots = [os.path.realpath(r) for r in roots]
+    done = {os.path.realpath(f) for f in rendered}
+    out = []
+    layers = _config_layers()
+    perms: dict = {}
+    for _where, doc, _why in layers:
+        if isinstance(doc, dict) and isinstance(doc.get("permissions"), dict):
+            perms.update(doc["permissions"])
+    for where, doc, why in layers:
+        if doc is None:
+            out.append(_("{where} can't be read ({why})", where=where, why=why))
+            continue
+        profiles = doc.get("profiles") or {}
+        if not isinstance(profiles, dict) or not all(isinstance(x, dict) for x in profiles.values()):
+            out.append(_("{where}: [profiles] can't be read", where=where))
+            profiles = {}
+        sets = [(where, doc)] + [(f"{where} [profiles.{n}]", {**doc, **x}) for n, x in profiles.items()]
+        for w, s in sets:
+            out += _settings_problems(w, s, perms, roots)
+        for name in (doc.get("permissions") or {}) if isinstance(doc.get("permissions"), dict) else []:
+            out += _profile_problems(where, name, perms, roots)
+        for key, entry in (doc.get("projects") or {}).items() if isinstance(doc.get("projects"), dict) else []:
+            if not isinstance(entry, dict) or entry.get("trust_level") != "trusted":
+                continue
+            p = os.path.realpath(os.path.expanduser(str(key)))
+            if any(_under(r, p) and p != r for r in roots):
+                out.append(_("{where}: {folder} is trusted and holds a switched-on project's folder, so a Codex session "
+                             "there could write its .git: untrust it", where=where, folder=key))
+            elif any(_under(p, r) for r in roots) and p not in done:
+                out.append(_("{where}: {folder} is trusted but has no rendered profile, so a Codex session there runs "
+                             "under the user's config: untrust it", where=where, folder=key))
+    for wt in worktrees:
+        p = os.path.realpath(wt)
+        if any(_under(p, r) and p != r for r in roots) and p not in done:
+            out.append(_("{folder} is a linked worktree inside a switched-on project's folders with no rendered Codex "
+                         "profile: a Codex session there loads none (remove it for the switch)", folder=wt))
+    return out
+
+
 def _process_names(procs: list[dict]) -> str:
     shown = [f"{os.path.basename(x['exe'] or '') or x['command'].split(' ', 1)[0] or '?'}({x['pid']}, {x['why']})"
              for x in procs[:8]]
     return ", ".join(shown) + (", …" if len(procs) > 8 else "")
 
 
-def switch_refusals(project: str, doc: dict, rendered: bool = False, found: bool = True) -> list[str]:
+def switch_refusals(project: str, doc: dict, rendered: bool = False, found: bool = True, worktrees=()) -> list[str]:
     """Codex's reasons the project can't be rebuilt onto the broker now (git-broker.md switch steps 2 and 3). Always: no
     process of the owner's that is or may be Codex (codex_processes; the fenced file is rendered whatever is installed,
     and a Codex no listing covers is still caught by its name or signature). When Codex is found or listed (found,
     runtime_ports.switch_runtimes): its installs listed, the workspace and every rendered folder trusted in the user's
     Codex config (an untrusted folder doesn't load its rendered file; a linked worktree takes its main repo's trust,
-    M22). rendered: also each session folder's rendered file as recorded and nothing else of the project's that Codex
-    would load (after the rebuild's own render, inside its hold). Only reads."""
+    M22), and the user's configs (config_problems; worktrees: the repos' linked worktrees). rendered: also each session
+    folder's rendered file as recorded and nothing else of the project's that Codex would load (after the rebuild's own
+    render, inside its hold). Only reads."""
     import registry
     out = []
     listed = installs()
@@ -3155,9 +3323,16 @@ def switch_refusals(project: str, doc: dict, rendered: bool = False, found: bool
                 out.append(_("{folder} isn't trusted in Codex's config, so a Codex session there wouldn't load the "
                              "platform's profile: brunna user-settings --trust {project} --runtime codex, then run the "
                              "rebuild", folder=ws, project=project))
+        rec = _rendered(project)
+        folders = list((rec.get("folders") or {}) if rec.get("workspace") == str(ws) else {})
+        try:
+            roots = [str(r) for r in _project_roots(project, doc)]
+        except Unlistable as e:
+            roots = None
+            out.append(str(e))
+        if roots is not None:   # before the rebuild's render: the folders it will render
+            out += config_problems(roots, folders if rendered else [str(f) for f in session_folders(ws)], worktrees)
         if rendered:
-            rec = _rendered(project)
-            folders = list((rec.get("folders") or {}) if rec.get("workspace") == str(ws) else {})
             if not folders:
                 out.append(_("{project}'s Codex profile wasn't rendered (render-project-settings)", project=project))
             for f in folders:

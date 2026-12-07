@@ -582,7 +582,7 @@ class Command(unittest.TestCase):
         for p in (mock.patch.object(hubconf, "projects", lambda: self.docs),
                   mock.patch.object(hubconf, "worktree_lookup", lambda: None),
                   mock.patch.object(hubconf, "STATE", self.tmp / "state"),
-                  mock.patch.object(gr, "runtime_refusals", lambda project, doc, rendered=False:
+                  mock.patch.object(gr, "runtime_refusals", lambda project, doc, rendered=False, worktrees=():
                                     self.runtime_asked.append(rendered) or list(self.runtime_why)),
                   mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})):
             p.start()

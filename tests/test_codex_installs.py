@@ -373,5 +373,87 @@ class Processes(unittest.TestCase):
             self.assertIn("can't be listed", rx.switch_refusals("pa", doc)[0])
 
 
+
+class Configs(unittest.TestCase):
+    """config_problems: the user's Codex configs against the criterion (a session under one, in any folder, could write a
+    switched-on project's git dir or a fence name in its folders), over stand-in layers."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="cc")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.ws = self.tmp / "work" / "proj"
+        self.ws.mkdir(parents=True)
+        self.homes = [self.tmp / "h1", self.tmp / "h2"]
+        for h in self.homes:
+            h.mkdir()
+        (self.tmp / "managed").mkdir()
+        for target, name, value in ((rx, "codex_homes", lambda extra=(): list(self.homes)),
+                                    (rx, "SYSTEM_LAYERS", (str(self.tmp / "etc.toml"),)),
+                                    (rx, "MANAGED_DIR", str(self.tmp / "managed")),
+                                    (rx.sys, "platform", "darwin")):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en", "BRUNNA_LANG_UI": "en"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def got(self, text, home=0, worktrees=()):
+        (self.homes[home] / "config.toml").write_text(text)
+        return rx.config_problems([str(self.ws)], [str(self.ws)], worktrees)
+
+    def test_a_plain_config_passes(self):
+        self.assertEqual(self.got('model = "x"\n[mcp_servers.a]\ncommand = "a"\n[projects."%s"]\ntrust_level = "trusted"\n'
+                                  % self.ws), [])
+
+    def test_each_reach_refuses_in_any_home_and_profile(self):
+        ws, up = self.ws, self.ws.parent
+        for text in ('sandbox_mode = "danger-full-access"\n',
+                     '[profiles.p]\nsandbox_mode = "danger-full-access"\n',
+                     'sandbox_mode = "something-new"\n',
+                     f'[sandbox_workspace_write]\nwritable_roots = ["{up}"]\n',
+                     f'[sandbox_workspace_write]\nwritable_roots = ["{ws}/sub"]\n',
+                     '[sandbox_workspace_write]\nwritable_roots = ["relative"]\n',
+                     'default_permissions = ":danger-no-sandbox"\n',
+                     'default_permissions = "mine"\n',
+                     f'[permissions.mine.filesystem]\n"{up}" = "write"\n',
+                     '[permissions.mine.filesystem]\n":root" = "write"\n',
+                     '[permissions.mine.filesystem]\n":unknown" = "write"\n',
+                     '[permissions.mine]\nextends = ":danger-no-sandbox"\n',
+                     f'[projects."{up}"]\ntrust_level = "trusted"\n',
+                     f'[projects."{ws}/nested"]\ntrust_level = "trusted"\n',
+                     'not toml ['):
+            with self.subTest(text):
+                self.assertTrue(self.got(text, home=1), text)
+                (self.homes[1] / "config.toml").unlink()
+        for text in (f'[sandbox_workspace_write]\nwritable_roots = ["{self.tmp}/elsewhere"]\n',
+                     f'[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n"{ws}" = "read"\n'
+                     f'"{self.tmp}/else" = "write"\ndefault_permissions = "mine"\n',
+                     f'[projects."{up}"]\ntrust_level = "untrusted"\n'):
+            with self.subTest(text):
+                self.assertEqual(self.got(text), [], text)
+
+    def test_the_system_and_managed_layers_are_read(self):
+        (self.tmp / "etc.toml").write_text('sandbox_mode = "danger-full-access"\n')
+        self.assertIn("etc.toml", self.got("")[0])
+        (self.tmp / "etc.toml").unlink()
+        import base64
+        import plistlib
+        f = self.tmp / "managed" / "com.openai.codex.plist"
+        f.write_bytes(plistlib.dumps({"config_toml_base64": base64.b64encode(b'sandbox_mode = "danger-full-access"\n')
+                                      .decode()}))
+        self.assertIn("config_toml_base64", self.got("")[0])
+        f.write_bytes(plistlib.dumps({"config_toml_base64": "%%%"}))
+        self.assertIn("can't be read", self.got("")[0])
+        f.write_bytes(plistlib.dumps({"requirements_toml_base64": "eA=="}))
+        self.assertEqual(self.got(""), [], "requirements only narrow")
+
+    def test_a_linked_worktree_inside_with_no_rendered_profile_refuses(self):
+        inside, outside = self.ws / "wt", self.tmp / "wt"
+        self.assertIn("linked worktree", self.got("", worktrees=[str(inside)])[0])
+        self.assertEqual(self.got("", worktrees=[str(outside)]), [])
+        self.assertEqual(rx.config_problems([str(self.ws)], [str(self.ws), str(inside)], [str(inside)]), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -954,7 +954,7 @@ def command(plan, accepted, broker=None, hold_=None, scan_=None, switch=None) ->
             # gets the whole deny), so a session opened from here on loads them; then nothing may still run under an
             # older text (switch steps 2 and 3)
             switch.render(project)
-            if (why := gr.runtime_refusals(project, doc, rendered=True)):
+            if (why := gr.runtime_refusals(project, doc, rendered=True, worktrees=gr.worktree_paths(plan))):
                 raise Refused(_("{project}: {why}; nothing was changed", project=project, why="; ".join(why)))
             if (who := gr.users(doc)) is None:
                 raise Refused(_("which programs run in {project}'s folders can't be found out (the process listing "
