@@ -399,9 +399,15 @@ Where the build differs from the text above, and why:
     is put back only when it is still as the move left it. A repo with no record isn't touched at all.
   - *The coding agents' records* of the checkout's folders: the forward run journals each folder whose records it
     moved (`records_moved`); the rollback moves those back, and only those.
-  - *The owner's class* when rolling back: the user-level settings only when the forward run changed them on a yes;
-    the owner's own files only through `undo_owner_files` (from the journal), never by looking for the new paths in
-    every file.
+  - *The owner's class* when rolling back: the user-level settings only in the files the forward run changed on a
+    yes (`owners.user_settings`, each file journalled before it is touched), and in them only the lines it changed
+    (the changed lines as before/after pairs, recorded once the file is written; never a copy of the whole file,
+    which may hold keys of the user's own). A line changed again since is said and left; a file journalled but not yet
+    written when the run stopped has its new paths turned back. The MCP registration only for the runtimes the
+    forward run moved (`owners.mcp`, the list journalled before the act) that are registered under the new name now;
+    a runtime registered under the new name before the migration is never touched, and each runtime leaves the
+    journal only once its own registration is back, so a rollback that stops partway keeps the rest. The owner's own
+    files only through `undo_owner_files` (from the journal), never by looking for the new paths in every file.
   - The other undos rename a folder from its new path, which the preflight refused to find there before the
     migration (so whatever is there is the migration's), or rewrite links, configs and rules blocks by the journalled
     pairs, whose new paths nothing named before the migration either.

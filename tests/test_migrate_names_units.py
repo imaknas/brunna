@@ -579,10 +579,45 @@ class McpRegistration(Base):
     def test_the_rollback_puts_back_only_what_it_moved(self):
         with self.regs(names.new("cli")), mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
             mn.owners_class(self.j, [], back=True)
-        self.j["owners"] = {"mcp": True}
+        self.j["owners"] = {"mcp": ["claude"]}
         with self.regs(names.new("cli")), mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=True)
         self.assertEqual([a[2:4] for a in self.ran], [["add", names.old("cli")], ["remove", names.new("cli")]])
+        self.assertEqual(self.j["owners"]["mcp"], [], "put back, so out of the journal")
+
+    def with_codex(self):
+        ah = self.ah
+
+        def presets():
+            claude = FakeAgentHub.agent_presets(ah)["claude"]
+            return {"claude": claude, "codex": {"mcp_register": ["codex", "mcp", "add", "{server}", "--", "{cli}", "mcp"],
+                                                "mcp_unregister": ["codex", "mcp", "remove", "{server}"]}}
+        ah.agent_presets = presets
+
+    def test_the_rollback_leaves_a_runtime_registered_under_the_new_name_before_the_migration(self):
+        self.with_codex()
+        before = {"claude": [{"name": names.old("cli")}], "codex": [{"name": names.new("cli")}]}
+        with mock.patch("runtime_ports.mcp_registrations", return_value=before), \
+                mock.patch.object(mn, "ask", return_value=True):
+            mn.owners_class(self.j, [], back=False)
+        self.assertEqual(self.j["owners"]["mcp"], ["claude"], "only what it moves is journalled")
+        self.ran.clear()
+        after = {"claude": [{"name": names.new("cli")}], "codex": [{"name": names.new("cli")}]}
+        with mock.patch("runtime_ports.mcp_registrations", return_value=after), \
+                mock.patch.object(mn, "ask", return_value=True):
+            mn.owners_class(self.j, [], back=True)
+        self.assertEqual([a[0] for a in self.ran], ["claude", "claude"], "codex was never moved: left alone")
+
+    def test_a_rollback_that_stops_partway_keeps_what_is_left_to_put_back(self):
+        self.with_codex()
+        self.j["owners"] = {"mcp": ["claude", "codex"]}
+        both = {"claude": [{"name": names.new("cli")}], "codex": [{"name": names.new("cli")}]}
+        self.ah.fail = "codex"
+        with mock.patch("runtime_ports.mcp_registrations", return_value=both), \
+                mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=True)
+        self.assertTrue(left)
+        self.assertEqual(self.j["owners"]["mcp"], ["codex"], "claude is back; codex is still to put back")
 
 
 class AppArmor(unittest.TestCase):
@@ -729,6 +764,48 @@ class UserFiles(unittest.TestCase):
         with mock.patch.object(mn, "_duplicate", side_effect=writer):
             self.assertIsNone(mn.rewrite_user_file(f, [("/h/old-inst", "/h/new-inst")]))
         self.assertEqual(json.loads(f.read_text()), {"hooks": "/h/new-inst/x", "theirs": 1})
+
+    def owners(self, f, j, pairs, back, answer=True):
+        cfg = self.tmp / "config"
+        cfg.mkdir(exist_ok=True)
+        with mock.patch("runtime_ports.folder_moved", return_value=[]), \
+                mock.patch("runtime_ports.settings_files", return_value=[str(f)]), \
+                mock.patch("runtime_ports.mcp_registrations", return_value={}), \
+                mock.patch.object(mn, "ask", return_value=answer), \
+                mock.patch.object(mn, "say"), mock.patch.object(mn, "_hub"), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn, "_worktrees", return_value=[]), \
+                mock.patch.object(hubconf, "config_dir", return_value=cfg), \
+                mock.patch.object(hubconf, "MAIN", self.tmp / "co"):
+            return mn.owners_class(j, pairs, back=back)
+
+    def test_the_rollback_puts_back_only_the_lines_the_forward_run_changed(self):
+        """A user-level file that named the new paths before the migration keeps them; a file the forward run never
+        changed isn't touched; an edit made since, on another line, is kept."""
+        f, other = self.tmp / "agent.json", self.tmp / "other.json"
+        old, new = "/h/.inst", "/h/.inst2"
+        f.write_text('{\n  "hooks": "/h/.inst/bin/x",\n  "mine": "/h/.inst2/own",\n  "n": 1\n}\n')
+        other.write_text('{"mine": "/h/.inst2/other"}\n')
+        j = {"plan": {"checkout": {"old": "/h/co", "new": None}, "projects": []}, "answers": {}, "done": []}
+        self.owners(f, j, [(old, new)], back=False)
+        self.assertIn('"hooks": "/h/.inst2/bin/x"', f.read_text())
+        self.assertEqual(list(j["owners"]["user_settings"]), [str(f)])
+        f.write_text(f.read_text().replace('"n": 1', '"n": 2'))
+        with mock.patch("runtime_ports.settings_files", return_value=[str(f), str(other)]):
+            self.owners(f, j, [(new, old)], back=True)
+        self.assertEqual(f.read_text(), '{\n  "hooks": "/h/.inst/bin/x",\n  "mine": "/h/.inst2/own",\n  "n": 2\n}\n')
+        self.assertEqual(other.read_text(), '{"mine": "/h/.inst2/other"}\n')
+        self.assertEqual(j["owners"]["user_settings"], {}, "put back, so out of the journal")
+
+    def test_a_line_changed_since_is_said_and_left(self):
+        f = self.tmp / "agent.json"
+        f.write_text('{"hooks": "/h/.inst/bin/x"}\n')
+        j = {"plan": {"checkout": {"old": "/h/co", "new": None}, "projects": []}, "answers": {}, "done": []}
+        self.owners(f, j, [("/h/.inst", "/h/.inst2")], back=False)
+        f.write_text('{"hooks": "/h/.inst2/bin/y"}\n')
+        left, _cfg = self.owners(f, j, [("/h/.inst2", "/h/.inst")], back=True)
+        self.assertEqual(f.read_text(), '{"hooks": "/h/.inst2/bin/y"}\n')
+        self.assertTrue(any(str(f) in x for x in left), left)
+        self.assertIn(str(f), j["owners"]["user_settings"], "still to put back")
 
     def test_a_no_to_the_per_folder_entries_holds_in_the_settings_rewrite(self):
         """The per-folder entries are their own question: its no isn't overridden by the user settings' yes."""

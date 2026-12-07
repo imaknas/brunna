@@ -1054,35 +1054,68 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         return [x for x in pairs if x != co_pair] if f in owned else pairs
     hits = [h for f in runtime_ports.settings_files()
             for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(pairs_for(f)))]
-    # back: only what the forward run changed on a yes (never an entry that named the new paths before it)
-    if (hits and not back) or (back and done_.get("user_settings")):
+    # back: only the files the forward run changed on a yes, and in them only the lines it changed (never an entry that
+    # named the new paths before it). Each file is journalled before it is touched, its changed lines once it has been.
+    changed = done_.get("user_settings") if isinstance(done_.get("user_settings"), dict) else {}
+    if back:
+        if changed:
+            say(_("  the platform's entries in your coding agents' user settings, as the forward run changed them:"))
+            for f in changed:
+                say(f"    {f}")
+            if ask(_("put them back?")):
+                for f in list(changed):
+                    if (why := undo_user_file(pathlib.Path(f), changed[f], pairs_for(f))):
+                        say(_("  ✗ {what}", what=why))
+                        left.append(why)
+                    else:
+                        changed.pop(f)
+                        save(j)
+            else:
+                left.append(_("your coding agents' user settings"))
+    elif hits:
         say(_("  the platform's entries in your coding agents' user settings name the old paths:"))
         for h in hits:
             say(f"    {h['where']}: {h['what']}")
         if ask(_("update them?")):
-            done_["user_settings"] = True
+            files = list(dict.fromkeys(h["where"] for h in hits))
+            before = {f: _read_or_none(pathlib.Path(f)) for f in files}
+            for f in files:
+                changed.setdefault(f, {"blocks": None})
+            done_["user_settings"] = changed
             save(j)
             _hub("user-settings", "--update", write_only=False)
-            for f in dict.fromkeys(h["where"] for h in hits):
+            for f in files:
                 if (why := rewrite_user_file(pathlib.Path(f), pairs_for(f))):
                     say(_("  ✗ {what}", what=why))
                     left.append(why)
-            done_["user_settings"] = True
+            for f in files:
+                after = _read_or_none(pathlib.Path(f))
+                if before[f] is not None and after is not None:
+                    changed[f]["blocks"] = (changed[f]["blocks"] or []) + changed_blocks(before[f], after)
+            save(j)
         else:
             left.append(_("your coding agents' user settings"))
-    # the MCP server registered under the other name, registered again under this one (init --register-mcp's command)
+    # the MCP server registered under the other name, registered again under this one (init --register-mcp's command).
+    # The runtimes moved are journalled before the act; the rollback moves back only those of them registered under
+    # the new name now, each dropped from the journal once its own registration is back.
     src, dst = (names.new("cli"), names.old("cli")) if back else (names.old("cli"), names.new("cli"))
-    moves = mcp_moves(src) if (done_.get("mcp") or not back) else []
+    moved = done_.get("mcp") if isinstance(done_.get("mcp"), list) else []
+    moves = sorted(set(mcp_moves(src)) & set(moved)) if back else mcp_moves(src)
     if moves:
         say(_("  the MCP server is registered as {old} in {tools}; registered again as {new}:", old=src,
               tools=", ".join(moves), new=dst))
         if ask(_("register it again?")):
-            done_["mcp"] = not back
-            save(j)
-            for why in mcp_register_again(moves, src, dst):
+            if not back:
+                done_["mcp"] = sorted(set(moved) | set(moves))
+                save(j)
+
+            def one_done(rt: str):
+                if back:
+                    moved.remove(rt)
+                    save(j)
+            for why in mcp_register_again(moves, src, dst, one_done):
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
-            done_["mcp"] = not back
         else:
             left.append(_("the MCP server registered as {name}", name=src))
     if back:
@@ -1216,6 +1249,62 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
              file=f, cli=names.current("cli"))
 
 
+def _read_or_none(f: pathlib.Path) -> str | None:
+    try:
+        return f.read_text()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def changed_blocks(before: str, after: str) -> list[list[str]]:
+    """The lines after changed, as [before, after] pairs of whole lines: only the lines that differ, plus one line
+    next to a pure insertion or deletion so it can be found again (never a copy of the whole file, which may hold
+    keys of the user's own)."""
+    import difflib
+    a, b = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    out = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        if i1 == i2 or j1 == j2:          # one side empty: the line before it (or after, at the top) comes along
+            if i1 > 0 and j1 > 0:
+                i1, j1 = i1 - 1, j1 - 1
+            elif i2 < len(a) and j2 < len(b):
+                i2, j2 = i2 + 1, j2 + 1
+        out.append(["".join(a[i1:i2]), "".join(b[j1:j2])])
+    return out
+
+
+def undo_user_file(f: pathlib.Path, rec: dict, pairs) -> str | None:
+    """f's lines as they were before the forward run changed them, from the journalled blocks; a file journalled but
+    not yet changed when the run stopped has its new paths as the old ones (pairs, already back). What couldn't be
+    done, said; None when done or nothing to do."""
+    blocks = rec.get("blocks")
+    if blocks is None:
+        return rewrite_user_file(f, pairs)
+    for _try in range(3):
+        text = _read_or_none(f)
+        if text is None:
+            return _("{file}: not put back, it can't be read", file=f)
+        new, lost = text, []
+        for before, after in reversed(blocks):
+            if after and after in new:
+                new = new.replace(after, before, 1)
+            elif after or before:
+                lost.append((after or before).strip())
+        if lost:
+            return _("{file}: not put back, it changed since ({what}); change it by hand", file=f, what=lost[0][:120])
+        if new == text:
+            return None
+        if (why := _duplicate(f, new)):
+            return _("{file}: not put back, it would no longer read ({why}); change it by hand", file=f, why=why)
+        if f.read_text() != text:
+            continue
+        hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+        return None
+    return _("{file}: not put back, it kept changing; change it by hand", file=f)
+
+
 def mcp_moves(name: str) -> list[str]:
     """The runtimes with an MCP server registered under name in the user's own settings."""
     try:
@@ -1235,9 +1324,9 @@ def _agenthub():
     return ah
 
 
-def mcp_register_again(runtimes: list[str], src: str, dst: str) -> list[str]:
+def mcp_register_again(runtimes: list[str], src: str, dst: str, one_done=lambda rt: None) -> list[str]:
     """Each runtime's registration as dst made, then the one as src removed, with the tool's own commands (the ones
-    init --register-mcp and uninstall run). What couldn't be done, said."""
+    init --register-mcp and uninstall run); one_done(runtime) once both are. What couldn't be done, said."""
     ah = _agenthub()
     presets = ah.agent_presets()
     out = []
@@ -1251,6 +1340,8 @@ def mcp_register_again(runtimes: list[str], src: str, dst: str) -> list[str]:
             if r.returncode != 0:
                 out.append(_("{tool}: {error}", tool=rt, error=(r.stderr or r.stdout).strip()[:200]))
                 break
+        else:
+            one_done(rt)
     return out
 
 
