@@ -466,5 +466,10 @@
  "brunna git-broker marks {project}": "brunna git-broker marks {project}",
  "{project}: its git goes through the platform's broker (rebuilt {time})": "{project}:它的 git 經過平台的 broker({time} 重建)",
  "{project}: enforce.git is on but it isn't rebuilt, so its git writes fail until it is": "{project}:enforce.git 已開啟但還沒重建，所以重建之前它的 git 寫入都會失敗",
- "brunna git-broker checks, then brunna git-broker rebuild {project} (--check says what stops it)": "先跑 brunna git-broker checks,再跑 brunna git-broker rebuild {project}(--check 會說出卡在哪裡)"
+ "brunna git-broker checks, then brunna git-broker rebuild {project} (--check says what stops it)": "先跑 brunna git-broker checks,再跑 brunna git-broker rebuild {project}(--check 會說出卡在哪裡)",
+ "names: this instance still uses the names from before the rename ({n} {n:place|places}); they keep working": "名稱:這個實例還在用改名前的名稱({n} 處),照常能用",
+ "{cli} migrate-names shows the plan (a few minutes with every session closed)": "{cli} migrate-names 會列出計畫(要關掉所有 session,花幾分鐘)",
+ "names: nothing is found by the names from before the rename (since {release})": "名稱:已經沒有東西靠改名前的名稱找到(從 {release} 起)",
+ "names: nothing is found by the names from before the rename": "名稱:已經沒有東西靠改名前的名稱找到",
+ "names: the inventory couldn't be read: {error}": "名稱:清點讀不出來:{error}"
 }

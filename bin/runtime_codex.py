@@ -242,6 +242,12 @@ def user_control_paths() -> list[tuple[pathlib.Path, bool]]:
     return [(pathlib.Path.home() / ".agents", True)]
 
 
+def user_settings_files() -> list[pathlib.Path]:
+    """runtime_ports.settings_files: its config.toml (per-folder trust, hook trust) and hooks.json."""
+    hooks, cfg = _files()
+    return [cfg, hooks]
+
+
 def control_root() -> tuple[str, tuple[str, ...]]:
     """(the tool's folder in a project, the entries in it that stay writable): none (nothing of the project's makes or
     changes anything under .codex)."""

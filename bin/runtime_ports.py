@@ -461,6 +461,34 @@ def folder_moved(old: str, new: str, user_files: bool = False, apply: bool = Tru
     return out
 
 
+def settings_files() -> list[str]:
+    """The user-level settings files of every runtime the platform knows that may name the platform's folders (its
+    hooks, a folder marketplace, per-folder entries; the optional adapter function user_settings_files()). brunna
+    migrate-names reads them for old paths only, by line, never showing what a line holds."""
+    out = []
+    for name in RUNTIMES:
+        try:
+            fn = getattr(_module(name), "user_settings_files", None)
+        except Exception:   # noqa: BLE001
+            continue
+        if callable(fn):
+            out += [str(f) for f in fn() if str(f) not in out]
+    return out
+
+
+def tool_folders() -> list[str]:
+    """Each runtime's own folder in a project (its TOOL_FOLDER), whichever is installed."""
+    out = []
+    for name in RUNTIMES:
+        try:
+            f = getattr(_module(name), "TOOL_FOLDER", None)
+        except Exception:   # noqa: BLE001
+            continue
+        if isinstance(f, str) and f not in out:
+            out.append(f)
+    return out
+
+
 def mcp_registrations(folders=()) -> dict[str, list[dict] | str]:
     """Every installed runtime's MCP servers registered in the user's own settings (the optional adapter function
     mcp_registrations(folders) → [{name, scope, folder, words, cwd, env_values}]): {runtime: list, or why it can't be

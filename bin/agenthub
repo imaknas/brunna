@@ -1540,6 +1540,9 @@ def cmd_init(argv: list[str], transport=None) -> int:
         hubconf.write_atomic(hubconf.POINTER, str(home) + "\n")   # written last: once it exists, the platform uses this instance
         hubconf._cfg = None
         created = True
+        import names_inventory   # a fresh install has only the new names: its migrated stamp (rename-migrate.md)
+        if not names_inventory.moving(names_inventory.layout()):
+            names_inventory.write_stamp(version(), "init")
         print(_("✓ brunna's folder: {home} (you: {owner}; on: {modules})", home=home,
                 owner=d['owner']['tag'], modules=', '.join(k for k, v in d['modules'].items() if v is True)))
     if dry and not hubconf.config_path().exists():
@@ -2255,6 +2258,26 @@ def doctor_control(add, why_no_sandbox, installed) -> None:
                 add(level, text)
 
 
+def names_row() -> tuple[str, str, str]:
+    """The names from before the rename (docs/design/rename-migrate.md): the migrated stamp, or, on an instance with
+    none, the inventory once; a pass writes the stamp, so a clean instance has one without ever migrating."""
+    import names_inventory
+    if (st := names_inventory.stamp()):
+        return "ok", _("names: nothing is found by the names from before the rename (since {release})",
+                       release=st.get("release") or "?"), ""
+    try:
+        clean, hits = names_inventory.clean_now()
+    except Exception as e:   # noqa: BLE001 (a row, never the end of doctor)
+        return "info", _("names: the inventory couldn't be read: {error}", error=f"{e}"[:200]), ""
+    if clean:
+        names_inventory.write_stamp(version(), "doctor")
+        return "ok", _("names: nothing is found by the names from before the rename"), ""
+    n = len([h for h in hits if h["cls"] != "history"])
+    return "info", _("names: this instance still uses the names from before the rename ({n} {n:place|places}); they "
+                     "keep working", n=n), _("{cli} migrate-names shows the plan (a few minutes with every session "
+                                             "closed)", cli=names.current("cli"))
+
+
 def cmd_doctor(argv: list[str]) -> int:
     results: list[tuple[str, str, str]] = []   # (ok|info|warn|bad, what, how to fix)
 
@@ -2280,6 +2303,7 @@ def cmd_doctor(argv: list[str]) -> int:
     import upgrade
     for level, what, fix in upgrade.doctor_lines():   # the release; network at most once a day (bin/upgrade.py)
         add(level, what, fix)
+    add(*names_row())
     import service_withdrawn
     for level, what, fix in service_withdrawn.doctor_lines():   # installed services withdrawn (step 8)
         add(level, what, fix)

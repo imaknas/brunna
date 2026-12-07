@@ -1311,6 +1311,13 @@ def test_results(project: str) -> pathlib.Path:
     return STATE / "test-results" / f"{project}.jsonl"
 
 
+def migrated_stamp() -> pathlib.Path:
+    """The migrated stamp (docs/design/rename-migrate.md): written when nothing on this instance is found by an old name
+    any more (init on a fresh install, doctor on a passing inventory, brunna migrate-names --verify), so later
+    releases check it instead of running the inventory again."""
+    return STATE / "names-migrated.json"
+
+
 def landed_file() -> pathlib.Path:
     return STATE / "code-landed"
 

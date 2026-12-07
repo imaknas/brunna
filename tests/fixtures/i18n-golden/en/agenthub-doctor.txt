@@ -16,6 +16,8 @@ $ agenthub doctor    # launchd, problems
 ✗ config: config-check: ✗ hub.json: unknown key `unknown_key`; to add one, put it in contracts/hub.v1.schema.json first
     → fix hub.json / projects/ as the messages say, then run brunna config check
 ✓ language: interface en, notes and project state en (change: brunna init --lang <interface>[,<notes>])
+· names: this instance still uses the names from before the rename (1 place); they keep working
+    → brunna migrate-names shows the plan (a few minutes with every session closed)
 · brunna who is off: no checked copy of Claude Code yet: brunna runtimes install claude makes one (the nightly brunna/update-runtimes does too)
 ✓ owner side: built-in (owner_side: builtin; brunna owner list / done / answer)
 ! brunna is not on PATH (project sessions cannot reach the mailbox commands)
@@ -74,6 +76,8 @@ $ agenthub doctor    # launchd, all fine
     → brunna upgrade --check shows what changes; brunna upgrade installs it
 ! the checkout moved to v0.2.0 after brunna upgrade last brought this machine in step (at v0.1.0): the Python packages, services, scheduler and hooks may be stale
     → brunna upgrade
+· names: this instance still uses the names from before the rename (1 place); they keep working
+    → brunna migrate-names shows the plan (a few minutes with every session closed)
 ✓ brunna who: every project has a card or declined one
 ✓ owner side: Robin (owner_side: assistant)
 ✓ brunna is on PATH: /usr/local/bin/agenthub
@@ -121,6 +125,8 @@ $ agenthub doctor    # systemd, runtime none
 ✓ config: all valid
 ✓ language: interface en, notes and project state en (change: brunna init --lang <interface>[,<notes>])
 ✓ brunna v0.3.0-2-gabc1234; the newest release is v0.3.0 (checked <TS>)
+· names: this instance still uses the names from before the rename (1 place); they keep working
+    → brunna migrate-names shows the plan (a few minutes with every session closed)
 · brunna who is off: runtime none has no completion interface, and hub.json has no llm section (set one up with brunna llm setup)
 ✓ owner side: built-in (owner_side: builtin; brunna owner list / done / answer)
 ! brunna is not on PATH (project sessions cannot reach the mailbox commands)
@@ -161,6 +167,8 @@ $ agenthub doctor    # no service manager, unnamed assistant
 ✓ brunna v0.3.0 (could not check for newer releases at <TS>: no answer; doctor tries again after a day)
 ! the checkout moved to v0.3.0 after brunna upgrade last brought this machine in step (at v0.1.0): the Python packages, services, scheduler and hooks may be stale
     → brunna upgrade
+· names: this instance still uses the names from before the rename (1 place); they keep working
+    → brunna migrate-names shows the plan (a few minutes with every session closed)
 · brunna who is off: runtime none has no completion interface, and hub.json has no llm section (set one up with brunna llm setup)
 ✓ owner side: assistant (owner_side: assistant)
 ! brunna is not on PATH (project sessions cannot reach the mailbox commands)
@@ -192,6 +200,8 @@ $ agenthub doctor    # two coding agents
 ✓ python ok
 ✓ config: all valid
 ✓ language: interface en, notes and project state en (change: brunna init --lang <interface>[,<notes>])
+· names: this instance still uses the names from before the rename (1 place); they keep working
+    → brunna migrate-names shows the plan (a few minutes with every session closed)
 ✓ brunna who: every project has a card or declined one
 ✓ owner side: assistant (owner_side: assistant)
 ! brunna is not on PATH (project sessions cannot reach the mailbox commands)

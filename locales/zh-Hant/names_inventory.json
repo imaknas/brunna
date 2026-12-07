@@ -1,0 +1,15 @@
+{
+ "line {lines}": "第 {lines} 行",
+ "an old spelling of the platform's variables, line {lines}": "平台變數的舊拼法,第 {lines} 行",
+ "the platform's block, line {lines}": "平台的區塊,第 {lines} 行",
+ "your lines outside the platform's block, line {lines}": "平台區塊外你自己寫的行,第 {lines} 行",
+ "a hook the platform renders": "平台產生的 hook",
+ "moves to {new}": "會搬到 {new}",
+ "still there; it should have moved to {new}": "還在原處;應該已經搬到 {new}",
+ "becomes {name}": "改成 {name}",
+ "a link to {target}": "指向 {target} 的連結",
+ "the old command's wrapper: removed": "舊指令的包裝:會移除",
+ "{n} of the platform's folders or refs in the old spelling": "平台的資料夾或 ref 有 {n} 個還是舊拼法",
+ "the old command's wrapper is still there": "舊指令的包裝還在",
+ "the MCP server registered as {name}": "以 {name} 註冊的 MCP server"
+}

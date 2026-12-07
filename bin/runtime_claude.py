@@ -277,6 +277,12 @@ def _config_folder_moved(old: str, new: str, apply: bool) -> list[dict]:
     return done
 
 
+def user_settings_files() -> list[pathlib.Path]:
+    """runtime_ports.settings_files: its user settings (the worktree hooks, extraKnownMarketplaces), ~/.claude.json
+    (per-folder entries) and the plugin system's known marketplaces (a mod installed from a folder)."""
+    return [_home() / "settings.json", _user_config_file(), _home() / "plugins" / "known_marketplaces.json"]
+
+
 def agent_home() -> list[str]:
     """Its home for the user (every project's conversations, its settings, ~/.claude.json beside it), denied whole to
     another agent's sessions in a sandboxed project (runtime_ports.agent_homes; docs/design/runtime-codex.md r2 S10).

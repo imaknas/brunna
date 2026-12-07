@@ -1,0 +1,502 @@
+"""Where an instance still finds something by an old name (docs/design/rename-migrate.md, "The inventory"): read for
+brunna migrate-names' plan, its --verify, and doctor's one look at an instance with no migrated stamp.
+
+  layout() -> plan            what would move, computed from the instance as it is now: each folder that moves (old
+                              path, new path or None when it keeps its name), the settings file, the repos
+  scan(plan, after) -> [hit]  every place that holds an old path or name, each with a class:
+                                moved      a folder or file still under its old name (it is renamed)
+                                rewritten  a platform setting, or a file the platform renders or owns
+                                rebuilt    a cache or a render, made again by the re-render
+                                owner's    the owner's own files and the user-level files: written only on a terminal yes
+                                foreign    a unit the platform didn't write: never touched, listed for the owner
+                                history    kept for good (bus events, git history, digests, notes, records)
+                                unknown    nowhere to put it: refuses, with its path
+                              after: the folders are looked for at their new places (--verify); the old names are
+                              searched for all the same, without following any link
+  blocking(hits, after) -> [hit]
+                              what refuses: unknown always; after the move, every hit that isn't history
+  stamp() / write_stamp(release)
+                              the migrated stamp (hubconf.migrated_stamp()): later releases check it instead of running
+                              the inventory again
+
+A secret's content is never read: a secret that holds a path can't be found, and the plan says so with the secrets'
+names. A user-level file's hits are named by file and line, never with the line's text (it may hold a token).
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import hubconf  # noqa: E402
+import i18n  # noqa: E402
+import names  # noqa: E402
+
+_ = i18n.domain(__file__)
+
+CLASSES = ("moved", "rewritten", "rebuilt", "owner's", "foreign", "history", "unknown")
+MAX_TEXT = 2 << 20   # a file bigger than this isn't a settings file: not read
+BLOCKS_AFTER = ("moved", "rewritten", "rebuilt", "owner's", "foreign", "unknown")
+
+
+def hit(cls: str, where, what: str) -> dict:
+    return {"cls": cls, "where": str(where), "what": what}
+
+
+# ---------- the plan ----------
+
+def _renamed(p: pathlib.Path | None, old: str, new: str) -> str | None:
+    """p's new path when its last part is exactly the old default name, in the same parent; any other name is the
+    owner's choice and is kept."""
+    return str(p.with_name(new)) if p is not None and p.name == old else None
+
+
+def _origin_url(checkout: pathlib.Path) -> str:
+    """remote.origin.url read from the checkout's .git/config (no git run: doctor's quick look runs no command)."""
+    try:
+        text = (checkout / ".git" / "config").read_text()
+    except OSError:
+        return ""
+    section = None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            section = s
+        elif section and re.fullmatch(r'\[remote\s+"origin"\]', section) and re.match(r"url\s*=", s):
+            return s.split("=", 1)[1].strip().strip('"')
+    return ""
+
+
+def _origin(checkout: pathlib.Path) -> dict:
+    """The checkout's origin when it is a bare repo on this machine named after the old product name."""
+    url = _origin_url(checkout)
+    path = url[len("file://"):] if url.startswith("file://") else url
+    if not path or ":" in path.split("/")[0] or not (path.startswith(("/", "~"))):
+        return {"url": url, "old": None, "new": None}
+    p = pathlib.Path(os.path.expanduser(path))
+    new = _renamed(p, f"{names.old('product')}.git", f"{names.new('product')}.git")
+    return {"url": url, "old": str(p), "new": new, "url_new": url.replace(str(p), new) if new and str(p) in url else new}
+
+
+def share_venv(spelling: str) -> pathlib.Path:
+    return pathlib.Path.home() / ".local" / "share" / spelling / "python"
+
+
+def projects_plan() -> list[dict]:
+    """Every registered project's repo: name, workspace, git common dir, whether it is sandboxed, whether its git dir is
+    the platform's to write (enforce.git: platform)."""
+    import gitdirs
+    import isolation
+    import registry
+    out = []
+    for name, doc in sorted(hubconf.projects().items()):
+        if not isinstance(doc, dict) or doc.get("type") in ("platform", "module"):
+            continue
+        ws = registry.dirs(doc).get("workspace")
+        if not ws or not pathlib.Path(ws).is_dir():
+            continue
+        found = gitdirs.dirs(ws)
+        if not found or found.top != pathlib.Path(ws).resolve():
+            continue
+        enforce = doc.get("enforce") or {}
+        out.append({"name": name, "workspace": str(ws), "common": str(found.common),
+                    "sandboxed": bool(isolation.sandboxed({**doc, "name": name})),
+                    "fenced": enforce.get("git") == "platform"})
+    return out
+
+
+def platform_repos(checkout: pathlib.Path) -> list[dict]:
+    """The repos the platform owns, whose per-repo folders it moves itself: its checkout, the config repo, the memory
+    bare repos and memory copies."""
+    out = [{"name": "checkout", "common": str(checkout / ".git"), "top": str(checkout)}]
+    cfg = hubconf.config_dir()
+    if (cfg / ".git").is_dir() and cfg.resolve() != checkout:
+        out.append({"name": "config", "common": str(cfg / ".git"), "top": str(cfg)})
+    for key, bare in (("git_origin", True), ("memory_copies", False)):
+        base = hubconf.p(key)
+        if not base or not base.is_dir():
+            continue
+        for d in sorted(base.iterdir()):
+            if d.is_symlink() or not d.is_dir():
+                continue
+            if bare and (d / "HEAD").is_file():
+                out.append({"name": d.name, "common": str(d), "top": None})
+            elif not bare and (d / ".git").is_dir():
+                out.append({"name": d.name, "common": str(d / ".git"), "top": str(d)})
+    return out
+
+
+def layout() -> dict:
+    """The plan, from the instance as it is now (hubconf's paths, read at import)."""
+    po, pn = names.old("product"), names.new("product")
+    checkout = hubconf.MAIN.resolve()
+    inst = hubconf.instance_home()
+    settings = hubconf.config_path()
+    bus, evals = hubconf.p("bus_dir"), hubconf.evals_path()
+    venv_old, venv_new = share_venv(names.old("share_dir")), share_venv(names.new("share_dir"))
+    plan = {
+        "checkout": {"old": str(checkout), "new": _renamed(checkout, po, pn)},
+        "origin": _origin(checkout),
+        "instance": {"old": str(inst) if inst else None, "new": _renamed(inst, f".{po}", f".{pn}")},
+        "settings": {"old": str(settings), "new": str(settings.with_name(names.new("config_file")))
+                     if settings.name == names.old("config_file") else None},
+        "bus": {"old": str(bus) if bus else None, "new": _renamed(bus, f"{po}-bus", f"{pn}-bus"),
+                "raw": hubconf.get("bus_dir")},
+        "evals": {"old": str(evals) if evals else None, "new": _renamed(evals, f"{po}-evals", f"{pn}-evals"),
+                  "raw": hubconf.get("evals_dir")},
+        "venv": {"old": str(venv_old), "new": str(venv_new)}
+        if venv_old.is_dir() and not os.path.lexists(venv_new) else {"old": str(venv_old), "new": None},
+        "projects": projects_plan(),
+        "platform_repos": platform_repos(checkout),
+        "state": str(hubconf.STATE),
+        "config": str(hubconf.config_dir()),
+        "secrets": str(hubconf.secrets_dir()),
+    }
+    # a folder inside another that moves goes with it: its own entry is only the setting that names it
+    for key in ("bus", "evals"):
+        old = plan[key]["old"]
+        for outer in ("instance", "checkout"):
+            o = plan[outer]
+            if old and o["old"] and o["new"] and (old + "/").startswith(o["old"] + "/") and not plan[key]["new"]:
+                plan[key]["inside"] = outer
+    return plan
+
+
+def moving(plan: dict) -> list[tuple[str, str, str]]:
+    """(key, old path, new path) of each folder that moves."""
+    return [(k, plan[k]["old"], plan[k]["new"]) for k in ("checkout", "instance", "bus", "evals", "origin", "venv")
+            if plan.get(k, {}).get("old") and plan[k].get("new")]
+
+
+def here(plan: dict, key: str, after: bool) -> pathlib.Path | None:
+    """Where a folder is: its new place after the move (when it moves), else its old one."""
+    e = plan.get(key) or {}
+    p = e.get("new") if after and e.get("new") else e.get("old")
+    return pathlib.Path(p) if p else None
+
+
+def relocate(plan: dict, path, after: bool) -> pathlib.Path:
+    """A path under a folder that moves, at that folder's new place after the move."""
+    p = str(path)
+    if after:
+        for _k, old, new in moving(plan):
+            if p == old or p.startswith(old + "/"):
+                return pathlib.Path(new + p[len(old):])
+    return pathlib.Path(p)
+
+
+# ---------- searching ----------
+
+def needles(plan: dict) -> list[tuple[str, re.Pattern]]:
+    """(old path, a pattern for it as a path: absolute, through its real path, and in its ~/ form), for each folder
+    that moves and the old venv. Not followed by more of a name: ~/<old> matches ~/<old>/x, not ~/<old>-bus."""
+    home = str(pathlib.Path.home())
+    out = []
+    for _k, old, _new in moving(plan):
+        forms = {old, os.path.realpath(old) if not os.path.islink(old) else old}
+        forms |= {"~" + f[len(home):] for f in list(forms) if f.startswith(home + "/")}
+        rx = re.compile("(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + r")(?![\w.-])")
+        out.append((old, rx))
+    return out
+
+
+def _read_text(p: pathlib.Path) -> str | None:
+    try:
+        if p.is_symlink() or not p.is_file() or p.stat().st_size > MAX_TEXT:
+            return None
+        data = p.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+def find(text: str, ndl) -> list[int]:
+    """Line numbers holding any of the old paths."""
+    return [i for i, line in enumerate(text.splitlines(), 1) if any(rx.search(line) for _o, rx in ndl)]
+
+
+def _file_hits(p: pathlib.Path, cls: str, ndl, show: bool = True) -> list[dict]:
+    text = _read_text(p)
+    if text is None:
+        return []
+    lines = find(text, ndl)
+    if not lines:
+        return []
+    what = _("line {lines}", lines=", ".join(map(str, lines[:8])) + (" …" if len(lines) > 8 else ""))
+    return [hit(cls, p, what)]
+
+
+def _env_hits(p: pathlib.Path, cls: str) -> list[dict]:
+    """The old spellings of the platform's variables in an owner's file (run: lines, services.tsv, shell lines)."""
+    text = _read_text(p)
+    if text is None:
+        return []
+    prefixes = sorted({names.env_old(x)[:-len(x)] for x in ("ROOT", "PROJECT")})
+    rx = re.compile(r"\b(?:" + "|".join(map(re.escape, prefixes)) + r")[A-Z][A-Z_]*")
+    lines = [i for i, line in enumerate(text.splitlines(), 1) if rx.search(line)]
+    return [hit(cls, p, _("an old spelling of the platform's variables, line {lines}",
+                          lines=", ".join(map(str, lines[:8]))))] if lines else []
+
+
+def _link_hits(folder: pathlib.Path, ndl, cls: str = "rewritten", depth: int = 1) -> list[dict]:
+    """Links in folder (to depth levels) whose target names an old path; read with readlink, never followed."""
+    out = []
+    if not folder.is_dir() or folder.is_symlink():
+        return out
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return out
+    for e in entries:
+        if e.is_symlink():
+            target = os.readlink(e)
+            if any(rx.search(target) for _o, rx in ndl):
+                out.append(hit(cls, e, _("a link to {target}", target=target)))
+        elif depth > 1 and e.is_dir():
+            out += _link_hits(e, ndl, cls, depth - 1)
+    return out
+
+
+def _rules_hits(folder: pathlib.Path, ndl) -> list[dict]:
+    """Each rules file in folder, whole: the platform's block is rebuilt, the owner's lines are the owner's."""
+    import runtime_ports
+    out = []
+    for name in runtime_ports.rules_file_names():
+        f = folder / name
+        text = _read_text(f)
+        if text is None:
+            continue
+        inside, mine, theirs = False, [], []
+        begins = {names.block(s)[0] for s in names.all("marker")}
+        ends = {names.block(s)[1] for s in names.all("marker")}
+        for i, line in enumerate(text.splitlines(), 1):
+            if line.strip() in begins:
+                inside = True
+            hits = any(rx.search(line) for _o, rx in ndl)
+            if hits:
+                (mine if inside else theirs).append(i)
+            if line.strip() in ends:
+                inside = False
+        if mine:
+            out.append(hit("rebuilt", f, _("the platform's block, line {lines}", lines=", ".join(map(str, mine[:8])))))
+        if theirs:
+            out.append(hit("owner's", f, _("your lines outside the platform's block, line {lines}",
+                                           lines=", ".join(map(str, theirs[:8])))))
+    return out
+
+
+def unit_folder() -> pathlib.Path:
+    import systemd_units
+    return pathlib.Path.home() / "Library" / "LaunchAgents" if sys.platform == "darwin" else systemd_units.UNIT_DIR
+
+
+def platform_label(label: str, recorded: set[str]) -> bool:
+    return label in recorded or any(label.startswith((u + "-", u + ".")) for u in names.all("unit"))
+
+
+def recorded_units(state: pathlib.Path) -> set[str]:
+    try:
+        rec = json.loads((state / "service-units.json").read_text())
+    except (OSError, ValueError):
+        return set()
+    return set(rec) if isinstance(rec, dict) else set()
+
+
+def unit_files(state: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
+    """(label, file) of every unit file in the unit folder."""
+    d = unit_folder()
+    if not d.is_dir():
+        return []
+    out = []
+    for f in sorted(d.iterdir()):
+        if f.suffix in (".plist", ".service", ".timer") and not f.is_symlink():
+            out.append((f.name[: -len(f.suffix)], f))
+    return out
+
+
+def _hooks_hits(p: dict, ndl) -> list[dict]:
+    """The git hooks the platform rendered in a project's repo (its commit gate), read as the project."""
+    import project_git
+    try:
+        got = project_git.data(p["name"], p["workspace"], "hooks", p["workspace"], "pre-commit", "commit-msg",
+                               "pre-push", "post-merge")
+    except project_git.Unavailable:
+        return []
+    out = []
+    for name, text in ((got or {}).get("hooks") or {}).items():
+        if isinstance(text, str) and find(text, ndl):
+            out.append(hit("rebuilt", pathlib.Path(p["common"]) / "hooks" / name, _("a hook the platform renders")))
+    return out
+
+
+def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True) -> list[dict]:
+    """Every hit (the module's header). Reads files only; runs git only in the platform's own repos, and a project's
+    hooks through project_git, as the project (hooks False: not read, doctor's quick look)."""
+    import repo_names
+    import runtime_ports
+    ndl = needles(plan)
+    out: list[dict] = []
+    po, pn = names.old("repo_dir"), names.new("repo_dir")
+
+    # the folders themselves, and the settings file's name
+    for key, old, new in moving(plan):
+        if not after and os.path.lexists(old) and not os.path.islink(old):
+            out.append(hit("moved", old, _("moves to {new}", new=new)))
+        if after and os.path.lexists(old) and not os.path.islink(old):
+            out.append(hit("moved", old, _("still there; it should have moved to {new}", new=new)))
+    s = plan["settings"]
+    if s.get("new"):
+        cur = relocate(plan, s["old"], after)
+        if os.path.lexists(cur):
+            out.append(hit("moved", cur, _("becomes {name}", name=names.new("config_file"))))
+
+    # the settings file: its path values are the platform's
+    cfg = relocate(plan, plan["config"], after)
+    settings = cfg / names.new("config_file") if after and s.get("new") else relocate(plan, s["old"], after)
+    out += _file_hits(settings, "rewritten", ndl)
+
+    # the rest of config: the owner's (registry, services.tsv, schedule, notes); old variable spellings too
+    if cfg.is_dir():
+        for f in sorted(cfg.rglob("*")):
+            if ".git" in f.relative_to(cfg).parts or f == settings or f.name in names.all("config_file") or not f.is_file():
+                continue
+            out += _file_hits(f, "owner's", ndl)
+            if f.suffix in (".yaml", ".yml", ".tsv", ".sh"):
+                out += _env_hits(f, "owner's")
+        git_cfg = cfg / ".git" / "config"
+        out += _file_hits(git_cfg, "rewritten", ndl)
+
+    # secrets: names only, never content
+    # (said by the plan: secrets_note)
+
+    # the checkout: its own config, worktrees' gitdir files, links, rules files, and what its state renders
+    checkout = here(plan, "checkout", after)
+    if checkout and checkout.is_dir():
+        out += _file_hits(checkout / ".git" / "config", "rewritten", ndl)
+        hp = checkout / ".hub-home"
+        out += _file_hits(hp, "rewritten", ndl)
+        for admin, top in repo_names.worktree_tops(checkout / ".git"):
+            out += _file_hits(admin / "gitdir", "rewritten", ndl)
+            if top.is_dir():
+                out += _file_hits(top / ".git", "rewritten", ndl)
+                out += _link_hits(top, ndl)
+                out += _rules_hits(top, ndl)
+        out += _link_hits(checkout, ndl)
+        for sub in (".logs", ".state", ".state/status"):
+            out += _link_hits(checkout / sub, ndl)
+        out += _rules_hits(checkout, ndl)
+        state = checkout / ".state"
+        for rel in ("service-units.json", "rendered-services.json"):
+            out += _file_hits(state / rel, "rebuilt", ndl)
+        rs = state / "rendered-settings"
+        if rs.is_dir():
+            for f in sorted(rs.rglob("*")):
+                if "saved" not in f.relative_to(rs).parts:
+                    out += _file_hits(f, "rebuilt", ndl)
+        for f in sorted((checkout / ".shared" / "registry").glob("*.json")) if (checkout / ".shared").is_dir() else []:
+            out += _file_hits(f, "rebuilt", ndl)
+
+    # units: the platform's are rendered again; another's is the owner's to look at
+    state = relocate(plan, plan["state"], after)
+    rec = recorded_units(state)
+    for label, f in unit_files(state):
+        found = _file_hits(f, "rewritten" if platform_label(label, rec) else "foreign", ndl)
+        out += found
+
+    # wrappers
+    for d in dict.fromkeys([pathlib.Path.home() / ".local" / "bin", hubconf.cli_folder()]):
+        for name in names.all("cli"):
+            w = d / name
+            out += _file_hits(w, "rewritten", ndl)
+            if name == names.old("cli") and os.path.lexists(w) and not after:
+                out.append(hit("rewritten", w, _("the old command's wrapper: removed")))
+            elif name == names.old("cli") and os.path.lexists(w) and after:
+                out.append(hit("rewritten", w, _("the old command's wrapper is still there")))
+
+    # projects: per-repo folders, tool settings, rules files, links at the top, rendered hooks
+    tools = runtime_ports.tool_folders()
+    for p in plan["projects"]:
+        ws = pathlib.Path(p["workspace"])
+        step = repo_names.plan(p["common"], ws, po, pn)
+        if step["refused"]:
+            out.append(hit("unknown", ws, step["refused"]))
+        elif step["steps"]:
+            out.append(hit("moved", ws, _("{n} of the platform's folders or refs in the old spelling",
+                                          n=len(step["steps"]))))
+        for t in tools:
+            folder = ws / t
+            if folder.is_dir() and not folder.is_symlink():
+                for f in sorted(folder.iterdir()):
+                    if f.is_file() and not f.is_symlink():
+                        out += _file_hits(f, "rebuilt", ndl)
+        out += _rules_hits(ws, ndl)
+        out += _link_hits(ws, ndl)
+        if hooks:
+            out += _hooks_hits(p, ndl)
+    for r in plan["platform_repos"]:
+        common = relocate(plan, r["common"], after)
+        top = relocate(plan, r["top"], after) if r.get("top") else None
+        step = repo_names.plan(common, top, po, pn)
+        if step["refused"]:
+            out.append(hit("unknown", common, step["refused"]))
+        elif step["steps"]:
+            out.append(hit("moved", common, _("{n} of the platform's folders or refs in the old spelling",
+                                              n=len(step["steps"]))))
+
+    # the user-level files the platform knows (hooks, a folder marketplace, per-folder entries): the owner's, by line
+    if user:
+        for f in runtime_ports.settings_files():
+            out += _file_hits(pathlib.Path(f), "owner's", ndl)
+        try:
+            regs = runtime_ports.mcp_registrations()
+        except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
+            regs = {}
+        for runtime, got in regs.items():
+            for r in got if isinstance(got, list) else []:
+                if r.get("name") == names.old("cli"):
+                    out.append(hit("owner's", runtime, _("the MCP server registered as {name}", name=r["name"])))
+    return out
+
+
+def secrets_note(plan: dict) -> list[str]:
+    """The secret files' names: their content is never read, so a path in one can't be found."""
+    d = pathlib.Path(plan["secrets"])
+    try:
+        return sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file() and "tmp" not in f.relative_to(d).parts)
+    except OSError:
+        return []
+
+
+def blocking(hits: list[dict], after: bool) -> list[dict]:
+    return [h for h in hits if h["cls"] == "unknown" or after and h["cls"] in BLOCKS_AFTER]
+
+
+# ---------- the migrated stamp ----------
+
+def stamp() -> dict | None:
+    try:
+        doc = json.loads(hubconf.migrated_stamp().read_text())
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def write_stamp(release: str, how: str) -> None:
+    hubconf.write_atomic(hubconf.migrated_stamp(), json.dumps(
+        {"release": release, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "by": how},
+        indent=1) + "\n")
+
+
+def clean_now() -> tuple[bool, list[dict]]:
+    """Whether this instance finds nothing by an old name (doctor, on an instance with no stamp): nothing would move and
+    no hit is anything but history."""
+    plan = layout()
+    hits = scan(plan, user=False, hooks=False)
+    return (not moving(plan) and not plan["settings"].get("new")
+            and not [h for h in hits if h["cls"] != "history"]), hits

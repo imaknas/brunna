@@ -1,0 +1,98 @@
+"""The inventory of what an instance still finds by an old name (bin/names_inventory.py; docs/design/rename-migrate.md,
+"The inventory"): its pieces, on a fake HOME. The whole of it, plan to verify, is tests/test_migrate_names_e2e.py.
+
+    bin/py -m unittest tests.test_names_inventory
+"""
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import hubconf  # noqa: E402
+import names  # noqa: E402
+import names_inventory as inv  # noqa: E402
+import runtime_ports  # noqa: E402
+
+
+class Pieces(unittest.TestCase):
+    def setUp(self):
+        self.home = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        p = mock.patch.dict(os.environ, {**names.env_strip(os.environ), "HOME": str(self.home)}, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.old = str(self.home / names.old("product"))
+        self.plan = {"checkout": {"old": self.old, "new": str(self.home / names.new("product"))}}
+
+    def ndl(self):
+        with mock.patch.object(inv, "moving", return_value=[("checkout", self.old, self.plan["checkout"]["new"])]):
+            return inv.needles(self.plan)
+
+    def test_an_old_path_is_found_as_a_path_and_not_as_part_of_a_longer_name(self):
+        ndl = self.ndl()
+        text = "\n".join([f"a {self.old}/bin/x", f"b {self.old}-bus/x", f"c ~/{names.old('product')}", "d nothing",
+                          f"e {self.old}.git"])
+        self.assertEqual(inv.find(text, ndl), [1, 3])
+
+    def test_a_rules_file_is_split_between_the_platforms_block_and_the_owners_lines(self):
+        ndl = self.ndl()
+        ws = self.home / "ws"
+        ws.mkdir()
+        begin, end = names.block(names.old("marker"))
+        rules = runtime_ports.rules_file_names()[0]
+        (ws / rules).write_text(f"mine {self.old}\n{begin}\nx {self.old}/bin\n{end}\n")
+        got = sorted((h["cls"], h["what"]) for h in inv._rules_hits(ws, ndl))
+        self.assertEqual([c for c, _w in got], ["owner's", "rebuilt"])
+
+    def test_a_link_is_read_never_followed(self):
+        ndl = self.ndl()
+        d = self.home / "d"
+        d.mkdir()
+        os.symlink(self.old + "/x", d / "l")
+        os.symlink("/elsewhere", d / "m")
+        got = inv._link_hits(d, ndl)
+        self.assertEqual([pathlib.Path(h["where"]).name for h in got], ["l"])
+
+    def test_old_variable_spellings_in_an_owners_file(self):
+        f = self.home / "services.tsv"
+        f.write_text(f"a\t{names.env_old('ROOT')}=1\nb\t{names.env('ROOT')}=1\n")
+        got = inv._env_hits(f, "owner's")
+        self.assertEqual(len(got), 1)
+        self.assertIn("1", got[0]["what"])
+
+    def test_the_origin_is_read_from_the_config_file_without_git(self):
+        co = self.home / "co"
+        (co / ".git").mkdir(parents=True)
+        bare = self.home / "git-origin" / f"{names.old('product')}.git"
+        (co / ".git" / "config").write_text(f'[core]\n\tbare = false\n[remote "origin"]\n\turl = {bare}\n'
+                                            '\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
+        got = inv._origin(co)
+        self.assertEqual(got["old"], str(bare))
+        self.assertEqual(got["new"], str(bare.with_name(f"{names.new('product')}.git")))
+
+    def test_an_origin_elsewhere_keeps_its_name(self):
+        co = self.home / "co"
+        (co / ".git").mkdir(parents=True)
+        (co / ".git" / "config").write_text('[remote "origin"]\n\turl = git@example.org:o/r.git\n')
+        self.assertIsNone(inv._origin(co)["new"])
+
+    def test_the_stamp_round_trip(self):
+        st = self.home / "state"
+        with mock.patch.object(hubconf, "STATE", st):
+            self.assertIsNone(inv.stamp())
+            inv.write_stamp("v1.0.0", "init")
+            self.assertEqual(inv.stamp()["release"], "v1.0.0")
+
+    def test_what_blocks(self):
+        hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]
+        self.assertEqual([h["cls"] for h in inv.blocking(hits, False)], ["unknown"])
+        self.assertEqual(sorted(h["cls"] for h in inv.blocking(hits, True)), sorted(inv.BLOCKS_AFTER))
+
+
+if __name__ == "__main__":
+    unittest.main()
