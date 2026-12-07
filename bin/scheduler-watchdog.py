@@ -51,16 +51,38 @@ def env(x: str) -> str:
     return os.environ.get(f"AGENT_HUB_{x}") or os.environ.get(f"BRUNNA_{x}") or ""
 
 
+# a copy of bin/migrate_paths.py: where `brunna migrate-names` keeps its journal and its maintenance mark, in the user's
+# state folder (~/.local/state/<dir>/), outside every folder it moves; tests/test_migrate_paths.py compares it
+MIGRATE = {"dir": "brunna", "journal": "migrate-names.json", "mark": "maintenance.json"}
+
+
+def migrate_file(key: str) -> pathlib.Path:
+    return pathlib.Path.home() / ".local" / "state" / MIGRATE["dir"] / MIGRATE[key]
+
+
+def journal():
+    """migrate-names' journal ({} when there is none or it can't be read)."""
+    try:
+        doc = json.loads(migrate_file("journal").read_text())
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
 # same as hubconf.ROOT
 HUB = pathlib.Path(env("ROOT") or pathlib.Path(__file__).resolve().parents[1])
 
 
 def _instance(sub: str, legacy: pathlib.Path) -> pathlib.Path:
     """The instance directory's layout (same rules as hubconf, docs/design/new-user.md 3.1). Deliberately imports no
-    platform module: this must still run when the platform is broken (checked by tests/test_python_floor.py)."""
+    platform module: this must still run when the platform is broken (checked by tests/test_python_floor.py). While a
+    migration moves the instance, .hub-home may for a moment name a folder that isn't there yet, or no longer: the
+    journal says where it is (rename-migrate.md, step 2)."""
     if (v := env({"config": "CONFIG", "secrets": "SECRETS"}[sub])):
         return pathlib.Path(os.path.expanduser(v))
     home = env("HOME") or ((HUB / ".hub-home").read_text().strip() if (HUB / ".hub-home").is_file() else "")
+    if home and not pathlib.Path(os.path.expanduser(home)).is_dir() and journal().get("instance"):
+        home = str(journal()["instance"])
     return pathlib.Path(os.path.expanduser(home)) / sub if home else legacy
 
 
@@ -533,12 +555,47 @@ def in_resume_grace(st: dict, tick, now: datetime.datetime) -> bool:
     return True
 
 
+def maintenance():
+    """migrate-names' maintenance mark (rename-migrate.md, step 2): while it holds, a stopped scheduler is the
+    migration's doing and nothing is said; past its expiry, the migration was left half-done, which is told (every
+    REMIND_H hours) instead of the stopped scheduler. None when there is no mark: the ordinary check goes on."""
+    try:
+        mark = json.loads(migrate_file("mark").read_text())
+        until = float(mark["until"])
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        mark, until = {}, 0.0
+    now = datetime.datetime.now()
+    if now.timestamp() < until:
+        log(_("a name migration is under way (brunna migrate-names); the scheduler is stopped on purpose"))
+        return 0
+    where = mark.get("journal") or str(migrate_file("journal"))
+    text = _("🚨 brunna migrate-names was left half-done: the platform is stopped. Its journal is {journal}; run brunna "
+             "migrate-names --resume to finish it, or --rollback to go back.", journal=where)
+    st = load_state()
+    last = moment(st, "migration_alert")
+    if last is not None and 0 <= now.timestamp() - last < REMIND_H * 3600:
+        return 0
+    if not alerts_configured() or not channels(hub_alerts() or {}):
+        log(text)
+        return 0
+    if send(text + "\n" + details()):
+        note(st, "migration_alert", now.timestamp())
+        save_state(st)
+        log(_("a half-done name migration, notified"))
+        return 0
+    return 1
+
+
 def main():
     if sys.argv[1:] == ["--test"]:
         ok = send(_("🧪 brunna scheduler watchdog test message (settings are correct)") + "\n" + details())
         print(_("sent") if ok else _("could not send, see {log}", log=LOG))
         return 0 if ok else 1
 
+    if (held := maintenance()) is not None:
+        return held
     if not alerts_configured():
         # no alerts section in hub.json = the owner chose no alerts (the default for new users): still check and log,
         # not treated as a failure

@@ -26,5 +26,8 @@
  "the watchdog's state can't be written: {error}": "看門狗的狀態寫不了:{error}",
  "no alerts set up ({settings} has no alerts), only logging: the scheduler's ticks don't complete ({n} in a row, none since {since})": "沒設定警報({settings} 沒有 alerts),只記錄:排程器的 tick 都沒跑完(連續 {n} 次,{since} 之後一次都沒有)",
  "{prefix} The brunna scheduler starts, but its ticks don't complete: {n} in a row, none since {since}. Jobs may not be running (the backup too); .logs/scheduler.log and .logs/scheduler-stderr.log say why.": "{prefix} brunna 排程器有啟動,但 tick 都沒跑完:連續 {n} 次,{since} 之後一次都沒有。job 可能都沒在跑(備份也是);原因看 .logs/scheduler.log 跟 .logs/scheduler-stderr.log。",
- "the scheduler's ticks don't complete ({n} in a row), notified": "排程器的 tick 都沒跑完(連續 {n} 次),已通知"
+ "the scheduler's ticks don't complete ({n} in a row), notified": "排程器的 tick 都沒跑完(連續 {n} 次),已通知",
+ "a name migration is under way (brunna migrate-names); the scheduler is stopped on purpose": "名稱遷移正在進行(brunna migrate-names),scheduler 是刻意停下的",
+ "🚨 brunna migrate-names was left half-done: the platform is stopped. Its journal is {journal}; run brunna migrate-names --resume to finish it, or --rollback to go back.": "🚨 brunna migrate-names 做到一半停住了:平台現在是停著的。它的紀錄在 {journal};執行 brunna migrate-names --resume 把它做完,或用 --rollback 退回去。",
+ "a half-done name migration, notified": "名稱遷移做到一半停住,已通知"
 }

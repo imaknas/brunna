@@ -16,6 +16,7 @@
  "bin/registry.py": 2,
  "bin/rename-project.sh": 2,
  "bin/run-agent-job.sh": 3,
+ "bin/scheduler-watchdog.py": 1,
  "bin/transcript-backup.sh": 4,
  "bin/worktree-memory.sh": 1,
  "bin/worktrees.py": 1,
