@@ -1828,9 +1828,17 @@ def mcp_registrations(folders=()) -> list[dict]:
             if not isinstance(d, dict):
                 continue
             words = [str(d.get("command") or ""), *[str(a) for a in d.get("args") or [] if isinstance(a, (str, int))]]
+            args = d.get("args") or []
             out.append({"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
                         "cwd": str(d.get("cwd") or "") or None,
-                        "env_values": [str(v) for v in (d.get("env") or {}).values() if isinstance(v, str)]})
+                        "env_values": [str(v) for v in (d.get("env") or {}).values() if isinstance(v, str)],
+                        "env": bool(d.get("env")),
+                        # words that are exactly its command and arguments (nothing in them left out or turned to text)
+                        "plain": isinstance(d.get("command"), str) and isinstance(args, list)
+                        and all(isinstance(a, str) for a in args),
+                        # the keys beyond those (a stdio server's type is what `claude mcp add` writes)
+                        "other_keys": sorted(str(k) for k in d if k not in {"command", "args", "cwd", "env"}
+                                             and not (k == "type" and d[k] == "stdio"))})
     top = _json_file(_user_config_file())
     add(top.get("mcpServers"), "user", None)
     for folder, proj in (top.get("projects") or {}).items():

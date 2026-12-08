@@ -471,6 +471,14 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
                 why.append(_("{var} is set ({value}): the migration moves the folders by their usual places; unset it",
                               var=var, value=os.environ[var]))
     if fresh:
+        try:
+            last = mp.read_journal()
+        except (OSError, ValueError):
+            last = None
+        if last and last.get("status") == "rolled-back-except":
+            # its leftovers are still journalled, with their copies: a new run would take the files over first
+            why.append(_("the last migration was rolled back except for what it left: put that right, then {cli} "
+                         "migrate-names --verify, until it says rolled back", cli=names.current("cli")))
         co = pathlib.Path(plan["checkout"]["old"])
         if _git(co, "status", "--porcelain", "--untracked-files=no").stdout.strip():
             why.append(_("the checkout {path} has uncommitted changes", path=co))
@@ -500,8 +508,9 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
         # a rollback turns every new path back in the user-level files and the projects' own files in the coding
         # agents' folders the migration changed (journalled by hash, never text): none may name one now
         news = [(new, old) for _k, old, new in inv.moving(plan)]
-        # the files the platform doesn't own (the contract, 5): a link isn't written through, and a file that isn't
-        # UTF-8 text couldn't be checked or turned back; both refused by name
+        # the files the platform doesn't own (the contract, 5): a link isn't written through, and a file that can't
+        # be read, or isn't UTF-8 text and names an old path, couldn't be checked or turned back; refused by name. One
+        # that isn't UTF-8 text and names none (a .DS_Store) isn't the migration's: passed over
         said = {str(h["where"]) for h in hits if h.get("unread")}
         unowned = unowned_files(plan)
         for f, kind in unowned:
@@ -510,15 +519,22 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
             if f.is_symlink():
                 why.append(_("{file} is a link: the migration doesn't write through links; make it a file of its own "
                              "or move it aside first", file=f))
-            elif str(f) not in said and isinstance(got := inv._read_or_why(f), inv.Unread):
+            elif str(f) in said:
+                continue
+            elif isinstance(got := inv._read_or_why(f), inv.Unread):
                 why.append(_("{file} can't be read ({what}): the migration could neither change nor check it; make "
                              "it readable or move it aside first", file=f, what=got))
-        why += foreign_mcp(plan["checkout"]["old"])
+            elif (isinstance(got, inv.Undecoded) and inv.names_in_bytes(got, inv.needles(plan))) or \
+                    (isinstance(got, str) and not inv.find(got, inv.needles(plan)) and inv.hidden_name(got, inv.needles(plan))):
+                why.append(_("{file} isn't UTF-8 text and names an old path: the migration could neither change nor "
+                             "check it; change it by hand or move it aside first", file=f))
+        why += foreign_mcp(plan)
+        why += foreign_wrapper()
         owned = [str(f) for f, kind in unowned if kind in ("user", "tool") and not f.is_symlink()]
         for f in owned:
             for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(news)):
                 if h.get("unread"):
-                    continue   # said above, from the inventory's own hit
+                    continue   # one that can't be read is said above; one that isn't UTF-8 text is never written
                 why.append(_("{file} names a new path already ({what}: {entries}); a rollback couldn't tell it from "
                              "the migration's. The platform doesn't clear these (an entry of a folder that is gone, "
                              "a worktree from an earlier rolled-back run, say); remove them by hand", file=f,
@@ -1117,6 +1133,8 @@ def exec_fresh(j: dict, flag: str, checkout: pathlib.Path, pin_old: bool) -> Non
 def _hub(*args: str, write_only: bool = True, pass_fds=()) -> subprocess.CompletedProcess:
     # never the pin --rollback runs under (the renderers write the platform's variables into what they render)
     env = names.env_unset(dict(os.environ), "PYTHON")
+    # the child records its writes' intents as this process does (the contract, 2): only when the migration runs it
+    names.env_set(env, mp.INTENTS_ENV, "1")
     if write_only:
         names.env_set(env, "UNITS_WRITE_ONLY", "1")
     return subprocess.run([*hubconf.launch(BIN / "agenthub"), *args], env=env, capture_output=True, text=True,
@@ -1188,19 +1206,32 @@ def _copy_of(f) -> pathlib.Path:
     return mp.files_dir() / f"{mp.file_key(f)}.copy"
 
 
-def _intent(f) -> str | None:
-    """The hash a write of the migration's (or its child's) was about to give f (mp.record_intents)."""
+def _intents(f) -> set[str]:
+    """The hashes the migration's writes (or its child's) were about to give f since the journal last took its hash
+    (mp.record_intents)."""
     try:
-        return (mp.files_dir() / f"{mp.file_key(f)}.next").read_text().strip() or None
+        return set((mp.files_dir() / f"{mp.file_key(f)}.next").read_text().split())
     except OSError:
-        return None
+        return set()
+
+
+def _clear_intents(f) -> None:
+    """Once the journal holds the hash they led to (saved first: a stop between leaves them, never a loss)."""
+    (mp.files_dir() / f"{mp.file_key(f)}.next").unlink(missing_ok=True)
+
+
+def _mark_changed(j: dict, rec: dict) -> None:
+    """Changed by someone else, for good (the contract, 2-3): saved before anything else writes the file."""
+    if not rec.get("changed"):
+        rec["changed"] = True
+        save(j)
 
 
 def own(j: dict, f: pathlib.Path, kind: str, pairs=()) -> dict:
     """f journalled before the migration first writes it, or runs a step that may (the contract, 1-2): its bytes copied
-    once into the private folder (0600) and their hash kept; never its text in the journal. Again later: found at a
-    hash no step of the migration gave it, it is marked changed by someone else, for good. pairs: the moves this step
-    applies to it. A link is refused. Saved."""
+    once into the private folder (0600) and their hash and mode kept; never its text in the journal. Again later: found
+    at a hash no step of the migration gave it, it is marked changed by someone else, for good. pairs: the moves this
+    step applies to it. A link is refused. Saved."""
     f = pathlib.Path(f)
     if f.is_symlink():
         raise Refuse(_("{file} is a link: the migration doesn't write through links; make it a file or move it aside, "
@@ -1213,84 +1244,130 @@ def own(j: dict, f: pathlib.Path, kind: str, pairs=()) -> dict:
         os.chmod(d, 0o700)
         try:
             data = f.read_bytes()
+            mode = os.stat(f).st_mode & 0o7777
         except FileNotFoundError:
-            data = None
-        if data is not None:
-            fd = os.open(_copy_of(f), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.chmod(_copy_of(f), 0o600)
+            data = mode = None
+        # its copy; or, not there yet, a marker (its writes record their intents all the same)
+        dst = _copy_of(f) if data is not None else _copy_of(f).with_suffix(".none")
+        fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data or b"")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(dst, 0o600)
         sha = _sha_bytes(data) if data is not None else None
-        rec = files[str(f)] = {"kind": kind, "orig": sha, "last": sha, "pairs": []}
+        rec = files[str(f)] = {"kind": kind, "orig": sha, "last": sha, "mode": mode, "pairs": []}
+        _clear_intents(f)   # none of an earlier migration's (the copies folder starts empty: cmd_apply)
     else:
         now = _sha_file(f)
-        if now not in (rec["orig"], rec["last"], _intent(f)):
+        if now not in (rec["orig"], rec["last"], *_intents(f)):
             rec["changed"] = True
         elif now != rec["last"]:
             rec["last"] = now   # its own write, found by the intent recorded before it
     rec["pairs"] = [list(x) for x in dict.fromkeys([*map(tuple, rec["pairs"]), *map(tuple, pairs)])]
     save(j)
+    if not rec.get("changed") and _sha_file(f) == rec["last"]:
+        _clear_intents(f)
     return rec
 
 
 def wrote(j: dict, f) -> None:
-    """f as the migration's step left it: the hash it last wrote (the caller saves)."""
+    """f as the migration's step left it (the contract, 2): its hash taken when the step's own write gave it (the hash
+    the journal had, or one an intent recorded before the write), else it is marked changed by someone else; never an
+    unknown hash taken for the migration's own. Saved, then the intents cleared."""
     rec = j["files"][str(f)]
-    rec["last"] = _sha_file(pathlib.Path(f))
-    rec.pop("inflight", None)
+    now = _sha_file(pathlib.Path(f))
+    if now == rec["last"] or now in _intents(f):
+        rec["last"] = now
+    else:
+        rec["changed"] = True
+    save(j)
+    _clear_intents(f)
+
+
+def changed_unless_same(j: dict, f, before: str | None) -> None:
+    """After a tool's own command that may write f and records no intent (the contract, 2: `claude mcp`): f at another
+    hash than before it ran is marked changed. Saved."""
+    rec = j["files"][str(f)]
+    if _sha_file(pathlib.Path(f)) != before:
+        rec["changed"] = True
+    save(j)
 
 
 def put_back(j: dict, f: str, at: pathlib.Path) -> tuple[str | None, str | None]:
-    """One journalled file at its place now, back (the contract, 3): (a note, what was left)."""
+    """One journalled file at its place now, back (the contract, 3): (a note, what was left). Whatever is left is marked
+    changed by someone else (saved): a later write that records an intent never makes it the migration's again."""
     rec = j["files"][f]
     copy = _copy_of(f)
-    if at.is_symlink():
-        return None, _("{file} is a link now: not put back; look at it by hand", file=at)
-    now = _sha_file(at)
-    if now == rec["orig"]:
-        return None, None   # as it was (put back already, or never written)
-    if now is None:
-        return None, _("{file} is gone: not put back", file=at)
-    if not rec.get("changed") and now in (rec["last"], _intent(f)):
-        if rec["orig"] is None:   # made by the migration
-            at.unlink()
+
+    def left(why: str) -> tuple[None, str]:
+        _mark_changed(j, rec)
+        return None, why
+    for _try in range(3):
+        if at.is_symlink():
+            return left(_("{file} is a link now: not put back; look at it by hand", file=at))
+        now = _sha_file(at)
+        if now == rec["orig"]:
+            return None, None   # as it was (put back already, or never written)
+        if now is None:
+            return left(_("{file} is gone: not put back", file=at))
+        if not rec.get("changed") and (now == rec["last"] or now in _intents(f)):
+            if rec["orig"] is not None and not copy.is_file():
+                return left(_("{file}: its private copy is gone; not put back", file=at))
+            data = copy.read_bytes() if rec["orig"] is not None else None
+            if _sha_file(at) != now:
+                continue   # changed while this looked: looked at again
+            if data is None:   # made by the migration
+                at.unlink()
+                return None, None
+            mode = rec.get("mode")
+            inv.write_owned(at, data, mode=mode if mode is not None else os.stat(at).st_mode & 0o7777)
+            if _sha_file(at) != rec["orig"]:
+                return left(_("{file}: not as it was before the migration; look at it by hand", file=at))
             return None, None
-        if not copy.is_file():
-            return None, _("{file}: its private copy is gone; not put back", file=at)
-        inv.write_owned(at, copy.read_bytes(), mode=os.stat(at).st_mode & 0o7777)
-        if _sha_file(at) != rec["orig"]:
-            return None, _("{file}: not as it was before the migration; look at it by hand", file=at)
-        return None, None
+        if rec["kind"] == "wrapper":
+            return left(_("{file} changed since the migration: not put back; look at it by hand", file=at))
+        break
+    else:
+        return left(_("{file}: not put back, it kept changing; run {cli} migrate-names --verify after changing it by "
+                      "hand", file=at, cli=names.current("cli")))
     back = [(n, o) for o, n in rec["pairs"]]
     # changed by someone else, for good, before this writes it: the turned-back write records an intent like any of
     # the migration's, and a rollback stopped after it would otherwise take the file for the migration's own and
     # write the copy over the owner's change
-    if not rec.get("changed"):
-        rec["changed"] = True
-        save(j)
+    _mark_changed(j, rec)
     if rec["kind"] == "owner":
         # an owner's file may have named a new path before the migration (the preflight refuses that only in the
         # user-level and tool files): what was the owner's then can only be told from the copy. Either way, one that
         # names no new path now needs nothing (the owner put it right by hand)
-        try:
-            text = inv.read_owned(at)
-        except (OSError, UnicodeDecodeError) as e:
-            return None, _("{file}: not turned back, it can't be read ({error}); change it by hand", file=at,
-                           error=getattr(e, "strerror", None) or type(e).__name__)
         ndl = _needles(back)
-        if not copy.is_file():
-            if not any(rx.search(text) for _o, rx in ndl):
-                return None, None
-            return None, _("{file}: its private copy is gone; not put back", file=at)
-        if any(rx.search(copy.read_bytes().decode("utf-8", "replace")) for _o, rx in ndl):
-            if not any(rx.search(text) for _o, rx in ndl):
-                return None, None
-            return None, _("{file} changed since the migration and named a new path before it: its paths aren't turned "
-                           "back blindly; change it by hand", file=at)
-        if (new := mp.rewrite(text, back)) != text:
+        for _try in range(3):
+            try:
+                text = inv.read_owned(at)
+            except (OSError, UnicodeDecodeError) as e:
+                return None, _("{file}: not turned back, it can't be read ({error}); change it by hand", file=at,
+                               error=getattr(e, "strerror", None) or type(e).__name__)
+            if not copy.is_file():
+                if not any(rx.search(text) for _o, rx in ndl):
+                    return None, None
+                return None, _("{file}: its private copy is gone; not put back", file=at)
+            if any(rx.search(copy.read_bytes().decode("utf-8", "replace")) for _o, rx in ndl):
+                if not any(rx.search(text) for _o, rx in ndl):
+                    return None, None
+                return None, _("{file} changed since the migration and named a new path before it: its paths aren't "
+                               "turned back blindly; change it by hand", file=at)
+            if (new := mp.rewrite(text, back)) == text:
+                break
+            try:
+                if inv.read_owned(at) != text:
+                    continue   # changed while this made it: made again
+            except (OSError, UnicodeDecodeError):
+                continue
             inv.write_owned(at, new, mode=os.stat(at).st_mode & 0o7777)
+            break
+        else:
+            return None, _("{file}: not turned back, it kept changing; run {cli} migrate-names --verify after changing "
+                           "it by hand", file=at, cli=names.current("cli"))
     elif (why := rewrite_user_file(at, back)):
         # a user-level or tool file goes through the same guarded rewrite as forward: a key or table it would make
         # twice (an entry the coding agent made since under the old path), a file that kept changing, is left
@@ -1350,23 +1427,54 @@ def mcp_cli_words(form: str, checkout: str) -> list[str]:
     return [str(co / "bin" / "py"), str(co / "bin" / "agenthub")]
 
 
-def foreign_mcp(checkout: str) -> list[str]:
-    """Each MCP registration under the old name, at user scope, that isn't exactly the platform's own (named by tool and
-    server, never by its words): the preflight refuses on them."""
+def foreign_mcp(plan: dict) -> list[str]:
+    """Each MCP registration under the old name, in any scope (the user's, a folder's, a project's .mcp.json), that isn't
+    exactly the platform's own: user scope, its command and arguments only, plain, in one of mcp_form's forms; no
+    variables, no folder, no other key the tool would need kept (the contract, 5). Named by tool and server, never by
+    its words: the preflight refuses on them."""
+    folders = [plan["checkout"]["old"], *[p["workspace"] for p in plan.get("projects") or []]]
     try:
-        regs = runtime_ports.mcp_registrations()
+        regs = runtime_ports.mcp_registrations(folders)
     except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
         return []
     out = []
     for rt, got in regs.items():
         for r in got if isinstance(got, list) else []:
-            if r.get("name") != names.old("cli") or r.get("scope") != "user":
+            if r.get("name") != names.old("cli"):
                 continue
-            if r.get("env_values") or r.get("cwd") or mcp_form(list(r.get("words") or []), checkout) is None:
+            if r.get("scope") != "user":
+                out.append(_("{tool}: an MCP server is registered as {name} for the folder {folder}: the migration moves "
+                             "only the platform's own, in the user's settings; remove it first", tool=rt,
+                             name=r["name"], folder=r.get("folder") or "-"))
+            elif (r.get("env") or r.get("env_values") or r.get("cwd") or r.get("other_keys") or not r.get("plain", True)
+                  or mcp_form(list(r.get("words") or []), plan["checkout"]["old"]) is None):
                 out.append(_("{tool}: the MCP server registered as {name} isn't the platform's own registration (its "
                              "command, environment or folder differ); remove it first, then register the platform's "
                              "own with {cli} init --register-mcp", tool=rt, name=r["name"], cli=names.current("cli")))
     return out
+
+
+def old_wrappers() -> list[pathlib.Path]:
+    """The old command's wrappers the forward render removes: in the user's ~/.local/bin, install-cli's own only
+    (upgrade.own_wrapper); in the platform's own folder for services (hubconf.cli_folder), the file there."""
+    out = []
+    w = pathlib.Path.home() / ".local" / "bin" / names.old("cli")
+    if upgrade.own_wrapper(w) is not None:
+        out.append(w)
+    w = hubconf.cli_folder() / names.old("cli")
+    if w not in out and w.is_file() and not w.is_symlink():
+        out.append(w)
+    return out
+
+
+def foreign_wrapper() -> list[str]:
+    """A file at the old command's place in ~/.local/bin that isn't install-cli's wrapper: the preflight refuses on it
+    (the contract, 6)."""
+    w = pathlib.Path.home() / ".local" / "bin" / names.old("cli")
+    if os.path.lexists(w) and upgrade.own_wrapper(w) is None:
+        return [_("{file} isn't the platform's wrapper (another program, or a link): the migration would remove it; "
+                  "move it aside first", file=w)]
+    return []
 
 
 def unowned_files(plan: dict) -> list[tuple[pathlib.Path, str]]:
@@ -1493,8 +1601,8 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             left.append(_("your coding agents' user settings"))
     # the MCP server registered under the old name (the platform's own registration: the preflight refused any other),
     # registered again under the new one with init --register-mcp's command. The runtimes moved and which form each had
-    # are journalled before the act (never its words); the files the tool's command may write are copied first and
-    # marked in flight (that command records no intent)
+    # are journalled before the act (never its words); the files the tool's command may write are copied first, and
+    # one it changes is marked changed (that command records no intent)
     moved = done_.get("mcp") if isinstance(done_.get("mcp"), list) else []
     if (moves := mcp_moves(src)):
         say(_("  the MCP server is registered as {old} in {tools}; registered again as {new}:", old=src,
@@ -1519,14 +1627,16 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             done_["mcp"] = sorted(set(moved) | set(moves))
             user_files = [pathlib.Path(f) for f in runtime_ports.settings_files()]
             for f in user_files:
-                own(j, f, "user")["inflight"] = True
+                own(j, f, "user")
+            before = {f: _sha_file(f) for f in user_files}
             save(j)
             for why in mcp_register_again(moves, src, dst):
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
+            # the tool's command records no intent: a file it changed is one the rollback turns back in place (the
+            # contract, 2), never one whose new hash is taken for the migration's own
             for f in user_files:
-                wrote(j, f)
-            save(j)
+                changed_unless_same(j, f, before[f])
         else:
             left.append(_("the MCP server registered as {name}", name=src))
     left += project_tool_files(j, pairs)
@@ -1837,16 +1947,10 @@ def do_render(j: dict, back: bool = False) -> None:
     if back:
         # the rollback has taken the moves out of done by now: the pairs it journalled when it began
         pairs = [(n, o) for o, n in rollback_pairs(j)]
-    # the old command's wrapper (the new one is written by install-cli), and the units of the other spelling
-    for d in dict.fromkeys([pathlib.Path.home() / ".local" / "bin", hubconf.cli_folder()]):
-        w = d / names.old("cli")
-        if back:
-            # from its private copy (never its text in the journal), byte for byte
-            if (j.get("files") or {}).get(str(w)) and not os.path.lexists(w) and _copy_of(w).is_file():
-                inv.write_owned(w, _copy_of(w).read_bytes(), mode=0o755)
-                j["files"].pop(str(w))
-                save(j)
-        elif w.is_file() and not w.is_symlink():
+    # the old command's wrapper (the new one is written by install-cli), and the units of the other spelling: in the
+    # user's folder only install-cli's own (the preflight refuses anything else there, the contract, 6)
+    if not back:
+        for w in old_wrappers():
             own(j, w, "wrapper")
             w.unlink()
     units = Units()
@@ -1856,6 +1960,18 @@ def do_render(j: dict, back: bool = False) -> None:
             if other_spelling(label):
                 units.remove(label)
     _render(fd, [("init", "--scheduler-only"), ("config", "apply"), ("install-cli",)])
+    if back:
+        # after install-cli, which would rewrite an old-name wrapper there in its own words: the copy wins, byte for
+        # byte and in its own mode (the contract, 6), over a wrapper of the platform's only (the platform's own folder
+        # holds nothing else)
+        for f in [f for f, rec in (j.get("files") or {}).items() if rec["kind"] == "wrapper"]:
+            w = pathlib.Path(mp.rewrite(f, pairs))   # where it is now the moves are undone
+            if w.parent != hubconf.cli_folder() and os.path.lexists(w) and upgrade.own_wrapper(w) is None:
+                continue   # someone else's file there now: the look again names it (put_back)
+            if _copy_of(f).is_file():
+                inv.write_owned(w, _copy_of(f).read_bytes(), mode=j["files"][f].get("mode") or 0o755)
+                j["files"].pop(f)
+                save(j)
     if not back:
         _rewrite_settings(j, pairs)
         _commit_config("config: the settings name the new paths (migrate-names)", _settings_file(j).name)
@@ -1882,6 +1998,8 @@ def do_render(j: dict, back: bool = False) -> None:
     # back: with what the rollback's first part left (the owner's files it was told no for), and the projects whose
     # setup couldn't be rendered again
     j["left"] = list(dict.fromkeys([*(j.get("rollback_left") or []), *left, *sync_failed])) if back else left
+    if back:
+        j["sync_failed"] = sync_failed
     if changed_cfg:
         # the owner's config changed (a registry run: line, services.tsv): what is rendered from it again, before start
         say(_("  your config changed: rendered again"))
@@ -2160,6 +2278,8 @@ def cmd_apply() -> int:
         return REFUSED
     j = {"status": "running", "plan": plan, "answers": answers, "done": [], "instance": plan["instance"]["old"],
          "bus_events": bus_count(hubconf.bus_db()), "started_at": time.time()}
+    # the copies folder starts empty: nothing of an earlier, closed run's (a copy or an intent) is taken for this one's
+    drop_copies()
     save(j)
     os.chdir(pathlib.Path.home())
     return run_steps(j)
@@ -2334,7 +2454,9 @@ def cmd_rollback() -> int:
     do_start(j)
     # what was said and passed over, with the same look --verify and --rollback take again: each kind on the list is
     # one that look finds, so a look with nothing changed finds it still
-    j["left"] = list(dict.fromkeys([*(j.get("left") or []), *leftovers(j)]))
+    # the first pass's own reasons only where the look can't find them again (a project whose setup couldn't be
+    # rendered): a file it left and the look then put back is no longer left
+    j["left"] = list(dict.fromkeys([*(j.get("sync_failed") or []), *leftovers(j)]))
     # never "rolled back" over what was left: said, and kept as the status --rollback and --verify report
     j["status"] = "rolled-back-except" if j.get("left") else "rolled-back"
     j["done"] = []
@@ -2377,15 +2499,30 @@ def leftovers(j: dict) -> list[str]:
     # the files the rollback couldn't put back, still journalled with their copies: put back again, by the same rule
     # (put_back) where they are now, back at the old paths; what is still left stays on the list (a file that is gone
     # until it is there again)
+    cfg, cfg_written = hubconf.config_dir(), []
     for f in list(j.get("files") or {}):
-        note, why = put_back(j, f, pathlib.Path(mp.rewrite(f, news)))
+        at = pathlib.Path(mp.rewrite(f, news))
+        before = _sha_file(at)
+        note, why = put_back(j, f, at)
+        if j["files"][f]["kind"] == "owner" and at.is_relative_to(cfg) and _sha_file(at) != before:
+            cfg_written.append(str(at.relative_to(cfg)))
         if why:
             j["files"][f]["why"] = why
             out.append(why)
+            save(j)
             continue
         if note:
             j.setdefault("notes", []).append(note)
         j["files"].pop(f)
+        save(j)
+    if cfg_written:
+        # the owner's config put back here, as the rollback's are: committed, and what is rendered from it rendered
+        # again (the contract, 4)
+        _commit_config("config: the owner's files back as they were (migrate-names --rollback)", *cfg_written)
+        r = _hub("config", "apply", write_only=False)
+        if r.returncode != 0:
+            out.append(_("{cli} {args}: {error}", cli=names.current("cli"), args="config apply",
+                         error=(r.stderr or r.stdout).strip()[-300:]))
     moved = (j.get("owners") or {}).get("mcp")
     if isinstance(moved, list) and (still := sorted(set(mcp_moves(names.new("cli"))) & set(moved))):
         out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
@@ -2414,7 +2551,10 @@ def records_left(e: dict) -> str:
 def recheck_left(j: dict) -> int:
     """--verify and --rollback after a rollback that left something: looked for again; nothing left moves the status to
     rolled-back."""
+    said = len(j.get("notes") or [])
     j["left"] = leftovers(j)
+    if (new := (j.get("notes") or [])[said:]):
+        say_notes({"notes": new})
     if not j["left"]:
         j["status"] = "rolled-back"
         save(j)

@@ -77,7 +77,10 @@ class Gate(tf.FaultBase):
         self.assertIn(f"/{NEW}/bin/worktree-memory.sh", (self.home / ".claude" / "settings.json").read_text())
         rc, out = self.run_cli("--rollback")
         self.assertRolledBackFully("a clean apply and rollback", rc, out)
-        self.assertNotIn("changed since the migration", out, "nothing changed by anyone else: no note")
+        # nothing changed by anyone else: a note only for the file Claude Code's own MCP command wrote, which records
+        # no intent (the contract, 2), its paths turned back in place
+        notes = [x for x in out.splitlines() if "changed since the migration" in x and not x.startswith("notes (")]
+        self.assertEqual([x for x in notes if str(self.home / ".claude.json") not in x], [], out[-2000:])
         self.assertFalse((self.home / ".local" / "state" / NEW / "migrate-names-files").exists(), "copies dropped")
 
     def assertRefusedNaming(self, f: pathlib.Path, *words: str) -> str:

@@ -303,48 +303,76 @@ the rest of this design, not this section.
    applied. The journal never holds a file's text, and is itself 0600. A `--resume` takes no copy again: later writes
    only move the "last written" hash.
 2. **What the migration last wrote.** For a file it writes itself, the hash it is about to write is recorded (an intent,
-   in the copies folder) before the write, so a stop between the write and the journal still counts as its own. The
-   platform's own child (`user-settings --update`) records its intents the same way (it finds the same folder under the same HOME). The
-   coding agent's own command (`claude mcp`) can't: a file it may be writing is marked in flight, and one found at no
-   known hash after it counts as changed. A file found at neither the original, the last written nor an intent when a
-   later step of the migration comes to it is marked **changed by someone else**, and stays so.
+   in the copies folder) before the write, so a stop between the write and the journal still counts as its own. Each
+   write adds one; they are kept until the journal has taken the hash the step left (saved), then cleared. A file the
+   migration makes (none there at its first touch) gets an empty marker in place of a copy, so its writes record
+   intents too. The platform's own child (`user-settings --update --every-runtime`) records its intents the same way,
+   only when the migration runs it (a variable `_hub` sets): the owner's own run of the same command, after a rollback
+   that left something, records none. The hash a step leaves is taken as the migration's own only when it is the one
+   the journal had or one of its intents; any other is **changed by someone else**, and stays so: the migration never
+   takes an unknown hash for its own. The coding agent's own command (`claude mcp`) records no intent, so a file it
+   changes (its hash after the command differs from before) is marked changed: a rollback turns its paths back in
+   place, with a note. A file found at neither the original, the last written nor an intent when a later step comes
+   to it is marked changed too.
 3. **Rollback, per file.**
    - (0) It hashes to the original: clean (restored already, or never written).
    - (a) It hashes to what the migration last wrote (or an intent), and was never marked changed: the private copy is
-     written back byte for byte, and its hash checked against the original. Equal is clean; not equal is left. A file
-     the migration made (none was there at its first touch) is removed.
+     written back byte for byte, in the mode the file had, and its hash checked against the original. Equal is clean;
+     not equal is left. Just before the write the file is read again: changed since the look, it is looked at again
+     (never the copy written over a change). A file the migration made is removed.
    - (b) Anything else (changed since, by the owner or by an app such as Claude Code, which writes `~/.claude.json` as
      it runs): the file is marked changed (saved) first, so that a rollback stopped after the turn-back, whose write
      records an intent like any other, never takes it for the migration's own; then the new paths the migration applied
      to it are turned back in place, its bytes, line endings and encoding otherwise kept (a user-level or tool file
      through the same guarded rewrite as forward: a key or table it would make twice, a file that keeps changing, is
-     left), and it is reported as a **note**. In a config file the variables' new spelling stays (the platform
-     reads both), and the note says so. An owner's file whose original already named a new path isn't turned back
-     blindly: it is left, named; so is an owner's file whose copy is gone. Either is done once it names no new path
-     (the owner put it right by hand).
-   - (c) The file or its copy is gone: left.
+     left; an owner's file read again before its write too), and it is reported as a **note**. In a config file the
+     variables' new spelling stays (the platform reads both), and the note says so. An owner's file whose original
+     already named a new path isn't turned back blindly: it is left, named; so is an owner's file whose copy is gone.
+     Either is done once it names no new path (the owner put it right by hand). The old command's wrapper isn't turned
+     back in place: left.
+   - (c) The file is a link or gone, or (a) finds its copy gone: left.
+   Whatever is left is marked changed (saved): a later write that records an intent (the owner's own command, say)
+   never makes it the migration's again, so the look again turns its paths back in place (b) and never writes the
+   pre-migration copy over what the owner put there.
    Then the platform's own render runs from the old checkout (`user-settings --update --every-runtime`,
    `sync-local-setup`, `config apply`): what the platform writes in these files is made again, never reversed as text.
    The MCP server is registered again under the old name in the form the owner had (the wrapper under its name, or the
    checkout's script), only where it isn't there already.
 4. **Notes and left.** A note is information: the rollback still ends `rolled-back`, exit 0, and prints it. Left is what
    the rollback needed to do and couldn't: `rolled-back-except`, exit 2. `leftovers()`, the look `--rollback` and
-   `--verify` take again after one, keeps the same rule by running the same per-file step again on each file still
-   journalled, where it is now: what can be put back now is (so the look again may write), a note is kept, and what
-   is still left stays on the list. A file that is gone stays left until it is there again.
+   `--verify` take again after one, keeps the same rule by writing only through the same per-file step on each file
+   still journalled, where it is now: what can be put back now is (so the look again may write), the notes it finds
+   are printed and kept, and what is still left stays on the list. An owner's config file it writes is committed in
+   the config repo and `config apply` renders from it, as the rollback does. A file that is gone stays left until it is
+   there again. The rollback's own list is that look's: a reason of its first pass that the look in the same run finds
+   put right isn't kept (only a project whose setup couldn't be rendered, which the look can't find again, is).
+   `--apply` after `rolled-back-except` is refused until `--verify` turns it into `rolled-back`; a new `--apply` starts
+   with an empty copies folder (nothing of an earlier run's, a copy or an intent, is taken for its own).
 5. **The preflight refuses, by name, before anything stops or moves**: a user-level file, an owner's config file or a
    project's tool file that is a link (the platform's own links to rules files are links it re-points, not files); a
-   file that isn't UTF-8; any MCP registration under the old name that isn't exactly the platform's own (the old
-   command's wrapper, or the checkout's `bin/py` and script, then `mcp`; user scope, no environment, no folder), named
-   by runtime and server, never by its words; and, as before, a user-level or tool file that names a new path already.
-   Nothing of a registration's words is journalled but which of those forms it had, matched against the checkout's
-   old path or its new one (the per-folder entries' step may have rewritten the file first); one that matches neither
-   by then is left, never moved as a guessed form. A write meets a link it wasn't
-   refused for (one made since) and refuses it.
-6. The old command's wrapper (`~/.local/bin/<old name>`), which the render removes, is kept the same way: copied
-   before it goes, written back from the copy (0755) by the render back.
-7. `--finish` deletes the copies; so does a rollback that ends `rolled-back`. One that ends `rolled-back-except` keeps
-   them for its look again.
+   file the migration would scan that can't be read; one that isn't UTF-8 text and names an old path in its bytes (as
+   UTF-8, UTF-16LE or UTF-16BE: a UTF-16 file, which UTF-8 text with NULs in it may also be), which it could neither
+   change nor check (one that names none, a `.DS_Store`, isn't the migration's and is passed over; UTF-8 text with a NUL
+   in it is text); any MCP registration under the old name, in any scope (a folder's own, a project's `.mcp.json`),
+   that isn't exactly the platform's own: user scope, the old command's wrapper or the checkout's `bin/py` and script,
+   then `mcp`, plain text words, no variable at all (an empty `env`, which `claude mcp add` writes, is none), no folder,
+   and no key beyond the command and arguments (Codex's `env_vars`, `enabled`, `startup_timeout_sec`,
+   `enabled_tools`…; Claude Code's `type: stdio` is its own default). The adapters say which (`env`, `plain`,
+   `other_keys`), named by runtime and server, never by its words. And, as before, a user-level or tool file that
+   names a new path already. Nothing of a registration's words is journalled but which of those forms it had, matched
+   against the checkout's old path or its new one (the per-folder entries' step may have rewritten the file first);
+   one that matches neither by then is left, never moved as a guessed form. A write meets a link it wasn't refused for
+   (one made since) and refuses it.
+6. **The old command's wrapper** (`~/.local/bin/<old name>`): the render removes it only when `upgrade.own_wrapper` says
+   it is install-cli's; any other file there, a link included, is refused by name in the preflight. It is copied before
+   it goes, with its mode. The render back writes it from the copy, byte for byte and in that mode, **after** the old
+   checkout's `install-cli` has run: install-cli rewrites an old-name wrapper it finds in its own words (and 0755), and
+   the copy wins, since the rollback promises the file as it was and the copy is a wrapper of the platform's already
+   (it writes over install-cli's, never over a file of someone else's that is there by then, which is left). The
+   wrapper in the platform's own folder for services (`hubconf.cli_folder()`) is the platform's: removed and written
+   back the same way, without the check.
+7. `--finish` deletes the copies; so does a rollback, or a look again, that ends `rolled-back`. One that ends
+   `rolled-back-except` keeps them for its look again.
 
 ## As built (12-08)
 
@@ -379,8 +407,8 @@ Where the build differs from the text above, and why:
   layout as it is (the links keep the old paths working), and can be run again.
 - **The re-render (4)** also rebuilds the registry's index (`registry.py check --rebuild`), which names the config
   folder it was built from and otherwise refuses every `config apply` after the instance moved.
-- **The inventory reads what it can't pass over.** A file is read whole whatever its size (only a binary one, NUL in
-  its first 8 KiB, isn't a text the platform writes), a link is read through to its file, and a link to nothing or a
+- **The inventory reads what it can't pass over.** A file is read whole whatever its size (one that isn't UTF-8 text
+  isn't a text the platform writes, and is a hit only when its bytes name an old path: the contract, 5), a link is read through to its file, and a link to nothing or a
   file that can't be read is a hit of its own ("not read"), never skipped; so are a project's git hooks the
   project's job couldn't read. A project's linked worktrees are looked at
   like its main checkout: the coding agents' settings folders, the rules files, the links at the top. A move the owner

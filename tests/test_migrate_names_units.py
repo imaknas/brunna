@@ -576,6 +576,30 @@ class RollbackState(Base):
             self.assertEqual(mn.cmd_rollback(), mn.OK)
         self.assertTrue(any("/h/co2" in str(x) and "worktree" in str(x) for x in said), said)
 
+    def test_a_file_the_first_pass_left_and_the_look_again_put_back_isnt_left(self):
+        """The rollback's first pass couldn't put a file back; the look again in the same run did: rolled back, the
+        first pass's reason not carried. A project whose setup couldn't be rendered, which the look can't find again,
+        is."""
+        self.journal(rollback="paths-undone", plan={"checkout": {"old": "/h/co"}, "bus": {}})
+
+        def render(j, back):
+            j["left"] = ["settings.json: not put back"]
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "do_render", side_effect=render), \
+                mock.patch.object(mn, "do_start"), mock.patch.object(mn, "leftovers", return_value=[]), \
+                mock.patch.object(hubconf, "migrated_stamp", return_value=self.tmp / "stamp"):
+            self.assertEqual(mn.cmd_rollback(), mn.OK)
+        self.assertEqual(mp.read_journal()["status"], "rolled-back")
+        self.journal(rollback="paths-undone", plan={"checkout": {"old": "/h/co"}, "bus": {}})
+
+        def render2(j, back):
+            j["left"] = ["sync-local-setup alpha: exit 1"]
+            j["sync_failed"] = ["sync-local-setup alpha: exit 1"]
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "do_render", side_effect=render2), \
+                mock.patch.object(mn, "do_start"), mock.patch.object(mn, "leftovers", return_value=[]), \
+                mock.patch.object(hubconf, "migrated_stamp", return_value=self.tmp / "stamp"):
+            self.assertEqual(mn.cmd_rollback(), mn.FAILED)
+        self.assertEqual(mp.read_journal()["left"], ["sync-local-setup alpha: exit 1"])
+
     def test_what_was_left_is_never_called_rolled_back(self):
         self.journal(rollback="paths-undone", rollback_left=["/h/co/CLAUDE.local.md"],
                      plan={"checkout": {"old": "/h/co"}, "bus": {}})
@@ -583,8 +607,12 @@ class RollbackState(Base):
         def render(j, back):
             j["left"] = list(dict.fromkeys([*(j.get("rollback_left") or []), "settings.json: not put back"]))
         said = []
+        # the look again finds both still there (it is what decides: a reason of the first pass it finds put right
+        # isn't kept, test below)
         with mock.patch.object(mn, "say", side_effect=said.append), \
                 mock.patch.object(mn, "do_render", side_effect=render), mock.patch.object(mn, "do_start"), \
+                mock.patch.object(mn, "leftovers", return_value=["/h/co/CLAUDE.local.md: not put back",
+                                                                  "settings.json: not put back"]), \
                 mock.patch.object(hubconf, "migrated_stamp", return_value=self.tmp / "stamp"):
             self.assertEqual(mn.cmd_rollback(), mn.FAILED)
         j = mp.read_journal()
@@ -785,7 +813,7 @@ class Preflight(Base):
                   mock.patch.object(hubconf, "config_dir", return_value=self.cfg),
                   mock.patch.object(hubconf, "MAIN", self.tmp / "co"),
                   mock.patch.object(mn, "_worktrees", return_value=[]),
-                  mock.patch("runtime_ports.mcp_registrations", side_effect=lambda: self.regs)):
+                  mock.patch("runtime_ports.mcp_registrations", side_effect=lambda folders=(): self.regs)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -818,6 +846,32 @@ class Preflight(Base):
                 mock.patch("runtime_ports.user_hooks_behind", return_value=list(behind)), \
                 mock.patch("runtime_ports.settings_files", return_value=[str(f) for f in files]):
             return mn.preflight(plan, [], fresh=True)
+
+    def test_a_file_of_someone_elses_at_the_old_commands_place_refuses(self):
+        """The forward render removes the old command's wrapper from ~/.local/bin: only install-cli's own (the
+        contract, 6). Anything else there, a link too, is refused by name before anything moves."""
+        w = pathlib.Path.home() / ".local" / "bin" / names.old("cli")
+        w.parent.mkdir(parents=True)
+        w.write_text('#!/bin/sh\n# the CLI (written by agenthub install-cli)\n'
+                     'exec "/h/agent-hub/bin/py" "/h/agent-hub/bin/agenthub" "$@"\n')
+        self.assertEqual(mn.old_wrappers()[:1], [w])
+        self.assertFalse([x for x in self.preflight([]) if str(w) in x])
+        for other in ("#!/bin/sh\necho mine\n", None):
+            w.unlink()
+            if other is None:
+                w.symlink_to(self.tmp / "elsewhere")
+            else:
+                w.write_text(other)
+            self.assertTrue([x for x in self.preflight([]) if str(w) in x], other)
+            self.assertNotIn(w, mn.old_wrappers())
+
+    def test_a_migration_left_rolled_back_except_refuses_a_new_one(self):
+        """Its leftovers are still journalled with their copies: refused (the dry run says so too) until --verify
+        turns it into rolled-back."""
+        mp.write_atomic(mp.journal_path(), json.dumps({"status": "rolled-back-except", "files": {}}))
+        self.assertTrue([x for x in self.preflight([]) if "--verify" in x])
+        mp.write_atomic(mp.journal_path(), json.dumps({"status": "rolled-back"}))
+        self.assertFalse([x for x in self.preflight([]) if "--verify" in x])
 
     def test_the_entries_naming_a_new_path_are_named(self):
         f = self.tmp / ".claude.json"
@@ -893,11 +947,21 @@ class Preflight(Base):
         for f in (user, owner, tool):
             self.assertTrue(any(str(f) in w and "link" in w for w in why), (f, why))
 
-    def test_an_owners_file_that_isnt_utf8_refuses_by_name(self):
-        """Found in the config folder by itself, naming no old path: still refused (it couldn't be checked)."""
-        (self.cfg / "notes.md").write_bytes(b"caf\xe9\n")
-        why = self.preflight([])
-        self.assertTrue(any(str(self.cfg / "notes.md") in w and "UTF-8" in w for w in why), why)
+    def test_an_owners_file_that_isnt_utf8_refuses_by_name_only_when_it_names_an_old_path(self):
+        """Found in the config folder by itself (the contract, 5): one naming an old path, as UTF-8 or UTF-16 bytes,
+        is refused (it couldn't be checked or turned back); one naming none (a .DS_Store) isn't the migration's."""
+        f = self.cfg / "notes.md"
+        f.write_bytes(b"caf\xe9\n")
+        self.assertFalse([w for w in self.preflight([]) if str(f) in w])
+        for data in (b"caf\xe9 /h/agent-hub/bin\n", "\ufeffsee /h/agent-hub/bin\n".encode("utf-16-le"),
+                     "see /h/agent-hub/bin\n".encode("utf-16-be")):
+            f.write_bytes(data)
+            why = self.preflight([])
+            self.assertTrue(any(str(f) in w and "UTF-8" in w for w in why), (data, why))
+        # UTF-8 with a NUL in it is text: read, and found naming the old path like any other
+        f.write_bytes(b"a\0b /h/agent-hub/bin\n")
+        self.assertFalse([w for w in self.preflight([]) if str(f) in w and "UTF-8" in w])
+        self.assertIsInstance(mn.inv._read_or_why(f), str)
 
     def test_an_mcp_registration_that_isnt_the_platforms_own_refuses_by_name(self):
         """The old name registered with a token of its own: refused by tool and name, the token said nowhere (and no
@@ -915,6 +979,14 @@ class Preflight(Base):
         self.regs = {"claude": [{"name": names.old("cli"), "scope": "user", "words": [wrapper, "mcp"],
                                  "env_values": {"K": "v"}}]}
         self.assertTrue([w for w in self.preflight([]) if "MCP" in w])
+        # what the adapters drop from words: any variable, a key they don't read, words not exactly the command's
+        for extra in ({"env": True}, {"other_keys": ["enabled"]}, {"other_keys": ["env_vars"]}, {"plain": False}):
+            self.regs = {"codex": [{"name": names.old("cli"), "scope": "user", "words": [wrapper, "mcp"], **extra}]}
+            self.assertTrue([w for w in self.preflight([]) if "MCP" in w], extra)
+        # the old name in any scope: a folder's own registration isn't moved, so it is refused too
+        self.regs = {"claude": [{"name": names.old("cli"), "scope": "local", "folder": "/w/alpha",
+                                 "words": [wrapper, "mcp"]}]}
+        self.assertTrue([w for w in self.preflight([]) if "MCP" in w and "/w/alpha" in w])
 
     def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
         why = self.preflight([], behind=["codex: config.toml is a link"])
@@ -1273,7 +1345,7 @@ class ByteForByte(unittest.TestCase):
     def test_a_file_that_isnt_utf8_is_unread(self):
         p = self.tmp / "notes.txt"
         p.write_bytes(b"caf\xe9 /old/place/bin\n")
-        self.assertIsInstance(mn.inv._read_or_why(p), mn.inv.Unread)
+        self.assertIsInstance(mn.inv._read_or_why(p), mn.inv.Undecoded)
         hits = mn.inv._file_hits(p, "owner's", mn._needles([("/old/place", "/new/place")]))
         self.assertEqual([h.get("unread") for h in hits], [True])
         with self.assertRaises(UnicodeDecodeError):
@@ -1367,6 +1439,112 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(left), 3, left)
         self.assertTrue(a.is_symlink())
         self.assertEqual(c.read_text(), '{"x": "/h/brunna/y"}\n')
+
+    def test_a_file_left_is_marked_changed_so_a_later_intent_never_writes_the_copy_over_it(self):
+        """A rollback left the file (a link then); the owner made it a file of their own again, and something recorded
+        an intent for its next write: the look again turns its paths back in place (a note) and never writes the
+        pre-migration copy over the owner's file."""
+        f = self.tmp / "settings.json"
+        f.write_text('{"orig": "/h/agent-hub/x"}\n')
+        self.forward(f)
+        f.unlink()
+        f.symlink_to(self.tmp / "nowhere")
+        self.assertEqual(len(self.back()), 1)
+        self.assertTrue(self.j["files"][str(f)].get("changed"), "a file left is marked changed, for good")
+        f.unlink()
+        mine = '{"owner": "my own /h/brunna/y"}\n'
+        mp._intend(f, mine.encode())
+        f.write_text(mine)
+        self.assertEqual(self.back(), [])
+        self.assertEqual(f.read_text(), '{"owner": "my own /h/agent-hub/y"}\n')
+        self.assertEqual(len(self.j["notes"]), 1)
+
+    def test_intents_pile_up_until_the_journal_takes_the_hash(self):
+        """Two writes of the migration's between its journal saves: a stop after the first still finds the file at a
+        hash of its own (the first intent is kept), and wrote() clears them only once the journal holds the hash."""
+        f = self.tmp / "settings.json"
+        f.write_text('{"x": "/h/agent-hub/y"}\n')
+        mn.own(self.j, f, "user", self.PAIRS)
+        one, two = b'{"x": "/h/brunna/y"}\n', b'{"x": "/h/brunna/y", "z": 1}\n'
+        mp._intend(f, one)
+        f.write_bytes(one)
+        mp._intend(f, two)   # recorded; the stop comes before this second write
+        self.assertEqual(mn._intents(f), {mn._sha_bytes(one), mn._sha_bytes(two)})
+        self.assertEqual(self.back(), [])
+        self.assertEqual(f.read_text(), '{"x": "/h/agent-hub/y"}\n')
+        self.assertFalse(self.j.get("notes"))
+        f.write_text('{"x": "/h/agent-hub/y"}\n')
+        mn.own(self.j, f, "user", self.PAIRS)
+        mp._intend(f, one)
+        f.write_bytes(one)
+        mn.wrote(self.j, f)
+        self.assertEqual(mn._intents(f), set())
+        self.assertEqual(self.j["files"][str(f)]["last"], mn._sha_bytes(one))
+
+    def test_an_unknown_hash_is_never_taken_for_the_migrations_own(self):
+        """wrote() after a step: the file at a hash no intent recorded (another app wrote it in between) is marked
+        changed, not taken as the migration's; so is a file a tool's own command (which records no intent) changed."""
+        f, g = self.tmp / "settings.json", self.tmp / ".claude.json"
+        for x in (f, g):
+            x.write_text('{"x": "/h/agent-hub/y"}\n')
+            mn.own(self.j, x, "user", self.PAIRS)
+        f.write_text('{"x": "/h/brunna/y", "app": 1}\n')
+        mn.wrote(self.j, f)
+        self.assertTrue(self.j["files"][str(f)].get("changed"))
+        before = mn._sha_file(g)
+        mn.changed_unless_same(self.j, g, before)
+        self.assertFalse(self.j["files"][str(g)].get("changed"), "nothing changed it")
+        g.write_text('{"x": "/h/brunna/y", "mcpServers": {}}\n')   # what the tool's command wrote
+        mn.changed_unless_same(self.j, g, before)
+        self.assertTrue(self.j["files"][str(g)].get("changed"))
+        self.assertEqual(self.back(), [])
+        self.assertEqual(g.read_text(), '{"x": "/h/agent-hub/y", "mcpServers": {}}\n')
+        self.assertEqual(len(self.j["notes"]), 2)
+
+    def test_a_file_the_migration_made_records_its_intents_and_goes_again(self):
+        f = self.tmp / "new.json"
+        mn.own(self.j, f, "user")
+        self.assertTrue(mp.tracked(f))
+        mp._intend(f, b"{}")
+        f.write_bytes(b"{}")
+        mn.wrote(self.j, f)
+        self.assertFalse(self.j["files"][str(f)].get("changed"))
+        self.assertEqual(self.back(), [])
+        self.assertFalse(f.exists())
+
+    def test_the_copy_is_written_only_over_the_file_it_looked_at(self):
+        """The file changed between the look and the copy's write: looked at again, never the copy written over the
+        change."""
+        f = self.tmp / "settings.json"
+        f.write_text('{"x": "/h/agent-hub/y"}\n')
+        self.forward(f)
+        real, n = mn._sha_file, [0]
+
+        def sha(p):
+            n[0] += 1
+            if n[0] == 2:   # the re-read just before the write: the owner's edit lands
+                pathlib.Path(p).write_text('{"x": "/h/brunna/y", "mine": 1}\n')
+            return real(p)
+        with mock.patch.object(mn, "_sha_file", side_effect=sha):
+            self.assertEqual(self.back(), [])
+        self.assertEqual(f.read_text(), '{"x": "/h/agent-hub/y", "mine": 1}\n')
+        self.assertEqual(len(self.j["notes"]), 1)
+
+    def test_only_the_migrations_child_records_intents(self):
+        """user-settings --update --every-runtime records intents only when the migration runs it (its variable):
+        the owner's own run of it, after a rollback that left something, never does."""
+        code = ("import sys, os, importlib.machinery, importlib.util; sys.path.insert(0, %r); "
+                "l = importlib.machinery.SourceFileLoader('ah', %r); s = importlib.util.spec_from_loader('ah', l); "
+                "ah = importlib.util.module_from_spec(s); l.exec_module(ah); import runtime_ports; "
+                "runtime_ports.RUNTIMES = []; runtime_ports.user_hooks_behind = lambda: []; "
+                "ah.cmd_user_settings(['--update', '--every-runtime']); "
+                "print(bool(getattr(os.replace, 'intends', False)))" % (str(ROOT / "bin"), str(ROOT / "bin" / "agenthub")))
+        env = names.env_unset(dict(os.environ), mp.INTENTS_ENV)
+        got = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        self.assertEqual(got.stdout.strip().splitlines()[-1:], ["False"], got.stderr[-800:])
+        got = subprocess.run([sys.executable, "-c", code], env=names.env_set(env, mp.INTENTS_ENV, "1"),
+                             capture_output=True, text=True)
+        self.assertEqual(got.stdout.strip().splitlines()[-1:], ["True"], got.stderr[-800:])
 
     def test_a_turn_back_that_would_make_a_key_twice_is_left(self):
         """Claude Code made an entry under the old path since (a session opened through the old path's link): turning
@@ -1469,7 +1647,7 @@ class Contract(unittest.TestCase):
                 "t = pathlib.Path(%r + '.t'); t.write_bytes(b'two'); os.replace(t, %r)"
                 % (str(ROOT / "bin"), str(f), str(other), str(other)))
         subprocess.run([sys.executable, "-c", code], check=True, env=os.environ)
-        self.assertEqual(mn._intent(f), mn._sha_bytes(b"one"))
+        self.assertEqual(mn._intents(f), {mn._sha_bytes(b"one")})
         self.assertEqual(sorted(x.suffix for x in mp.files_dir().iterdir()), [".copy", ".next"])
         # found at the intent on the next touch: the migration's own write
         mn.own(self.j, f, "user")

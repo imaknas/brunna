@@ -140,9 +140,15 @@ def mcp_registrations(folders=()) -> list[dict]:
         if not isinstance(s, dict):
             continue
         words = [str(s.get("command") or ""), *[str(a) for a in s.get("args") or [] if isinstance(a, (str, int))]]
+        args = s.get("args") or []
         out.append({"name": str(name), "scope": "user", "folder": None, "words": [w for w in words if w],
                     "cwd": str(s.get("cwd") or "") or None,
-                    "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)]})
+                    "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)],
+                    "env": bool(s.get("env")),
+                    # words that are exactly its command and arguments (nothing in them left out or turned to text)
+                    "plain": isinstance(s.get("command"), str) and isinstance(args, list)
+                    and all(isinstance(a, str) for a in args),
+                    "other_keys": sorted(str(k) for k in s if k not in {"command", "args", "cwd", "env"})})
     return out
 
 

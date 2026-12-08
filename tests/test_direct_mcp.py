@@ -111,6 +111,33 @@ class Readers(Base):
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.tmp / "codex")}):
             got = runtime_codex.mcp_registrations()
         self.assertEqual(got[0]["words"], ["uv", "run", "x"])
+        self.assertEqual((got[0]["env"], got[0]["plain"], got[0]["other_keys"]), (False, True, []))
+
+    def test_what_words_leave_out_is_reported(self):
+        """Keys the neutral record doesn't carry (Codex's env_vars, enabled, a timeout; Claude's other keys), any
+        variable, and arguments that aren't plain text are each said: a reader can't take words for the whole entry."""
+        import runtime_claude
+        import runtime_codex
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex" / "config.toml").write_text(
+            '[mcp_servers.a]\ncommand = "uv"\nenv_vars = ["K"]\nenabled = false\nstartup_timeout_sec = 9\n'
+            '[mcp_servers.b]\ncommand = "uv"\nargs = ["x", 3]\nenv = {}\n'
+            '[mcp_servers.c]\ncommand = "uv"\nenv = {N = 1}\n')
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.tmp / "codex")}):
+            got = {r["name"]: r for r in runtime_codex.mcp_registrations()}
+        self.assertEqual(got["a"]["other_keys"], ["enabled", "env_vars", "startup_timeout_sec"])
+        self.assertEqual((got["b"]["plain"], got["b"]["env"], got["b"]["other_keys"]), (False, False, []))
+        self.assertTrue(got["c"]["env"])
+        home = self.tmp / "cfg"
+        home.mkdir()
+        (home / ".claude.json").write_text(json.dumps({"mcpServers": {
+            "own": {"type": "stdio", "command": "x", "args": ["mcp"], "env": {}},
+            "web": {"type": "http", "url": "https://x"}, "t": {"command": "x", "timeout": 5}}}))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}):
+            got = {r["name"]: r for r in runtime_claude.mcp_registrations()}
+        self.assertEqual((got["own"]["other_keys"], got["own"]["env"], got["own"]["plain"]), ([], False, True))
+        self.assertEqual(got["web"]["other_keys"], ["type", "url"])
+        self.assertEqual(got["t"]["other_keys"], ["timeout"])
 
 
 if __name__ == "__main__":

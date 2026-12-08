@@ -317,8 +317,8 @@ class FaultBase(e2e.Base):
         for f in getattr(self, "noted", []):
             self.assertTrue([x for x in out.splitlines() if str(f) in x and "changed since the migration" in x],
                             f"{where}: no note for {f}\n{out[-2000:]}")
-        # with no owner's edits, a note may name only a file a coding agent's own command was writing at the crash
-        # (marked in flight: no intent recorded); any other means the migration took its own write for someone else's
+        # with no owner's edits, a note may name only a file a coding agent's own MCP command wrote (no intent
+        # recorded); any other means the migration took its own write for someone else's
         if getattr(self, "may_note", None) is not None:
             stray = [x for x in out.splitlines() if "changed since the migration" in x
                      and not x.startswith("notes (") and not any(str(f) in x for f in self.may_note)]
@@ -344,8 +344,11 @@ class FaultBase(e2e.Base):
             self.owner_edits()
             where += " + the owner's edits" + (" (after the render)" if late else "")
         else:
-            files = (self.journal_or_none() or {}).get("files") or {}
-            self.may_note = [f for f, r in files.items() if r.get("inflight")]
+            # a file the coding agent's own MCP command changed (it records no intent: the contract, 2) is turned back
+            # in place with a note, once the migration has begun that step; no other
+            j = self.journal_or_none() or {}
+            begun = isinstance(((j.get("owners") or {}).get("mcp")), list)
+            self.may_note = [str(self.home / ".claude.json")] if begun else []
         crashed = self.snapshot("crashed")
         for then in ("resume", "rollback"):
             self.back_to(crashed)

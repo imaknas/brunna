@@ -544,8 +544,10 @@ def rendered_tool_files(sandboxed: bool) -> set[str]:
 
 def mcp_registrations(folders=()) -> dict[str, list[dict] | str]:
     """Every installed runtime's MCP servers registered in the user's own settings (the optional adapter function
-    mcp_registrations(folders) → [{name, scope, folder, words, cwd, env_values}]): {runtime: list, or why it can't be
-    read}. A runtime whose adapter has no such function is left out: the check says so. Read only."""
+    mcp_registrations(folders) → [{name, scope, folder, words, cwd, env_values, env, plain, other_keys}]: env, whether it
+    sets any variable; plain, whether words are exactly its command and arguments; other_keys, the entry's keys beyond
+    command, args, cwd and env that aren't the tool's own default): {runtime: list, or why it can't be read}. A runtime
+    whose adapter has no such function is left out: the check says so. Read only."""
     out: dict[str, list[dict] | str] = {}
     for name in RUNTIMES:
         try:

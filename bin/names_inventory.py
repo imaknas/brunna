@@ -216,16 +216,39 @@ class Unread(str):
     """Why a file that is there couldn't be read (said as a hit: a file passed over isn't a clean one)."""
 
 
+class Undecoded(bytes):
+    """A file's bytes that aren't UTF-8 text (a .DS_Store, a UTF-16 file): not one the platform writes, and passed over
+    unless it names an old path in a text encoding (names_in_bytes), which the migration could neither change nor check
+    (the contract, 5)."""
+
+
+def names_in_bytes(data: bytes, ndl) -> bool:
+    """data names one of the old paths (absolute or in its ~/ form) as UTF-8 or UTF-16 text."""
+    home = str(pathlib.Path.home())
+    for old, _rx in ndl:
+        forms = {old} | ({"~" + old[len(home):]} if old.startswith(home + "/") else set())
+        if any(f.encode(enc) in data for f in forms for enc in ("utf-8", "utf-16-le", "utf-16-be")):
+            return True
+    return False
+
+
+def hidden_name(text: str, ndl) -> bool:
+    """UTF-8 text with a NUL in it that names an old path only as UTF-16 (a UTF-16 file with no byte-order mark, its
+    letters all ASCII): not text the migration could change or check either."""
+    return "\0" in text and names_in_bytes(text.encode("utf-8"), ndl)
+
+
 def _read_text(p: pathlib.Path) -> str | None:
-    """The file's text; None when it isn't there, isn't a regular file, is binary or can't be read (_read_or_why says
-    which). A link is read through to the file it names, without changing anything."""
+    """The file's text; None when it isn't there, isn't a regular file, isn't UTF-8 text or can't be read (_read_or_why
+    says which). A link is read through to the file it names, without changing anything."""
     got = _read_or_why(p)
-    return None if got is None or isinstance(got, Unread) else got
+    return got if isinstance(got, str) and not isinstance(got, Unread) else None
 
 
-def _read_or_why(p: pathlib.Path) -> str | Unread | None:
-    """The file's text; None when it isn't there, isn't a file, or is binary (not a text the platform writes); Unread
-    when it is a file that couldn't be read (a link to nothing readable, no permission)."""
+def _read_or_why(p: pathlib.Path) -> str | Unread | Undecoded | None:
+    """The file's text (strict UTF-8; a NUL in it is text too); None when it isn't there or isn't a file; Undecoded (its
+    bytes) when it isn't UTF-8 text; Unread when it is a file that couldn't be read (a link to nothing readable, no
+    permission)."""
     try:
         if not os.path.lexists(p):
             return None
@@ -233,17 +256,13 @@ def _read_or_why(p: pathlib.Path) -> str | Unread | None:
             return Unread(_("not read: a link to {target}, which isn't there", target=os.readlink(p)))
         if not p.is_file():
             return None
-        with open(p, "rb") as fh:
-            head = fh.read(8192)
-            if b"\0" in head:
-                return None
-            data = head + fh.read()
+        data = p.read_bytes()
     except OSError as e:
         return Unread(_("not read: {error}", error=e.strerror or e))
     try:
         return data.decode("utf-8")   # strictly: a byte the migration couldn't write back as it was is never read past
     except UnicodeDecodeError:
-        return Unread(_("not read: not UTF-8 text"))
+        return Undecoded(data)
 
 
 def read_owned(p: pathlib.Path) -> str:
@@ -271,9 +290,14 @@ def _file_hits(p: pathlib.Path, cls: str, ndl, show: bool = True) -> list[dict]:
     text = _read_or_why(p)
     if text is None:
         return []
+    if isinstance(text, Undecoded):
+        return [{**hit(cls, p, _("not read: not UTF-8 text, and it names an old path")), "unread": True}] \
+            if names_in_bytes(text, ndl) else []
     if isinstance(text, Unread):
         return [{**hit(cls, p, str(text)), "unread": True}]
     lines = find(text, ndl)
+    if not lines and hidden_name(text, ndl):
+        return [{**hit(cls, p, _("not read: not UTF-8 text, and it names an old path")), "unread": True}]
     if not lines:
         return []
     what = _("line {lines}", lines=", ".join(map(str, lines[:8])) + (" …" if len(lines) > 8 else ""))
@@ -319,6 +343,10 @@ def _rules_hits(folder: pathlib.Path, ndl) -> list[dict]:
         f = folder / name
         text = _read_or_why(f)
         if text is None:
+            continue
+        if isinstance(text, Undecoded) or (isinstance(text, str) and not find(text, ndl) and hidden_name(text, ndl)):
+            if names_in_bytes(text if isinstance(text, bytes) else text.encode("utf-8"), ndl):
+                out.append({**hit("owner's", f, _("not read: not UTF-8 text, and it names an old path")), "unread": True})
             continue
         if isinstance(text, Unread):
             out.append({**hit("owner's", f, str(text)), "unread": True})

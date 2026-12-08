@@ -110,28 +110,39 @@ def file_key(path) -> str:
     return hashlib.sha256(os.path.abspath(os.fspath(path)).encode()).hexdigest()[:24]
 
 
+def tracked(path) -> bool:
+    """path has a private copy, or was journalled as not there yet (an empty marker in its place): its writes record
+    their intents."""
+    k = file_key(path)
+    return (files_dir() / f"{k}.copy").exists() or (files_dir() / f"{k}.none").exists()
+
+
 def _intend(path, data: bytes) -> None:
     """The hash of what is about to be written to path, recorded before the write when path has a private copy: a stop
-    between the write and the journal still counts it as the migration's own."""
+    between the write and the journal still counts it as the migration's own. Added to the ones recorded since the
+    journal last took the file's hash (migrate_names.wrote clears them once it has)."""
     import hashlib
     try:
         d = files_dir()
         k = file_key(path)
-        if not (d / f"{k}.copy").exists():
+        if not tracked(path):
             return
-        fd = os.open(d / f"{k}.next", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        fd = os.open(d / f"{k}.next", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         with os.fdopen(fd, "w") as fh:
-            fh.write(hashlib.sha256(data).hexdigest())
+            fh.write(hashlib.sha256(data).hexdigest() + "\n")
             fh.flush()
             os.fsync(fh.fileno())
     except OSError:
         pass   # no intent recorded: the write then counts as one found changed (a note), never as a loss
 
 
+INTENTS_ENV = "MIGRATION_INTENTS"   # (names.env) set by the migration for the platform's own child it runs, only
+
+
 def record_intents() -> None:
-    """In the migration's process and the platform's own child it runs (user-settings --update --every-runtime): every
-    whole-file write (hubconf's and this module's write_atomic, os.replace, os.rename) of a file with a private copy
-    records its intent first."""
+    """In the migration's process and the platform's own child it runs (user-settings --update --every-runtime, given
+    INTENTS_ENV by the migration: never the owner's own run of it): every whole-file write (hubconf's and this module's
+    write_atomic, os.replace, os.rename) of a file with a private copy records its intent first."""
     import hubconf
     if getattr(os.replace, "intends", False):
         return
@@ -147,7 +158,7 @@ def record_intents() -> None:
     def by_file(fn):
         def wrapped(src, dst, *a, **k):
             try:
-                if (files_dir() / f"{file_key(dst)}.copy").exists():   # read only what has a copy
+                if tracked(dst):   # read only what the migration journalled
                     with open(src, "rb") as fh:
                         _intend(dst, fh.read())
             except (OSError, TypeError, ValueError):

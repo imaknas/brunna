@@ -41,7 +41,12 @@ class RollbackAfterRender(Base):
         self.assertEqual(rc, 0, out)
         self.assertRolledBack()
         self.assertFalse((self.home / OLD / stamp).exists(), "the stamp went with the rollback")
+        # something an earlier run left in the copies folder isn't taken for this one's (it starts empty)
+        files = self.home / ".local" / "state" / NEW / "migrate-names-files"
+        files.mkdir(mode=0o700, exist_ok=True)
+        (files / "stale.next").write_text("0" * 64 + "\n")
         rc, out = self.migrate("--apply")
+        self.assertFalse((files / "stale.next").exists())
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.journal()["status"], "verified", out)
         self.assertMigrated()
@@ -125,6 +130,52 @@ class Leftovers(Base):
         self.assertEqual((h / OLD / "CLAUDE.local.md").read_text(), f"see {h / OLD}/docs\nmy line\n")
         self.assertTrue([x for x in out.splitlines() if str(f) in x and "changed since the migration" in x], out)
 
+    def test_the_old_commands_wrapper_comes_back_byte_for_byte_over_what_install_cli_writes(self):
+        """install-cli's wrapper under the old name, as an older release wrote it, in a mode of the owner's: removed by
+        the forward run, and the rollback's copy wins over install-cli's own rewrite (the contract, 6)."""
+        h = self.home
+        w = h / ".local" / "bin" / mf.names.old("cli")
+        w.parent.mkdir(parents=True, exist_ok=True)
+        old = (f'#!/bin/sh\n# the CLI (written by {mf.names.old("cli")} install-cli)\n'
+               f'exec "{h / OLD}/bin/py" "{h / OLD}/bin/{mf.names.old("cli")}" "$@"\n').encode()
+        w.write_bytes(old)
+        w.chmod(0o750)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.lexists(w))
+        rc, out = self.migrate("--rollback")
+        self.assertEqual((rc, self.journal()["status"]), (0, "rolled-back"), out)
+        self.assertEqual(w.read_bytes(), old)
+        self.assertEqual(w.stat().st_mode & 0o7777, 0o750)
+
+    def test_the_look_again_commits_and_applies_an_owners_config_file_it_turns_back(self):
+        """An owner's config file the rollback left (a link then) and the owner made a file again: --verify turns
+        its paths back in place, says the note, commits it in the config repo and renders from it again (the contract,
+        4)."""
+        h = self.home
+        cfg_old, cfg_new = h / f".{OLD}" / "config", h / f".{NEW}" / "config"
+        (cfg_old / "notes.md").write_text(f"see {h / OLD}/docs\n")
+        mf.run(["git", "-C", str(cfg_old), "add", "notes.md"], self.i.env)
+        mf.run(["git", "-C", str(cfg_old), "commit", "-qm", "notes"], self.i.env)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        f = cfg_new / "notes.md"
+        text = f.read_text()
+        f.unlink()
+        f.symlink_to(h / "elsewhere.md")
+        rc, out = self.migrate("--rollback")
+        self.assertEqual((rc, self.journal()["status"]), (2, "rolled-back-except"), out)
+        back = cfg_old / "notes.md"
+        back.unlink()
+        back.write_text(text + "mine\n")
+        cli = [str(h / OLD / "bin" / "brunna"), "migrate-names", "--verify"]
+        rc, out = mf.with_terminal(cli, self.i.env, cwd=str(h))
+        self.assertEqual((rc, self.journal()["status"]), (0, "rolled-back"), out)
+        self.assertEqual(back.read_text(), f"see {h / OLD}/docs\nmine\n")
+        self.assertTrue([x for x in out.splitlines() if str(back) in x and "changed since the migration" in x], out)
+        st = mf.run(["git", "-C", str(cfg_old), "status", "--porcelain", "--", "notes.md"], self.i.env)
+        self.assertEqual(st.stdout.strip(), "", "committed in the config repo")
+
     def test_an_owners_file_left_naming_the_new_path_is_found_again_until_it_is_put_right(self):
         """An owner's file that named a new path before the migration and changed since isn't turned back blindly:
         left, and --verify looks at it again where it is after the rollback until the owner puts it right."""
@@ -138,8 +189,9 @@ class Leftovers(Base):
         self.assertEqual(rc, 2, out)
         j = self.journal()
         self.assertEqual(j["status"], "rolled-back-except")
-        self.assertTrue(any(str(f) in x for x in j["left"]), j["left"])
         back = h / OLD / "CLAUDE.local.md"
+        # the rollback's own look again names it, where it is after the moves are undone
+        self.assertTrue(any(str(back) in x for x in j["left"]), j["left"])
         cli = [str(h / OLD / "bin" / "brunna"), "migrate-names", "--verify"]
         rc, out = mf.with_terminal(cli, self.i.env, cwd=str(h))
         self.assertEqual(rc, 2, out)
