@@ -3446,6 +3446,10 @@ def cmd_user_settings(argv: list[str]) -> int:
         return 2
     import runtime_ports
     apply, rc = argv[:1] == ["--update"], 0
+    if "--every-runtime" in argv:
+        # migrate-names' fault harness: each file this writes is a crash point of the migration's run (a test's only)
+        import crash_points
+        crash_points.arm_files()
     # --every-runtime (migrate-names only): every runtime the platform knows, wherever the owner installed its hooks,
     # in runtime.installed or not (the migration rewrites them all); upgrade and the owner's --update keep to installed
     for name in (list(runtime_ports.RUNTIMES) if "--every-runtime" in argv else runtime_ports.installed()):

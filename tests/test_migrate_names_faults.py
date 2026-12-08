@@ -1,25 +1,33 @@
 """brunna migrate-names killed at every point where it writes (docs/design/rename-migrate.md, "As built": a crash at any
-point): each journal save, file write, rename and call of the platform's own command in a forward --apply, then the
-same instance either resumed (verified: every unit running, the user-level hooks current and trusted) or rolled back
-(rolled-back with the tracked files byte for byte as they were, or rolled-back-except naming exactly what differs, and
-never rolled-back while anything does); and each such point inside a --rollback, then --rollback again.
+point): each journal save, file write, rename, removal and link, call of the platform's own command (and each file the
+user-settings child writes) and call of a tool (a commit, sync-local-setup, an MCP registration) in a forward --apply.
+Then the same instance is resumed (verified: every unit running, the user-level hooks current and trusted, the project's
+own tool file and the MCP registration as the migration makes them) and, from the same crash, rolled back (rolled-back,
+exit 0: the folders back, every unit running, the hooks current and trusted, the tracked files byte for byte as they
+were). Each point inside a --rollback is killed too, then --rollback run again. Variants: the owner adds a line to an
+owner's file and a key to a project's tool file between the crash and the resume or rollback (the line survives
+either), crash → resume → rollback chains, and a run where the owner says no to the owner's files.
 
-The crash is the command's own test hook (MIGRATE_CRASH_AT: the process ends at once before the n-th point, as a kill
-would), honoured only under a HOME that isn't the account's. One fixture instance with an owner's file, a project's own
-tool file, the user-level Claude Code and Codex hooks, units and a bus (tests/migrate_fixture.py). Every tracked file is
-compared byte for byte but Claude Code's ~/.claude.json, which both ways rewrite as Claude Code writes it (indent 2):
-by its content.
+The crash is the command's own test hook (bin/crash_points.py: MIGRATE_CRASH_AT ends the process at once before the
+n-th point, as a kill would), honoured only under a HOME that isn't the account's. One fixture instance with an owner's
+file, a project's own tool file, the user-level Claude Code and Codex hooks, the MCP server registered under the old
+name (through a stand-in `claude` command that edits ~/.claude.json as the real one does), units and a bus
+(tests/migrate_fixture.py). Every tracked file is compared byte for byte but Claude Code's ~/.claude.json, which both
+ways rewrite as Claude Code writes it (indent 2): by its content.
 
 Slow (a few runs of the command per point): only when BRUNNA_MIGRATE_FAULTS is set, to "all" or a step ("5": every
 fifth point), e.g.
 
     BRUNNA_MIGRATE_FAULTS=all bin/py -m unittest tests.test_migrate_names_faults
+
+A few fixed points run in the gate: tests/test_migrate_names_faults_gate.py.
 """
 from __future__ import annotations
 
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import unittest
@@ -31,6 +39,33 @@ import test_migrate_names_e2e as e2e  # noqa: E402
 OLD, NEW = mf.OLD, mf.NEW
 FAULTS = os.environ.get(mf.names.ENV_NEW + "MIGRATE_FAULTS", "")
 
+FAKE_CLAUDE = """#!%(py)s
+# the tests' stand-in for Claude Code's command: its MCP registrations in ~/.claude.json, as `claude mcp add|remove
+# --scope user` make them (an add of a name already there and a remove of one that isn't fail, as the real ones do)
+import json, os, pathlib, sys
+a = sys.argv[1:]
+f = pathlib.Path(os.environ["HOME"]) / ".claude.json"
+if a[:1] == ["--version"]:
+    print("2.1.0 (Claude Code)")
+    sys.exit(0)
+if a[:2] in (["mcp", "add"], ["mcp", "remove"]) and a[2:4] == ["--scope", "user"]:
+    d = json.loads(f.read_text())
+    servers = d.setdefault("mcpServers", {})
+    name = a[4]
+    if a[1] == "add":
+        if name in servers:
+            sys.exit("MCP server %%s already exists in user config" %% name)
+        cmd = a[a.index("--") + 1:]
+        servers[name] = {"type": "stdio", "command": cmd[0], "args": cmd[1:], "env": {}}
+    elif name not in servers:
+        sys.exit("No user-scoped MCP server found with name: %%s" %% name)
+    else:
+        del servers[name]
+    f.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\\n")
+    sys.exit(0)
+sys.exit("not in the stand-in: %%s" %% a)
+"""
+
 
 def chosen(points: int) -> list[int]:
     step = 1 if FAULTS == "all" else max(1, int(FAULTS or 1))
@@ -38,8 +73,9 @@ def chosen(points: int) -> list[int]:
     return picked if not picked or picked[-1] == points else [*picked, points]
 
 
-@unittest.skipUnless(FAULTS, "slow: set BRUNNA_MIGRATE_FAULTS=all (or a step) to run")
-class Faults(e2e.Base):
+class FaultBase(e2e.Base):
+    """The fixture and the oracles; the sweeps are in Faults, the gate's few points in the _gate module."""
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -61,12 +97,28 @@ class Faults(e2e.Base):
             for rt in ("claude", "codex"):
                 mf.run([str(h / OLD / "bin" / "brunna"), "user-settings", "--install", "--runtime", rt], i.env,
                        cwd=str(h))
+            # Claude Code's command (a stand-in), with the platform's MCP server registered under the old name as init
+            # registers it
+            fake = h / ".local" / "bin" / "claude"
+            fake.parent.mkdir(parents=True, exist_ok=True)
+            fake.write_text(FAKE_CLAUDE % {"py": mf.BASE_PY})
+            fake.chmod(0o755)
+            mf.run([str(h / OLD / "bin" / "py"), "-c",
+                    "import sys, subprocess; sys.path.insert(0, 'bin'); import migrate_names as mn, names; "
+                    "ah = mn._agenthub(); info = ah.agent_presets()['claude']; "
+                    "subprocess.run(ah.mcp_argv(info['mcp_register'], names.old('cli')), env=ah.agent_env(info), "
+                    "check=True)"], i.env, cwd=str(h / OLD))
+            assert mf.names.old("cli") in json.loads(cj.read_text()).get("mcpServers", {})
             shutil.rmtree(i.pristine / "home")
             shutil.copytree(h, i.pristine / "home", symlinks=True)
         except BaseException:
             shutil.rmtree(cls.base, ignore_errors=True)
             raise
         cls.tracked = {p: cls.read(p) for p in cls.tracked_paths()}
+
+    def setUp(self):
+        super().setUp()
+        self.expected = dict(self.tracked)
 
     @classmethod
     def tracked_paths(cls) -> list[pathlib.Path]:
@@ -85,37 +137,39 @@ class Faults(e2e.Base):
 
     # ---------- running ----------
 
-    def run_cli(self, *flags, crash_at: int | None = None, log: pathlib.Path | None = None):
+    def run_cli(self, *flags, crash_at: int | None = None, log: pathlib.Path | None = None, answers="y"):
         env = dict(self.i.env)
         if crash_at is not None:
             env[mf.names.env_names("MIGRATE_CRASH_AT")[1]] = str(crash_at)
             env[mf.names.env_names("MIGRATE_CRASH_LOG")[1]] = str(log)
         wrapper = next(w for w in (self.home / OLD / "bin" / "brunna", self.home / NEW / "bin" / "brunna")
                        if w.exists())
-        return mf.with_terminal([str(wrapper), "migrate-names", *flags], env, cwd=str(self.home))
+        return mf.with_terminal([str(wrapper), "migrate-names", *flags], env, cwd=str(self.home), answers=answers)
 
-    def count(self, *flags) -> int:
+    def count(self, *flags) -> list[str]:
+        """The points of a run, each as the log has it (kind and what), the run left done."""
         log = self.i.base / "crash-count.log"
         log.unlink(missing_ok=True)
         rc, out = self.run_cli(*flags, crash_at=0, log=log)
         self.assertEqual(rc, 0, out)
-        lines = log.read_text().splitlines()
+        lines = [re.sub(r"\.[0-9a-f]{16}\.tmp|\.\d+\.(tmp|link)", ".X.tmp", x) for x in log.read_text().splitlines()]
         kinds: dict[str, int] = {}
         for line in lines:
             kinds[line.split()[0]] = kinds.get(line.split()[0], 0) + 1
         print(f"\n{' '.join(flags)}: {len(lines)} points {kinds}", file=sys.stderr)
-        return len(lines)
+        self.points = lines
+        return lines
 
-    def crash(self, flags, n: int) -> str | None:
-        """The point crashed at; None when this run ended before it (a run may have a point or two fewer than the
-        counted one: a write that finds nothing to do)."""
+    def crash(self, flags, n: int) -> str:
+        """The point crashed at, which must be the counted run's n-th."""
         log = self.i.base / "crash.log"
         log.unlink(missing_ok=True)
         rc, out = self.run_cli(*flags, crash_at=n, log=log)
-        if rc != 75 and len(log.read_text().splitlines()) < n:
-            return None
-        self.assertEqual(rc, 75, f"point {n}: not stopped there\n{out}")
-        return log.read_text().splitlines()[-1]
+        lines = log.read_text().splitlines()
+        self.assertEqual((rc, len(lines)), (75, n), f"point {n}: not stopped there\n{out[-3000:]}")
+        what = re.sub(r"\.[0-9a-f]{16}\.tmp|\.\d+\.(tmp|link)", ".X.tmp", lines[-1])
+        self.assertEqual(what, self.points[n - 1], f"point {n}: another point than the counted run's")
+        return what
 
     def snapshot(self, name: str) -> pathlib.Path:
         d = self.i.base / name
@@ -133,22 +187,69 @@ class Faults(e2e.Base):
         p = self.home / ".local" / "state" / NEW / "migrate-names.json"
         return json.loads(p.read_text()) if p.exists() else None
 
+    # ---------- the owner's edits ----------
+
+    def owner_file(self) -> pathlib.Path:
+        """The checkout's rules file where it is now: the checkout moved or not."""
+        h = self.home
+        return h / NEW / "CLAUDE.local.md" if (h / NEW).is_dir() and not (h / NEW).is_symlink() else \
+            h / OLD / "CLAUDE.local.md"
+
+    def tool_file(self) -> pathlib.Path:
+        return self.home / "workspace" / "alpha" / ".claude" / "settings.json"
+
+    def owner_edits(self) -> None:
+        """Between a crash and the next run: a line of the owner's own in the owner's file and a key in the project's
+        tool file, both naming the old checkout's path (as the owner would, the migration not done)."""
+        h = self.home
+        f = self.owner_file()
+        f.write_text(f.read_text() + f"my own line {h / OLD}/notes\n")
+        t = self.tool_file()
+        doc = json.loads(t.read_text())
+        doc["mine"] = f"{h / OLD}/notes"
+        t.write_text(json.dumps(doc))
+        # a rollback puts back the owner's text with the owner's line, and the tool file with the owner's key
+        self.expected[h / OLD / "CLAUDE.local.md"] = self.tracked[h / OLD / "CLAUDE.local.md"] + \
+            f"my own line {h / OLD}/notes\n".encode()
+        orig = json.loads(self.tracked[t])
+        self.expected[t] = json.dumps({**orig, "mine": f"{h / OLD}/notes"}).encode()
+        self.edited = True
+
     # ---------- what holds ----------
 
-    def assertResumed(self, where: str) -> None:
-        if self.journal_or_none() is None:
-            # stopped before anything was journalled: nothing to resume, and nothing changed
-            self.assertEqual(self.differing(), [], where)
-            rc, out = self.run_cli("--apply")
-        else:
-            rc, out = self.run_cli("--resume")
-        self.assertEqual(rc, 0, f"{where}\n{out}")
-        self.assertEqual(self.journal()["status"], "verified", f"{where}\n{out}")
-        self.assertMigrated()
-        r = mf.run([str(self.home / NEW / "bin" / "py"), "-c", "import sys; sys.path.insert(0, 'bin'); "
+    def hooks_current(self, checkout: str) -> str:
+        r = mf.run([str(self.home / checkout / "bin" / "py"), "-c", "import sys; sys.path.insert(0, 'bin'); "
                     "import runtime_ports; print(runtime_ports.user_hooks_behind() or 'current')"], self.i.env,
-                   cwd=str(self.home / NEW))
-        self.assertEqual(r.stdout.strip().splitlines()[-1], "current", f"{where}\n{r.stdout}{r.stderr}")
+                   cwd=str(self.home / checkout))
+        return r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr
+
+    def units_down(self) -> list[str]:
+        units = e2e.unit_texts(self.home)
+        sim = json.loads((self.home / ".local" / "state" / NEW / "units-simulated.json").read_text())
+        off = set((self.journal_or_none() or {}).get("units_off") or [])
+        there = {n.rsplit(".", 1)[0] for n in units if n.endswith((".plist", ".service"))}
+        return sorted(x for x in there if sim.get(x) != "started" and x not in off)
+
+    def mcp(self) -> list[str]:
+        return sorted(json.loads((self.home / ".claude.json").read_text()).get("mcpServers", {}))
+
+    def assertResumed(self, where: str, rc: int, out: str) -> None:
+        h = self.home
+        self.assertEqual(rc, 0, f"{where}\n{out[-3000:]}")
+        self.assertEqual(self.journal()["status"], "verified", f"{where}\n{out[-3000:]}")
+        self.assertMigrated()
+        self.assertEqual(self.hooks_current(NEW), "current", where)
+        self.assertEqual(self.units_down(), [], where)
+        self.assertEqual(self.mcp(), [mf.names.new("cli")], where)
+        want = json.loads(self.tracked[self.tool_file()].decode().replace(str(h / OLD), str(h / NEW)))
+        if getattr(self, "edited", False):
+            want["mine"] = f"{h / NEW}/notes"
+            self.assertIn(f"my own line {h / NEW}/notes\n", (h / NEW / "CLAUDE.local.md").read_text(), where)
+        self.assertEqual(json.loads(self.tool_file().read_text()), want, where)
+
+    def resume(self, where: str) -> None:
+        rc, out = self.run_cli("--resume") if self.journal_or_none() else self.run_cli("--apply")
+        self.assertResumed(where, rc, out)
 
     @staticmethod
     def same(p: pathlib.Path, a: bytes | None, b: bytes | None) -> bool:
@@ -157,51 +258,65 @@ class Faults(e2e.Base):
         return a == b
 
     def differing(self) -> list[pathlib.Path]:
-        return [p for p, b in self.tracked.items() if not self.same(p, self.read(p), b)]
+        return [p for p, b in self.expected.items() if not self.same(p, self.read(p), b)]
 
-    def assertRolledBackOrNamed(self, where: str, rc: int, out: str) -> None:
+    def assertRolledBackFully(self, where: str, rc: int, out: str) -> None:
+        """Every point of this fixture ends rolled back, exit 0: nothing in it is the owner's to finish."""
         j = self.journal_or_none()
-        if j is None:
+        if j is None:   # stopped before anything was journalled: nothing done, nothing to undo
             self.assertEqual(self.differing(), [], where)
             return
-        self.assertIn(j.get("status"), ("rolled-back", "rolled-back-except"), f"{where} ({rc})\n{out}")
-        diff = self.differing()
-        if j["status"] == "rolled-back":
-            self.assertEqual(rc, 0, f"{where}\n{out}")
-            self.assertEqual(diff, [], f"{where}: said rolled back, yet these differ\n{out}")
-            self.assertRolledBack()
-            return
-        left = "\n".join(j.get("left") or [])
-        self.assertTrue(left, where)
-        self.assertEqual([p for p in diff if str(p) not in left], [], f"{where}: differs, not named\n{left}")
+        self.assertEqual((rc, j.get("status")), (0, "rolled-back"), f"{where}: left {j.get('left')}\n{out[-3000:]}")
+        diff = {str(p): (self.expected[p] or b"")[-300:] + b" | NOW | " + (self.read(p) or b"")[-300:]
+                for p in self.differing()}
+        self.assertFalse(diff, f"{where}: said rolled back, yet these differ: {diff}\n{out[-1500:]}")
+        self.assertRolledBack()
+        self.assertEqual(self.hooks_current(OLD), "current", where)
+        self.assertEqual(self.units_down(), [], where)
+        self.assertEqual(self.mcp(), [mf.names.old("cli")], where)
 
-    # ---------- the sweeps ----------
+    def rollback(self, where: str) -> None:
+        rc, out = self.run_cli("--rollback") if self.journal_or_none() else (0, "")
+        self.assertRolledBackFully(where, rc, out)
 
+    # ---------- one point, every way ----------
+
+    def every_way(self, n: int, found: list[str], chain: bool = False, edits: bool = False) -> None:
+        """Forward crash at n; then resume, and (from the same crash) rollback; with edits, the owner's edits between;
+        with chain, the resumed instance rolled back too."""
+        self.i.restore()
+        self.expected, self.edited = dict(self.tracked), False
+        what = self.crash(["--apply"], n)
+        where = f"forward point {n}/{len(self.points)} ({what})"
+        if edits:
+            self.owner_edits()
+            where += " + the owner's edits"
+        crashed = self.snapshot("crashed")
+        for then in ("resume", "rollback"):
+            self.back_to(crashed)
+            with self.subTest(where=where, then=then):
+                try:
+                    if then == "resume":
+                        self.resume(where)
+                        if chain:
+                            self.rollback(where + " → rollback")
+                    else:
+                        self.rollback(where)
+                except AssertionError as e:
+                    found.append(f"{where}, {then}: {str(e)[:400]}")
+                    raise
+
+
+@unittest.skipUnless(FAULTS, "slow: set BRUNNA_MIGRATE_FAULTS=all (or a step) to run")
+class Faults(FaultBase):
     def test_a_crash_at_every_point_of_the_forward_run(self):
         points = self.count("--apply")
         self.assertEqual(self.journal()["status"], "verified")
-        found = []
-        for n in chosen(points):
-            self.i.restore()
-            if (what := self.crash(["--apply"], n)) is None:
-                continue
-            where = f"forward point {n}/{points} ({what})"
-            crashed = self.snapshot("crashed")
-            with self.subTest(where=where, then="resume"):
-                try:
-                    self.assertResumed(where)
-                except AssertionError as e:
-                    found.append(f"{where}, resume: {str(e)[:300]}")
-                    raise
-            self.back_to(crashed)
-            with self.subTest(where=where, then="rollback"):
-                rc, out = self.run_cli("--rollback") if self.journal_or_none() else (0, "")
-                try:
-                    self.assertRolledBackOrNamed(where, rc, out)
-                except AssertionError as e:
-                    found.append(f"{where}, rollback: {str(e)[:300]}")
-                    raise
-        print(f"\nforward: {points} points, {len(chosen(points))} crashed at; failures: {len(found)}",
+        found: list[str] = []
+        for n in chosen(len(points)):
+            # every third point with the owner's edits between, every fifth a chain through the resume
+            self.every_way(n, found, chain=n % 5 == 0, edits=n % 3 == 0)
+        print(f"\nforward: {len(points)} points, {len(chosen(len(points)))} crashed at; failures: {len(found)}",
               *found, sep="\n", file=sys.stderr)
 
     def test_a_crash_at_every_point_of_a_rollback(self):
@@ -209,21 +324,36 @@ class Faults(e2e.Base):
         self.assertEqual(rc, 0, out)
         migrated = self.snapshot("migrated")
         points = self.count("--rollback")
-        found = []
-        for n in chosen(points):
+        found: list[str] = []
+        for n in chosen(len(points)):
             self.back_to(migrated)
-            if (what := self.crash(["--rollback"], n)) is None:
-                continue
-            where = f"rollback point {n}/{points} ({what})"
+            what = self.crash(["--rollback"], n)
+            where = f"rollback point {n}/{len(points)} ({what})"
             with self.subTest(where=where):
-                rc, out = self.run_cli("--rollback")
                 try:
-                    self.assertRolledBackOrNamed(where, rc, out)
+                    self.rollback(where)
                 except AssertionError as e:
-                    found.append(f"{where}: {str(e)[:300]}")
+                    found.append(f"{where}: {str(e)[:400]}")
                     raise
-        print(f"\nrollback: {points} points, {len(chosen(points))} crashed at; failures: {len(found)}",
+        print(f"\nrollback: {len(points)} points, {len(chosen(len(points)))} crashed at; failures: {len(found)}",
               *found, sep="\n", file=sys.stderr)
+
+    def test_the_owner_says_no_to_the_owners_files(self):
+        """No to each owner's file: they are left as they were, named, and the rollback ends clean."""
+        h = self.home
+        rc, out = self.run_cli("--apply", answers=NO_TO_OWNER_FILES)
+        self.assertEqual(rc, 2, out)
+        j = self.journal()
+        self.assertEqual(j["status"], "verify-failed", out)
+        self.assertEqual((h / NEW / "CLAUDE.local.md").read_bytes(), self.tracked[h / OLD / "CLAUDE.local.md"])
+        self.assertNotIn("owner_files", j.get("rewrites") or {})
+        rc, out = self.run_cli("--rollback")
+        self.assertRolledBackFully("no to the owner's files", rc, out)
+
+
+# the questions of a forward --apply in this fixture, in order: the checkout and the origin moved, the stop, the coding
+# agents' entries, the user settings, the MCP server, the project's tool file; then the two owner's files (answered no)
+NO_TO_OWNER_FILES = ["y"] * 7 + ["n"] * 2
 
 
 if __name__ == "__main__":

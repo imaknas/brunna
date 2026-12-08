@@ -40,6 +40,7 @@ import names  # noqa: E402
 import names_inventory as inv  # noqa: E402
 # every platform module the run needs, imported now: a step renames the running checkout away from under this process
 # (an interrupted --rollback run again, the checkout's own step), after which nothing more can be imported from it
+import crash_points  # noqa: E402
 import owner_terminal  # noqa: E402
 import project_git  # noqa: E402
 import repo_names  # noqa: E402
@@ -93,45 +94,12 @@ FAULT_VARS = ("MIGRATE_STOP_AT", "MIGRATE_CRASH_AT", "MIGRATE_CRASH_LOG")
 
 
 def arm_crash_points() -> None:
-    """A test's crash (MIGRATE_CRASH_AT=<n>, MIGRATE_CRASH_LOG=<file>), honoured only under a HOME that isn't the
-    account's: every journal save, file write, rename and call of the platform's command is a point, counted in the log
-    across the run's own execs; at the n-th, before it happens, the process ends at once (as a kill would: no handler,
-    no save). A point inside another (a save's write, a write's rename) isn't one of its own: each point is one step of
-    the run. n=0 only counts (tests/test_migrate_names_faults.py)."""
-    at, log = names.env("MIGRATE_CRASH_AT"), names.env("MIGRATE_CRASH_LOG")
-    if not (at and log) or hubconf.home_is_the_accounts():
-        return
-    depth = [0]
-
-    def point(kind, fn):
-        def crash_point(*a, **k):
-            if depth[0]:
-                return fn(*a, **k)
-            with open(log, "a") as fh:
-                fh.write(f"{kind} {a[0] if a and isinstance(a[0], (str, os.PathLike)) else ''}\n")
-            with open(log) as fh:
-                n = sum(1 for _line in fh)
-            if n == int(at):
-                sys.stdout.flush()
-                os._exit(STOPPED)
-            depth[0] += 1
-            try:
-                return fn(*a, **k)
-            finally:
-                depth[0] -= 1
-        crash_point.armed = True
-        return crash_point
+    """A test's crash at every step that writes (crash_points): the journal's saves, the calls of the platform's own
+    command and of the tools' (a commit, sync-local-setup, an MCP registration), and every file write, rename, removal
+    and link."""
     g = globals()
-    for owner, name, kind in ((g, "save", "save"), (g, "_hub", "hub"), (hubconf, "write_atomic", "write"),
-                              (mp, "write_atomic", "write"), (os, "rename", "rename"), (os, "replace", "replace")):
-        fn = owner[name] if owner is g else getattr(owner, name)
-        if getattr(fn, "armed", False):
-            continue
-        wrapped = point(kind, fn)
-        if owner is g:
-            g[name] = wrapped
-        else:
-            setattr(owner, name, wrapped)
+    crash_points.arm([(g, "save", "save"), (g, "_hub", "hub"), (g, "_child", "child")])
+    crash_points.arm_files()
 
 
 # ---------- the journal ----------
@@ -683,12 +651,18 @@ def owner_off(j: dict, label: str) -> bool:
     return any(s in off for s in names.unit_spellings(label))
 
 
-def undo_stop(j: dict) -> None:
+def undo_stop(j: dict) -> list[str]:
+    """The units the stop stopped, started again; the lock released. What couldn't be started, said and returned."""
     units = Units()
+    failed = []
     for label in j.get("units") or []:
         if (inv.unit_folder() / f"{label}.plist").exists() or units._files(label):
-            units.start(label)
+            if (why := units.start(label)) is not None:
+                failed.append(f"{label}: {why}")
+    for f in failed:
+        say(_("  ✗ {what}", what=f))
     release(j)
+    return failed
 
 
 def release(j: dict) -> None:
@@ -864,8 +838,13 @@ def folder_back_blocked(j: dict, key: str) -> str | None:
              command=rollback_cmd(j))
 
 
+def _child(argv, **kw) -> subprocess.CompletedProcess:
+    """A tool's command the migration runs (a commit, sync-local-setup, an MCP registration): one step of its own."""
+    return subprocess.run(argv, **kw)
+
+
 def _commit_config(message: str, *paths: str) -> None:
-    r = subprocess.run([str(BIN / "commit-hub-files.sh"), message, *paths], capture_output=True, text=True)
+    r = _child([str(BIN / "commit-hub-files.sh"), message, *paths], capture_output=True, text=True)
     if r.returncode != 0:
         raise Refuse(_("the config repo's commit failed: {error}", error=(r.stderr or r.stdout).strip()[-400:]))
 
@@ -1228,7 +1207,11 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
     # the user-level files: hooks through user-settings --update; any other old path by file and line. A file that holds
     # the per-folder entries is the step above's for the checkout's path (its own question, which may have been no):
     # here it is rewritten without that pair.
-    owned = {r["file"] for r in pending if r.get("file")}
+    # journalled: a --resume after the entries were moved finds none pending, and would rewrite the checkout's paths in
+    # the rest of such a file (the MCP server's command, say), which a run that didn't stop leaves
+    owned = set(done_.setdefault("entry_files", [])) | {r["file"] for r in pending if r.get("file")}
+    if owned - set(done_["entry_files"]):
+        done_["entry_files"] = sorted(owned)
     co_pair = (co["new"], co["old"]) if back else (co["old"], co.get("new"))
 
     def pairs_for(f: str):
@@ -1312,13 +1295,21 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         if ask(_("register it again?")):
             if not back:
                 done_["mcp"] = sorted(set(moved) | set(moves))
+                # the command each was registered with (its words only: no environment), for the rollback to register
+                # the old name with again exactly as the owner had it
+                words = done_.setdefault("mcp_words", {})
+                for rt in moves:
+                    words.setdefault(rt, mcp_words(rt, src))
                 save(j)
 
             def one_done(rt: str):
                 if back:
                     moved.remove(rt)
                     save(j)
-            for why in mcp_register_again(moves, src, dst, one_done):
+            # back: the owner's command as it was. A new path in it is the migration's own (the preflight refused while
+            # a user-level file named one), so it is turned back
+            words = {rt: [mp.rewrite(w, pairs) for w in ws] for rt, ws in (done_.get("mcp_words") or {}).items()}
+            for why in mcp_register_again(moves, src, dst, one_done, words if back else {}):
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
         else:
@@ -1354,8 +1345,17 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             continue
         say("".join(difflib.unified_diff(text.splitlines(True), new.splitlines(True), str(f), str(f), n=0)))
         if ask(_("change {file} so?", file=f)):
-            j.setdefault("rewrites", {}).setdefault("owner_files", {}).setdefault(str(f), text)
-            j["rewrites"].setdefault("owner_written", {})[str(f)] = _sha(new)
+            rw = j.setdefault("rewrites", {})
+            had, wrote = rw.setdefault("owner_files", {}), rw.setdefault("owner_written", {})
+            if str(f) in had and _sha(text) != wrote.get(str(f)):
+                # journalled by a run that stopped, and changed since (by the owner, or never written): what the owner
+                # had is the first text with the owner's lines since, each line the migration wrote put back by
+                # position. Never the first text alone, which a rollback would write over the owner's new lines
+                had[str(f)] = _align_back(text, had[str(f)],
+                                          _written_by_migration(str(f), had[str(f)], pairs, wrote.get(str(f))), [])[0]
+            else:
+                had.setdefault(str(f), text)
+            wrote[str(f)] = _sha(new)
             save(j)
             hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
             if f.is_relative_to(cfg):
@@ -1473,18 +1473,23 @@ def undo_owner_files(j: dict) -> list[str]:
         p = pathlib.Path(mp.rewrite(f, pairs))
         if not p.exists():
             continue
-        now = p.read_text()
+        now = p.read_text(newline="")   # its line endings as they are
         if _sha(now) == (rw.get("owner_written") or {}).get(f):
             hubconf.write_atomic(p, before, mode=os.stat(p).st_mode & 0o7777)
             continue
         # by position: each line still as the migration wrote it is put back as the owner had it (the same line of
         # before); a line the owner wrote or changed since is the owner's, left as it is and named while it names a
         # new path. Never by the line's text alone: two lines alike but for the path would swap.
-        turned, mine = _align_back(now, before, _written_by_migration(f, before, pairs, (rw.get("owner_written") or {}).get(f)),
+        turned, mine, alike = _align_back(now, before, _written_by_migration(f, before, pairs, (rw.get("owner_written") or {}).get(f)),
                                   _needles(back))
         if mine:
             left.append(_("{file}: your lines {lines} name a new path; change them by hand",
                           file=mp.rewrite(str(p), back), lines=", ".join(map(str, mine[:8]))))
+        if alike:
+            # two different lines the rewrite made alike, in a file changed since: which went where may be guessed
+            # wrong, so it is the owner's to look at
+            left.append(_("{file}: the migration made two of your lines alike and you changed the file since; check "
+                          "those lines by hand", file=mp.rewrite(str(p), back)))
         if turned == now:
             continue
         say("".join(difflib.unified_diff(now.splitlines(True), turned.splitlines(True), str(p), str(p), n=0)))
@@ -1593,19 +1598,41 @@ def _agenthub():
     return ah
 
 
-def mcp_register_again(runtimes: list[str], src: str, dst: str, one_done=lambda rt: None) -> list[str]:
+def mcp_words(runtime: str, name: str) -> list[str]:
+    """The command (and its arguments) of the user-level MCP server registered as name in runtime; [] if none."""
+    try:
+        got = runtime_ports.mcp_registrations().get(runtime)
+    except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
+        return []
+    return next((list(r.get("words") or []) for r in got or [] if r.get("name") == name and r.get("scope") == "user"),
+                [])
+
+
+def mcp_register_again(runtimes: list[str], src: str, dst: str, one_done=lambda rt: None,
+                       words: dict | None = None) -> list[str]:
     """Each runtime's registration as dst made, then the one as src removed, with the tool's own commands (the ones
-    init --register-mcp and uninstall run); one_done(runtime) once both are. What couldn't be done, said."""
+    init --register-mcp and uninstall run); one_done(runtime) once both are. Again after a stop between the two: a
+    registration as dst already there isn't made again, and one as src already gone isn't removed. words: per runtime,
+    the command to register dst with (the rollback's: the owner's own registration as it was), else this release's.
+    What couldn't be done, said."""
     ah = _agenthub()
     presets = ah.agent_presets()
     out = []
+    has_dst, has_src = set(mcp_moves(dst)), set(mcp_moves(src))
     for rt in runtimes:
         info = presets.get(rt) or {}
         if not (info.get("mcp_register") and info.get("mcp_unregister")) or not ah.agent_found(info):
             out.append(_("{tool}: its command to register an MCP server isn't there", tool=rt))
             continue
-        for template, server in ((info["mcp_register"], dst), (info["mcp_unregister"], src)):
-            r = subprocess.run(ah.mcp_argv(template, server), env=ah.agent_env(info), capture_output=True, text=True)
+        reg = info["mcp_register"]
+        add = ah.mcp_argv(reg, dst)
+        if (w := (words or {}).get(rt)) and "{cli}" in reg:
+            # back: the command the owner's registration had, not this release's
+            add = ah.mcp_argv(reg[:reg.index("{cli}")], dst) + list(w)
+        steps = [add] if rt not in has_dst else []
+        steps += [ah.mcp_argv(info["mcp_unregister"], src)] if rt in has_src else []
+        for argv in steps:
+            r = _child(argv, env=ah.agent_env(info), capture_output=True, text=True)
             if r.returncode != 0:
                 out.append(_("{tool}: {error}", tool=rt, error=(r.stderr or r.stdout).strip()[:200]))
                 break
@@ -1727,13 +1754,13 @@ def do_render(j: dict, back: bool = False) -> None:
             # files is rewritten here as text, no git
             _rewrite_rules_blocks(pathlib.Path(ws), pairs)
             continue
-        r = subprocess.run([str(BIN / "sync-local-setup.sh"), ws], cwd=ws, capture_output=True, text=True)
+        r = _child([str(BIN / "sync-local-setup.sh"), ws], cwd=ws, capture_output=True, text=True)
         if r.returncode != 0:
-            why = _("sync-local-setup {project}: {error}", project=p["name"],
-                    error=(r.stderr or r.stdout).strip()[-300:])
-            say("  " + why)
-            # back: what it renders (the project's tool settings, its rules block) may still name the new paths
-            sync_failed.append(why)
+            say("  " + _("sync-local-setup {project}: {error}", project=p["name"],
+                         error=(r.stderr or r.stdout).strip()[-300:]))
+            # back: what it renders (the project's tool settings, its rules block) may still name the new paths. Only
+            # the project and the exit code are journalled (its output may hold anything)
+            sync_failed.append(_("sync-local-setup {project}: exit {code}", project=p["name"], code=r.returncode))
     left, changed_cfg = owners_class(j, pairs, back)
     # back: with what the rollback's first part left (the owner's files it was told no for), and the projects whose
     # setup couldn't be rendered again
@@ -1964,9 +1991,13 @@ def run_steps(j: dict) -> int:
         if step == "stop" and not j["done"]:
             try:
                 do_stop(j)
-            except Refuse:
-                # nothing has moved: the stop itself is rolled back, and the platform runs as before
-                undo_stop(j)
+            except Refuse as e:
+                # nothing has moved: the stop itself is rolled back, and the platform runs as before. A unit that
+                # doesn't start again keeps the migration open (running, the stop not done): --rollback starts it
+                if (failed := undo_stop(j)):
+                    raise Refuse("\n".join([str(e), _("these units didn't start again: {units}; {cli} migrate-names "
+                                                       "--rollback starts them", units="; ".join(failed),
+                                                       cli=names.current("cli"))])) from None
                 j["status"] = "rolled-back"
                 save(j)
                 raise
@@ -2270,26 +2301,33 @@ def _written_by_migration(f: str, before: str, pairs, sha: str | None = None) ->
     return spelled if in_cfg else plain
 
 
-def _align_back(now: str, before: str, written: str, ndl) -> tuple[str, list[int]]:
-    """now with each line still as the migration wrote it (aligned by position against written, difflib) put back as
-    before had it at that position; the others (the owner's since) kept. Returns (that text, the line numbers in it of
-    the owner's lines naming a new path)."""
+def _align_back(now: str, before: str, written: str, ndl) -> tuple[str, list[int], bool]:
+    """now with each line still as the migration wrote it (aligned by position against written, difflib, lines compared
+    without their line endings) put back as before had it at that position, with now's line ending; the others (the
+    owner's since) kept. Returns (that text, the line numbers in it of the owner's lines naming a new path, whether the
+    rewrite made two different lines of before alike: then which is which may be guessed wrong)."""
     import difflib
+
+    def key(line: str) -> str:
+        return line.rstrip("\r\n")
     b, w, n = before.splitlines(True), written.splitlines(True), now.splitlines(True)
     if len(b) != len(w):   # a rewrite that changed the lines (a path holding a line break): nothing put back by
         # position; the lines naming a new path are named for the owner
-        return now, [i for i, line in enumerate(n, 1) if any(rx.search(line) for _o, rx in ndl)]
+        return now, [i for i, line in enumerate(n, 1) if any(rx.search(line) for _o, rx in ndl)], False
+    stood: dict[str, str] = {}
+    alike = any(stood.setdefault(key(wl), key(bl)) != key(bl) for wl, bl in zip(w, b))
     out: list[str] = []
     mine: list[int] = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, w, n, autojunk=False).get_opcodes():
+    sm = difflib.SequenceMatcher(None, [key(x) for x in w], [key(x) for x in n], autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == "equal":
-            out += b[i1:i2]
+            out += [key(b[i]) + n[j][len(key(n[j])):] for i, j in zip(range(i1, i2), range(j1, j2))]
             continue
         for line in n[j1:j2]:
             out.append(line)
             if any(rx.search(line) for _o, rx in ndl):
                 mine.append(len(out))
-    return "".join(out), mine
+    return "".join(out), mine, alike
 
 
 def _lines_not_had(p: pathlib.Path, before: str, ndl) -> str | None:

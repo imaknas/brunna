@@ -560,7 +560,28 @@ Where the build differs from the text above, and why:
   the owner had at that place; a line the owner inserted or changed since is left as it is, and named while it names a
   new path. `_lines_not_had` aligns the file against the text before the same way. Matching lines by their text alone
   (a count of each) swapped two lines alike but for the path: the owner's own new-path line turned back and the
-  migration's kept.
+  migration's kept. Lines are compared without their line endings, and the file is read with them as they are (it
+  was read with Python's newline translation, so a CRLF file never matched its hash and came back with LF). Two
+  different lines of before that the rewrite made alike may be guessed wrong in a file changed since (the owner
+  deleted one of them, say): the file is named for the owner to check.
+- **An owner's edit between a stop and the `--resume`.** The journal kept the first text before an owner's file and the
+  hash of the last write, so a file the forward run wrote, the owner then added a line to, and the resume wrote again
+  matched its hash on rollback and got the first text whole: the owner's line was lost, and the rollback said
+  `rolled-back`. Now a journalled file whose text isn't what the journal says was written gets a text before made
+  again by position (the first one, with the owner's lines since). A project's tool file and a user-level file are
+  journalled by hash only and turned back path by path, so an owner's line naming an old path survives them (the
+  resume rewrote it, the rollback turns it back); an owner's line naming a new path added between the stop and the
+  rollback is turned back with the rest, as for any change since (said as such).
+- **The MCP registration again after a stop.** A registration under the new name already there isn't made again
+  (the tool refuses a name it has), and a removal of one already gone isn't run. The forward run journals the old
+  registration's command (`owners.mcp_words`, its words only), and the rollback registers the old name with it, its
+  new paths turned back, so the owner's registration comes back as it was, not as this release would make it. The
+  files holding the coding agents' per-folder entries are journalled (`owners.entry_files`): a `--resume` after the
+  entries moved found none pending and rewrote the checkout's paths in the rest of `~/.claude.json` (the MCP
+  server's command among them), which a run that didn't stop leaves.
+- **The first stop refused, a unit not started again**: `undo_stop` says each unit that doesn't start, and the journal
+  isn't closed as `rolled-back` while one is down (`--rollback` starts it). A `sync-local-setup` that fails in the
+  render back is journalled by project and exit code only; its output is said, never journalled.
 - **The owner's rules files in linked worktrees** are asked about like the checkout's and each project's: the
   inventory read them, the plan listed them as the owner's, and the render didn't offer them, so `--verify` failed on
   them.
@@ -579,16 +600,25 @@ Where the build differs from the text above, and why:
   points at a folder that isn't there.
 - **The runtime ratchet.** `migrate-names`' own `--resume` flag, in `bin/migrate_names.py` and `bin/migrate_paths.py`,
   isn't a coding agent's and is left out of `tests/test_runtime_boundary.py`'s count; the baseline stays.
-- **A crash at any point.** `BRUNNA_MIGRATE_CRASH_AT=<n>` with `BRUNNA_MIGRATE_CRASH_LOG=<file>` (honoured only under
-  a HOME that isn't the account's, carried across the run's own execs) ends the process at once, as a kill would,
-  before the n-th journal save, file write, rename or call of the platform's own command (one inside another, a save's
-  own write, isn't a point of its own); `0` only counts them. The fixture's forward run has 117 (57 saves, 42 writes,
-  10 renames, 4 calls, 4 replaces), its rollback 78.
+- **A crash at any point.** `BRUNNA_MIGRATE_CRASH_AT=<n>` with `BRUNNA_MIGRATE_CRASH_LOG=<file>` (`bin/crash_points.py`,
+  honoured only under a HOME that isn't the account's, carried across the run's own execs and into the
+  `user-settings --update --every-runtime` child, which arms its own file writes) ends the process at once, as a kill
+  would, before the n-th journal save, file write, rename, removal or link, call of the platform's own command, or
+  call of a tool (a commit, `sync-local-setup`, an MCP registration); a child that reached the n-th ends its parent
+  as soon as it returns. One inside another (a save's own write) isn't a point of its own; `0` only counts them.
   `tests/test_migrate_names_faults.py` (slow: `BRUNNA_MIGRATE_FAULTS=all`, or a step) kills a forward `--apply` at
-  each point on one fixture (an owner's file, a project's own tool file, both coding agents' user-level hooks, units,
-  a bus) and then both resumes it (verified, every unit running, the hooks current and trusted) and rolls it back
-  (`rolled-back` with the tracked files byte for byte as they were, Claude Code's `~/.claude.json` by its content
-  since both ways rewrite it as Claude Code writes it, or `rolled-back-except` naming every one that differs); and kills a `--rollback` at each of its points, then runs it again.
+  each point on one fixture (an owner's file, a project's own tool file, both coding agents' user-level hooks, the
+  MCP server registered under the old name through a stand-in `claude` command, units, a bus), each crash checked to
+  be the counted run's same point, and then both resumes it (verified, every unit running, the hooks current and
+  trusted, the tool file and the MCP registration as the migration makes them) and rolls it back (`rolled-back`, exit
+  0, nothing else allowed in this fixture: the folders back, every unit running, the hooks current and trusted, the
+  MCP server under the old name with its own command, the tracked files byte for byte as they were, Claude Code's
+  `~/.claude.json` by its content since both ways rewrite it as Claude Code writes it). Every third point has the
+  owner's edits between the crash and the next run (a line in the owner's file, a key in the tool file: both
+  survive), every fifth a chain through the resume to a rollback; one run answers no to the owner's files. It kills a
+  `--rollback` at each of its points, then runs it again. Five fixed points that cover the windows (inside the child
+  between Codex's `hooks.json` and `config.toml`, between the MCP registrations, the owner's file's write, the tool
+  file's write unjournalled, a link of the render) run in the gate: `tests/test_migrate_names_faults_gate.py`.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
   `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,

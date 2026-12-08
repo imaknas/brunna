@@ -140,5 +140,8 @@
  "{file}: your lines {lines} name a new path; change them by hand": "{file}:你的第 {lines} 行寫著新路徑;請手動改",
  "{label}: the service manager didn't answer ({error}); nothing more is done until it does": "{label}:服務管理器沒有回答({error});在它回答之前不再做任何事",
  "{where} can't be read ({what}): the platform writes it again, but nothing could check it before or after; make it readable or move it aside first": "{where} 讀不到({what}):平台會重寫它，但前後都沒辦法檢查;先讓它可讀，或先移到旁邊",
- "the service manager didn't answer whether it runs": "服務管理器沒有回答它是否在跑"
+ "the service manager didn't answer whether it runs": "服務管理器沒有回答它是否在跑",
+ "{file}: the migration made two of your lines alike and you changed the file since; check those lines by hand": "{file}:遷移把你的兩行改成一樣，而你之後又改過這個檔;請手動檢查那幾行",
+ "sync-local-setup {project}: exit {code}": "sync-local-setup {project}:結束碼 {code}",
+ "these units didn't start again: {units}; {cli} migrate-names --rollback starts them": "這些 unit 沒有重新啟動:{units};{cli} migrate-names --rollback 會啟動它們"
 }
