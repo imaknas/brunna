@@ -324,7 +324,17 @@ class FaultBase(e2e.Base):
                      and not x.startswith("notes (") and not any(str(f) in x for f in self.may_note)]
             self.assertFalse(stray, f"{where}: a note for a file nobody else changed\n{out[-2000:]}")
 
+    def mcp_noted(self) -> None:
+        """A file the coding agent's own MCP command changed (it records no intent: the contract, 2) is turned back in
+        place with a note, once the migration has begun that step (before the crash, or in the resume before a chained
+        rollback); no other."""
+        if getattr(self, "may_note", None) is not None:
+            j = self.journal_or_none() or {}
+            begun = isinstance(((j.get("owners") or {}).get("mcp")), list)
+            self.may_note = [str(self.home / ".claude.json")] if begun else []
+
     def rollback(self, where: str) -> None:
+        self.mcp_noted()
         rc, out = self.run_cli("--rollback") if self.journal_or_none() else (0, "")
         self.assertRolledBackFully(where, rc, out)
 
@@ -344,11 +354,7 @@ class FaultBase(e2e.Base):
             self.owner_edits()
             where += " + the owner's edits" + (" (after the render)" if late else "")
         else:
-            # a file the coding agent's own MCP command changed (it records no intent: the contract, 2) is turned back
-            # in place with a note, once the migration has begun that step; no other
-            j = self.journal_or_none() or {}
-            begun = isinstance(((j.get("owners") or {}).get("mcp")), list)
-            self.may_note = [str(self.home / ".claude.json")] if begun else []
+            self.may_note = []   # which, said when the rollback begins (mcp_noted)
         crashed = self.snapshot("crashed")
         for then in ("resume", "rollback"):
             self.back_to(crashed)
