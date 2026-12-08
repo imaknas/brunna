@@ -423,7 +423,7 @@ Where the build differs from the text above, and why:
     result after; a file the run didn't change leaves the journal, and a run stopped inside this keeps the first hash.
     A forward run stopped inside this (a file journalled with no hash after, Codex's `hooks.json` written but not
     yet its trust) runs the update again on `--resume` without asking, though no old path may be left to find; the
-    hashes after are written only once `--update` exits 0 and every installed runtime's hooks are current and
+    hashes after are written only once `--update` exits 0 and every runtime's hooks are current and
     trusted (`runtime_ports.user_hooks_behind`, the adapters' `user_refresh(False)` and optional `user_untrusted()`),
     so a run that isn't done is done again. `--verify` fails while any of them isn't. The rollback turns the new paths
     back to the old ones throughout each journalled file, the exact inverse of the forward rewrite (the preflight
@@ -448,9 +448,8 @@ Where the build differs from the text above, and why:
 - **A rollback never says "rolled back" over what it left.** What its first part left (an owner's file it was told
   no for, `rollback_left`), what its render left, a coding agent's records of the checkout it couldn't move back and
   a unit that didn't start go into one list; with anything on it the status is `rolled-back-except` and the run ends
-  with "rolled back, except" and the list, exit 2 (as a failed `--verify`). `--verify` and `--rollback` then look
-  again on the instance as it is: a user-level or owner's file still naming a new path, the MCP server still under
-  the new name where the migration moved it, the hooks not current or trusted, a unit of the platform's not running.
+  with "rolled back, except" and the list, exit 2 (as a failed `--verify`). The list is what was said and
+  passed over together with the look `--verify` and `--rollback` then take again on the instance as it is (below).
   Nothing found moves the status to `rolled-back`; otherwise the new list is said, exit 2. Doctor's names row says
   what is left while it is. The instance runs on the old names again, so no migration counts as open
   (`migrate_paths.CLOSED`).
@@ -482,6 +481,37 @@ Where the build differs from the text above, and why:
   state as one does: every unit file there when the migration first looks is loaded, one written later isn't until it
   is started. `--verify` asks about every unit of the platform's there now, the watchdog included, not only those step
   2 stopped, and a failed start of the watchdog counts as any other.
+- **The user-level hooks are looked at wherever they are installed**, not only for the runtimes in use.
+  `settings_files()`, the MCP registrations and the coding agents' records already cover every runtime the platform
+  knows; `user-settings --update` and `runtime_ports.user_hooks_behind()` covered only `installed()`, so a runtime's
+  hooks the owner installed and no longer uses (Codex's) were rewritten by the migration but neither updated nor
+  trusted again. `user_hooks_behind()` now goes over every runtime with `user_refresh`, and each such adapter declares
+  `user_untrusted()` (Claude Code's says `None`: it has no trust step). The migration runs `user-settings --update
+  --every-runtime`, a mode only `migrate-names` uses; `brunna upgrade`'s `--update` is as it was. The preflight
+  refuses while any of them is behind or untrusted, naming it, so the hashes after are taken over a clean start; and
+  a user-level settings file that already names a new path is refused with the file and the entries (at most 8,
+  paths only), saying the platform doesn't clear them.
+- **A rollback's end, `--verify` and `--rollback` on `rolled-back-except` take one look** (`leftovers`), so every
+  kind on the list is one the look finds again, and a look with nothing changed finds it still:
+  - the user-level files (every runtime's `settings_files()`) and the owner's files at their old paths (the journal
+    keys them by the new, so they are mapped back), for a new path;
+  - the MCP server still under the new name where the migration moved it; the hooks of every runtime, current and
+    trusted;
+  - the coding agents' records of the checkout, moved back again (`folder_moved(new, old)` over `records_moved`) and
+    kept on the list while that fails (`records_left`);
+  - what the platform renders and writes, as `--verify` looks at the forward render: `names_inventory.scan(...,
+    back=<the new paths' needles>)` reads the same files (the checkout's and its worktrees' configs and links, the
+    rules blocks, the rendered state, the units, the wrappers, the projects' tool settings, rules blocks, links and
+    hooks) where the rollback put them back, without the forward run's own rules (folders and refs still to move, the
+    old command's wrapper, the owner's files) and keeping only the platform's classes. Before this, a failed
+    `sync-local-setup` in the render back was said and dropped, and nothing looked at the render back at all;
+  - the units, by the check `--verify` makes (`units_not_running`: one stopped for the migration not there again in
+    either spelling, one there not running, one whose start failed). The rollback's end and its look again had only
+    the second.
+
+  A rollback refused at the folder check with nothing undone is given up (`abandon_rollback`) and says `--resume`
+  is open. An owner's file the forward run stopped inside (no hash after) is said as such on rollback, not "changed
+  since". Doctor's names row says when the journal can't be read.
 - **The watchdog's alert** for a half-done migration names the command by its full path in the checkout that holds it
   now (the journal's plan, new or old): stopped between the checkout's rename and its link, the command on `PATH`
   points at a folder that isn't there.

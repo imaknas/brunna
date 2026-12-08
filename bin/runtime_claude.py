@@ -2504,6 +2504,11 @@ def user_refresh(apply: bool) -> list[str]:
     return [_("the worktree hooks in {file}", file=path)]
 
 
+def user_untrusted() -> str | None:
+    """runtime_ports.user_hooks_behind: Claude Code runs a user-level hook without a trust step of its own."""
+    return None
+
+
 def user_cleanup(apply: bool) -> list[str]:
     """agenthub uninstall, user level (only on the owner's own yes): the worktree hooks merge-hook-settings.py --worktree
     put in the user's settings for this hub. What there is (or was) to remove."""

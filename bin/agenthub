@@ -2274,8 +2274,9 @@ def names_row() -> tuple[str, str, str]:
     import names_inventory
     try:
         jr = migrate_paths.read_journal() or {}
-    except ValueError:
-        jr = {}
+    except (OSError, ValueError) as e:
+        return "warn", _("names: the migration's journal {journal} can't be read: {error}",
+                         journal=migrate_paths.journal_path(), error=f"{type(e).__name__}: {e}"[:200]), ""
     if jr.get("status") == "rolled-back-except":
         left = jr.get("left") or []
         return "warn", _("names: the rollback of the migration left {n} {n:thing|things} to change by hand: {first}",
@@ -3439,13 +3440,15 @@ def cmd_user_settings(argv: list[str]) -> int:
         return user_install(argv[argv.index("--runtime") + 1])
     if len(argv) == 4 and argv[0] == "--trust" and argv[2] == "--runtime":
         return user_trust(argv[1], argv[3])
-    if argv not in ([], ["--update"]):
+    if argv not in ([], ["--update"], ["--update", "--every-runtime"]):
         print(_("usage: {cli} user-settings [--update] | --install --runtime <name> | --trust <project> --runtime <name>",
                 cli=names.current("cli")), file=sys.stderr)
         return 2
     import runtime_ports
-    apply, rc = argv == ["--update"], 0
-    for name in runtime_ports.installed():
+    apply, rc = argv[:1] == ["--update"], 0
+    # --every-runtime (migrate-names only): every runtime the platform knows, wherever the owner installed its hooks,
+    # in runtime.installed or not (the migration rewrites them all); upgrade and the owner's --update keep to installed
+    for name in (list(runtime_ports.RUNTIMES) if "--every-runtime" in argv else runtime_ports.installed()):
         fn = getattr(runtime_ports._module(name), "user_refresh", None)
         if not fn:
             continue

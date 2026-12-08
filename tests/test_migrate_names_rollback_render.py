@@ -109,5 +109,50 @@ class RollbackAfterRender(Base):
         self.assertEqual(sorted(set(found)), [])
 
 
+class Leftovers(Base):
+    def test_an_owners_file_left_naming_the_new_path_is_found_again_until_it_is_put_right(self):
+        """The owner says no to an owner's file changed since the migration: the rollback says it is left, and --verify
+        looks at it where it is after the rollback (its journal key is the path the forward render found it at)."""
+        h = self.home
+        (h / OLD / "CLAUDE.local.md").write_text(f"see {h / OLD}/docs\n")
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        f = h / NEW / "CLAUDE.local.md"
+        f.write_text(f.read_text() + "my line\n")
+        rc, out = self.migrate("--rollback", answers=["n"])
+        self.assertEqual(rc, 2, out)
+        j = self.journal()
+        self.assertEqual(j["status"], "rolled-back-except")
+        back = h / OLD / "CLAUDE.local.md"
+        self.assertIn(str(back), j["left"])
+        cli = [str(h / OLD / "bin" / "brunna"), "migrate-names", "--verify"]
+        rc, out = mf.with_terminal(cli, self.i.env, cwd=str(h))
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(self.journal()["status"], "rolled-back-except", "still names the new path: still left")
+        back.write_text(back.read_text().replace(str(h / NEW), str(h / OLD)))
+        rc, out = mf.with_terminal(cli, self.i.env, cwd=str(h))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.journal()["status"], "rolled-back")
+
+    def test_codex_hooks_of_a_runtime_not_in_use_are_trusted_after_the_migration(self):
+        """Codex's hooks installed by the owner while Codex isn't in runtime.installed: the migration rewrites
+        hooks.json, so it must make their trust again too, and --verify checks it."""
+        h = self.home
+        r = mf.run([str(h / OLD / "bin" / "brunna"), "user-settings", "--install", "--runtime", "codex"], self.i.env,
+                   cwd=str(h), check=False)
+        self.assertTrue((h / ".codex" / "hooks.json").is_file(), r.stdout + r.stderr)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"~/{NEW}/bin/", (h / ".codex" / "hooks.json").read_text())
+        # trusted as the new commands, asked of Codex's adapter itself
+        r = mf.run([str(h / NEW / "bin" / "py"), "-c", "import sys; sys.path.insert(0, 'bin'); import runtime_codex; "
+                    "print(runtime_codex.user_untrusted() or 'trusted')"], self.i.env, cwd=str(h / NEW))
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "trusted", r.stdout + r.stderr)
+        rc, out = self.migrate("--verify")
+        self.assertEqual(rc, 0, out)
+        r = mf.run([str(h / NEW / "bin" / "brunna"), "doctor"], self.i.env, cwd=str(h), check=False)
+        self.assertNotIn("aren't trusted", r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

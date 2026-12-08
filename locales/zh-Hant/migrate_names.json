@@ -119,9 +119,10 @@
  "{tool}: its records of the checkout's folder weren't moved back: {error}": "{tool}:它對 checkout 資料夾的紀錄沒有搬回去:{error}",
  "the MCP server registered as {name} in {tools}": "在 {tools} 裡以 {name} 登記的 MCP server",
  "✓ rolled back: nothing is left": "✓ 已經還原：沒有剩下要處理的",
- "a unit didn't start: {what}": "有個 unit 沒有啟動:{what}",
  "{file} names a new path ({what})": "{file} 寫著新的路徑({what})",
- "a unit isn't running: {label}": "有個 unit 沒在跑:{label}",
- "{file} names a new path already ({what}): a rollback couldn't tell it from the migration's; change it by hand": "{file} 已經寫著新的路徑({what}):回復時分不出它和遷移改的，請先手動改掉",
- "user settings": "使用者設定"
+ "user settings": "使用者設定",
+ "your coding agents' user settings: {what}; put it right first ({cli} user-settings --update --every-runtime, or by hand)": "你的 coding agent 使用者設定:{what};請先把它弄好({cli} user-settings --update --every-runtime,或手動改)",
+ "{file} names a new path already ({what}: {entries}); a rollback couldn't tell it from the migration's. The platform doesn't clear these (an entry of a folder that is gone, a worktree from an earlier rolled-back run, say); remove them by hand": "{file} 已經寫著新的路徑({what}:{entries}),回復時分不出它和遷移改的。平台不會清掉這些(例如已經不在的資料夾、之前回復過的那次遷移留下的 worktree 的設定),請手動移除",
+ "  {file}: the migration stopped while changing it; its paths are turned back": "  {file}:遷移在改它的時候中斷了;會把裡面的路徑改回去",
+ "Nothing is undone yet: --resume would go on with the migration instead": "還沒有復原任何東西:改用 --resume 會繼續把搬遷做完"
 }

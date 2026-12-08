@@ -486,18 +486,21 @@ def settings_files() -> list[str]:
 
 
 def user_hooks_behind() -> list[str]:
-    """For each installed runtime, what of the platform's user-level hooks the owner installed isn't current: from
-    another hub location or an earlier version (user_refresh(False)), or not trusted by the tool (the optional adapter
-    function user_untrusted() -> why or None). [] when every one is current, or none is installed. brunna
-    migrate-names checks it after its user-settings --update and in --verify."""
+    """For every runtime the platform knows, wherever the owner installed its user-level hooks (whether or not it is in
+    runtime.installed: an adapter says nothing where they aren't), what isn't current: from another hub location or an
+    earlier version (user_refresh(False)), or not trusted by the tool (user_untrusted() -> why or None). An adapter with
+    user_refresh declares user_untrusted too, None for a tool with no trust step (tests/test_runtime_ports_features).
+    [] when every one is current, or none is installed. brunna migrate-names checks it before it begins, after its
+    update (user-settings --update --every-runtime) and in --verify."""
     out = []
-    for name in installed():
+    for name in RUNTIMES:
         try:
             mod = _module(name)
             refresh = getattr(mod, "user_refresh", None)
-            out += [f"{name}: {what}" for what in (refresh(False) if callable(refresh) else [])]
-            untrusted = getattr(mod, "user_untrusted", None)
-            if callable(untrusted) and (why := untrusted()):
+            if not callable(refresh):
+                continue
+            out += [f"{name}: {what}" for what in refresh(False)]
+            if (why := mod.user_untrusted()):
                 out.append(f"{name}: {why}")
         except Exception as e:   # noqa: BLE001 (a runtime that can't say is one that isn't current)
             out.append(f"{name}: {type(e).__name__}: {e}"[:300])

@@ -426,8 +426,15 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
         news = [(new, old) for _k, old, new in inv.moving(plan)]
         for f in runtime_ports.settings_files():
             for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(news)):
-                why.append(_("{file} names a new path already ({what}): a rollback couldn't tell it from the "
-                             "migration's; change it by hand", file=f, what=h["what"]))
+                why.append(_("{file} names a new path already ({what}: {entries}); a rollback couldn't tell it from "
+                             "the migration's. The platform doesn't clear these (an entry of a folder that is gone, "
+                             "a worktree from an earlier rolled-back run, say); remove them by hand", file=f,
+                             what=h["what"], entries=", ".join(new_paths_in(pathlib.Path(f), news)) or "-"))
+        # the platform's hooks in the user's settings, current and trusted before the migration rewrites them: one that
+        # isn't (or can't be checked) can't be told apart afterwards
+        for w in runtime_ports.user_hooks_behind():
+            why.append(_("your coding agents' user settings: {what}; put it right first ({cli} user-settings "
+                         "--update --every-runtime, or by hand)", what=w, cli=names.current("cli")))
         why += checkout_entry_errors(plan)
         v = plan.get("venv") or {}
         if v.get("new") and v.get("old"):
@@ -1130,7 +1137,9 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                     if not p.is_file():
                         put_back.append(f)
                         continue
-                    if _sha_file(p) != rec.get("after"):
+                    if "after" not in rec:
+                        say(_("  {file}: the migration stopped while changing it; its paths are turned back", file=f))
+                    elif _sha_file(p) != rec["after"]:
                         say(_("  {file} changed since the migration: its paths are turned back all the same", file=f))
                     if (why := rewrite_user_file(p, pairs_for(f))):
                         say(_("  ✗ {what}", what=why))
@@ -1278,7 +1287,7 @@ def undo_owner_files(j: dict) -> list[str]:
         if ask(_("{file} changed since the migration; change it so?", file=p)):
             hubconf.write_atomic(p, turned, mode=os.stat(p).st_mode & 0o7777)
         else:
-            left.append(str(p))
+            left.append(mp.rewrite(str(p), back))   # where it is once the rollback has moved everything back
     return left
 
 
@@ -1328,7 +1337,8 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
 def user_update(left: list[str]) -> bool:
     """user-settings --update, then the hooks checked: each installed runtime's current and trusted. What isn't, said
     and put in left; True when anything is."""
-    r = _hub("user-settings", "--update", write_only=False)
+    # every runtime's, wherever the owner installed its hooks (the migration rewrote them all, runtime.installed or not)
+    r = _hub("user-settings", "--update", "--every-runtime", write_only=False)
     out = []
     if r.returncode != 0:
         out.append(_("{cli} user-settings --update: {error}", cli=names.current("cli"),
@@ -1440,6 +1450,20 @@ def _env_spelling(text: str, back: bool) -> str:
     if back:
         return text
     return re.sub(r"\b(?:" + "|".join(map(re.escape, olds)) + r")(?=[A-Z][A-Z_]*)", names.ENV_NEW, text)
+
+
+def new_paths_in(f: pathlib.Path, news) -> list[str]:
+    """The paths in f under a new path (an entry's folder, a hook's script): the paths only, never the rest of a line."""
+    import re
+    try:
+        text = f.read_text()
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for new, _old in news:
+        for m in re.finditer(re.escape(new) + r"(?![\w.-])[^\s\"',\]}]*", text):
+            out.append(m.group(0))
+    return list(dict.fromkeys(out))[:8]
 
 
 def _needles(pairs):
@@ -1599,22 +1623,7 @@ def verify(j: dict | None) -> int:
             if old_py + "/" in text:
                 bad.append(inv.hit("rewritten", f, _("names the old venv's interpreter")))
     if j:
-        units = Units()
-        there = set(units.platform())
-        for label in j.get("units") or []:
-            if not any(s in there for s in names.unit_spellings(label)):
-                bad.append(inv.hit("unknown", inv.unit_folder() / label, _("a unit stopped for the migration isn't "
-                                                                           "there again")))
-        # every unit of the platform's now there, the watchdog included, save the ones the owner had stopped
-        for label in sorted(there):
-            if other_spelling(label) or owner_off(j, label) or units.loaded(label):
-                continue
-            why = next((f for f in j.get("start_failed") or [] if f.startswith(label + ":")), "")
-            bad.append(inv.hit("unknown", label, _("the service manager doesn't run it: {why}", why=why or "-")))
-        for f in j.get("start_failed") or []:
-            if f.split(":", 1)[0] not in there:
-                bad.append(inv.hit("unknown", f.split(":", 1)[0], _("the service manager doesn't run it: {why}",
-                                                                    why=f)))
+        bad += [inv.hit("unknown", where, what) for where, what in units_not_running(j)]
     if j and plan["venv"].get("new") and (gap := apparmor_gap(os.path.join(plan["venv"]["new"], mp.VENV_PY))):
         bad.append(inv.hit("unknown", "AppArmor", gap))
     if j and (j.get("answers") or {}).get("checkout") and "rollback" not in j:
@@ -1659,6 +1668,28 @@ CLASS_TEXT = {
     "owner's": _("yours: shown and asked"), "foreign": _("not the platform's: left, for you to look at"),
     "history": _("kept"), "unknown": _("refuses"),
 }
+
+
+def units_not_running(j: dict) -> list[tuple[str, str]]:
+    """(where, why) of each unit of the platform's that isn't running as it should: one stopped for the migration that
+    isn't there again (in either spelling), one there that the service manager doesn't run (the watchdog included,
+    save the ones the owner had stopped), one whose start failed. The same for --verify, a rollback's end and its
+    look again."""
+    units = Units()
+    there = set(units.platform())
+    out = []
+    for label in j.get("units") or []:
+        if not any(s in there for s in names.unit_spellings(label)):
+            out.append((str(inv.unit_folder() / label), _("a unit stopped for the migration isn't there again")))
+    for label in sorted(there):
+        if other_spelling(label) or owner_off(j, label) or units.loaded(label):
+            continue
+        why = next((f for f in j.get("start_failed") or [] if f.startswith(label + ":")), "")
+        out.append((label, _("the service manager doesn't run it: {why}", why=why or "-")))
+    for f in j.get("start_failed") or []:
+        if f.split(":", 1)[0] not in there:
+            out.append((f.split(":", 1)[0], _("the service manager doesn't run it: {why}", why=f)))
+    return out
 
 
 def show_plan(plan: dict, hits: list[dict]) -> None:
@@ -1847,6 +1878,10 @@ def cmd_rollback() -> int:
         for key in ("evals", "bus"):
             if key in j["done"] or j.get("doing") == key:
                 if (why := folder_back_blocked(j, key)):
+                    if not j.get("rollback_undone"):
+                        abandon_rollback(j)   # nothing undone: given up, so --resume stays open too
+                        why = "\n".join([why, _("Nothing is undone yet: --resume would go on with the migration "
+                                                 "instead")])
                     raise Refuse(why)
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
@@ -1905,10 +1940,9 @@ def cmd_rollback() -> int:
         for o, n in j.get("records_moved") or []:
             runtime_ports.folder_moved(n, o, errors=errs)
         for e in errs:
-            why = _("{tool}: its records of the checkout's folder weren't moved back: {error}", tool=e["runtime"],
-                    error=e["error"][:300])
-            say(f"  {why}")
-            j["left"] = [*(j.get("left") or []), why]
+            say(f"  {records_left(e)}")
+            j["left"] = [*(j.get("left") or []), records_left(e)]
+        j["records_left"] = bool(errs)   # --verify moves them again
         # a folder made under the new checkout after the migration (a new worktree) was never journalled: its records
         # stay under its new path, which no folder has now
         say(_("  your coding agents' records of folders made under {new} after the migration (a new worktree's "
@@ -1918,7 +1952,9 @@ def cmd_rollback() -> int:
     hubconf.migrated_stamp().unlink(missing_ok=True)
     say(_("start:"))
     do_start(j)
-    j["left"] = [*(j.get("left") or []), *(_("a unit didn't start: {what}", what=f) for f in j.get("start_failed") or [])]
+    # what was said and passed over, with the same look --verify and --rollback take again: each kind on the list is
+    # one that look finds, so a look with nothing changed finds it still
+    j["left"] = list(dict.fromkeys([*(j.get("left") or []), *leftovers(j)]))
     # never "rolled back" over what was left: said, and kept as the status --rollback and --verify report
     j["status"] = "rolled-back-except" if j.get("left") else "rolled-back"
     j["done"] = []
@@ -1944,7 +1980,8 @@ def leftovers(j: dict) -> list[str]:
     ndl = _needles(news)
     out = []
     files = list(runtime_ports.settings_files())
-    files += list((j.get("rewrites") or {}).get("owner_files") or {})   # at their old paths again
+    # the owner's files were journalled where the forward render found them (at the new paths): at the old ones again
+    files += [mp.rewrite(f, news) for f in (j.get("rewrites") or {}).get("owner_files") or {}]
     for f in dict.fromkeys(files):
         for h in inv._file_hits(pathlib.Path(f), "owner's", ndl):
             out.append(_("{file} names a new path ({what})", file=f, what=h["what"]))
@@ -1952,11 +1989,25 @@ def leftovers(j: dict) -> list[str]:
     if isinstance(moved, list) and (still := sorted(set(mcp_moves(names.new("cli"))) & set(moved))):
         out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
     out += [_("your coding agents' user settings: {what}", what=w) for w in runtime_ports.user_hooks_behind()]
-    units = Units()
-    for label in units.platform():
-        if not other_spelling(label) and not owner_off(j, label) and not units.loaded(label):
-            out.append(_("a unit isn't running: {label}", label=label))
-    return out
+    if j.get("records_left"):
+        # the coding agents' records the rollback couldn't move back: moved again (a record already back is left
+        # alone), and what still fails is still left
+        errs: list[dict] = []
+        for o, n in j.get("records_moved") or []:
+            runtime_ports.folder_moved(n, o, errors=errs)
+        out += [records_left(e) for e in errs]
+        j["records_left"] = bool(errs)
+    # what the platform renders and writes (links, repos' configs, rules blocks, units, wrappers, the projects' tool
+    # settings and hooks), looked at where the rollback put it back, as --verify looks at it after the forward run
+    for h in inv.scan(j["plan"], back=ndl):
+        out.append(_("{file} names a new path ({what})", file=h["where"], what=h["what"]))
+    out += [f"{where}: {what}" for where, what in units_not_running(j)]
+    return list(dict.fromkeys(out))
+
+
+def records_left(e: dict) -> str:
+    return _("{tool}: its records of the checkout's folder weren't moved back: {error}", tool=e["runtime"],
+             error=e["error"][:300])
 
 
 def recheck_left(j: dict) -> int:

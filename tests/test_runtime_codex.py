@@ -106,9 +106,40 @@ class Home(unittest.TestCase):
 
 
 class UserHooks(Home):
+    def test_the_migrations_update_reaches_codex_when_it_isnt_in_use(self):
+        """user-settings --update keeps to runtime.installed (upgrade's, unchanged); --every-runtime (migrate-names)
+        brings Codex's hooks and their trust to this checkout wherever they are installed."""
+        import runtime_ports
+        import migrate_names
+        ah = migrate_names._agenthub()
+        with mock.patch.object(hubconf, "MAIN", self.tmp / "old"):
+            runtime_codex.user_install(True)
+        before = (self.home / "hooks.json").read_text()
+        with mock.patch.object(runtime_ports, "installed", return_value=["claude"]), \
+                mock.patch("runtime_claude.user_refresh", return_value=[]):
+            ah.cmd_user_settings(["--update"])
+            self.assertEqual((self.home / "hooks.json").read_text(), before, "not in use: --update leaves it")
+            self.assertEqual(ah.cmd_user_settings(["--update", "--every-runtime"]), 0)
+            self.assertEqual(runtime_ports.user_hooks_behind(), [])
+        self.assertIn(str(self.hub), (self.home / "hooks.json").read_text())
+
+    def test_the_migrations_update_adds_nothing_where_codex_hooks_arent_installed(self):
+        """--every-runtime reaches every runtime the platform knows, but only where the owner installed its hooks:
+        a Codex home with none gets nothing (AGENTS.md, user-level tool settings)."""
+        import runtime_ports
+        import migrate_names
+        ah = migrate_names._agenthub()
+        cfg = self.home / "config.toml"
+        cfg.write_text('model = "mine"\n')
+        before = sorted((p.name, p.read_bytes()) for p in self.home.iterdir())
+        with mock.patch.object(runtime_ports, "installed", return_value=["claude"]), \
+                mock.patch("runtime_claude.user_refresh", return_value=[]):
+            self.assertEqual(ah.cmd_user_settings(["--update", "--every-runtime"]), 0)
+        self.assertEqual(sorted((p.name, p.read_bytes()) for p in self.home.iterdir()), before)
+
     def test_hooks_installed_but_untrusted_are_behind_through_the_neutral_port(self):
         import runtime_ports
-        with mock.patch.object(runtime_ports, "installed", return_value=["codex"]):
+        with mock.patch("runtime_claude.user_refresh", return_value=[]):
             self.assertEqual(runtime_ports.user_hooks_behind(), [], "none installed: nothing behind")
             runtime_codex.user_install(True)
             self.assertEqual(runtime_ports.user_hooks_behind(), [])

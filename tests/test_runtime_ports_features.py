@@ -157,5 +157,16 @@ class ThrowawayOnlyRuntimes(unittest.TestCase):
         self.assertTrue(all(ok for _f, ok, _m in runtime_ports.feature_table("claude")))
 
 
+class UserTrustDeclared(unittest.TestCase):
+    def test_an_adapter_with_user_hooks_says_whether_the_tool_trusts_them(self):
+        """runtime_ports.user_hooks_behind: an adapter with user_refresh declares user_untrusted too (None for a tool
+        with no trust step), never left implicit."""
+        import runtime_ports
+        for name in runtime_ports.RUNTIMES:
+            mod = runtime_ports._module(name)
+            if callable(getattr(mod, "user_refresh", None)):
+                self.assertTrue(callable(getattr(mod, "user_untrusted", None)), name)
+
+
 if __name__ == "__main__":
     unittest.main()

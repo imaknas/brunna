@@ -443,12 +443,21 @@ class Undo(Base):
         text = f"@{self.new}/config/AGENTS.local.md\nmy line, added after\n"
         f = self.owner_file(text)
         with mock.patch.object(mn, "ask", return_value=False):
-            self.assertEqual(mn.undo_owner_files(self.j), [str(f)])
+            left = mn.undo_owner_files(self.j)
+        # named where it will be once the rollback has moved everything back (the list is read after that)
+        self.assertEqual(left, [str(self.old / "workspace" / "CLAUDE.local.md")])
         self.assertEqual(f.read_text(), text)
 
 
 class RollbackState(Base):
     """What a rollback keeps in the journal of itself: nothing once it is given up, and nothing before its refusals."""
+    def setUp(self):
+        super().setUp()
+        # the platform's rendered files, looked at again after a rollback (inv.scan's back mode): none by default
+        p = mock.patch.object(mn.inv, "scan", return_value=[])
+        self.scan = p.start()
+        self.addCleanup(p.stop)
+
     def journal(self, **kw) -> dict:
         j = {"status": "running", "plan": {"checkout": {"old": "/h/co"}}, "done": ["stop", "repos", "bus"],
              "answers": {}, **kw}
@@ -609,7 +618,74 @@ class RollbackState(Base):
             mn.cmd_rollback()
         us.assert_not_called()
         self.assertIn(str(old), str(cm.exception))
-        self.assertFalse(mp.read_journal().get("rollback_undone"), "nothing undone")
+        j = mp.read_journal()
+        self.assertFalse(j.get("rollback_undone"), "nothing undone")
+        self.assertNotIn("rollback", j, "given up: --resume stays open")
+        self.assertIn("--resume", str(cm.exception), "and the refusal says so")
+
+    def recheck(self, j, moved=lambda n, o, errors: None, files=()):
+        units = mock.Mock(platform=lambda: [])
+        with mock.patch("runtime_ports.settings_files", return_value=list(files)), \
+                mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                mock.patch("runtime_ports.folder_moved", side_effect=moved), \
+                mock.patch.object(mn, "mcp_moves", return_value=[]), mock.patch.object(mn, "Units", return_value=units), \
+                mock.patch.object(mn, "save"), mock.patch.object(mn, "say"):
+            return mn.recheck_left(j)
+
+    def test_a_rendered_file_naming_a_new_path_is_found_by_the_rollback_and_again(self):
+        """The render back is looked at as --verify looks at the forward render: a link, a repo's config, a rules
+        block or a unit the rollback left naming a new path is on the list at its end, and found again after."""
+        self.journal(rollback="paths-undone", plan={"checkout": {"old": "/h/co", "new": "/h/co2"}, "bus": {}},
+                     rollback_pairs=[["/h/co", "/h/co2"]])
+        self.scan.return_value = [{"cls": "rewritten", "where": "/h/co/.git/config", "what": "line 3"}]
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "do_render"), mock.patch.object(mn, "do_start"), \
+                mock.patch.object(hubconf, "migrated_stamp", return_value=self.tmp / "stamp"):
+            self.assertEqual(mn.cmd_rollback(), mn.FAILED)
+        j = mp.read_journal()
+        self.assertEqual(j["status"], "rolled-back-except")
+        self.assertTrue(any("/h/co/.git/config" in x for x in j["left"]), j["left"])
+        self.assertEqual(self.scan.call_args.kwargs.get("back") and self.scan.call_args.kwargs["back"][0][0], "/h/co2")
+        self.assertEqual(self.recheck(j), mn.FAILED, "nothing changed: found again")
+        self.scan.return_value = []
+        self.assertEqual(self.recheck(j), mn.OK)
+
+    def test_a_unit_whose_start_failed_is_found_again_while_it_isnt_running(self):
+        j = {"status": "rolled-back-except", "plan": {"checkout": {"old": "/h/co"}}, "rollback_pairs": [],
+             "units": ["local.brunna.scheduler"], "start_failed": ["local.agent-hub.scheduler: refused"],
+             "left": ["local.agent-hub.scheduler: refused"]}
+        self.assertEqual(self.recheck(j), mn.FAILED, "a unit stopped for the migration isn't there: still left")
+        self.assertTrue(any("scheduler" in x for x in j["left"]), j["left"])
+
+    def test_records_not_moved_back_are_moved_again_and_kept_while_they_fail(self):
+        j = {"status": "rolled-back-except", "plan": {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}},
+             "rollback_pairs": [["/h/agent-hub", "/h/brunna"]], "records_moved": [["/h/agent-hub", "/h/brunna"]],
+             "records_left": True, "left": ["claude: its records weren't moved back: PermissionError"]}
+
+        def fails(n, o, errors):
+            errors.append({"runtime": "claude", "error": "PermissionError"})
+        self.assertEqual(self.recheck(j, fails), mn.FAILED)
+        self.assertEqual(j["status"], "rolled-back-except")
+        self.assertTrue(any("PermissionError" in x for x in j["left"]))
+        self.assertEqual(self.recheck(j), mn.OK, "moved this time")
+        self.assertEqual(j["status"], "rolled-back")
+
+    def test_an_owners_file_is_looked_at_where_the_rollback_put_it(self):
+        """Its journal key is where the forward render found it, under the new checkout."""
+        old_f = self.tmp / "agent-hub" / "CLAUDE.local.md"
+        old_f.parent.mkdir()
+        old_f.write_text(f"see {self.tmp / 'brunna'}/docs\n")
+        j = {"status": "rolled-back-except", "plan": {"checkout": {"old": str(self.tmp / "agent-hub")}},
+             "rollback_pairs": [[str(self.tmp / "agent-hub"), str(self.tmp / "brunna")]],
+             "rewrites": {"owner_files": {str(self.tmp / "brunna" / "CLAUDE.local.md"): "x"}}, "left": ["x"]}
+        self.assertEqual(self.recheck(j), mn.FAILED)
+        self.assertTrue(any(str(old_f) in x for x in j["left"]), j["left"])
+
+    def test_doctor_says_a_journal_it_cant_read(self):
+        mp.journal_path().parent.mkdir(parents=True, exist_ok=True)
+        mp.journal_path().mkdir()   # a folder where the file should be: reading it is an OSError
+        level, what, _fix = mn._agenthub().names_row()
+        self.assertEqual(level, "warn")
+        self.assertIn(str(mp.journal_path()), what)
 
     def test_doctor_names_what_the_rollback_left(self):
         self.journal(status="rolled-back-except", left=["settings.json names a new path"])
@@ -681,6 +757,33 @@ class Preflight(Base):
                 mock.patch("runtime_ports.settings_files", return_value=[str(f)]):
             why = mn.preflight(plan, [], fresh=True)
         self.assertTrue(any(str(f) in w for w in why), why)
+
+    def preflight(self, files, behind=()):
+        plan = {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}, "settings": {}, "venv": {}}
+        with mock.patch.object(mn.owner_terminal, "refusal", return_value=None), \
+                mock.patch.object(mn, "_git", return_value=subprocess.CompletedProcess([], 0, "main\n", "")), \
+                mock.patch.object(mn.inv, "moving", return_value=[("checkout", "/h/agent-hub", "/h/brunna")]), \
+                mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
+                mock.patch.object(mn, "sessions_open", return_value=[]), \
+                mock.patch.object(mn, "still_running", return_value=[]), \
+                mock.patch("runtime_ports.user_hooks_behind", return_value=list(behind)), \
+                mock.patch("runtime_ports.settings_files", return_value=[str(f) for f in files]):
+            return mn.preflight(plan, [], fresh=True)
+
+    def test_the_entries_naming_a_new_path_are_named(self):
+        f = self.tmp / ".claude.json"
+        f.write_text(json.dumps({"projects": {"/h/brunna/.claude/worktrees/side": {"trust": True}, "/h/x": {}},
+                                 "key": "sk-SECRET"}))
+        why = self.preflight([f])
+        self.assertTrue(any("/h/brunna/.claude/worktrees/side" in w for w in why), why)
+        self.assertFalse(any("SECRET" in w for w in why))
+
+    def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
+        why = self.preflight([], behind=["codex: config.toml is a link"])
+        self.assertTrue(any("config.toml is a link" in w for w in why), why)
+        # the remedy named reaches a runtime not in runtime.installed (plain --update keeps to those)
+        self.assertTrue(any("--every-runtime" in w for w in why), why)
 
 
 class Verify(Base):
@@ -1228,6 +1331,38 @@ class UserFiles(unittest.TestCase):
                                behind=lambda: ["codex: some hooks aren't trusted"])
         self.assertTrue(left)
         self.assertIn(str(f), j["owners"]["user_settings"], "not done: kept")
+
+    def test_a_file_the_update_stopped_inside_isnt_called_changed_since(self):
+        f = self.tmp / "agent.json"
+        f.write_text('{"hooks": "/h/brunna/bin/x"}\n')
+        j = {**self.plan(), "owners": {"user_settings": {str(f): {"before": "h0"}}}}
+        self.owners(f, j, [("/h/brunna", "/h/agent-hub")], back=True)
+        said = [str(x) for x in self.said if str(f) in str(x) and str(x).strip() != str(f)]
+        self.assertEqual(len(said), 1, self.said)
+        self.assertNotEqual(said[0], mn._("  {file} changed since the migration: its paths are turned back all the "
+                                          "same", file=str(f)))
+        self.assertEqual(f.read_text(), '{"hooks": "/h/agent-hub/bin/x"}\n')
+
+    def test_codex_hooks_not_in_runtime_installed_are_checked_too(self):
+        """The migration rewrites every runtime's user files; their hooks' trust is checked wherever they are
+        installed, in runtime.installed or not."""
+        import runtime_ports
+        rc, hooks, cfg = self.codex()
+        old, new = self.tmp / "agent-hub", self.tmp / "brunna"
+        with mock.patch.object(hubconf, "MAIN", old):
+            rc.user_install(True)
+        j = {"plan": {"checkout": {"old": str(old), "new": str(new)}, "projects": []}, "answers": {"checkout": True},
+             "done": []}
+        real = runtime_ports.user_hooks_behind
+
+        def behind():
+            with mock.patch.object(hubconf, "MAIN", new), \
+                    mock.patch.object(runtime_ports, "installed", return_value=["claude"]), \
+                    mock.patch("runtime_claude.user_refresh", return_value=[]):
+                return real()
+        left, _c = self.owners(hooks, j, [(str(old), str(new))], back=False, files=[cfg, hooks], behind=behind)
+        self.assertTrue(any("codex" in x for x in left), left)
+        self.assertFalse(all("after" in r for r in j["owners"]["user_settings"].values()), "not done")
 
     def test_codex_trusts_its_hooks_again_after_the_rollback(self):
         """Codex trusts a hook by a hash of its command: after the paths are turned back, the rollback's --update (from

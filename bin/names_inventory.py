@@ -367,23 +367,29 @@ def _hooks_hits(p: dict, ndl) -> list[dict]:
     return out
 
 
-def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True) -> list[dict]:
+def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True, back=None) -> list[dict]:
     """Every hit (the module's header). Reads files only; runs git only in the platform's own repos, and a project's
-    hooks through project_git, as the project (hooks False: not read, doctor's quick look)."""
+    hooks through project_git, as the project (hooks False: not read, doctor's quick look).
+    back: needles for the new paths, after a rollback (migrate-names' leftovers): the same files the platform renders
+    and writes, looked at where they are again (the old places), for a new path; the forward run's own rules (the
+    folders and refs still to move, the old command's wrapper, the owner's files, which the rollback's journal names)
+    aren't applied, and only the platform's classes are returned."""
     import repo_names
     import runtime_ports
-    ndl = needles(plan, after)
+    if back is not None:
+        after, user = False, False
+    ndl = needles(plan, after) if back is None else back
     out: list[dict] = []
     po, pn = names.old("repo_dir"), names.new("repo_dir")
 
     # the folders themselves, and the settings file's name
-    for key, old, new in moving(plan):
+    for key, old, new in moving(plan) if back is None else []:
         if not after and os.path.lexists(old) and not os.path.islink(old):
             out.append(hit("moved", old, _("moves to {new}", new=new)))
         if after and key != "venv" and os.path.lexists(old) and not os.path.islink(old):   # the old venv: until --finish
             out.append(hit("moved", old, _("still there; it should have moved to {new}", new=new)))
     s = plan["settings"]
-    if s.get("new"):
+    if s.get("new") and back is None:
         cur = relocate(plan, s["old"], after)
         if os.path.lexists(cur):
             out.append(hit("moved", cur, _("becomes {name}", name=names.new("config_file"))))
@@ -395,7 +401,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
 
     # the rest of config: the owner's (registry, services.tsv, schedule, notes); old variable spellings too
     if cfg.is_dir():
-        for f in sorted(cfg.rglob("*")):
+        for f in sorted(cfg.rglob("*")) if back is None else []:
             if ".git" in f.relative_to(cfg).parts or f == settings or f.name in names.all("config_file") or not f.is_file():
                 continue
             out += _file_hits(f, "owner's", ndl)
@@ -451,6 +457,8 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
         for name in names.all("cli"):
             w = d / name
             out += _file_hits(w, "rewritten", ndl)
+            if back is not None:
+                continue
             if name == names.old("cli") and os.path.lexists(w) and not after:
                 out.append(hit("rewritten", w, _("the old command's wrapper: removed")))
             elif name == names.old("cli") and os.path.lexists(w) and after:
@@ -462,7 +470,8 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
         ws = pathlib.Path(p["workspace"])
         # a fenced project's live workspace folder is the new spelling's (policy.platform_dir): an old one beside it is
         # stale, the owner's to look at, never a refusal of the whole migration
-        step = repo_names.plan(p["common"], ws, po, pn, stale=bool(p.get("fenced")))
+        step = repo_names.plan(p["common"], ws, po, pn, stale=bool(p.get("fenced"))) if back is None else \
+            {"refused": None, "steps": []}
         if step["refused"]:
             out.append(hit("unknown", ws, step["refused"]))
         elif step["steps"]:
@@ -486,7 +495,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
         out += _link_hits(ws, ndl)
         if hooks:
             out += _hooks_hits(p, ndl)
-    for r in plan["platform_repos"]:
+    for r in plan["platform_repos"] if back is None else []:
         common = relocate(plan, r["common"], after)
         top = relocate(plan, r["top"], after) if r.get("top") else None
         step = repo_names.plan(common, top, po, pn)
@@ -508,6 +517,8 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True)
             for r in got if isinstance(got, list) else []:
                 if r.get("name") == names.old("cli"):
                     out.append(hit("owner's", runtime, _("the MCP server registered as {name}", name=r["name"])))
+    if back is not None:
+        out = [h for h in out if h["cls"] in ("rewritten", "rebuilt", "unknown")]
     return out
 
 
