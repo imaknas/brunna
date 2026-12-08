@@ -554,7 +554,8 @@ Where the build differs from the text above, and why:
   `systemctl disable`/`stop` doesn't answer, `--verify` counts such a unit as not running, and `Units.pids()` spares
   nothing, so the preflight counts every process.
 - **An owner's lines are put back by position**: the forward run's text is made again from the journalled text before
-  (`_written_by_migration`, the same rewrite and, in a config file, the same variable spelling), the file as it is now
+  (`_written_by_migration`: the same rewrite and, in a config file, the same variable spelling, taken as the variant
+  whose hash the journal holds, since a rollback pinned to the old paths sees the config folder under the other name), the file as it is now
   is aligned against it line by line (`difflib`), and each line still as the migration wrote it goes back to the line
   the owner had at that place; a line the owner inserted or changed since is left as it is, and named while it names a
   new path. `_lines_not_had` aligns the file against the text before the same way. Matching lines by their text alone
@@ -580,12 +581,14 @@ Where the build differs from the text above, and why:
   isn't a coding agent's and is left out of `tests/test_runtime_boundary.py`'s count; the baseline stays.
 - **A crash at any point.** `BRUNNA_MIGRATE_CRASH_AT=<n>` with `BRUNNA_MIGRATE_CRASH_LOG=<file>` (honoured only under
   a HOME that isn't the account's, carried across the run's own execs) ends the process at once, as a kill would,
-  before the n-th journal save, file write, rename or call of the platform's own command; `0` only counts them.
+  before the n-th journal save, file write, rename or call of the platform's own command (one inside another, a save's
+  own write, isn't a point of its own); `0` only counts them. The fixture's forward run has 117 (57 saves, 42 writes,
+  10 renames, 4 calls, 4 replaces), its rollback 78.
   `tests/test_migrate_names_faults.py` (slow: `BRUNNA_MIGRATE_FAULTS=all`, or a step) kills a forward `--apply` at
   each point on one fixture (an owner's file, a project's own tool file, both coding agents' user-level hooks, units,
   a bus) and then both resumes it (verified, every unit running, the hooks current and trusted) and rolls it back
-  (`rolled-back` with the tracked files byte for byte as they were, or `rolled-back-except` naming every one that
-  differs); and kills a `--rollback` at each of its points, then runs it again.
+  (`rolled-back` with the tracked files byte for byte as they were, Claude Code's `~/.claude.json` by its content
+  since both ways rewrite it as Claude Code writes it, or `rolled-back-except` naming every one that differs); and kills a `--rollback` at each of its points, then runs it again.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
   `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,
