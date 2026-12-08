@@ -522,13 +522,29 @@ Where the build differs from the text above, and why:
   step left half done they stay stopped, as for a refused stop. An owner's file the forward run stopped inside (no
   hash after) is said as such on rollback, not "changed since". Doctor's names row says when the journal can't be
   read.
-- **The projects' own files in the coding agents' folders.** Only what the platform renders there is rebuilt (each
-  adapter's `RENDERED_TOOL_FILES`: Claude Code's `settings.local.json`, Codex's session `config.toml`;
-  `runtime_ports.rendered_tool_files()`). Any other file at the top of such a folder (an untracked
-  `.claude/settings.json` with hooks under the old checkout's `bin/`) is the owner's: the plan lists it, the render
-  shows it by file and line only (it may hold a key), asks once, journals each by hash before and after
-  (`owners.tool_files`), and rewrites its paths; the rollback turns them back, and the look again counts one as clean
-  when its hash is the one before.
+- **The projects' own files in the coding agents' folders.** Only a file the platform renders whole for that project
+  is rebuilt: a sandboxed project's Claude Code `settings.local.json` (render-project-settings writes it whole and keeps
+  anything else that was in it aside in its saved copies) and Codex session `config.toml` (each adapter's
+  `RENDERED_TOOL_FILES_SANDBOXED`; `runtime_ports.rendered_tool_files(sandboxed)`, decided per project). Every other
+  file at the top of such a folder is the owner's: a project's own `settings.json`, an unsandboxed project's
+  `.codex/config.toml`, and an unsandboxed project's `settings.local.json`, which holds the platform's hooks beside
+  the owner's own entries. (Rewriting a sandboxed project's under its renderer was tried: the render back took the
+  rewrite for the owner's drift and kept a copy of it, naming the new paths, in its saved copies.) A file partly the platform's is handled as the owner's: the render rewrites the platform's entries first,
+  and what still names an old path after it is the owner's, shown by file and line only (it may hold a key), asked
+  once, journalled by hash before and after (`owners.tool_files`), and rewritten. The rollback turns back only a file
+  with a hash after (one the forward run rewrote); one journalled with only its hash before (the run stopped, or the
+  rewrite was refused) is left, and named while it names a new path. As for the user-level files, the fresh
+  preflight refuses while any of these names a new path already (by file and entry), since a rollback couldn't tell
+  the owner's line from the migration's; a file that can't be read is left with its reason, never a crash.
+- **A file the inventory couldn't read refuses the migration** before anything moves (an owner's file, a rules file,
+  a tool file, a project's hooks the project's job couldn't read): the migration could neither change it nor check it
+  after, so it would end unverified.
+- **The service manager's commands** run with a timeout (`UNIT_CMD_TIMEOUT_S`) and a command that is missing or
+  doesn't answer is an answer of its own (returncode -1), never a crash; `Units.pids()` then spares nothing, so the
+  preflight counts every process.
+- **An owner's line is counted, not only looked up**: `_lines_not_had` and `undo_owner_files` keep a line as many
+  times as the owner's text before had it, so a line the migration wrote that equals one of the owner's own is still
+  turned back (and still found).
 - **The owner's rules files in linked worktrees** are asked about like the checkout's and each project's: the
   inventory read them, the plan listed them as the owner's, and the render didn't offer them, so `--verify` failed on
   them.

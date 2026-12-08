@@ -151,18 +151,14 @@ class Pieces(unittest.TestCase):
         self.assertTrue(any("no sandbox here" in h["what"] for h in got) and
                         any("nowhere" in h["what"] for h in got), got)
 
-    def test_a_projects_own_file_in_a_tool_folder_is_the_owners(self):
-        """Only what the platform renders in a coding agent's folder is rebuilt; a project's own settings.json there
-        naming the old checkout is the owner's (shown and asked), not taken for one the render makes again."""
+    def tool_hits(self, sandboxed: bool) -> dict:
         ws, plan = self.small_plan()
-        tool = ws / runtime_ports.tool_folders()[0]
-        tool.mkdir()
-        rendered = sorted(runtime_ports.rendered_tool_files())
-        self.assertTrue(rendered)
-        for f in (ws / rendered[0], tool / "own-settings.json"):
-            f.parent.mkdir(exist_ok=True)
-            f.write_text(f'{{"command": "{self.old}/bin/hook"}}\n')
+        plan["projects"][0]["sandboxed"] = sandboxed
         plan["checkout"]["new"] = self.plan["checkout"]["new"]
+        for rel in (".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml"):
+            f = ws / rel
+            f.parent.mkdir(exist_ok=True)
+            f.write_text(f'command = "{self.old}/bin/hook"\n')
         import project_git
         with mock.patch.object(project_git, "data", return_value={}), \
                 mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
@@ -170,9 +166,22 @@ class Pieces(unittest.TestCase):
                 mock.patch.object(runtime_ports, "settings_files", return_value=[]), \
                 mock.patch.object(runtime_ports, "mcp_registrations", return_value={}):
             hits = inv.scan(plan)
-        got = {pathlib.Path(h["where"]).name: h["cls"] for h in hits if f"/{tool.name}/" in h["where"]}
-        self.assertEqual(got.get("own-settings.json"), "owner's", got)
-        self.assertEqual(got.get(pathlib.Path(rendered[0]).name), "rebuilt", got)
+        return {str(pathlib.Path(h["where"]).relative_to(ws)): h["cls"] for h in hits
+                if pathlib.Path(h["where"]).is_relative_to(ws) and "/" in str(pathlib.Path(h["where"]).relative_to(ws))}
+
+    def test_a_projects_own_file_in_a_tool_folder_is_the_owners(self):
+        """Only what the platform renders whole for that project is rebuilt: a sandboxed project's Claude Code
+        settings.local.json and Codex session config.toml. Any other file there is the owner's (shown and asked): a
+        project's own settings.json, an unsandboxed project's settings.local.json (the platform's hooks beside the
+        owner's entries) and config.toml."""
+        got = self.tool_hits(sandboxed=False)
+        self.assertEqual(got, {".claude/settings.json": "owner's", ".claude/settings.local.json": "owner's",
+                               ".codex/config.toml": "owner's"})
+
+    def test_a_sandboxed_projects_session_config_is_the_platforms(self):
+        got = self.tool_hits(sandboxed=True)
+        self.assertEqual(got, {".claude/settings.json": "owner's", ".claude/settings.local.json": "rebuilt",
+                               ".codex/config.toml": "rebuilt"})
 
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]

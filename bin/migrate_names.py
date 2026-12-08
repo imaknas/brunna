@@ -22,6 +22,7 @@ only recorded in the user state folder, never the account's units.
 """
 from __future__ import annotations
 
+import collections
 import fcntl
 import json
 import os
@@ -58,6 +59,7 @@ PATH_OVERRIDES = ("ROOT", "HOME", "CONFIG", "STATE", "EVALS")
 LOCK_WAIT_S = 600
 DETACHED_WAIT_S = 900
 TICK_WAIT_S = 1200
+UNIT_CMD_TIMEOUT_S = 120   # one service manager command (a bootout waits for its job to end)
 OK, REFUSED, FAILED, STOPPED = 0, 1, 2, 75
 
 
@@ -208,7 +210,12 @@ class Units:
             return {}
 
     def _run(self, *cmd: str) -> subprocess.CompletedProcess:
-        return subprocess.run(list(cmd), capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        """The service manager's command; one that can't be run or doesn't answer in time is returncode -1 with why."""
+        try:
+            return subprocess.run(list(cmd), capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"},
+                                  timeout=UNIT_CMD_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return subprocess.CompletedProcess(list(cmd), -1, "", str(e)[:200])
 
     def _files(self, label: str) -> list[str]:
         d = inv.unit_folder()
@@ -264,10 +271,14 @@ class Units:
         for label in self.platform():
             if self.kind == "launchd":
                 r = self._run("launchctl", "print", f"gui/{os.getuid()}/{label}")
+                if r.returncode == -1:
+                    return set()   # the manager can't say: nothing spared, the preflight counts every process
                 out |= {int(m) for m in re.findall(r"^\s*pid = (\d+)\s*$", r.stdout, re.M)}
                 continue
             for name in self._files(label):
                 r = self._run("systemctl", "--user", "show", "-p", "MainPID", "-p", "ControlGroup", "--", name)
+                if r.returncode == -1:
+                    return set()
                 said = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
                 if said.get("MainPID", "0").isdigit() and int(said.get("MainPID", "0")) > 0:
                     out.add(int(said["MainPID"]))
@@ -455,10 +466,19 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
             why.append(_("both {old} and {new} are there", old=plan["settings"]["old"], new=plan["settings"]["new"]))
         for h in inv.blocking(hits, after=False):
             why.append(_("{where}: {what}", where=h["where"], what=h["what"]))
-        # a rollback turns every new path back in the user-level files the migration changed: none may name one now
+        # a file that can't be read can't be changed or checked: the migration would end unverified
+        for h in hits:
+            if h.get("unread"):
+                why.append(_("{where} can't be read ({what}): the migration could neither change nor check it; make "
+                             "it readable or move it aside first", where=h["where"], what=h["what"]))
+        # a rollback turns every new path back in the user-level files and the projects' own files in the coding
+        # agents' folders the migration changed (journalled by hash, never text): none may name one now
         news = [(new, old) for _k, old, new in inv.moving(plan)]
-        for f in runtime_ports.settings_files():
+        owned = [*runtime_ports.settings_files(), *(str(f) for f, rendered in inv.tool_files(plan) if not rendered)]
+        for f in owned:
             for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(news)):
+                if h.get("unread"):
+                    continue   # said above, from the inventory's own hit
                 why.append(_("{file} names a new path already ({what}: {entries}); a rollback couldn't tell it from "
                              "the migration's. The platform doesn't clear these (an entry of a folder that is gone, "
                              "a worktree from an earlier rolled-back run, say); remove them by hand", file=f,
@@ -1302,7 +1322,18 @@ def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
             return [_("your projects' own files in the coding agents' folders")]
         for f, rec in list(tf.items()):
             p = pathlib.Path(mp.rewrite(f, pairs))
-            if p.is_file() and rec.get("after") and _sha_file(p) != rec["after"]:
+            if not rec.get("after"):
+                # journalled before a rewrite that never happened (the run stopped, or the rewrite was refused): it
+                # isn't the migration's to turn back. Left, and named while it names a new path
+                if p.is_file() and inv._file_hits(p, "owner's", _needles(pairs)):
+                    why = _("{file}: the migration didn't change it, but it names a new path; change it by hand",
+                            file=p)
+                    say(_("  ✗ {what}", what=why))
+                    left.append(why)
+                else:
+                    tf.pop(f)
+                continue
+            if p.is_file() and _sha_file(p) != rec["after"]:
                 say(_("  {file} changed since the migration: its paths are turned back all the same", file=p))
             why = rewrite_user_file(p, pairs) if p.is_file() and not p.is_symlink() else None
             if why:
@@ -1380,10 +1411,18 @@ def undo_owner_files(j: dict) -> list[str]:
         if _sha(now) == (rw.get("owner_written") or {}).get(f):
             hubconf.write_atomic(p, before, mode=os.stat(p).st_mode & 0o7777)
             continue
-        # a line as the owner had it is kept: one that named a new path before the migration was the owner's
-        had = set(before.splitlines())
-        turned = "".join(line if line.rstrip("\r\n") in had else mp.rewrite(line, back)
-                         for line in now.splitlines(True))
+        # a line as the owner had it is kept, as many times as the owner had it: one that named a new path before the
+        # migration was the owner's; another the same (the migration's rewrite of an old one) is turned back
+        had = collections.Counter(before.splitlines())
+        out = []
+        for line in now.splitlines(True):
+            key = line.rstrip("\r\n")
+            if had[key] > 0:
+                had[key] -= 1
+                out.append(line)
+            else:
+                out.append(mp.rewrite(line, back))
+        turned = "".join(out)
         if turned == now:
             continue
         say("".join(difflib.unified_diff(now.splitlines(True), turned.splitlines(True), str(p), str(p), n=0)))
@@ -1423,13 +1462,20 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
     twice) and f didn't change while it was being made (the coding agent's app writes these files as it runs). What
     was left, said; None when written or nothing to do."""
     for _try in range(3):
-        text = f.read_text()
+        try:
+            text = f.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            return _("{file}: not rewritten, it can't be read ({error}); change it by hand", file=f,
+                     error=getattr(e, "strerror", None) or type(e).__name__)
         new = mp.rewrite(text, pairs)
         if new == text:
             return None
         if _duplicate(f, new):   # its why may quote a key of the user's: the file only is named
             return _("{file}: not rewritten, it would no longer read; change it by hand", file=f)
-        if f.read_text() != text:
+        try:
+            if f.read_text() != text:
+                continue
+        except OSError:
             continue
         hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
         return None
@@ -2141,9 +2187,13 @@ def _lines_not_had(p: pathlib.Path, before: str, ndl) -> str | None:
         return None
     if isinstance(text, inv.Unread):
         return str(text)
-    had = set(before.splitlines())
-    lines = [i for i, line in enumerate(text.splitlines(), 1)
-             if line not in had and any(rx.search(line) for _o, rx in ndl)]
+    had = collections.Counter(before.splitlines())
+    lines = []
+    for i, line in enumerate(text.splitlines(), 1):
+        if had[line] > 0:
+            had[line] -= 1   # as many times as the owner had it
+        elif any(rx.search(line) for _o, rx in ndl):
+            lines.append(i)
     return _("line {lines}", lines=", ".join(map(str, lines[:8]))) if lines else None
 
 

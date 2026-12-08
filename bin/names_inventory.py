@@ -370,12 +370,12 @@ def _hooks_hits(p: dict, ndl) -> list[dict]:
 
 def tool_files(plan: dict) -> list[tuple[pathlib.Path, bool]]:
     """(file, rendered) for every file at the top of a coding agent's folder in each project and its worktrees: rendered
-    when the platform renders it (runtime_ports.rendered_tool_files), else the project owner's."""
+    when the platform renders it whole for that project (runtime_ports.rendered_tool_files), else the project owner's."""
     import repo_names
     import runtime_ports
-    rendered = runtime_ports.rendered_tool_files()
     out = []
     for p in plan["projects"]:
+        rendered = runtime_ports.rendered_tool_files(bool(p.get("sandboxed")))
         ws = pathlib.Path(p["workspace"])
         tops = [ws, *(t for _a, t in repo_names.worktree_tops(pathlib.Path(p["common"])) if t.is_dir())]
         for top in tops:

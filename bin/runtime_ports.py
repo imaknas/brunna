@@ -525,14 +525,17 @@ def tool_folders() -> list[str]:
     return out
 
 
-def rendered_tool_files() -> set[str]:
-    """The files in a project's tool folders that the platform renders (each adapter's optional RENDERED_TOOL_FILES,
-    paths from the project's folder). brunna migrate-names classes every other file there as the project owner's: shown,
-    asked and rewritten on a yes, never taken for one the render makes again."""
+def rendered_tool_files(sandboxed: bool) -> set[str]:
+    """The files in a project's tool folders that the platform renders whole, for a sandboxed project or not (each
+    adapter's optional RENDERED_TOOL_FILES_SANDBOXED, paths from the project's folder; none for one that isn't).
+    brunna migrate-names classes every other file there as the project owner's, a file holding the platform's entries
+    beside the owner's included: shown, asked and rewritten on a yes, never taken for one the render makes again."""
     out: set[str] = set()
+    if not sandboxed:
+        return out
     for name in RUNTIMES:
         try:
-            got = getattr(_module(name), "RENDERED_TOOL_FILES", ())
+            got = getattr(_module(name), "RENDERED_TOOL_FILES_SANDBOXED", ())
         except Exception:   # noqa: BLE001
             continue
         out |= {str(x) for x in got or ()}

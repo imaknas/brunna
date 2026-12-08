@@ -109,6 +109,7 @@ class Launchd(Base):
                         mock.patch.object(mn.inv, "moving", return_value=[]), \
                         mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
                         mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                        mock.patch.object(mn.inv, "tool_files", return_value=[]), \
                         mock.patch("runtime_ports.settings_files", return_value=[]):
                     why = mn.preflight({**plan, "settings": {}}, [], fresh=True)
         self.assertEqual([w for w in why if "pid" in w and "200" not in w], [], why)
@@ -714,6 +715,35 @@ class RollbackState(Base):
             self.assertEqual(mn.undo_owner_files(jj), [])
         self.assertEqual(mig.read_text(), "see /h/co/docs\nlater at /h/co2/x\nmine\n")
 
+    def test_a_tool_file_the_forward_run_never_rewrote_isnt_turned_back(self):
+        """Journalled with only its hash before (the run stopped, or the rewrite was refused): not the migration's to
+        turn back. Left as it is, and named while it names a new path."""
+        clean, named = self.tmp / "a.json", self.tmp / "b.json"
+        clean.write_text('{"x": "/h/co/y"}\n')
+        named.write_text('{"x": "/h/co2/y"}\n')
+        j = {"owners": {"tool_files": {str(clean): {"before": "h1"}, str(named): {"before": "h2"}}}}
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True), \
+                mock.patch.object(mn, "save"):
+            left = mn.project_tool_files(j, [("/h/co2", "/h/co")], back=True)
+        self.assertEqual(named.read_text(), '{"x": "/h/co2/y"}\n', "never turned back")
+        self.assertTrue(any(str(named) in x for x in left), left)
+        self.assertEqual(list(j["owners"]["tool_files"]), [str(named)])
+
+    def test_an_owners_new_path_line_counts_once(self):
+        """The owner had one line naming a new path; the migration wrote the same line from an old one: the rollback of
+        the file changed since keeps one and turns the other back."""
+        before = "x /h/co2/a\nx /h/co/a\n"
+        mig = self.tmp / "m.md"
+        mig.write_text("x /h/co2/a\nx /h/co2/a\nmine\n")
+        jj = {"rollback_pairs": [["/h/co", "/h/co2"]],
+              "rewrites": {"owner_files": {str(mig): before}, "owner_written": {str(mig): "other"}}}
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True):
+            mn.undo_owner_files(jj)
+        self.assertEqual(mig.read_text(), "x /h/co2/a\nx /h/co/a\nmine\n")
+        self.assertEqual(mn._lines_not_had(mig, before, mn._needles([("/h/co2", "/h/co")])), None)
+        mig.write_text("x /h/co2/a\nx /h/co2/a\n")
+        self.assertIsNotNone(mn._lines_not_had(mig, before, mn._needles([("/h/co2", "/h/co")])))
+
     def recheck(self, j, moved=lambda n, o, errors: None, files=()):
         units = mock.Mock(platform=lambda: [])
         with mock.patch("runtime_ports.settings_files", return_value=list(files)), \
@@ -832,6 +862,12 @@ class MaintenanceMark(Base):
 
 
 class Preflight(Base):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(mn.inv, "tool_files", return_value=[])   # no project's tool folder, unless a test says
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_a_user_file_that_names_a_new_path_already_refuses(self):
         """A rollback turns every new path back in the user-level files the migration changed: one naming a new path
         before it would be turned to the old one too."""
@@ -869,6 +905,34 @@ class Preflight(Base):
         why = self.preflight([f])
         self.assertTrue(any("/h/brunna/.claude/worktrees/side" in w for w in why), why)
         self.assertFalse(any("SECRET" in w for w in why))
+
+    def test_a_projects_own_tool_file_naming_a_new_path_refuses(self):
+        """A rollback turns every new path back in a project's own tool file the migration changed (journalled by hash,
+        never text): one naming a new path before can't be told from the migration's, so it refuses, named."""
+        own = self.tmp / "settings.json"
+        own.write_text('{"permissions": {"allow": ["Read(/h/brunna/notes/**)"]}}\n')
+        rendered = self.tmp / "config.toml"
+        rendered.write_text('x = "/h/brunna/y"\n')
+        with mock.patch.object(mn.inv, "tool_files", return_value=[(own, False), (rendered, True)]):
+            why = self.preflight([])
+        self.assertTrue(any(str(own) in w and "/h/brunna/notes" in w for w in why), why)
+        self.assertFalse(any(str(rendered) in w for w in why), "one the platform renders whole is its own")
+
+    def test_a_file_that_cant_be_read_refuses(self):
+        hit = {"cls": "owner's", "where": "/w/alpha/CLAUDE.local.md", "what": "not read: a link to /nowhere",
+               "unread": True}
+        plan = {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}, "settings": {}, "venv": {}}
+        with mock.patch.object(mn.owner_terminal, "refusal", return_value=None), \
+                mock.patch.object(mn, "_git", return_value=subprocess.CompletedProcess([], 0, "main\n", "")), \
+                mock.patch.object(mn.inv, "moving", return_value=[("checkout", "/h/agent-hub", "/h/brunna")]), \
+                mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
+                mock.patch.object(mn, "sessions_open", return_value=[]), \
+                mock.patch.object(mn, "still_running", return_value=[]), \
+                mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                mock.patch("runtime_ports.settings_files", return_value=[]):
+            why = mn.preflight(plan, [hit], fresh=True)
+        self.assertTrue(any("/w/alpha/CLAUDE.local.md" in w and "/nowhere" in w for w in why), why)
 
     def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
         why = self.preflight([], behind=["codex: config.toml is a link"])
@@ -1573,6 +1637,39 @@ class WorktreePointers(unittest.TestCase):
         self.assertEqual((new / ".worktrees" / "side" / ".git").read_text(), f"gitdir: {new}/.git/worktrees/side\n")
         self.assertEqual((admin2 / "gitdir").read_text(), f"{outside}/.git\n", "a worktree outside keeps its path")
         self.assertEqual((outside / ".git").read_text(), f"gitdir: {new}/.git/worktrees/out\n")
+
+
+class ServiceManagerMissing(unittest.TestCase):
+    """The service manager's command missing or hanging: never a crash, and the preflight spares nothing."""
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "units").mkdir()
+        (self.tmp / "state").mkdir()
+        (self.tmp / "units" / "local.alpha.web.plist").write_text("x")
+        (self.tmp / "units" / "local.alpha.web.service").write_text("x")
+        (self.tmp / "state" / "service-units.json").write_text('{"local.alpha.web": {}}')
+        for p in (mock.patch.object(mn.inv, "unit_folder", return_value=self.tmp / "units"),
+                  mock.patch.object(hubconf, "home_is_the_accounts", return_value=True),
+                  mock.patch.object(hubconf, "STATE", self.tmp / "state")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_missing_or_hanging_command_spares_nothing(self):
+        for err in (FileNotFoundError(2, "No such file", "launchctl"), subprocess.TimeoutExpired(["launchctl"], 1)):
+            for kind in ("launchd", "systemd"):
+                u = mn.Units()
+                u.kind = kind
+                with mock.patch.object(mn.subprocess, "run", side_effect=err):
+                    self.assertEqual(u._run("launchctl", "print", "x").returncode, -1)
+                    self.assertEqual(u.pids(), set(), (kind, err))
+
+    def test_a_file_that_cant_be_read_isnt_a_crash_of_the_rewrite(self):
+        f = self.tmp / "settings.json"
+        f.write_text("{}")
+        with mock.patch.object(pathlib.Path, "read_text", side_effect=PermissionError(13, "Permission denied")):
+            why = mn.rewrite_user_file(f, [("/a", "/b")])
+        self.assertIn(str(f), why)
 
 
 if __name__ == "__main__":

@@ -2547,8 +2547,11 @@ CONTROL = ((".claude", False), (".claude/settings.json", True), (".claude/settin
 # The tool's folder in a project and what in it the platform names writable: the worktrees Desktop's sessions work in
 # (runtime_ports' control_root; V-M9)
 TOOL_FOLDER, TOOL_FOLDER_WRITABLE = ".claude", ("worktrees",)
-# runtime_ports.rendered_tool_files: what the platform writes in its folder (the hooks, the sandbox's settings)
-RENDERED_TOOL_FILES = (".claude/settings.local.json",)
+# runtime_ports.rendered_tool_files: a sandboxed project's settings.local.json is render-project-settings' whole (what
+# else was in it is kept aside in its saved copies, never written back by anyone else). An unsandboxed project's holds
+# the platform's hooks beside the owner's own entries: partly the owner's, so brunna migrate-names asks about what the
+# render left naming an old path.
+RENDERED_TOOL_FILES_SANDBOXED = (".claude/settings.local.json",)
 # Its control files are protected in every sandbox whether or not it is installed (runtime_ports.protected_runtimes): a
 # sandboxed project could plant them for a session the owner opens later
 ALWAYS_PROTECTED = True

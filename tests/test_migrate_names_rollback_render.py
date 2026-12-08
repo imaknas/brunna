@@ -106,6 +106,7 @@ class RollbackAfterRender(Base):
                     continue
                 if not history.search(p) and any(re.search(re.escape(n) + r"(?![\w.-])", t) for n in news):
                     found.append(p.replace(str(h), "~"))
+        self.maxDiff = None
         self.assertEqual(sorted(set(found)), [])
 
 
@@ -177,6 +178,24 @@ class Leftovers(Base):
         rc, out = self.migrate("--apply")
         self.assertEqual(rc, 0, out)
         self.assertEqual(f.read_text(), f"see {h / NEW}/docs\n")
+
+    def test_a_projects_own_tool_file_naming_a_new_path_refuses_before_anything_moves(self):
+        """The owner's own line naming a new path in a project's settings.json: a rollback, which turns every new path
+        back in the files it rewrote (journalled by hash, never text), couldn't tell it from the migration's. So the
+        migration refuses first, naming the file, and nothing moves."""
+        h = self.home
+        f = h / "workspace" / "alpha" / ".claude" / "settings.json"
+        f.parent.mkdir(exist_ok=True)
+        text = json.dumps({"permissions": {"allow": [f"Read({h / NEW}/notes/**)"]},
+                           "hooks": {"Stop": [{"hooks": [{"type": "command",
+                                                          "command": f"{h / OLD}/bin/py {h / OLD}/bin/x"}]}]}},
+                          indent=1)
+        f.write_text(text)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 1, out)
+        self.assertIn(str(f), out)
+        self.assertTrue((h / OLD).is_dir() and not (h / OLD).is_symlink(), "nothing moved")
+        self.assertEqual(f.read_text(), text)
 
     def test_codex_hooks_of_a_runtime_not_in_use_are_trusted_after_the_migration(self):
         """Codex's hooks installed by the owner while Codex isn't in runtime.installed: the migration rewrites

@@ -132,5 +132,8 @@
  "your projects' own files in the coding agents' folders": "專案自己放在 coding agent 資料夾裡的檔案",
  "The platform stays stopped: {state}": "平台會繼續停著:{state}",
  "The platform stays stopped: {state}. Nothing is undone: --resume would go on with the migration instead": "平台會繼續停著:{state}。還沒有復原任何東西:改用 --resume 會繼續把搬遷做完",
- "Nothing is undone, and the platform runs again as the migration left it: --resume would go on with the migration instead": "還沒有復原任何東西，平台已經照遷移留下的樣子重新跑起來:改用 --resume 會繼續把搬遷做完"
+ "Nothing is undone, and the platform runs again as the migration left it: --resume would go on with the migration instead": "還沒有復原任何東西，平台已經照遷移留下的樣子重新跑起來:改用 --resume 會繼續把搬遷做完",
+ "{file}: not rewritten, it can't be read ({error}); change it by hand": "{file}:沒有改寫，讀不到它({error});請手動改",
+ "{where} can't be read ({what}): the migration could neither change nor check it; make it readable or move it aside first": "{where} 讀不到({what}):遷移既改不了也檢查不了它;請先讓它可讀，或把它移到別處",
+ "{file}: the migration didn't change it, but it names a new path; change it by hand": "{file}:遷移沒有改過它，但它寫著新路徑;請手動改"
 }

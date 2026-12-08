@@ -382,7 +382,9 @@ def profile_control_entries(workspace) -> dict[str, str]:
 # the git broker's fence is in effect (the owner, 12-01; unconfined()).
 SESSION_PROFILE = "brunna"
 SESSION_CONFIG = f"{TOOL_FOLDER}/config.toml"
-RENDERED_TOOL_FILES = (SESSION_CONFIG,)   # runtime_ports.rendered_tool_files: a sandboxed project's session config
+# runtime_ports.rendered_tool_files: a sandboxed project's session config is the platform's whole (SESSION_HEAD); an
+# unsandboxed project's .codex/config.toml is its own
+RENDERED_TOOL_FILES_SANDBOXED = (SESSION_CONFIG,)
 SESSION_HEAD = ("# Written by the platform (brunna) for this sandboxed project's Codex sessions; a change is written back,\n"
                 "# and a file here the platform didn't write keeps it from writing any (render-project-settings).\n")
 # Codex's domain grammar (0.172: "unsupported domain pattern syntax" otherwise): an exact name, or *. before one
