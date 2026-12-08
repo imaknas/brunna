@@ -155,5 +155,8 @@
  "{file}: not turned back, it kept changing; run {cli} migrate-names --verify after changing it by hand": "{file}:一直在變，所以沒有改回去;自己改好之後再跑 {cli} migrate-names --verify",
  "{cli} {args}: {error}": "{cli} {args}:{error}",
  "{tool}: an MCP server is registered as {name} for the folder {folder}: the migration moves only the platform's own, in the user's settings; remove it first": "{tool}:有一個 MCP server 以 {name} 註冊在資料夾 {folder}:遷移只搬平台自己註冊在使用者設定裡的那一個，所以請先移除它",
- "{file} isn't UTF-8 text and names an old path: the migration could neither change nor check it; change it by hand or move it aside first": "{file} 不是 UTF-8 文字，而且寫著舊路徑:遷移既不能改它，也不能檢查它;請先自己改好，或把它移開"
+ "{file} isn't UTF-8 text and names an old path: the migration could neither change nor check it; change it by hand or move it aside first": "{file} 不是 UTF-8 文字，而且寫著舊路徑:遷移既不能改它，也不能檢查它;請先自己改好，或把它移開",
+ "the coding agents' MCP registrations can't be read ({why}): the migration couldn't tell the platform's own from another; put it right first": "讀不到 coding agent 的 MCP 註冊({why}):遷移分不出哪個是平台自己的、哪個是別人的;請先修好",
+ "{tool}: its MCP registrations can't be read ({why}): the migration couldn't tell the platform's own from another; put it right first": "{tool}:讀不到它的 MCP 註冊({why}):遷移分不出哪個是平台自己的、哪個是別人的;請先修好",
+ "{file}: your coding agents' entries for folders under {new} made after the migration stay under that path": "{file}:coding agent 在遷移之後為 {new} 底下的資料夾建立的項目，會留在那個路徑底下"
 }

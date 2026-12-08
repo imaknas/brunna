@@ -113,6 +113,29 @@ class Readers(Base):
         self.assertEqual(got[0]["words"], ["uv", "run", "x"])
         self.assertEqual((got[0]["env"], got[0]["plain"], got[0]["other_keys"]), (False, True, []))
 
+    def test_codex_reads_its_profiles_and_the_folders_configs(self):
+        """A profile's servers and a trusted (or named) folder's own .codex/config.toml load too: each reported with its
+        scope; one that can't be read names its file."""
+        import runtime_codex
+        home = self.tmp / "codex"
+        home.mkdir()
+        ws, named = self.tmp / "trusted", self.tmp / "named"
+        for d in (ws, named):
+            (d / ".codex").mkdir(parents=True)
+        (home / "config.toml").write_text(
+            '[profiles.work.mcp_servers.p]\ncommand = "uv"\n'
+            f'[projects."{ws}"]\ntrust_level = "trusted"\n')
+        (ws / ".codex" / "config.toml").write_text('[mcp_servers.t]\ncommand = "uv"\n')
+        (named / ".codex" / "config.toml").write_text('[mcp_servers.n]\ncommand = "uv"\n')
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+            got = {r["name"]: (r["scope"], r["folder"]) for r in runtime_codex.mcp_registrations([str(named)])}
+            self.assertEqual(got, {"p": ("profile", "[profiles.work]"), "t": ("project", str(ws)),
+                                   "n": ("project", str(named))})
+            (named / ".codex" / "config.toml").write_text("[mcp_servers\n")
+            with self.assertRaises(ValueError) as cm:
+                runtime_codex.mcp_registrations([str(named)])
+            self.assertIn(str(named / ".codex" / "config.toml"), str(cm.exception))
+
     def test_what_words_leave_out_is_reported(self):
         """Keys the neutral record doesn't carry (Codex's env_vars, enabled, a timeout; Claude's other keys), any
         variable, and arguments that aren't plain text are each said: a reader can't take words for the whole entry."""

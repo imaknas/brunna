@@ -1433,27 +1433,54 @@ def mcp_cli_words(form: str, checkout: str) -> list[str]:
     return [str(co / "bin" / "py"), str(co / "bin" / "agenthub")]
 
 
+def own_mcp_form(r: dict, checkout: str, new: str | None = None) -> str | None:
+    """A user-scope registration's form (mcp_form) when it is exactly the platform's own: plain words, no variable, no
+    folder, no key the move would lose, matched under the checkout's path (or its new one); else None."""
+    if r.get("scope") != "user" or r.get("env") or r.get("env_values") or r.get("cwd") or r.get("other_keys") \
+            or not r.get("plain", True):
+        return None
+    words = list(r.get("words") or [])
+    return mcp_form(words, checkout) or (mcp_form(words, new) if new else None)
+
+
+def mcp_folders(plan: dict) -> list[str]:
+    """The folders whose own MCP registrations a coding agent may load there: the checkout, each workspace, and every
+    folder above them up to and including HOME (Claude Code reads a .mcp.json in each)."""
+    home = pathlib.Path.home()
+    out = []
+    for f in [plan["checkout"]["old"], *[p["workspace"] for p in plan.get("projects") or []]]:
+        f = pathlib.Path(f)
+        out.append(str(f))
+        if f.is_relative_to(home):
+            out += [str(a) for a in f.parents if a.is_relative_to(home)]
+    return list(dict.fromkeys(out))
+
+
 def foreign_mcp(plan: dict) -> list[str]:
     """Each MCP registration under the old name, in any scope (the user's, a folder's, a project's .mcp.json), that isn't
     exactly the platform's own: user scope, its command and arguments only, plain, in one of mcp_form's forms; no
     variables, no folder, no other key the tool would need kept (the contract, 5). Named by tool and server, never by
     its words: the preflight refuses on them."""
-    folders = [plan["checkout"]["old"], *[p["workspace"] for p in plan.get("projects") or []]]
     try:
-        regs = runtime_ports.mcp_registrations(folders)
-    except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
-        return []
+        regs = runtime_ports.mcp_registrations(mcp_folders(plan))
+    except Exception as e:   # noqa: BLE001
+        return [_("the coding agents' MCP registrations can't be read ({why}): the migration couldn't tell the platform's "
+                  "own from another; put it right first", why=str(e)[:300] or type(e).__name__)]
     out = []
     for rt, got in regs.items():
-        for r in got if isinstance(got, list) else []:
+        if not isinstance(got, list):
+            # one file it can't read hides every registration of that runtime, the user's too
+            out.append(_("{tool}: its MCP registrations can't be read ({why}): the migration couldn't tell the "
+                         "platform's own from another; put it right first", tool=rt, why=str(got)[:300]))
+            continue
+        for r in got:
             if r.get("name") != names.old("cli"):
                 continue
             if r.get("scope") != "user":
                 out.append(_("{tool}: an MCP server is registered as {name} for the folder {folder}: the migration moves "
                              "only the platform's own, in the user's settings; remove it first", tool=rt,
                              name=r["name"], folder=r.get("folder") or "-"))
-            elif (r.get("env") or r.get("env_values") or r.get("cwd") or r.get("other_keys") or not r.get("plain", True)
-                  or mcp_form(list(r.get("words") or []), plan["checkout"]["old"]) is None):
+            elif own_mcp_form(r, plan["checkout"]["old"]) is None:
                 out.append(_("{tool}: the MCP server registered as {name} isn't the platform's own registration (its "
                              "command, environment or folder differ); remove it first, then register the platform's "
                              "own with {cli} init --register-mcp", tool=rt, name=r["name"], cli=names.current("cli")))
@@ -1617,10 +1644,12 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             forms = done_.setdefault("mcp_form", {})
             regs = runtime_ports.mcp_registrations()
             for rt in list(moves):
-                words = next((list(r.get("words") or []) for r in regs.get(rt) or []
-                              if isinstance(r, dict) and r.get("name") == src and r.get("scope") == "user"), [])
-                # the checkout's script under either path: the per-folder entries' step may have rewritten it already
-                form = forms.get(rt) or mcp_form(words, co["old"]) or (co.get("new") and mcp_form(words, co["new"]))
+                got = regs.get(rt)
+                rec = next((r for r in got if isinstance(r, dict) and r.get("name") == src
+                            and r.get("scope") == "user"), None) if isinstance(got, list) else None
+                # the same record checked whole, as the preflight did (a variable, a folder, a key it would lose), and
+                # its form under either checkout path: the per-folder entries' step may have rewritten it already
+                form = rec and own_mcp_form(rec, co["old"], co.get("new"))
                 if not form:   # the preflight refused any other; one changed since is never moved on a guess
                     why = _("{tool}: the MCP server registered as {name} isn't the platform's own registration (its "
                             "command, environment or folder differ); remove it first, then register the platform's "
@@ -1984,7 +2013,7 @@ def do_render(j: dict, back: bool = False) -> None:
     _git_configs(j, pairs, back)
     for link in repoint_links(j, pairs):
         say(_("  link re-pointed: {link}", link=link))
-    sync_failed = []
+    sync_failed, failed_projects = [], []
     for p in j["plan"]["projects"]:
         ws = p["workspace"]
         if p.get("sandboxed"):
@@ -1993,23 +2022,31 @@ def do_render(j: dict, back: bool = False) -> None:
             # files is rewritten here as text, no git
             _rewrite_rules_blocks(pathlib.Path(ws), pairs)
             continue
-        r = _child([str(BIN / "sync-local-setup.sh"), ws], cwd=ws, capture_output=True, text=True)
-        if r.returncode != 0:
-            say("  " + _("sync-local-setup {project}: {error}", project=p["name"],
-                         error=(r.stderr or r.stdout).strip()[-300:]))
+        if (why := sync_setup(p)):
             # back: what it renders (the project's tool settings, its rules block) may still name the new paths. Only
             # the project and the exit code are journalled (its output may hold anything)
-            sync_failed.append(_("sync-local-setup {project}: exit {code}", project=p["name"], code=r.returncode))
+            sync_failed.append(why)
+            failed_projects.append(p["name"])
     left, changed_cfg = owners_class(j, pairs, back)
     # back: with what the rollback's first part left (the owner's files it was told no for), and the projects whose
     # setup couldn't be rendered again
     j["left"] = list(dict.fromkeys([*(j.get("rollback_left") or []), *left, *sync_failed])) if back else left
     if back:
-        j["sync_failed"] = sync_failed
+        j["sync_failed"], j["sync_failed_projects"] = sync_failed, failed_projects
     if changed_cfg:
         # the owner's config changed (a registry run: line, services.tsv): what is rendered from it again, before start
         say(_("  your config changed: rendered again"))
         _render(fd, [("config", "apply")])
+
+
+def sync_setup(p: dict) -> str | None:
+    """sync-local-setup for a project that isn't sandboxed; what failed (the project and exit code only), else None."""
+    ws = p["workspace"]
+    r = _child([str(BIN / "sync-local-setup.sh"), ws], cwd=ws, capture_output=True, text=True)
+    if r.returncode == 0:
+        return None
+    say("  " + _("sync-local-setup {project}: {error}", project=p["name"], error=(r.stderr or r.stdout).strip()[-300:]))
+    return _("sync-local-setup {project}: exit {code}", project=p["name"], code=r.returncode)
 
 
 def _render(fd: int, steps) -> None:
@@ -2498,20 +2535,44 @@ def leftovers(j: dict) -> list[str]:
     news = [(n, o) for o, n in (j.get("rollback_pairs") or [])]
     ndl = _needles(news)
     out = []
-    # the user-level files: the preflight refused a migration while any of them named a new path, so any one is left
+    # the user-level files: the preflight refused a migration while any of them named a new path, so any one is left;
+    # save the coding agent's per-folder entries for folders under the new checkout, made after the migration (a
+    # session opened there): those stay under that path, as the rollback says, a note (the contract, 4)
+    co = (j.get("plan") or {}).get("checkout") or {}
+    made = None
     for f in runtime_ports.settings_files():
-        for h in inv._file_hits(pathlib.Path(f), "owner's", ndl):
+        hits = inv._file_hits(pathlib.Path(f), "owner's", ndl)
+        if hits and made is None:
+            made = {r["from"] for r in runtime_ports.folder_moved(co["new"], co["old"], user_files=True, apply=False,
+                                                                 errors=[]) if r.get("file") and r.get("from")} \
+                if co.get("new") and co.get("old") else set()
+        if hits and not any(h.get("unread") for h in hits) and made and only_entries(pathlib.Path(f), made, ndl):
+            note = _("{file}: your coding agents' entries for folders under {new} made after the migration stay under "
+                     "that path", file=f, new=co["new"])
+            if note not in (j.get("notes") or []):
+                j.setdefault("notes", []).append(note)
+            continue
+        for h in hits:
             out.append(_("{file} names a new path ({what})", file=f, what=h["what"]))
     # the files the rollback couldn't put back, still journalled with their copies: put back again, by the same rule
     # (put_back) where they are now, back at the old paths; what is still left stays on the list (a file that is gone
     # until it is there again)
-    cfg, cfg_written = hubconf.config_dir(), []
+    cfg = hubconf.config_dir()
+    out += commit_recheck_cfg(j)   # what a look stopped before its commit wrote
     for f in list(j.get("files") or {}):
         at = pathlib.Path(mp.rewrite(f, news))
-        before = _sha_file(at)
+        rel = str(at.relative_to(cfg)) if j["files"][f]["kind"] == "owner" and at.is_relative_to(cfg) else None
+        if rel and rel not in j.setdefault("recheck_cfg", []):
+            # journalled before it may be written: a stop between the write and the commit still commits it next time
+            j["recheck_cfg"].append(rel)
+            save(j)
+            before = _sha_file(at)
+        else:
+            rel = None
         note, why = put_back(j, f, at)
-        if j["files"][f]["kind"] == "owner" and at.is_relative_to(cfg) and _sha_file(at) != before:
-            cfg_written.append(str(at.relative_to(cfg)))
+        if rel and _sha_file(at) == before:
+            j["recheck_cfg"].remove(rel)   # not written: nothing to commit
+            save(j)
         if why:
             j["files"][f]["why"] = why
             out.append(why)
@@ -2521,14 +2582,7 @@ def leftovers(j: dict) -> list[str]:
             j.setdefault("notes", []).append(note)
         j["files"].pop(f)
         save(j)
-    if cfg_written:
-        # the owner's config put back here, as the rollback's are: committed, and what is rendered from it rendered
-        # again (the contract, 4)
-        _commit_config("config: the owner's files back as they were (migrate-names --rollback)", *cfg_written)
-        r = _hub("config", "apply", write_only=False)
-        if r.returncode != 0:
-            out.append(_("{cli} {args}: {error}", cli=names.current("cli"), args="config apply",
-                         error=(r.stderr or r.stdout).strip()[-300:]))
+    out += commit_recheck_cfg(j)
     moved = (j.get("owners") or {}).get("mcp")
     if isinstance(moved, list) and (still := sorted(set(mcp_moves(names.new("cli"))) & set(moved))):
         out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
@@ -2549,6 +2603,34 @@ def leftovers(j: dict) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def commit_recheck_cfg(j: dict) -> list[str]:
+    """The owner's config files the look again wrote (journalled in recheck_cfg before each write), as the rollback's
+    are: committed, and what is rendered from it rendered again (the contract, 4); then the list cleared. What failed,
+    said (the list kept for the next look)."""
+    if not j.get("recheck_cfg"):
+        return []
+    _commit_config("config: the owner's files back as they were (migrate-names --rollback)", *j["recheck_cfg"])
+    r = _hub("config", "apply", write_only=False)
+    if r.returncode != 0:
+        return [_("{cli} {args}: {error}", cli=names.current("cli"), args="config apply",
+                  error=(r.stderr or r.stdout).strip()[-300:])]
+    j["recheck_cfg"] = []
+    save(j)
+    return []
+
+
+def only_entries(f: pathlib.Path, keys: set[str], ndl) -> bool:
+    """f names a new path only as these entry keys (each a JSON string, as the tool writes it)."""
+    try:
+        text = inv.read_owned(f)
+    except (OSError, UnicodeDecodeError):
+        return False
+    for k in keys:
+        for spelled in (json.dumps(k), json.dumps(k, ensure_ascii=False)):
+            text = text.replace(spelled + ":", "")
+    return not inv.find(text, ndl)
+
+
 def records_left(e: dict) -> str:
     return _("{tool}: its records of the checkout's folder weren't moved back: {error}", tool=e["runtime"],
              error=e["error"][:300])
@@ -2558,7 +2640,15 @@ def recheck_left(j: dict) -> int:
     """--verify and --rollback after a rollback that left something: looked for again; nothing left moves the status to
     rolled-back."""
     said = len(j.get("notes") or [])
-    j["left"] = leftovers(j)
+    # the projects whose setup the rollback couldn't render again (the look can't find that): rendered again, and the
+    # ones that still fail kept
+    still, failed = [], []
+    for p in j["plan"].get("projects") or []:
+        if p["name"] in (j.get("sync_failed_projects") or []) and (why := sync_setup(p)):
+            still.append(why)
+            failed.append(p["name"])
+    j["sync_failed"], j["sync_failed_projects"] = still, failed
+    j["left"] = list(dict.fromkeys([*still, *leftovers(j)]))
     if (new := (j.get("notes") or [])[said:]):
         say_notes({"notes": new})
     if not j["left"]:

@@ -418,7 +418,9 @@ def _hooks_hits(p: dict, ndl) -> list[dict]:
 
 def tool_files(plan: dict) -> list[tuple[pathlib.Path, bool]]:
     """(file, rendered) for every file at the top of a coding agent's folder in each project and its worktrees: rendered
-    when the platform renders it whole for that project (runtime_ports.rendered_tool_files), else the project owner's."""
+    when the platform renders it whole for that project (runtime_ports.rendered_tool_files), else the project owner's.
+    A worktree's link to the main checkout's file of the same name (worktree-memory.sh's) isn't one of its own: the
+    file it names is listed, and handled, from the main checkout (the migration never writes the link)."""
     import repo_names
     import runtime_ports
     out = []
@@ -431,6 +433,10 @@ def tool_files(plan: dict) -> list[tuple[pathlib.Path, bool]]:
                 folder = top / t
                 if folder.is_dir() and not folder.is_symlink():
                     for f in sorted(folder.iterdir()):
+                        main = ws / t / f.name
+                        if top != ws and f.is_symlink() and main.is_file() and not main.is_symlink() \
+                                and os.path.realpath(f) == os.path.realpath(main):
+                            continue
                         if f.is_file() or f.is_symlink():
                             out.append((f, f"{t}/{f.name}" in rendered))
     return out

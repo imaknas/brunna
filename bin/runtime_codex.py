@@ -125,30 +125,50 @@ def codex_home() -> pathlib.Path:
 
 
 def mcp_registrations(folders=()) -> list[dict]:
-    """runtime_ports.mcp_registrations: the user's config.toml [mcp_servers.<name>] (command, args, cwd, env), all of
-    them user scope (Codex has no per-folder servers). Read only; ValueError when the file can't be read."""
+    """runtime_ports.mcp_registrations: every MCP server a Codex session may load. The user's config.toml
+    [mcp_servers.<name>] (scope user), its profiles' [profiles.<p>.mcp_servers.<name>] (scope profile, folder: the
+    profile), and the .codex/config.toml of each folder the user's config trusts and of each of folders (scope project,
+    folder: that folder), each with command, args, cwd and env. Read only; ValueError naming the file when one can't be
+    read."""
     import tomllib
-    f = codex_home() / "config.toml"
-    try:
-        d = tomllib.loads(f.read_text())
-    except FileNotFoundError:
-        return []
-    except (OSError, ValueError) as e:
-        raise ValueError(f"cannot read {f}: {e}") from None
-    out = []
-    for name, s in (d.get("mcp_servers") or {}).items():
-        if not isinstance(s, dict):
-            continue
-        words = [str(s.get("command") or ""), *[str(a) for a in s.get("args") or [] if isinstance(a, (str, int))]]
-        args = s.get("args") or []
-        out.append({"name": str(name), "scope": "user", "folder": None, "words": [w for w in words if w],
-                    "cwd": str(s.get("cwd") or "") or None,
-                    "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)],
-                    "env": bool(s.get("env")),
-                    # words that are exactly its command and arguments (nothing in them left out or turned to text)
-                    "plain": isinstance(s.get("command"), str) and isinstance(args, list)
-                    and all(isinstance(a, str) for a in args),
-                    "other_keys": sorted(str(k) for k in s if k not in {"command", "args", "cwd", "env"})})
+
+    def load(f: pathlib.Path) -> dict:
+        try:
+            d = tomllib.loads(f.read_text())
+        except (FileNotFoundError, NotADirectoryError):
+            return {}
+        except (OSError, ValueError) as e:
+            raise ValueError(f"cannot read {f}: {getattr(e, 'strerror', None) or e}") from None
+        return d
+
+    def add(servers, scope, folder):
+        for name, s in (servers or {}).items() if isinstance(servers, dict) else []:
+            if not isinstance(s, dict):
+                continue
+            words = [str(s.get("command") or ""), *[str(a) for a in s.get("args") or [] if isinstance(a, (str, int))]]
+            args = s.get("args") or []
+            out.append({"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
+                        "cwd": str(s.get("cwd") or "") or None,
+                        "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)],
+                        "env": bool(s.get("env")),
+                        # words that are exactly its command and arguments (nothing in them left out or turned to text)
+                        "plain": isinstance(s.get("command"), str) and isinstance(args, list)
+                        and all(isinstance(a, str) for a in args),
+                        "other_keys": sorted(str(k) for k in s if k not in {"command", "args", "cwd", "env"})})
+    out: list[dict] = []
+    d = load(codex_home() / "config.toml")
+    add(d.get("mcp_servers"), "user", None)
+    profiles = d.get("profiles") if isinstance(d.get("profiles"), dict) else {}
+    for n, x in profiles.items():
+        if isinstance(x, dict):
+            add(x.get("mcp_servers"), "profile", f"[profiles.{n}]")
+    trusted = [os.path.expanduser(str(k)) for k, e in (d.get("projects") or {}).items()
+               if isinstance(e, dict) and e.get("trust_level") == "trusted"] if isinstance(d.get("projects"), dict) else []
+    for folder in dict.fromkeys([*trusted, *map(str, folders)]):
+        f = pathlib.Path(folder) / TOOL_FOLDER / "config.toml"
+        if f.resolve() == (codex_home() / "config.toml").resolve():
+            continue   # ~ itself: the user's own config, read above
+        add(load(f).get("mcp_servers"), "project", folder)
     return out
 
 
@@ -979,7 +999,8 @@ def set_project_trust(text: str, folder: str, level: str | None) -> str:
         before = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise Refused(_("config.toml doesn't parse ({error})", error=e)) from e
-    nl = "\r\n" if "\r\n" in text else "\n"
+    import user_file
+    nl = user_file.line_end(text)
     lines = text.splitlines(keepends=True)
     start = next((i for i, ln in enumerate(lines) if _project_key(ln.rstrip("\r\n")) == folder), None)
     if start is None and folder in (before.get("projects") or {}):
@@ -3215,7 +3236,8 @@ def _set_trust(text: str, entries: dict[str, str]) -> str:
         before = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise Refused(_("config.toml doesn't parse ({error})", error=e)) from e
-    nl = "\r\n" if "\r\n" in text else "\n"   # the file's own line ends for what is added
+    import user_file
+    nl = user_file.line_end(text)   # the file's own line ends for what is added, CRLF only when all are
     lines = text.splitlines(keepends=True)
     state = ((before.get("hooks") or {}).get("state") or {}) if isinstance(before.get("hooks"), dict) else {}
     for key, value in entries.items():
@@ -3310,7 +3332,8 @@ def _plan_files() -> tuple[str, str, str, str]:
     doc = _hooks_doc(hooks_file)
     before_hooks = _read(hooks_file)
     after_doc = merge_hooks(json.loads(json.dumps(doc)))
-    nl = "\r\n" if "\r\n" in before_hooks else "\n"
+    import user_file
+    nl = user_file.line_end(before_hooks)
     after_hooks = (json.dumps(after_doc, indent=2, ensure_ascii=False) + "\n").replace("\n", nl)
     if before_hooks and json.loads(before_hooks) == after_doc:
         after_hooks = before_hooks   # nothing of ours changed: the user's formatting stays

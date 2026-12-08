@@ -301,9 +301,13 @@ class TomlWriter(unittest.TestCase):
     K = "/h/hooks.json:session_start:0:0"
 
     def test_appends_replaces_and_keeps_the_rest(self):
+        crlf = runtime_codex.set_trust('a = 1 # one\r\n[x]\r\nb = "c"', {self.K: "sha256:1"})
+        self.assertTrue(crlf.startswith('a = 1 # one\r\n[x]\r\nb = "c"\r\n'), "a file all CRLF gets CRLF")
+        self.assertEqual(crlf.count("\n"), crlf.count("\r\n"))
         text = 'a = 1 # one\r\n[x]\nb = "c"'
         once = runtime_codex.set_trust(text, {self.K: "sha256:1"})
-        self.assertTrue(once.startswith('a = 1 # one\r\n[x]\nb = "c"\r\n'), "a file with CRLF gets CRLF")
+        self.assertTrue(once.startswith('a = 1 # one\r\n[x]\nb = "c"\n'), "a file of mixed ends gets LF")
+        self.assertEqual(once.count("\r\n"), 1, "its own lines kept as they were")
         twice = runtime_codex.set_trust(once, {self.K: "sha256:2"})
         self.assertEqual(twice, once.replace("sha256:1", "sha256:2"))
         added = runtime_codex.set_trust(f'[hooks.state."{self.K}"]\nenabled = true\n[y]\n', {self.K: "sha256:3"})
@@ -916,6 +920,11 @@ class Fixes(Home):
             data = (self.home / f).read_bytes()
             self.assertEqual(data.count(b"\n"), data.count(b"\r\n"), f)
         self.assertTrue((self.home / "config.toml").read_bytes().startswith(b'model = "x"\r\n'))
+
+    def test_a_hooks_file_of_mixed_line_ends_is_written_with_lf(self):
+        (self.home / "hooks.json").write_bytes(b'{\r\n  "hooks": {}\n}\n')
+        runtime_codex.user_install(True)
+        self.assertNotIn(b"\r\n", (self.home / "hooks.json").read_bytes())
 
     def test_a_file_changed_after_the_plan_is_not_written_and_a_half_write_says_what_landed(self):
         plan = runtime_codex._plan()

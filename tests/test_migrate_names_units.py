@@ -340,6 +340,34 @@ class JournalledFirst(Base):
             mn.owners_class(self.j(), [(self.o, self.n)], False)
         self.assertTrue(self.saved()["owners"]["mcp"])
 
+    def test_the_mcp_move_checks_the_record_whole_before_moving_it(self):
+        """A registration with a variable (or a key it would lose) that got past the preflight: left, never moved
+        (the env would be lost), whatever its words."""
+        cfg = self.tmp / "cfg"
+        cfg.mkdir()
+        for extra in ({"env": True, "env_values": ["s3cret"]}, {"other_keys": ["enabled"]}, {"plain": False}):
+            mn.say.reset_mock()
+            # stopped at the registration step, as the other steps' tests are: nothing after it runs (the owner's files
+            # step walks the config folder and the checkout's rules files, pinned here too)
+            with mock.patch.object(mn.runtime_ports, "folder_moved", return_value=[]), \
+                    mock.patch.object(mn.runtime_ports, "settings_files", return_value=[]), \
+                    mock.patch.object(hubconf, "config_dir", return_value=cfg), \
+                    mock.patch.object(hubconf, "MAIN", self.o), \
+                    mock.patch.object(mn.inv, "tool_files", return_value=[]), \
+                    mock.patch.object(mn, "mcp_moves", return_value=["claude"]), \
+                    mock.patch.object(mn.runtime_ports, "mcp_registrations",
+                                      return_value={"claude": [{**reg(names.old("cli")), **extra}]}), \
+                    mock.patch.object(mn, "mcp_register_again", side_effect=KeyboardInterrupt) as again, \
+                    self.assertRaises(KeyboardInterrupt):
+                mn.owners_class(self.j(), [(self.o, self.n)], False)
+            again.assert_called_once()
+            self.assertEqual(again.call_args[0][0], [], extra)
+            said = " ".join(str(c) for c in mn.say.call_args_list)
+            self.assertIn(mn._("{tool}: the MCP server registered as {name} isn't the platform's own registration (its "
+                               "command, environment or folder differ); remove it first, then register the platform's "
+                               "own with {cli} init --register-mcp", tool="claude", name=names.old("cli"),
+                               cli=names.current("cli")), said, extra)
+
     def test_the_agents_records_of_the_checkout(self):
         with mock.patch.object(mn.runtime_ports, "folder_moved", side_effect=KeyboardInterrupt), \
                 mock.patch.object(mn, "settings_follow"), self.assertRaises(KeyboardInterrupt):
@@ -988,6 +1016,25 @@ class Preflight(Base):
                                  "words": [wrapper, "mcp"]}]}
         self.assertTrue([w for w in self.preflight([]) if "MCP" in w and "/w/alpha" in w])
 
+    def test_registrations_that_cant_be_read_refuse_by_runtime(self):
+        """One file a runtime can't read hides all of its registrations, the user's too: refused, by runtime and file,
+        never passed over."""
+        self.regs = {"claude": "cannot read /w/alpha/.mcp.json: not a JSON object", "codex": []}
+        why = self.preflight([])
+        self.assertTrue([w for w in why if w.startswith("claude") and "/w/alpha/.mcp.json" in w], why)
+        with mock.patch("runtime_ports.mcp_registrations", side_effect=OSError("boom")):
+            self.assertTrue([w for w in self.preflight([]) if "MCP" in w and "boom" in w])
+
+    def test_the_folders_above_the_checkout_and_workspaces_are_read_up_to_home(self):
+        home = pathlib.Path.home()
+        plan = {"checkout": {"old": str(home / "agent-hub")},
+                "projects": [{"workspace": str(home / "workspace" / "alpha")}, {"workspace": "/srv/beta"}]}
+        got = mn.mcp_folders(plan)
+        for f in (home / "agent-hub", home, home / "workspace", home / "workspace" / "alpha", pathlib.Path("/srv/beta")):
+            self.assertIn(str(f), got)
+        self.assertNotIn(str(home.parent), got)
+        self.assertNotIn("/srv", got)
+
     def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
         why = self.preflight([], behind=["codex: config.toml is a link"])
         self.assertTrue(any("config.toml is a link" in w for w in why), why)
@@ -1561,6 +1608,109 @@ class Contract(unittest.TestCase):
         w.unlink()
         self.assertEqual(self.back(("wrapper",)), [])
         self.assertEqual((w.read_bytes(), w.stat().st_mode & 0o7777), (orig, 0o750))
+
+    def look(self, j):
+        with mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                mock.patch.object(mn.inv, "scan", return_value=[]), \
+                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "units_not_running", return_value=[]):
+            return mn.recheck_left(j)
+
+    def test_the_look_agains_config_commit_survives_a_stop(self):
+        """Journalled before its write: a look stopped after writing an owner's config file and before its commit
+        commits it, and renders from it, on the next look, then clears the list."""
+        cfg = self.tmp / "cfg"
+        cfg.mkdir()
+        f = cfg / "services.tsv"
+        f.write_text("x\t/h/agent-hub/bin/x\n")
+        self.forward(f, kind="owner")
+        f.write_text(f.read_text() + "mine\n")
+        j = {**self.j, "status": "rolled-back-except", "rollback_pairs": [list(x) for x in self.PAIRS]}
+        commits, applies = [], []
+
+        def commit(msg, *paths):
+            commits.append(paths)
+        stop = [True]
+
+        def hub(*a, **k):
+            if stop[0]:
+                raise KeyboardInterrupt   # the stop, between the write and the commit's apply
+            applies.append(a)
+            return subprocess.CompletedProcess(a, 0, "", "")
+        with mock.patch.object(hubconf, "config_dir", return_value=cfg), \
+                mock.patch("runtime_ports.settings_files", return_value=[]), \
+                mock.patch.object(mn, "_commit_config", side_effect=commit), mock.patch.object(mn, "_hub", side_effect=hub):
+            with self.assertRaises(KeyboardInterrupt):
+                self.look(j)
+            self.assertEqual(mp.read_journal()["recheck_cfg"], ["services.tsv"])
+            stop[0] = False
+            j = mp.read_journal()
+            # committed and applied first: before any other file is put back (one that fails here, say)
+            j["files"]["/elsewhere/x"] = {"kind": "user"}
+            with mock.patch.object(mn, "put_back", side_effect=RuntimeError("stop")), self.assertRaises(RuntimeError):
+                self.look(j)
+            self.assertEqual(commits[-1], ("services.tsv",))
+            self.assertEqual(mp.read_journal()["recheck_cfg"], [])
+            j["files"].pop("/elsewhere/x")
+            self.assertEqual(self.look(j), mn.OK)
+        self.assertEqual(commits[-1], ("services.tsv",))
+        self.assertTrue(applies)
+        self.assertEqual(j["recheck_cfg"], [])
+        self.assertEqual(f.read_text(), "x\t/h/agent-hub/bin/x\nmine\n")
+
+    def test_the_look_agains_config_file_is_journalled_before_it_is_written(self):
+        """A stop right after the write (nothing saved since): the journal already names the file, so the next look
+        commits it."""
+        cfg = self.tmp / "cfg"
+        cfg.mkdir()
+        f = cfg / "services.tsv"
+        f.write_text("x\t/h/agent-hub/bin/x\n")
+        self.forward(f, kind="owner")
+        j = {**self.j, "status": "rolled-back-except", "rollback_pairs": [list(x) for x in self.PAIRS]}
+        real = mn.put_back
+
+        def put_back(*a, **k):
+            real(*a, **k)
+            raise KeyboardInterrupt
+        with mock.patch.object(hubconf, "config_dir", return_value=cfg), \
+                mock.patch("runtime_ports.settings_files", return_value=[]), \
+                mock.patch.object(mn, "_commit_config"), \
+                mock.patch.object(mn, "_hub", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                mock.patch.object(mn, "put_back", side_effect=put_back), self.assertRaises(KeyboardInterrupt):
+            self.look(j)
+        self.assertEqual(f.read_text(), "x\t/h/agent-hub/bin/x\n")
+        self.assertEqual(mp.read_journal()["recheck_cfg"], ["services.tsv"])
+
+    def test_entries_an_app_made_under_the_new_checkout_after_the_migration_are_a_note(self):
+        """~/.claude.json's per-folder entries keyed under the new checkout (sessions opened there after the
+        migration) stay under that path, as the rollback says: a note, not left. Any other new path is left."""
+        f = self.tmp / ".claude.json"
+        f.write_text('{\n  "projects": {\n    "/h/brunna/.claude/worktrees/side": {"a": 1}\n  }\n}\n')
+        j = {**self.j, "plan": {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}}, "status": "rolled-back-except",
+             "rollback_pairs": [list(x) for x in self.PAIRS]}
+        moved = [{"runtime": "claude", "file": str(f), "from": "/h/brunna/.claude/worktrees/side",
+                  "to": "/h/agent-hub/.claude/worktrees/side"}]
+        with mock.patch("runtime_ports.settings_files", return_value=[str(f)]), \
+                mock.patch("runtime_ports.folder_moved", return_value=moved):
+            self.assertEqual(self.look(j), mn.OK)
+            self.assertTrue([n for n in j["notes"] if str(f) in n])
+            f.write_text(f.read_text().replace('{"a": 1}', '{"cwd": "/h/brunna/x"}'))
+            j["status"] = "rolled-back-except"
+            self.assertEqual(self.look(j), mn.FAILED)
+
+    def test_the_look_again_renders_a_projects_setup_again(self):
+        """sync-local-setup that failed at the rollback: run again by the look, kept only while it fails."""
+        j = {**self.j, "status": "rolled-back-except", "rollback_pairs": [list(x) for x in self.PAIRS],
+             "plan": {"checkout": {"old": "/h/agent-hub"}, "projects": [{"name": "alpha", "workspace": str(self.tmp)}]},
+             "sync_failed": ["sync-local-setup alpha: exit 1"], "sync_failed_projects": ["alpha"]}
+        codes = [1, 0]
+        with mock.patch("runtime_ports.settings_files", return_value=[]), \
+                mock.patch.object(mn, "_child", side_effect=lambda *a, **k: subprocess.CompletedProcess(a, codes.pop(0),
+                                                                                                         "", "")):
+            self.assertEqual(self.look(j), mn.FAILED)
+            self.assertEqual(j["left"], [mn._("sync-local-setup {project}: exit {code}", project="alpha", code=1)])
+            self.assertEqual(self.look(j), mn.OK)
+        self.assertEqual(j["sync_failed_projects"], [])
 
     def test_a_turn_back_that_would_make_a_key_twice_is_left(self):
         """Claude Code made an entry under the old path since (a session opened through the old path's link): turning

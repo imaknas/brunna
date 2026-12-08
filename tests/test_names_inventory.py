@@ -196,6 +196,38 @@ class Pieces(unittest.TestCase):
             self.assertEqual(sorted(got), [".claude/settings.json", ".claude/settings.local.json",
                                            ".codex/config.toml"], (sandboxed, got))
 
+    def test_a_worktrees_link_to_the_main_checkouts_file_of_the_same_name_isnt_its_own(self):
+        """worktree-memory.sh links a worktree's settings.local.json to the main checkout's: that file is listed (and
+        handled) from the main checkout, the link never (so the preflight doesn't refuse it as a link). A link
+        anywhere else, to a file of another name, or to a main file that is itself a link, is still listed."""
+        ws, plan = self.small_plan()
+        (ws / ".claude").mkdir()
+        main = ws / ".claude" / "settings.local.json"
+        main.write_text("{}\n")
+        (ws / ".claude" / "other.json").write_text("{}\n")
+        elsewhere = self.home / "dotfiles.json"
+        elsewhere.write_text("{}\n")
+        tops = []
+        for n, (fname, target) in enumerate([("settings.local.json", main), ("settings.local.json", elsewhere),
+                                             ("settings.json", ws / ".claude" / "other.json")]):
+            top = ws / ".claude" / "worktrees" / f"w{n}"
+            (top / ".claude").mkdir(parents=True)
+            (top / ".claude" / fname).symlink_to(target)
+            admin = ws / ".git" / "worktrees" / f"w{n}"
+            admin.mkdir(parents=True)
+            (admin / "gitdir").write_text(f"{top}/.git\n")
+            tops.append(top)
+        got = {str(f) for f, _r in inv.tool_files(plan)}
+        self.assertIn(str(main), got)
+        self.assertNotIn(str(tops[0] / ".claude" / "settings.local.json"), got)
+        self.assertIn(str(tops[1] / ".claude" / "settings.local.json"), got)
+        self.assertIn(str(tops[2] / ".claude" / "settings.json"), got)
+        # the main checkout's file a link itself: the worktree's link is listed (and refused) as before
+        main.unlink()
+        main.symlink_to(elsewhere)
+        got = {str(f) for f, _r in inv.tool_files(plan)}
+        self.assertIn(str(tops[0] / ".claude" / "settings.local.json"), got)
+
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]
         self.assertEqual([h["cls"] for h in inv.blocking(hits, False)], ["unknown"])

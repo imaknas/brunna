@@ -336,6 +336,8 @@ the rest of this design, not this section.
    pre-migration copy over what the owner put there.
    Then the platform's own render runs from the old checkout (`user-settings --update --every-runtime`,
    `sync-local-setup`, `config apply`): what the platform writes in these files is made again, never reversed as text.
+   A plain `user-settings --update` (the runtimes' `user_refresh`) writing a file whole writes CRLF only when every
+   line of the file ends so (`user_file.line_end`); a file of mixed line ends comes out LF.
    The MCP server is registered again under the old name in the form the owner had (the wrapper under its name, or the
    checkout's script), only where it isn't there already.
 4. **Notes and left.** A note is information: the rollback still ends `rolled-back`, exit 0, and prints it. Left is what
@@ -343,9 +345,15 @@ the rest of this design, not this section.
    `--verify` take again after one, keeps the same rule by writing only through the same per-file step on each file
    still journalled, where it is now: what can be put back now is (so the look again may write), the notes it finds
    are printed and kept, and what is still left stays on the list. An owner's config file it writes is committed in
-   the config repo and `config apply` renders from it, as the rollback does. A file that is gone stays left until it is
-   there again. The rollback's own list is that look's: a reason of its first pass that the look in the same run finds
-   put right isn't kept (only a project whose setup couldn't be rendered, which the look can't find again, is).
+   the config repo and `config apply` renders from it, as the rollback does: each is journalled (`recheck_cfg`, saved)
+   before it may be written, and a look that finds the list not empty (one stopped between a write and its commit)
+   commits and applies it first; then the list is cleared. A file that is gone stays left until it is there again. A
+   user-level file that names a new path only as the coding agent's per-folder entries keyed under the new checkout
+   (`~/.claude.json`'s entries of sessions opened there after the migration: `folder_moved` from the new checkout to
+   the old lists them) gives a note, not left: those entries stay under that path; any other new path in it is left.
+   The rollback's own list is that look's: a reason of its first pass that the look in the same run finds put right
+   isn't kept. A project whose setup couldn't be rendered (which the look can't find) has `sync-local-setup` run again
+   by the look, and only the projects it still fails for stay left.
    `--apply` after `rolled-back-except` is refused until `--verify` turns it into `rolled-back`; a new `--apply` starts
    with an empty copies folder (nothing of an earlier run's, a copy or an intent, is taken for its own).
 5. **The preflight refuses, by name, before anything stops or moves**: a user-level file, an owner's config file or a
@@ -358,11 +366,21 @@ the rest of this design, not this section.
    then `mcp`, plain text words, no variable at all (an empty `env`, which `claude mcp add` writes, is none), no folder,
    and no key beyond the command and arguments (Codex's `env_vars`, `enabled`, `startup_timeout_sec`,
    `enabled_tools`…; Claude Code's `type: stdio` is its own default). The adapters say which (`env`, `plain`,
-   `other_keys`), named by runtime and server, never by its words. And, as before, a user-level or tool file that
-   names a new path already. Nothing of a registration's words is journalled but which of those forms it had, matched
-   against the checkout's old path or its new one (the per-folder entries' step may have rewritten the file first);
-   one that matches neither by then is left, never moved as a guessed form. A write meets a link it wasn't refused for
-   (one made since) and refuses it.
+   `other_keys`), named by runtime and server, never by its words. The scopes read are every one a session may load:
+   Claude Code's user and local entries and the `.mcp.json` of the checkout, of each workspace and of every folder
+   above them up to and including HOME; Codex's user servers, its profiles' (scope `profile`), and the
+   `.codex/config.toml` of each folder its config trusts and of the checkout and workspaces (scope `project`). A
+   runtime whose registrations can't be read (a file that doesn't parse or can't be opened) is refused by runtime,
+   naming the file: one unreadable file hides all of that runtime's registrations, the user's too. And, as before, a
+   user-level or tool file that names a new path already. Nothing of a registration's words is journalled but which of
+   those forms it had; the forward move reads the registration again and checks the same record whole (variables,
+   folder, other keys, plain words) before it moves it, matched against the checkout's old path or its new one (the
+   per-folder entries' step may have rewritten the file first); one that fails by then is left, never moved as a
+   guessed form. A write meets a link it wasn't refused for (one made since) and refuses it.
+   A worktree's tool file that is a link to the main checkout's file of the same name (`worktree-memory.sh` links a
+   worktree's `.claude/settings.local.json` so) isn't refused: the file it names is in the list, from the main
+   checkout, and handled there; the migration never rewrites the link. A link anywhere else, to a file of another
+   name, or to a main file that is itself a link, is refused as before.
 6. **The old command's wrapper** (`~/.local/bin/<old name>`): the render removes it only when `upgrade.own_wrapper` says
    it is install-cli's; any other file there, a link included, is refused by name in the preflight. It is copied before
    it goes, with its mode. The render back writes it from the copy, byte for byte and in that mode, **after** the old
