@@ -1894,6 +1894,10 @@ class UserFiles(unittest.TestCase):
         orig = self.claude_settings(old).replace('"model": "opus"', f'"model": "opus",\n  "mk": "{old}/mk"')
         f.write_text(orig)
         j = self.plan()
+        # this process records its writes' intents as the migration's does (main): its resume rewrites the file too
+        for owner, name in ((hubconf, "write_atomic"), (mp, "write_atomic"), (os, "replace"), (os, "rename")):
+            self.addCleanup(setattr, owner, name, getattr(owner, name))
+        mp.record_intents()
         with mock.patch.object(mn, "save"):
             mn.own(j, f, "user", [(old, new)])
         j["owners"] = {"user_settings": "begun"}
