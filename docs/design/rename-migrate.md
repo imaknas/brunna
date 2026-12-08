@@ -329,7 +329,7 @@ the rest of this design, not this section.
      variables' new spelling stays (the platform reads both), and the note says so. An owner's file whose original
      already named a new path isn't turned back blindly: it is left, named; so is an owner's file whose copy is gone.
      Either is done once it names no new path (the owner put it right by hand). The old command's wrapper isn't turned
-     back in place: left.
+     back in place: left while another file is there, and written from its copy, in its mode, once its place is empty.
    - (c) The file is a link or gone, or (a) finds its copy gone: left.
    Whatever is left is marked changed (saved): a later write that records an intent (the owner's own command, say)
    never makes it the migration's again, so the look again turns its paths back in place (b) and never writes the

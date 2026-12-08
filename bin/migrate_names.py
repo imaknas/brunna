@@ -1309,6 +1309,12 @@ def put_back(j: dict, f: str, at: pathlib.Path) -> tuple[str | None, str | None]
         now = _sha_file(at)
         if now == rec["orig"]:
             return None, None   # as it was (put back already, or never written)
+        if now is None and rec["kind"] == "wrapper" and copy.is_file():
+            # the old command's wrapper, its place empty again (the render back skipped someone else's file there): from
+            # its copy, in its mode
+            mode = rec.get("mode")
+            inv.write_owned(at, copy.read_bytes(), mode=mode if mode is not None else 0o755)
+            continue
         if now is None:
             return left(_("{file} is gone: not put back", file=at))
         if not rec.get("changed") and (now == rec["last"] or now in _intents(f)):

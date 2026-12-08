@@ -1546,6 +1546,22 @@ class Contract(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(got.stdout.strip().splitlines()[-1:], ["True"], got.stderr[-800:])
 
+    def test_the_old_wrapper_left_for_a_file_of_someone_elses_comes_back_once_its_place_is_empty(self):
+        """The render back skipped it (someone else's file was there): left while that file is; once the owner removed
+        it, the look again writes the copy back in its mode, never a status left for good."""
+        w = self.tmp / "agenthub"
+        orig = b'#!/bin/sh\n# the CLI (written by agenthub install-cli)\nexec "/h/agent-hub/bin/brunna" "$@"\n'
+        w.write_bytes(orig)
+        w.chmod(0o750)
+        mn.own(self.j, w, "wrapper")
+        w.unlink()
+        w.write_text("#!/bin/sh\necho mine\n")
+        self.assertEqual(len(self.back(("wrapper",))), 1)
+        self.assertEqual(w.read_text(), "#!/bin/sh\necho mine\n")
+        w.unlink()
+        self.assertEqual(self.back(("wrapper",)), [])
+        self.assertEqual((w.read_bytes(), w.stat().st_mode & 0o7777), (orig, 0o750))
+
     def test_a_turn_back_that_would_make_a_key_twice_is_left(self):
         """Claude Code made an entry under the old path since (a session opened through the old path's link): turning
         the moved one back would make the key twice, a silently lost entry. Left, named, the file as it is."""
