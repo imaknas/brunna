@@ -25,6 +25,7 @@ names. A user-level file's hits are named by file and line, never with the line'
 from __future__ import annotations
 
 import datetime
+import errno
 import json
 import os
 import pathlib
@@ -252,9 +253,13 @@ def read_owned(p: pathlib.Path) -> str:
     return pathlib.Path(p).read_bytes().decode("utf-8")
 
 
-def write_owned(p: pathlib.Path, text: str, mode: int | None = None) -> None:
-    """text as the file's bytes, nothing translated (read_owned's inverse), written whole (hubconf.write_atomic)."""
-    hubconf.write_atomic(pathlib.Path(p), text.encode("utf-8"), mode=mode)
+def write_owned(p: pathlib.Path, text: str | bytes, mode: int | None = None) -> None:
+    """text as the file's bytes, nothing translated (read_owned's inverse), written whole (hubconf.write_atomic). A link
+    is refused, never replaced by a copy of what it names (the preflight refuses links; one made since is met here)."""
+    p = pathlib.Path(p)
+    if p.is_symlink():
+        raise OSError(errno.ELOOP, _("a link: not written"), str(p))
+    hubconf.write_atomic(p, text.encode("utf-8") if isinstance(text, str) else text, mode=mode)
 
 
 def find(text: str, ndl) -> list[int]:

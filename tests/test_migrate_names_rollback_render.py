@@ -111,25 +111,40 @@ class RollbackAfterRender(Base):
 
 
 class Leftovers(Base):
-    def test_an_owners_file_left_naming_the_new_path_is_found_again_until_it_is_put_right(self):
-        """The owner says no to an owner's file changed since the migration: the rollback says it is left, and --verify
-        looks at it where it is after the rollback (its journal key is the path the forward render found it at)."""
+    def test_an_owners_file_changed_since_is_turned_back_with_a_note(self):
+        """The owner adds a line to an owner's file after the migration: the rollback turns its paths back in place,
+        keeps the line, names the file in a note, and still ends rolled back, exit 0."""
         h = self.home
         (h / OLD / "CLAUDE.local.md").write_text(f"see {h / OLD}/docs\n")
         rc, out = self.migrate("--apply")
         self.assertEqual(rc, 0, out)
         f = h / NEW / "CLAUDE.local.md"
         f.write_text(f.read_text() + "my line\n")
-        rc, out = self.migrate("--rollback", answers=["n"])
+        rc, out = self.migrate("--rollback")
+        self.assertEqual((rc, self.journal()["status"]), (0, "rolled-back"), out)
+        self.assertEqual((h / OLD / "CLAUDE.local.md").read_text(), f"see {h / OLD}/docs\nmy line\n")
+        self.assertTrue([x for x in out.splitlines() if str(f) in x and "changed since the migration" in x], out)
+
+    def test_an_owners_file_left_naming_the_new_path_is_found_again_until_it_is_put_right(self):
+        """An owner's file that named a new path before the migration and changed since isn't turned back blindly:
+        left, and --verify looks at it again where it is after the rollback until the owner puts it right."""
+        h = self.home
+        (h / OLD / "CLAUDE.local.md").write_text(f"see {h / OLD}/docs\nlater at {h / NEW}/x\n")
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        f = h / NEW / "CLAUDE.local.md"
+        f.write_text(f.read_text() + "my line\n")
+        rc, out = self.migrate("--rollback")
         self.assertEqual(rc, 2, out)
         j = self.journal()
         self.assertEqual(j["status"], "rolled-back-except")
+        self.assertTrue(any(str(f) in x for x in j["left"]), j["left"])
         back = h / OLD / "CLAUDE.local.md"
-        self.assertIn(str(back), j["left"])
         cli = [str(h / OLD / "bin" / "brunna"), "migrate-names", "--verify"]
         rc, out = mf.with_terminal(cli, self.i.env, cwd=str(h))
         self.assertEqual(rc, 2, out)
-        self.assertEqual(self.journal()["status"], "rolled-back-except", "still names the new path: still left")
+        self.assertEqual(self.journal()["status"], "rolled-back-except", "nothing changed: still left")
+        self.assertTrue(any(str(back) in x for x in self.journal()["left"]), "named where it is now")
         back.write_text(back.read_text().replace(str(h / NEW), str(h / OLD)))
         rc, out = mf.with_terminal(cli, self.i.env, cwd=str(h))
         self.assertEqual(rc, 0, out)

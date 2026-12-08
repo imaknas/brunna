@@ -3450,6 +3450,10 @@ def cmd_user_settings(argv: list[str]) -> int:
         # migrate-names' fault harness: each file this writes is a crash point of the migration's run (a test's only)
         import crash_points
         crash_points.arm_files()
+        # and each write of a file the migration keeps a private copy of records its hash first (its rollback tells
+        # what the migration wrote from what someone else did: docs/design/rename-migrate.md, the contract)
+        import migrate_paths
+        migrate_paths.record_intents()
     # --every-runtime (migrate-names only): every runtime the platform knows, wherever the owner installed its hooks,
     # in runtime.installed or not (the migration rewrites them all); upgrade and the owner's --update keep to installed
     for name in (list(runtime_ports.RUNTIMES) if "--every-runtime" in argv else runtime_ports.installed()):

@@ -10,10 +10,12 @@ either), crash → resume → rollback chains, and a run where the owner says no
 
 The crash is the command's own test hook (bin/crash_points.py: MIGRATE_CRASH_AT ends the process at once before the
 n-th point, as a kill would), honoured only under a HOME that isn't the account's. One fixture instance with an owner's
-file and a project's own tool file with CRLF line endings, a user-level file with CRLF (Claude Code's folder
-marketplace), the user-level Claude Code and Codex hooks, the MCP server registered under the old
-name (through a stand-in `claude` command that edits ~/.claude.json as the real one does), units and a bus
-(tests/migrate_fixture.py). Every tracked file is compared byte for byte but Claude Code's ~/.claude.json, which both
+file (with text beyond ASCII) and a project's own tool file with CRLF line endings, a user-level file with CRLF
+(Claude Code's folder marketplace), the user-level Claude Code hooks (installed as the owner installs them, then laid
+out at four spaces with no final newline, which the platform's update writes again at two) and Codex's, the MCP server
+registered under the old name (through a stand-in `claude` command that edits ~/.claude.json as the real one does),
+units and a bus (tests/migrate_fixture.py). An owner's edit between a crash and the rollback is turned back in place
+and said as a note (rolled back all the same, exit 0) when the migration had journalled that file before the crash. Every tracked file is compared byte for byte but Claude Code's ~/.claude.json, which both
 ways rewrite as Claude Code writes it (indent 2): by its content.
 
 Slow (a few runs of the command per point): only when BRUNNA_MIGRATE_FAULTS is set, to "all" or a step ("5": every
@@ -85,7 +87,7 @@ class FaultBase(e2e.Base):
             # an owner's file (the checkout's rules file, outside any block), a project's own tool file, the user-level
             # hooks of both coding agents. The owner's file and the tool file with CRLF
             # line endings: each must come back byte for byte
-            (h / OLD / "CLAUDE.local.md").write_bytes(f"local\r\nsee {h / OLD}/docs\r\n".encode())
+            (h / OLD / "CLAUDE.local.md").write_bytes(f"local\r\nsee {h / OLD}/docs\r\nnotes: café ✓ naïve Ω\r\n".encode())
             f = h / "workspace" / "alpha" / ".claude" / "settings.json"
             f.parent.mkdir(exist_ok=True)
             f.write_bytes(json.dumps({"hooks": {"Stop": [{"hooks": [{
@@ -100,6 +102,15 @@ class FaultBase(e2e.Base):
             for rt in ("claude", "codex"):
                 mf.run([str(h / OLD / "bin" / "brunna"), "user-settings", "--install", "--runtime", rt], i.env,
                        cwd=str(h))
+            # Claude Code's worktree hooks, installed as the owner installs them (merge-hook-settings.py --worktree);
+            # the owner's editor then keeps the file at four spaces with no final newline: the update writes it again
+            # at two, and the rollback must still give these bytes back
+            cs = h / ".claude" / "settings.json"
+            cs.parent.mkdir(parents=True, exist_ok=True)
+            mf.run([str(h / OLD / "bin" / "py"), str(h / OLD / "bin" / "merge-hook-settings.py"), "--worktree",
+                    str(cs)], i.env, cwd=str(h / OLD))
+            cs.write_text(json.dumps(json.loads(cs.read_text()), indent=4, ensure_ascii=False))
+            assert "worktree-memory.sh" in cs.read_text()
             # a user-level file the platform knows (Claude Code's folder marketplace, naming the checkout) with CRLF
             us = h / ".claude" / "plugins" / "known_marketplaces.json"
             us.write_bytes(us.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
@@ -205,6 +216,12 @@ class FaultBase(e2e.Base):
     def tool_file(self) -> pathlib.Path:
         return self.home / "workspace" / "alpha" / ".claude" / "settings.json"
 
+    def journalled(self) -> list[pathlib.Path]:
+        """The owner's file and the tool file, each where it is now, that the journal holds a copy of: an edit to one is
+        a note at the rollback."""
+        files = (self.journal_or_none() or {}).get("files") or {}
+        return [f for f in (self.owner_file(), self.tool_file()) if str(f) in files]
+
     def owner_edits(self) -> None:
         """Between a crash and the next run: a line of the owner's own in the owner's file and a key in the project's
         tool file, both naming the old checkout's path (as the owner would, the migration not done)."""
@@ -283,7 +300,8 @@ class FaultBase(e2e.Base):
         return [p for p, b in self.expected.items() if not self.same(p, self.read(p), b)]
 
     def assertRolledBackFully(self, where: str, rc: int, out: str) -> None:
-        """Every point of this fixture ends rolled back, exit 0: nothing in it is the owner's to finish."""
+        """Every point of this fixture ends rolled back, exit 0: nothing in it is the owner's to finish. A file of the
+        owner's edited since the migration journalled it is named in a note."""
         j = self.journal_or_none()
         if j is None:   # stopped before anything was journalled: nothing done, nothing to undo
             self.assertEqual(self.differing(), [], where)
@@ -296,6 +314,15 @@ class FaultBase(e2e.Base):
         self.assertEqual(self.hooks_current(OLD), "current", where)
         self.assertEqual(self.units_down(), [], where)
         self.assertEqual(self.mcp(), [mf.names.old("cli")], where)
+        for f in getattr(self, "noted", []):
+            self.assertTrue([x for x in out.splitlines() if str(f) in x and "changed since the migration" in x],
+                            f"{where}: no note for {f}\n{out[-2000:]}")
+        # with no owner's edits, a note may name only a file a coding agent's own command was writing at the crash
+        # (marked in flight: no intent recorded); any other means the migration took its own write for someone else's
+        if getattr(self, "may_note", None) is not None:
+            stray = [x for x in out.splitlines() if "changed since the migration" in x
+                     and not any(str(f) in x for f in self.may_note)]
+            self.assertFalse(stray, f"{where}: a note for a file nobody else changed\n{out[-2000:]}")
 
     def rollback(self, where: str) -> None:
         rc, out = self.run_cli("--rollback") if self.journal_or_none() else (0, "")
@@ -307,13 +334,17 @@ class FaultBase(e2e.Base):
         """Forward crash at n; then resume, and (from the same crash) rollback; with edits, the owner's edits between;
         with chain, the resumed instance rolled back too."""
         self.i.restore()
-        self.expected, self.edited = dict(self.tracked), False
+        self.expected, self.edited, self.noted, self.may_note = dict(self.tracked), False, [], None
         what = self.crash(["--apply"], n)
         where = f"forward point {n}/{len(self.points)} ({what})"
         late = False
         if edits:
             late = "render" in ((self.journal_or_none() or {}).get("done") or [])
+            self.noted = self.journalled()
             self.owner_edits()
+        else:
+            files = (self.journal_or_none() or {}).get("files") or {}
+            self.may_note = [f for f, r in files.items() if r.get("inflight")]
             where += " + the owner's edits" + (" (after the render)" if late else "")
         crashed = self.snapshot("crashed")
         for then in ("resume", "rollback"):
@@ -370,7 +401,7 @@ class Faults(FaultBase):
         j = self.journal()
         self.assertEqual(j["status"], "verify-failed", out)
         self.assertEqual((h / NEW / "CLAUDE.local.md").read_bytes(), self.tracked[h / OLD / "CLAUDE.local.md"])
-        self.assertNotIn("owner_files", j.get("rewrites") or {})
+        self.assertFalse([f for f, r in (j.get("files") or {}).items() if r["kind"] == "owner"])
         rc, out = self.run_cli("--rollback")
         self.assertRolledBackFully("no to the owner's files", rc, out)
 

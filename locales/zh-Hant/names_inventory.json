@@ -15,5 +15,6 @@
  "not read: a link to {target}, which isn't there": "沒有讀:這是指向 {target} 的連結,而那裡沒有東西",
  "not read: {error}": "沒有讀:{error}",
  "not read: not UTF-8 text": "沒有讀:不是 UTF-8 文字",
- "the old spelling's folder beside the live one, unused since the project's switch: left; look at it and delete it": "舊拼法的資料夾跟在用的那個並排著,專案切換之後就沒用過:留著沒動;請看過之後把它刪掉"
+ "the old spelling's folder beside the live one, unused since the project's switch: left; look at it and delete it": "舊拼法的資料夾跟在用的那個並排著,專案切換之後就沒用過:留著沒動;請看過之後把它刪掉",
+ "a link: not written": "是連結，所以沒有寫入"
 }

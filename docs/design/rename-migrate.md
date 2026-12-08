@@ -287,6 +287,58 @@ there.
 `init` writes the migrated stamp on a fresh install, and `doctor` runs the inventory once on an instance with no stamp
 and writes it on a pass, so a clean instance has one without ever migrating.
 
+## Files the platform doesn't own: the contract
+
+The single source of truth for how the migration treats a file it changes but doesn't own: the user-level settings of
+the coding agents (`runtime_ports.settings_files()`, with Claude Code's `~/.claude.json` and Codex's `config.toml`, the
+MCP registrations included), the owner's files (config, and the rules files' lines outside the platform's block), and
+the projects' own files in the coding agents' folders. One list of them (`migrate_names.unowned_files`) serves the
+preflight, the forward run, the rollback and the look after it. The folders, the bus, the repos and the units follow
+the rest of this design, not this section.
+
+1. **A private copy, taken once.** Before the migration first writes such a file (or runs a step that may write it:
+   `user-settings --update`, the per-folder entries' move, `claude mcp`), it copies the file's bytes into
+   `migrate-names-files/` beside the journal (the folder 0700, each copy 0600, named by a hash of the file's path) and
+   journals the file: its kind, the copy's name, the hash of the original, the hash it last wrote, the path pairs it
+   applied. The journal never holds a file's text, and is itself 0600. A `--resume` takes no copy again: later writes
+   only move the "last written" hash.
+2. **What the migration last wrote.** For a file it writes itself, the hash it is about to write is recorded (an intent,
+   in the copies folder) before the write, so a stop between the write and the journal still counts as its own. The
+   platform's own child (`user-settings --update`) records its intents the same way (it finds the same folder under the same HOME). The
+   coding agent's own command (`claude mcp`) can't: a file it may be writing is marked in flight, and one found at no
+   known hash after it counts as changed. A file found at neither the original, the last written nor an intent when a
+   later step of the migration comes to it is marked **changed by someone else**, and stays so.
+3. **Rollback, per file.**
+   - (0) It hashes to the original: clean (restored already, or never written).
+   - (a) It hashes to what the migration last wrote (or an intent), and was never marked changed: the private copy is
+     written back byte for byte, and its hash checked against the original. Equal is clean; not equal is left. A file
+     the migration made (none was there at its first touch) is removed.
+   - (b) Anything else (changed since, by the owner or by an app such as Claude Code, which writes `~/.claude.json` as
+     it runs): the new paths the migration applied to it are turned back in place, its bytes, line endings and encoding
+     otherwise kept, and it is reported as a **note**. In a config file the variables' new spelling stays (the platform
+     reads both), and the note says so. An owner's file whose original already named a new path isn't turned back
+     blindly: it is left, named.
+   - (c) The file or its copy is gone: left.
+   Then the platform's own render runs from the old checkout (`user-settings --update --every-runtime`,
+   `sync-local-setup`, `config apply`): what the platform writes in these files is made again, never reversed as text.
+   The MCP server is registered again under the old name in the form the owner had (the wrapper under its name, or the
+   checkout's script), only where it isn't there already.
+4. **Notes and left.** A note is information: the rollback still ends `rolled-back`, exit 0, and prints it. Left is what
+   the rollback needed to do and couldn't: `rolled-back-except`, exit 2. `leftovers()`, the look `--rollback` and
+   `--verify` take again after one, keeps the same rule: a file still journalled is done with once it is as it was,
+   or names no new path and is no link (the owner put it right by hand); otherwise it is still left.
+5. **The preflight refuses, by name, before anything stops or moves**: a user-level file, an owner's config file or a
+   project's tool file that is a link (the platform's own links to rules files are links it re-points, not files); a
+   file that isn't UTF-8; any MCP registration under the old name that isn't exactly the platform's own (the old
+   command's wrapper, or the checkout's `bin/py` and script, then `mcp`; user scope, no environment, no folder), named
+   by runtime and server, never by its words; and, as before, a user-level or tool file that names a new path already.
+   Nothing of a registration's words is journalled but which of those forms it had. A write meets a link it wasn't
+   refused for (one made since) and refuses it.
+6. The old command's wrapper (`~/.local/bin/<old name>`), which the render removes, is kept the same way: copied
+   before it goes, written back from the copy (0755) by the render back.
+7. `--finish` deletes the copies; so does a rollback that ends `rolled-back`. One that ends `rolled-back-except` keeps
+   them for its look again.
+
 ## As built (12-08)
 
 Where the build differs from the text above, and why:
@@ -416,29 +468,14 @@ Where the build differs from the text above, and why:
     moved (`records_moved`); the rollback moves those back, and only those. Records made under the new checkout
     after the migration (a worktree made there since, its sessions) were never journalled and stay under their new
     paths, which no folder has after the rollback: orphaned, not lost; the rollback says so.
-  - *The owner's class* when rolling back: the user-level settings only in the files the forward run changed on a
-    yes (`owners.user_settings`). Before `user-settings --update` or a rewrite touches them, every user-level file the
-    platform knows is journalled by the sha256 of its content (never its text: these files hold the user's own keys;
-    Codex's `config.toml` is among them, since `--update` writes the hooks' trust there), and by the hash of the
-    result after; a file the run didn't change leaves the journal, and a run stopped inside this keeps the first hash.
-    A forward run stopped inside this (a file journalled with no hash after, Codex's `hooks.json` written but not
-    yet its trust) runs the update again on `--resume` without asking, though no old path may be left to find; the
-    hashes after are written only once `--update` exits 0 and every runtime's hooks are current and
-    trusted (`runtime_ports.user_hooks_behind`, the adapters' `user_refresh(False)` and optional `user_untrusted()`),
-    so a run that isn't done is done again. `--verify` fails while any of them isn't. The rollback turns the new paths
-    back to the old ones throughout each journalled file, the exact inverse of the forward rewrite (the preflight
-    refuses a migration while any of the runtimes' user-level settings files names a new path, so nothing but the
-    migration put one there); a file whose hash isn't the one journalled after is turned back all the same and named.
-    Then `user-settings --update` from the old checkout brings the hooks to it and makes their trust again (Codex
-    hashes each hook's command), with the same check: until it passes, the files stay in the journal and the rollback
-    lists them as left. A file that would no longer read after a rewrite is named by its path only (the reader's
-    reason can quote a key of the user's, and the list is journalled). (Recording the changed
-    lines instead was tried and dropped: the same hook command in two places, SessionEnd and PreCompact, can't be told
-    apart, and a line beside a change can be a key.) The MCP registration only for the runtimes the
-    forward run moved (`owners.mcp`, the list journalled before the act) that are registered under the new name now;
-    a runtime registered under the new name before the migration is never touched, and each runtime leaves the
-    journal only once its own registration is back, so a rollback that stops partway keeps the rest. The owner's own
-    files only through `undo_owner_files` (from the journal), never by looking for the new paths in every file.
+  - *The owner's class* when rolling back: by the contract above ("Files the platform doesn't own"), file by file
+    from the private copies, then the platform's own render from the old checkout (`user-settings --update
+    --every-runtime`, whose check, every runtime's hooks current and trusted, keeps the step on the list until it
+    passes). The forward run's `user-settings --update` is journalled as begun before it runs and done only once it
+    exits 0 and the hooks are current and trusted, so a `--resume` after a stop inside it runs it again without asking.
+    The MCP registration only for the runtimes the forward run moved (`owners.mcp`, journalled before the act) that
+    are registered under the new name now; a runtime registered under the new name before the migration is never
+    touched, and each runtime leaves the journal only once its own registration is back.
   - The other undos rename a folder from its new path, which the preflight refused to find there before the
     migration (so whatever is there is the migration's), or rewrite links, configs and rules blocks by the journalled
     pairs, whose new paths nothing named before the migration either. The bus and the evals folder go back only to an
@@ -457,7 +494,7 @@ Where the build differs from the text above, and why:
   `bin/<cli> migrate-names --rollback` (the move's link keeps it working before the checkout is back; the bare name
   may not be on PATH then).
 - **Every act is journalled before it is done**, and undoing one that didn't happen does nothing: the units to stop,
-  each repo's planned record, the wrappers, the user-level files' hashes, each owner's file, the coding agents' records of the
+  each repo's planned record, the private copy of each file the platform doesn't own (the wrappers among them), the coding agents' records of the
   checkout (`records_moved`) and each of the owner's class's answers (the per-folder entries, the user settings, the
   MCP registration) are saved before the act, so an interruption inside it (Ctrl-C at the next question) leaves what
   the rollback has to undo. The undos look before they act (a folder renamed only from where the move would have put
@@ -509,18 +546,15 @@ Where the build differs from the text above, and why:
     either spelling, one there not running, one whose start failed). The rollback's end and its look again had only
     the second.
 
-  An owner's file counts against what the owner had, never against "names a new path": the journal keeps its text
-  before the migration, so a line that named a new path then is the owner's own, and a file put back exactly is
-  clean (`_lines_not_had`). The rollback of an owner's file changed since keeps each line as the owner had it and
-  turns back only the others. The user-level files need no such care: the preflight refused a migration while any of
-  them named a new path. A file that couldn't be read (a rules file, a project's hooks) is `unknown` in the back
-  scan, as it blocks forward, never dropped with the owner's class.
+  A file the contract journalled is looked at by its record (still left while it is a link, or names a new path); the
+  user-level files need no record for that: the preflight refused a migration while any of them named a new path. A
+  file that couldn't be read (a rules file, a project's hooks) is `unknown` in the back scan, as it blocks forward,
+  never dropped with the owner's class.
 
   A rollback refused at the folder check with nothing undone is given up (`abandon_rollback`) and says `--resume`
   is open; on a layout the units run on (the forward run complete, or stopped between steps) the units the stop has
   just stopped are started again first (`undo_stop`), since a `--resume` of a finished migration only verifies. On a
-  step left half done they stay stopped, as for a refused stop. An owner's file the forward run stopped inside (no
-  hash after) is said as such on rollback, not "changed since". Doctor's names row says when the journal can't be
+  step left half done they stay stopped, as for a refused stop. Doctor's names row says when the journal can't be
   read.
 - **The projects' own files in the coding agents' folders.** Only a file the platform renders whole for that project
   is rebuilt: a sandboxed project's Claude Code `settings.local.json` (render-project-settings writes it whole and keeps
@@ -531,14 +565,8 @@ Where the build differs from the text above, and why:
   the owner's own entries. (Rewriting a sandboxed project's under its renderer was tried: the render back took the
   rewrite for the owner's drift and kept a copy of it, naming the new paths, in its saved copies.) A file partly the platform's is handled as the owner's: the render rewrites the platform's entries first,
   and what still names an old path after it is the owner's, shown by file and line only (it may hold a key), asked
-  once, journalled by hash before and after (`owners.tool_files`, saved after each file, so a run killed between two
-  files has the first's), and rewritten. The rollback leaves a file whose hash is still its hash before (never
-  rewritten: the run stopped first, or the rewrite was refused) and turns back any other, with or without a hash after:
-  one with none is the forward run's rewrite that was killed before its save, and since the preflight made sure none
-  of these named a new path before, turning every new path back is exact. One that is a link now is named, never
-  followed or dropped. As for the user-level files, the fresh
-  preflight refuses while any of these names a new path already (by file and entry), since a rollback couldn't tell
-  the owner's line from the migration's; a file that can't be read is left with its reason, never a crash.
+  once, copied privately before it is written (the contract), and rewritten. As for the user-level files, the fresh
+  preflight refuses while any of these names a new path already (by file and entry), and one that is a link.
 - **A file the inventory couldn't read refuses the migration** before anything moves (an owner's file, a rules file,
   a tool file, a project's hooks the project's job couldn't read): the migration could neither change it nor check it
   after, so it would end unverified. One the platform writes whole is said as such (it could write it, but no check
@@ -553,29 +581,16 @@ Where the build differs from the text above, and why:
   was the owner's stopped one: none stopped, none started again), `Units.stop()` refuses when `disable`/`bootout` or
   `systemctl disable`/`stop` doesn't answer, `--verify` counts such a unit as not running, and `Units.pids()` spares
   nothing, so the preflight counts every process.
-- **An owner's lines are put back by position**: the forward run's text is made again from the journalled text before
-  (`_written_by_migration`: the same rewrite and, in a config file, the same variable spelling, taken as the variant
-  whose hash the journal holds, since a rollback pinned to the old paths sees the config folder under the other name), the file as it is now
-  is aligned against it line by line (`difflib`), and each line still as the migration wrote it goes back to the line
-  the owner had at that place; a line the owner inserted or changed since is left as it is, and named while it names a
-  new path. `_lines_not_had` aligns the file against the text before the same way. Matching lines by their text alone
-  (a count of each) swapped two lines alike but for the path: the owner's own new-path line turned back and the
-  migration's kept. Lines are compared without their line endings, and the file is read with them as they are (it
-  was read with Python's newline translation, so a CRLF file never matched its hash and came back with LF). Two
-  different lines of before that the rewrite made alike may be guessed wrong in a file changed since (the owner
-  deleted one of them, say): the file is named for the owner to check.
-- **An owner's edit between a stop and the `--resume`.** The journal kept the first text before an owner's file and the
-  hash of the last write, so a file the forward run wrote, the owner then added a line to, and the resume wrote again
-  matched its hash on rollback and got the first text whole: the owner's line was lost, and the rollback said
-  `rolled-back`. Now a journalled file whose text isn't what the journal says was written gets a text before made
-  again by position (the first one, with the owner's lines since). A project's tool file and a user-level file are
-  journalled by hash only and turned back path by path, so an owner's line naming an old path survives them (the
-  resume rewrote it, the rollback turns it back); an owner's line naming a new path added between the stop and the
-  rollback is turned back with the rest, as for any change since (said as such).
+- **An owner's file changed since the migration** (round 14 replaced the line-by-line machinery: `difflib`
+  alignment of the file against its text before, the journalled text itself, the lines a resume kept). Rounds 12 and
+  13 kept patching it: a layout the owner's editor or the update gave the file, a stop inside the update, a link, a
+  secret word in an MCP registration each needed a special case. The contract keeps the bytes in a private copy and
+  decides by hash only: the migration's own write is restored byte for byte; anything else is turned back in place
+  and said as a note, which doesn't keep the rollback from `rolled-back`.
 - **The MCP registration again after a stop.** A registration under the new name already there isn't made again
-  (the tool refuses a name it has), and a removal of one already gone isn't run. The forward run journals the old
-  registration's command (`owners.mcp_words`, its words only), and the rollback registers the old name with it, its
-  new paths turned back, so the owner's registration comes back with its own command, not this release's. The
+  (the tool refuses a name it has), and a removal of one already gone isn't run. The forward run journals which of the platform's
+  own forms the old registration had (`owners.mcp_form`: the old command's wrapper, or the checkout's script), never
+  its words, and the rollback registers the old name in that form from the old checkout. The
   files holding the coding agents' per-folder entries are journalled (`owners.entry_files`): a `--resume` after the
   entries moved found none pending and rewrote the checkout's paths in the rest of `~/.claude.json` (the MCP
   server's command among them), which a run that didn't stop leaves.
@@ -586,24 +601,15 @@ Where the build differs from the text above, and why:
   inventory decoded with `errors="replace"`, so a Latin-1 or Big5 owner's file lost its bytes going forward and the
   journalled text before had lost them too; both still said `rolled-back`. A file that isn't UTF-8 is now unread, and
   the fresh preflight refuses it by name (the rule for a file it can't read). Claude Code's `user_refresh` keeps the
-  file's line endings, as Codex's already did. After a rollback turns back a hash-tracked file (a tool file, a
-  user-level file) that was as the migration left it, its hash must be the one before, or it is named and stays in the
-  journal: never called done. One changed since can't be held to that; it is turned back and said. A project's tool
-  file found by a `--resume` not as it was before has its hash before taken again as its text with the new paths
-  turned back (its rewrite is paths only), so an owner's change between the stop and the resume is what the rollback
-  is checked against. A user-level file the owner changed then can't be made again that way (the update writes more
-  than paths: Codex's trust), so it is marked changed and the rollback turns it back and says so. The lines a resume
-  kept as the owner's in an owner's file (a new path named, two lines made alike) are journalled
-  (`rewrites.owner_kept`) and named by the rollback, which writes that text back whole.
+  file's line endings, as Codex's already did. `write_owned` refuses a link (`ELOOP`), never replacing it by a copy
+  of what it named.
 - **The MCP registration's environment, folder and secrets.** Only user scope is moved, both ways (`mcp_moves`): a
-  local or project registration under the old name is the owner's, never moved or made at user scope. The adapters
-  give an environment's values without their keys, so neither is journalled, and the tool's add can't take them back
-  whole: a registration with its own environment or folder is registered under the other name without them and named
-  for the owner to set again, forward and back (`owners.mcp_by_hand`). So the rollback's "as it was" is the command's
-  words only. Words that could be a secret (a header or token flag's value, a `KEY=value`, a long token-like string)
-  aren't journalled either: that registration comes back with this release's command, named the same way. A failed
-  `mcp add|remove` journals the runtime and exit code only; its output is said. The files holding the per-folder
-  entries (`owners.entry_files`) are saved in the same save as `folder_entries`, before the entries move.
+  local or project registration under the old name is the owner's, never moved or made at user scope. A user-scope
+  registration under the old name that isn't exactly one of the platform's own forms (any other word, an environment,
+  a folder) refuses the migration by runtime and name (`foreign_mcp`), so no word of the owner's, a token say, is ever
+  read into the journal (the secret-looking-word heuristic and the "register it without them and name it" path are
+  gone). A failed `mcp add|remove` journals the runtime and exit code only; its output is said. The files holding the
+  per-folder entries (`owners.entry_files`) are saved in the same save as `folder_entries`, before the entries move.
 - **The first stop refused, a unit not started again**: `undo_stop` says each unit that doesn't start, and the journal
   isn't closed as `rolled-back` while one is down (`--rollback` starts it). A `sync-local-setup` that fails in the
   render back is journalled by project and exit code only; its output is said, never journalled.

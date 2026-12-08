@@ -77,13 +77,15 @@ def mark_state(now: float | None = None) -> str | None:
     return "held" if (time.time() if now is None else now) < until else "expired"
 
 
-def write_atomic(path: pathlib.Path, text: str) -> None:
+def write_atomic(path: pathlib.Path, text: str, mode: int = 0o644) -> None:
     """path's new content, never half written: a file beside it made new under a name nobody can know (never one
-    found there: the pid alone is shared by a process and the one it execs), synced, renamed over it."""
+    found there: the pid alone is shared by a process and the one it execs), synced, renamed over it. mode: the file's
+    from its first byte (the journal is 0600)."""
     import secrets
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    os.fchmod(fd, mode)
     try:
         with os.fdopen(fd, "w") as f:
             f.write(text)
@@ -93,6 +95,72 @@ def write_atomic(path: pathlib.Path, text: str) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+# ---------- the private copies of the files the platform doesn't own (docs/design/rename-migrate.md, the contract) ----
+
+def files_dir() -> pathlib.Path:
+    """The migration's own folder of private copies, beside the journal (0700; each copy 0600)."""
+    return user_state_dir() / "migrate-names-files"
+
+
+def file_key(path) -> str:
+    """A file's name in files_dir(): a hash of its absolute path (the same in every process, never random)."""
+    import hashlib
+    return hashlib.sha256(os.path.abspath(os.fspath(path)).encode()).hexdigest()[:24]
+
+
+def _intend(path, data: bytes) -> None:
+    """The hash of what is about to be written to path, recorded before the write when path has a private copy: a stop
+    between the write and the journal still counts it as the migration's own."""
+    import hashlib
+    try:
+        d = files_dir()
+        k = file_key(path)
+        if not (d / f"{k}.copy").exists():
+            return
+        fd = os.open(d / f"{k}.next", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(hashlib.sha256(data).hexdigest())
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        pass   # no intent recorded: the write then counts as one found changed (a note), never as a loss
+
+
+def record_intents() -> None:
+    """In the migration's process and the platform's own child it runs (user-settings --update --every-runtime): every
+    whole-file write (hubconf's and this module's write_atomic, os.replace, os.rename) of a file with a private copy
+    records its intent first."""
+    import hubconf
+    if getattr(os.replace, "intends", False):
+        return
+
+    def by_text(fn):
+        def wrapped(path, text, *a, **k):
+            _intend(path, text.encode("utf-8") if isinstance(text, str) else text)
+            return fn(path, text, *a, **k)
+        wrapped.intends = True
+        wrapped.__wrapped__ = fn
+        return wrapped
+
+    def by_file(fn):
+        def wrapped(src, dst, *a, **k):
+            try:
+                if (files_dir() / f"{file_key(dst)}.copy").exists():   # read only what has a copy
+                    with open(src, "rb") as fh:
+                        _intend(dst, fh.read())
+            except (OSError, TypeError, ValueError):
+                pass
+            return fn(src, dst, *a, **k)
+        wrapped.intends = True
+        wrapped.__wrapped__ = fn
+        return wrapped
+    global write_atomic
+    hubconf.write_atomic = by_text(hubconf.write_atomic)
+    write_atomic = by_text(write_atomic)
+    os.replace = by_file(os.replace)
+    os.rename = by_file(os.rename)
 
 
 # ---------- before hubconf: the way to the instance and the checkout, and which code runs ----------
