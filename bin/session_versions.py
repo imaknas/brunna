@@ -396,7 +396,7 @@ def run_runtime(runtime: str, now: datetime.datetime | None = None) -> list[str]
     alert_failed(runtime, st)   # versions no longer seen leave it
     save(runtime, st)
     published, asked = None, False
-    one = getattr(mod, "publishes", None)   # a vendor with no list is asked per version (Claude Code's native builds)
+    one = getattr(mod, "publishes", None)   # a vendor with no list is asked per version (Claude Code's and Codex's)
     for version in todo:
         cur = runtime_store.current(runtime)
         if what_to_run(runtime, version, cur.version if cur else None) is None:

@@ -380,11 +380,14 @@ hardening: the checksum over HTTPS is what npm's integrity gave. init offers the
   `CODEX_HOME/packages/standalone`) doesn't start from `exec`. `pin_env` is kept as it is.
 
 So `runtime_codex`'s distribution port reads the service: `latest()` the latest channel's tag; `publishes(version)` whether the
-version's release has a package for this machine (a 404 is no, a 403 or a release naming another tag can't be told), replacing
+version's release has a package for this machine (a 404 is no; a 403, a release naming another tag or a package listed with no
+sha256 can't be told), replacing
 `published()`; `install(version, folder)` refuses unless the release's metadata and its `SHA256SUMS` name the same sha256,
 downloads the package checking it, unpacks it into the version folder through tarfile's `data` filter (no absolute or escaping
-path, no link out, no device, no setuid; a name the store keeps beside a copy is refused), requires `codex-package.json` to name
-the version, this machine's target and `bin/<name>`, records the package's sha256 and each executable's (`native.json`), and asks
+path, no link out, no device, no setuid; a package naming, as the filter leaves it, a file the store keeps at the top of a copy's
+folder (`installed.json`, `promoted.json`, `native.json`, any dot name) or unpacking to more than 4 GiB is refused before anything
+is written), requires `codex-package.json` to name the version, this machine's target and an entrypoint two levels down
+(`bin/codex`), records the package's sha256 and each executable's (`native.json`), and asks
 it its version in a home of its own. The copy is `<version>/bin/codex`, so `executables()` and the run profile's read-back of the
 layout folder hold for both layouts; the exec server joins the executables the store verifies. The distribution check re-hashes
 what `native.json` names (the package's sha256 itself is the vendor's, checked once as it downloaded); a copy npm installed before

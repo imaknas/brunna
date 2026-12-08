@@ -3,8 +3,9 @@
 getting and installing is its adapter's distribution port).
 
   <hubconf.runtimes_dir()>/<runtime>/
-    <version>/            one copy, installed by the distribution port into a folder of its own (Claude Code's native
-                          build in bin/, or an npm prefix for copies from before 12-08 and Codex), plus .lock (runs hold it shared) and, once promoted, promoted.json
+    <version>/            one copy, installed by the distribution port into a folder of its own (the vendor's native
+                          build: Claude Code's executable or Codex's package, with bin/; an npm prefix for copies from
+                          before 12-08), plus .lock (runs hold it shared) and, once promoted, promoted.json
     current, previous     links to a version folder (relative names), each moved by os.replace of a fresh link
     .writer               writers (install, promote, rollback, remove) hold it exclusively, one at a time
     .staging-<random>/    an install in progress: renamed into <version>/ only once it is complete

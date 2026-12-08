@@ -3421,8 +3421,12 @@ RELEASES = "https://releases.openai.com/codex"
 SUMS_ASSET = "codex-package_SHA256SUMS"
 NATIVE_RECORD = "native.json"   # in the version folder: the package's sha256 and each executable's, taken as it was unpacked
 PACKAGE_MAX = 1 << 30   # a package larger than this isn't downloaded (0.174.0's is about 180 MB)
+UNPACKED_MAX = 4 << 30   # nor one whose files add up to more than this unpacked (0.174.0's: about 450 MB)
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_STORE_NAMES = frozenset({".lock", "installed.json", NATIVE_RECORD, ".version-home", ".package.part"})   # the store's own
+# what the store and install keep beside a copy's files at the top of its version folder (runtime_store's installed.json and
+# promoted.json, install's native.json; every dot name: .lock, .verified, the part file, the version home): a package
+# naming one is refused
+_STORE_NAMES = frozenset({"installed.json", "promoted.json", NATIVE_RECORD})
 
 
 def _target() -> tuple[str, str] | None:
@@ -3498,11 +3502,11 @@ def _release(version: str | None) -> dict | None:
     assets = doc.get("assets") if isinstance(doc, dict) else None
     if not _SEMVER.match(got) or (version is not None and got != version) or not isinstance(assets, list):
         raise RuntimeError(_("the vendor's release of {version} can't be read", version=version or "latest"))
-    sums = {}
+    sums = {}   # every listed asset; "" for one with no sha256, which _package refuses rather than call it unpublished
     for a in assets:
         digest = str(a.get("digest") or "") if isinstance(a, dict) else ""
-        if isinstance(a, dict) and isinstance(a.get("name"), str) and digest.startswith("sha256:"):
-            sums[a["name"]] = digest[len("sha256:"):].lower()
+        if isinstance(a, dict) and isinstance(a.get("name"), str):
+            sums[a["name"]] = digest[len("sha256:"):].lower() if digest.startswith("sha256:") else ""
     return {"version": got, "assets": sums}
 
 
@@ -3583,7 +3587,8 @@ def _sha256(path) -> str:
 
 def layout_problems(layout, version: str) -> list[str]:
     """Why a layout folder isn't Codex <version> for this machine: its codex-package.json doesn't name this version, this
-    machine's target and an entrypoint at bin/<name> that is a file inside it. [] when it is."""
+    machine's target and an entrypoint two levels down (<folder>/<name>, bin/codex in every package measured) that is a
+    file inside it, where executables() looks for the copy's other executables. [] when it is."""
     layout = pathlib.Path(layout)
     try:
         meta = json.loads((layout / LAYOUT_FILE).read_text())
@@ -3651,14 +3656,19 @@ def record_problems(folder) -> list[str]:
 
 def _unpack(archive: pathlib.Path, folder: pathlib.Path) -> None:
     """The package's files into folder, through tarfile's data filter (no absolute or escaping path, no link out of the
-    folder, no device, no setuid bit); a package naming one of the store's own files is refused. Raises RuntimeError."""
+    folder, no device, no setuid bit). Refused whole, before anything is written: a member whose name, as the filter
+    leaves it, is one of the store's own at the top of the folder (_STORE_NAMES, any dot name), or files adding up to more
+    than UNPACKED_MAX. Raises RuntimeError."""
     import tarfile
     try:
         with tarfile.open(archive, "r:gz") as tf:
-            members = tf.getmembers()
-            if any(pathlib.PurePosixPath(m.name).parts[:1] and pathlib.PurePosixPath(m.name).parts[0] in _STORE_NAMES
-                   for m in members):
-                raise RuntimeError(_("the package names a file the store keeps beside it"))
+            members = [tarfile.data_filter(m, str(folder)) for m in tf.getmembers()]
+            for m in members:
+                top = pathlib.PurePosixPath(os.path.normpath(m.name)).parts[:1]
+                if top and (top[0] in _STORE_NAMES or top[0].startswith(".")):
+                    raise RuntimeError(_("the package names a file the store keeps beside it"))
+            if sum(m.size for m in members if m.isfile()) > UNPACKED_MAX:
+                raise RuntimeError(_("the package unpacks to more than a Codex package can be"))
             tf.extractall(folder, members=members, filter="data")
     except (OSError, tarfile.TarError, EOFError) as e:
         raise RuntimeError(_("the package could not be unpacked: {error}", error=type(e).__name__)) from None

@@ -29,7 +29,8 @@ def says(version: str) -> bytes:
 
 
 def package(version: str, said: str | None = None, layout_version: str | None = None, target: str = TARGET[1],
-            extra: dict | None = None, link: tuple[str, str] | None = None) -> bytes:
+            extra: dict | None = None, link: tuple[str, str] | None = None,
+            hardlink: tuple[str, str] | None = None) -> bytes:
     """A codex-package tarball as the vendor's: bin/codex (a script saying a version), its code-mode host and exec server,
     codex-path/rg, codex-package.json; extra: more files (name → bytes); link: a symbolic link (name, target)."""
     files = {"bin/codex": says(said or version), "bin/codex-code-mode-host": b"#!/bin/sh\n",
@@ -45,10 +46,11 @@ def package(version: str, said: str | None = None, layout_version: str | None = 
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(body), 0o755 if not name.endswith((".json", ".md")) else 0o644
             tf.addfile(info, io.BytesIO(body))
-        if link:
-            info = tarfile.TarInfo(link[0])
-            info.type, info.linkname = tarfile.SYMTYPE, link[1]
-            tf.addfile(info)
+        for kind, pair in ((tarfile.SYMTYPE, link), (tarfile.LNKTYPE, hardlink)):
+            if pair:
+                info = tarfile.TarInfo(pair[0])
+                info.type, info.linkname = kind, pair[1]
+                tf.addfile(info)
     return buf.getvalue()
 
 
@@ -209,6 +211,41 @@ class Distribution(unittest.TestCase):
             with self.assertRaises(RuntimeError) as cm:
                 rx.install("0.174.0", self.tmp / "nowhere")
         self.assertEqual(str(cm.exception), blocker)
+
+    def test_a_package_naming_the_stores_files_however_spelled_or_leaving_the_folder(self):
+        names = ("installed.json", "/installed.json", "//native.json", "bin/../installed.json", "promoted.json",
+                 ".verified", ".lock", "./.verified")
+        for i, name in enumerate(names):
+            version = f"0.171.{i}"
+            self.vendor.publish(version, body=package(version, extra={name: b"{}"}))
+            with self.subTest(name=name), self.assertRaises(RuntimeError) as cm:
+                rx.install(version, self.tmp / version)
+            self.assertEqual(str(cm.exception), rx._("the package names a file the store keeps beside it"))
+            self.assertFalse((self.tmp / version / "bin").exists(), "refused before anything is written")
+        self.vendor.publish("0.171.20", body=package("0.171.20", link=("bin/up", "../../outside")))
+        self.vendor.publish("0.171.21", body=package("0.171.21", hardlink=("bin/hard", "../outside")))
+        for version in ("0.171.20", "0.171.21"):
+            with self.subTest(version=version), self.assertRaises(RuntimeError) as cm:
+                rx.install(version, self.tmp / "store" / version)
+            self.assertIn(rx._("the package could not be unpacked: {error}", error="")[:20], str(cm.exception))
+
+    def test_a_package_listed_with_no_sha256_cant_be_told(self):
+        self.vendor.publish("0.174.0")
+        key = f"{rx.RELEASES}/releases/0.174.0/release.json"
+        doc = json.loads(self.vendor.files[key])
+        for digest in (None, "", "sha512:abc"):
+            with self.subTest(digest=digest):
+                doc["assets"][0]["digest"] = digest
+                self.vendor.files[key] = json.dumps(doc).encode()
+                with self.assertRaises(RuntimeError):
+                    rx.publishes("0.174.0")
+
+    def test_a_package_unpacking_to_more_than_a_package_can_be(self):
+        self.vendor.publish("0.174.0")
+        with mock.patch.object(rx, "UNPACKED_MAX", 64), self.assertRaises(RuntimeError) as cm:
+            rx.install("0.174.0", self.tmp / "bomb")
+        self.assertEqual(str(cm.exception), rx._("the package unpacks to more than a Codex package can be"))
+        self.assertFalse((self.tmp / "bomb" / "bin").exists())
 
     def test_a_package_larger_than_a_package_can_be(self):
         self.vendor.publish("0.174.0")
