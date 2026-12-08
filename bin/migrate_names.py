@@ -2338,10 +2338,32 @@ def run_steps(j: dict) -> int:
             mark_done(j, step)
             stop_point(step)
             continue
-        table[step](j)
+        try:
+            table[step](j)
+        except Refuse as e:
+            raise stopped_refusal(j, step, e) from None
         mark_done(j, step)
         stop_point(step)
     return OK
+
+
+def resume_cmd(j: dict) -> str:
+    """The command that goes on with the migration, by its full path (as the watchdog's resume_cli): the checkout that
+    holds it now, new or old, else this one's. A stop between the checkout's rename and its link leaves the bare name
+    on PATH pointing at a folder that isn't there."""
+    co = (j.get("plan") or {}).get("checkout") or {}
+    for d in (co.get("new"), co.get("old"), str(hubconf.MAIN)):
+        if d and (pathlib.Path(d) / "bin" / names.current("cli")).is_file() and not pathlib.Path(d).is_symlink():
+            return str(pathlib.Path(d) / "bin" / names.current("cli"))
+    return str(pathlib.Path(hubconf.MAIN) / "bin" / names.current("cli"))
+
+
+def stopped_refusal(j: dict, step: str, e: Refuse) -> Refuse:
+    """A step refused after the stop: what refused, then that the platform stays stopped and how to go on or back."""
+    cli = resume_cmd(j)
+    return Refuse("\n".join([str(e), _("The platform stays stopped (step {step} not done). Put that right, then run "
+                                       "{resume}, or {rollback} to go back.", step=step,
+                                       resume=f"{cli} migrate-names --resume", rollback=f"{cli} migrate-names --rollback")]))
 
 
 def cmd_apply() -> int:
@@ -2396,7 +2418,10 @@ def cmd_resume() -> int:
         if (s := sessions_open()):
             raise Refuse(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
         say(_("stop (again):"))
-        do_stop(j)
+        try:
+            do_stop(j)
+        except Refuse as e:
+            raise stopped_refusal(j, "stop", e) from None
     return run_steps(j)
 
 
@@ -2529,7 +2554,11 @@ def cmd_rollback() -> int:
                            command=rollback_cmd(j)))
     say(_("render (back):"))
     j["done"] = [s for s in j["done"] if s != "render"]
-    do_render(j, back=True)
+    try:
+        do_render(j, back=True)
+    except Refuse as e:
+        raise Refuse("\n".join([str(e), _("The platform stays stopped. Put that right, then run {command} again",
+                                          command=rollback_cmd(j))])) from None
     if plan["checkout"].get("new") and j["answers"].get("checkout"):
         # the coding agents' records of the folders the forward run moved, and only those
         errs: list[dict] = []

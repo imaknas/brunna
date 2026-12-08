@@ -570,6 +570,32 @@ class RollbackState(Base):
         self.assertNotIn("rollback", j)
         self.assertNotIn("rollback_pairs", j)
 
+    def test_a_render_back_refused_says_the_platform_is_stopped_and_how_to_go_on(self):
+        """After the moves are undone (the old checkout's code), a render back that refuses: the platform stays
+        stopped, and the rollback's own command, by its full path, is what to run again."""
+        self.journal(rollback="paths-undone", done=["stop"])
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "write_mark"), \
+                mock.patch.object(mn, "do_render", side_effect=mn.Refuse("init refused")), \
+                self.assertRaises(mn.Refuse) as cm:
+            mn.cmd_rollback()
+        self.assertIn("init refused", str(cm.exception))
+        self.assertIn("stays stopped", str(cm.exception))
+        self.assertIn(mn.rollback_cmd(mp.read_journal()) + " again", str(cm.exception))
+
+    def test_a_resumes_stop_refused_says_the_platform_is_stopped_and_how_to_go_on(self):
+        """A resume whose process is gone stops again first; refused there, it says so with both ways on."""
+        self.journal(done=["stop", "repos"])
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "holds_lock", return_value=False), \
+                mock.patch.object(mn, "sessions_open", return_value=[]), \
+                mock.patch.object(mn, "do_stop", side_effect=mn.Refuse("pid 7 works in /x")), \
+                self.assertRaises(mn.Refuse) as cm:
+            mn.cmd_resume()
+        msg = str(cm.exception)
+        self.assertIn("pid 7 works in /x", msg)
+        self.assertIn("stays stopped (step stop not done)", msg)
+        self.assertIn("migrate-names --resume", msg)
+        self.assertIn("migrate-names --rollback", msg)
+
     def refused_stop(self, **kw):
         self.journal(**kw)
         mp.write_atomic(mp.mark_path(), "{}")

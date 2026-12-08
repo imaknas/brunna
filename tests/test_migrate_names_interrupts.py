@@ -34,6 +34,26 @@ class Interrupts(e2e.Base):
         self.assertEqual(self.journal()["status"], "verified")
         self.assertMigrated()
 
+    def test_a_step_refused_after_the_stop_says_the_platform_is_stopped_and_how_to_go_on(self):
+        """The new venv's build fails after the stop: the refusal names the stop and both ways on, each by the full
+        path of the checkout's command (the bare name may point at a folder that isn't there); --resume goes on."""
+        good = self.i.env["MIGRATE_TEST_BASE_PY"]
+        self.i.env["MIGRATE_TEST_BASE_PY"] = "/nonexistent/python3"
+        try:
+            rc, out = self.migrate("--apply")
+        finally:
+            self.i.env["MIGRATE_TEST_BASE_PY"] = good
+        self.assertEqual(rc, 1, out)
+        tail = out[out.index("building the new venv failed"):]
+        cli = str(self.home / NEW / "bin" / e2e.mf.names.current("cli"))
+        self.assertIn("stays stopped (step venv not done)", tail)
+        self.assertIn(f"{cli} migrate-names --resume", tail)
+        self.assertIn(f"{cli} migrate-names --rollback", tail)
+        self.assertEqual(self.journal()["status"], "running")
+        rc, out = self.migrate("--resume")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.journal()["status"], "verified")
+
     def test_an_unreadable_claude_json_refuses_the_dry_run(self):
         (self.home / ".claude.json").write_text("{not json\n")
         rc, out = self.migrate()

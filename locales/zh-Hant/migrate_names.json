@@ -150,7 +150,7 @@
  "{file} can't be read ({what}): the migration could neither change nor check it; make it readable or move it aside first": "{file} 讀不了({what}):遷移既不能改它，也不能檢查它;請先讓它讀得到，或者先移開",
  "{file}: not put back, it kept changing; run {cli} migrate-names --verify after changing it by hand": "{file}:一直在變，所以沒有放回去;自己改好之後再跑 {cli} migrate-names --verify",
  "{file} isn't the platform's wrapper (another program, or a link): the migration would remove it; move it aside first": "{file} 不是平台的包裝程式(是別的程式，或是連結),而遷移會移除它;請先把它移開",
- "the last migration was rolled back except for what it left: put that right, then {cli} migrate-names --verify, until it says rolled back": "上一次遷移已經退回，但還留下一些東西:先把那些處理好，再跑 {cli} migrate-names --verify,直到它說已經退回",
+ "the last migration was rolled back except for what it left: put that right, then {cli} migrate-names --verify, until it says rolled back": "上一次遷移已經還原，但還留下一些東西:先把那些處理好，再跑 {cli} migrate-names --verify,直到它說已經還原",
  "{file} changed since the migration: not put back; look at it by hand": "{file} 在遷移之後被改過，所以沒有放回去;請自己看一下",
  "{file}: not turned back, it kept changing; run {cli} migrate-names --verify after changing it by hand": "{file}:一直在變，所以沒有改回去;自己改好之後再跑 {cli} migrate-names --verify",
  "{cli} {args}: {error}": "{cli} {args}:{error}",
@@ -160,5 +160,7 @@
  "{tool}: its MCP registrations can't be read ({why}): the migration couldn't tell the platform's own from another; put it right first": "{tool}:讀不到它的 MCP 註冊({why}):遷移分不出哪個是平台自己的、哪個是別人的;請先修好",
  "{file}: your coding agents' entries for folders under {new} made after the migration stay under that path": "{file}:coding agent 在遷移之後為 {new} 底下的資料夾建立的項目，會留在那個路徑底下",
  "{folder} is a link to a folder: the migration doesn't write through links; make it a folder of its own or move it aside first": "{folder} 是指向資料夾的連結：遷移不會透過連結寫入;請先把它改成獨立的資料夾，或者先移開",
- "{tool}: an MCP server is registered as {name} in the profile {profile}: the migration moves only the platform's own, in the user's settings; remove it first": "{tool}:profile {profile} 裡有以 {name} 註冊的 MCP server:遷移只搬平台自己的、在使用者設定裡的那一個;請先移除它"
+ "{tool}: an MCP server is registered as {name} in the profile {profile}: the migration moves only the platform's own, in the user's settings; remove it first": "{tool}:profile {profile} 裡有以 {name} 註冊的 MCP server:遷移只搬平台自己的、在使用者設定裡的那一個;請先移除它",
+ "The platform stays stopped (step {step} not done). Put that right, then run {resume}, or {rollback} to go back.": "平台維持停止(步驟 {step} 還沒完成)。請先修好，再跑 {resume} 接著做，或跑 {rollback} 退回原狀。",
+ "The platform stays stopped. Put that right, then run {command} again": "平台維持停止。請先修好，再跑一次 {command}"
 }
