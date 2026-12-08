@@ -16,5 +16,6 @@
  "not read: {error}": "沒有讀:{error}",
  "the old spelling's folder beside the live one, unused since the project's switch: left; look at it and delete it": "舊拼法的資料夾跟在用的那個並排著,專案切換之後就沒用過:留著沒動;請看過之後把它刪掉",
  "a link: not written": "是連結，所以沒有寫入",
- "not read: not UTF-8 text, and it names an old path": "沒有讀：不是 UTF-8 文字，而且寫著舊路徑"
+ "not read: not UTF-8 text, and it names an old path": "沒有讀：不是 UTF-8 文字，而且寫著舊路徑",
+ "{tool}: its MCP registrations can't be read ({why})": "{tool}:讀不到它的 MCP 註冊({why})"
 }

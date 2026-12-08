@@ -166,7 +166,7 @@ class Pieces(unittest.TestCase):
                 mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
                 mock.patch.object(hubconf, "cli_folder", return_value=self.home / "bin"), \
                 mock.patch.object(runtime_ports, "settings_files", return_value=[]), \
-                mock.patch.object(runtime_ports, "mcp_registrations", return_value={}):
+                mock.patch.object(runtime_ports, "mcp_registrations_everywhere", return_value={}):
             hits = inv.scan(plan, back=self.ndl(back=True) if back else None)
         return {str(pathlib.Path(h["where"]).relative_to(ws)): h["cls"] for h in hits
                 if pathlib.Path(h["where"]).is_relative_to(ws) and "/" in str(pathlib.Path(h["where"]).relative_to(ws))}
@@ -227,6 +227,56 @@ class Pieces(unittest.TestCase):
         main.symlink_to(elsewhere)
         got = {str(f) for f, _r in inv.tool_files(plan)}
         self.assertIn(str(tops[0] / ".claude" / "settings.local.json"), got)
+        # the main checkout's tool folder a link (its file never listed from there): the worktree's link is listed too
+        main.unlink()
+        real = self.home / "real-claude"
+        (ws / ".claude").rename(real)
+        (real / "settings.local.json").write_text("{}\n")
+        (ws / ".claude").symlink_to(real)
+        got = {str(f) for f, _r in inv.tool_files(plan)}
+        self.assertIn(str(ws / ".claude"), got, "a linked tool folder is listed itself, to be refused")
+        self.assertIn(str(tops[0] / ".claude" / "settings.local.json"), got)
+        # a worktree's tool folder that is a link: listed itself
+        shutil.rmtree(tops[1] / ".claude")
+        (tops[1] / ".claude").symlink_to(real)
+        self.assertIn(str(tops[1] / ".claude"), {str(f) for f, _r in inv.tool_files(plan)})
+
+    def test_an_agents_mcp_settings_that_cant_be_read_block(self):
+        """The migration's reader can't read a runtime's settings: unknown (it blocks --verify), never taken for none
+        registered."""
+        import project_git
+        ws, plan = self.small_plan()
+        bad = {"codex": ([], [{"file": "/h/.codex/config.toml", "why": "cannot read it", "scope": "user"}])}
+        with mock.patch.object(project_git, "data", return_value={}), \
+                mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
+                mock.patch.object(hubconf, "cli_folder", return_value=self.home / "bin"), \
+                mock.patch.object(runtime_ports, "settings_files", return_value=[]), \
+                mock.patch.object(runtime_ports, "mcp_registrations_everywhere", return_value=bad):
+            hits = inv.scan(plan)
+        got = [h for h in hits if h["where"] == "/h/.codex/config.toml"]
+        self.assertEqual([h["cls"] for h in got], ["unknown"], hits)
+        self.assertTrue(inv.blocking(got, after=True))
+
+    def test_a_checkout_worktrees_tool_link_naming_the_old_path_is_found(self):
+        """worktree-memory.sh's .claude/settings.local.json link in a linked worktree of the checkout: rewritten (the
+        render re-points it), so --verify sees one left."""
+        import project_git
+        _ws, plan = self.small_plan()
+        co = pathlib.Path(self.old)
+        top = co / ".claude" / "worktrees" / "w"
+        (top / ".claude").mkdir(parents=True)
+        admin = co / ".git" / "worktrees" / "w"
+        admin.mkdir(parents=True)
+        (admin / "gitdir").write_text(f"{top}/.git\n")
+        link = top / ".claude" / "settings.local.json"
+        link.symlink_to(co / ".claude" / "settings.local.json")
+        with mock.patch.object(project_git, "data", return_value={}), \
+                mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
+                mock.patch.object(hubconf, "cli_folder", return_value=self.home / "bin"), \
+                mock.patch.object(runtime_ports, "settings_files", return_value=[]), \
+                mock.patch.object(runtime_ports, "mcp_registrations_everywhere", return_value={}):
+            hits = inv.scan(plan, back=self.ndl())
+        self.assertEqual([h["cls"] for h in hits if h["where"] == str(link)], ["rewritten"], hits)
 
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]

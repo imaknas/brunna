@@ -366,21 +366,34 @@ the rest of this design, not this section.
    then `mcp`, plain text words, no variable at all (an empty `env`, which `claude mcp add` writes, is none), no folder,
    and no key beyond the command and arguments (Codex's `env_vars`, `enabled`, `startup_timeout_sec`,
    `enabled_tools`…; Claude Code's `type: stdio` is its own default). The adapters say which (`env`, `plain`,
-   `other_keys`), named by runtime and server, never by its words. The scopes read are every one a session may load:
-   Claude Code's user and local entries and the `.mcp.json` of the checkout, of each workspace and of every folder
-   above them up to and including HOME; Codex's user servers, its profiles' (scope `profile`), and the
-   `.codex/config.toml` of each folder its config trusts and of the checkout and workspaces (scope `project`). A
-   runtime whose registrations can't be read (a file that doesn't parse or can't be opened) is refused by runtime,
-   naming the file: one unreadable file hides all of that runtime's registrations, the user's too. And, as before, a
-   user-level or tool file that names a new path already. Nothing of a registration's words is journalled but which of
-   those forms it had; the forward move reads the registration again and checks the same record whole (variables,
-   folder, other keys, plain words) before it moves it, matched against the checkout's old path or its new one (the
-   per-folder entries' step may have rewritten the file first); one that fails by then is left, never moved as a
-   guessed form. A write meets a link it wasn't refused for (one made since) and refuses it.
+   `other_keys`), named by runtime and server, never by its words. The migration reads registrations with its own
+   reader, `runtime_ports.mcp_registrations_everywhere(folders)`, never the ordinary one the nightly
+   `check-direct-mcp` uses (`mcp_registrations`, unchanged: the user's own settings and the folders it names). Per
+   runtime it gives the records and each file it couldn't read (`{file, why, scope}`, scope `user` when the file
+   holds the user's own servers), every scope a session may load: Claude Code's user and local entries and the
+   `.mcp.json` of the checkout, of each workspace, of the linked worktrees of both, and of every folder above them up
+   to and including HOME; Codex's user servers, its profiles' (scope `profile`, the profile's name in its own key,
+   no folder), and the `.codex/config.toml` of each folder its config trusts (inside a workspace or not) and of those
+   folders (scope `project`). A profile's or a folder's registration under the old name is refused (not the user's);
+   each file that can't be read is refused by runtime and file. Wherever the migration reads registrations later
+   (the forward move, the tool's commands, the rollback, the look again, the inventory), a runtime whose user
+   settings can't be read is never taken for one with nothing registered: forward it is said "can't be read" and
+   nothing is run; back, a runtime the migration moved is left by name (kept in the journal), so the rollback can't
+   end `rolled-back` over it; the inventory holds it as unknown, which `--verify` doesn't pass. And, as before, a
+   user-level or tool file that names a new path already. Nothing of a registration's words is journalled but which
+   of those forms it had; the forward move reads the registration again and checks the same record whole
+   (variables, folder, other keys, plain words) before it moves it, matched against the checkout's old path or its
+   new one (the per-folder entries' step may have rewritten the file first); one that fails by then is left, never
+   moved as a guessed form. A write meets a link it wasn't refused for (one made since) and refuses it.
    A worktree's tool file that is a link to the main checkout's file of the same name (`worktree-memory.sh` links a
-   worktree's `.claude/settings.local.json` so) isn't refused: the file it names is in the list, from the main
-   checkout, and handled there; the migration never rewrites the link. A link anywhere else, to a file of another
-   name, or to a main file that is itself a link, is refused as before.
+   worktree's `.claude/settings.local.json` so) isn't refused, only when the main checkout's tool folder is a real
+   folder (no link) and the file it names is one the list holds from there (a file, no link): it is handled there,
+   and the migration never writes through the link. A link anywhere else, to a file of another name, or to a main
+   file that isn't listed, is refused; so is a coding agent's folder that is itself a link, by name. The render
+   re-points the platform's links in the linked worktrees' tool folders (as in their tops: `link_folders`) whose
+   target names a moved folder (a worktree of the checkout links the checkout's own settings file), each journalled
+   with the target it had before it changes; the render back points it at the old path again, and the inventory
+   reads the same folders, so `--verify` finds one left and none dangles after `--finish`.
 6. **The old command's wrapper** (`~/.local/bin/<old name>`): the render removes it only when `upgrade.own_wrapper` says
    it is install-cli's; any other file there, a link included, is refused by name in the preflight. It is copied before
    it goes, with its mode. The render back writes it from the copy, byte for byte and in that mode, **after** the old

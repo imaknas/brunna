@@ -335,6 +335,13 @@ def _link_hits(folder: pathlib.Path, ndl, cls: str = "rewritten", depth: int = 1
     return out
 
 
+def _worktree_tool_links(top: pathlib.Path, ndl) -> list[dict]:
+    """A linked worktree's links in the coding agents' folders naming an old path (worktree-memory.sh's link to the
+    main checkout's settings file): re-pointed by the render (migrate_names.link_folders), so never left dangling."""
+    import runtime_ports
+    return [h for t in runtime_ports.tool_folders() for h in _link_hits(top / t, ndl)]
+
+
 def _rules_hits(folder: pathlib.Path, ndl) -> list[dict]:
     """Each rules file in folder, whole: the platform's block is rebuilt, the owner's lines are the owner's."""
     import runtime_ports
@@ -431,15 +438,24 @@ def tool_files(plan: dict) -> list[tuple[pathlib.Path, bool]]:
         for top in tops:
             for t in runtime_ports.tool_folders():
                 folder = top / t
-                if folder.is_dir() and not folder.is_symlink():
-                    for f in sorted(folder.iterdir()):
-                        main = ws / t / f.name
-                        if top != ws and f.is_symlink() and main.is_file() and not main.is_symlink() \
-                                and os.path.realpath(f) == os.path.realpath(main):
-                            continue
-                        if f.is_file() or f.is_symlink():
-                            out.append((f, f"{t}/{f.name}" in rendered))
+                if folder.is_symlink():
+                    out.append((folder, False))   # a link to a folder: never written through, refused by name
+                    continue
+                if not folder.is_dir():
+                    continue
+                for f in sorted(folder.iterdir()):
+                    if top != ws and f.is_symlink() and _main_tool_file(ws, t, f.name) \
+                            and os.path.realpath(f) == os.path.realpath(ws / t / f.name):
+                        continue
+                    if f.is_file() or f.is_symlink():
+                        out.append((f, f"{t}/{f.name}" in rendered))
     return out
+
+
+def _main_tool_file(ws: pathlib.Path, t: str, name: str) -> bool:
+    """ws/t/name is a file tool_files lists from the main checkout: its folder a real one (no link), itself a file."""
+    folder, f = ws / t, ws / t / name
+    return folder.is_dir() and not folder.is_symlink() and f.is_file() and not f.is_symlink()
 
 
 def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True, back=None) -> list[dict]:
@@ -499,6 +515,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
             if top.is_dir():
                 out += _file_hits(top / ".git", "rewritten", ndl)
                 out += _link_hits(top, ndl)
+                out += _worktree_tool_links(top, ndl)
                 out += _rules_hits(top, ndl)
         out += _link_hits(checkout, ndl)
         for sub in (".logs", ".state", ".state/status"):
@@ -559,6 +576,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
             if top != ws:
                 out += _rules_hits(top, ndl)
                 out += _link_hits(top, ndl)
+                out += _worktree_tool_links(top, ndl)
         out += _rules_hits(ws, ndl)
         out += _link_hits(ws, ndl)
         if hooks:
@@ -581,12 +599,14 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
     if user:
         for f in runtime_ports.settings_files():
             out += _file_hits(pathlib.Path(f), "owner's", ndl)
-        try:
-            regs = runtime_ports.mcp_registrations()
-        except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
-            regs = {}
-        for runtime, got in regs.items():
-            for r in got if isinstance(got, list) else []:
+        # the migration's reader: a runtime whose settings can't be read is never taken for one with none registered
+        for runtime, (got, bad) in runtime_ports.mcp_registrations_everywhere().items():
+            for b in bad:
+                # blocks (--verify never clean while it can't be read); the preflight says it once, by foreign_mcp
+                out.append({**hit("unknown", b.get("file") or runtime,
+                                  _("{tool}: its MCP registrations can't be read ({why})", tool=runtime,
+                                    why=b["why"][:300])), "mcp": True})
+            for r in got:
                 if r.get("name") == names.old("cli"):
                     out.append(hit("owner's", runtime, _("the MCP server registered as {name}", name=r["name"])))
     if back is not None:

@@ -563,6 +563,30 @@ def mcp_registrations(folders=()) -> dict[str, list[dict] | str]:
     return out
 
 
+def mcp_registrations_everywhere(folders=()) -> dict[str, tuple[list[dict], list[dict]]]:
+    """The migration's reader (migrate-names, never the nightly check): every installed runtime's MCP servers in every
+    scope a session may load (the adapter function mcp_registrations_everywhere(folders) → (records, unreadable): the
+    records as mcp_registrations', a profile's with its name in profile and folder None; unreadable, each file that
+    couldn't be read, {file, why, scope}, scope user when it holds the user's own servers). An adapter with only
+    mcp_registrations: its list, or (when it raises) one unreadable entry of user scope. Read only."""
+    out: dict[str, tuple[list[dict], list[dict]]] = {}
+    for name in RUNTIMES:
+        try:
+            mod = _module(name)
+        except Exception:
+            continue
+        fn = getattr(mod, "mcp_registrations_everywhere", None)
+        try:
+            if callable(fn):
+                recs, bad = fn(folders)
+                out[name] = (list(recs), list(bad))
+            elif callable(plain := getattr(mod, "mcp_registrations", None)):
+                out[name] = (list(plain(folders)), [])
+        except Exception as e:   # noqa: BLE001
+            out[name] = ([], [{"file": None, "why": str(e) or type(e).__name__, "scope": "user"}])
+    return out
+
+
 def throwaway_only(name: str | None = None) -> bool:
     return bool(getattr(_module(name or default_name()), "THROWAWAY_ONLY", False))
 

@@ -1816,38 +1816,66 @@ def _names(d) -> list[str]:
     return list(servers) if isinstance(servers, dict) else []
 
 
+def _mcp_servers(servers, scope: str, folder: str | None) -> list[dict]:
+    out = []
+    for name, d in (servers or {}).items():
+        if not isinstance(d, dict):
+            continue
+        words = [str(d.get("command") or ""), *[str(a) for a in d.get("args") or [] if isinstance(a, (str, int))]]
+        args = d.get("args") or []
+        out.append({"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
+                    "cwd": str(d.get("cwd") or "") or None,
+                    "env_values": [str(v) for v in (d.get("env") or {}).values() if isinstance(v, str)],
+                    "env": bool(d.get("env")),
+                    # words that are exactly its command and arguments (nothing in them left out or turned to text)
+                    "plain": isinstance(d.get("command"), str) and isinstance(args, list)
+                    and all(isinstance(a, str) for a in args),
+                    # the keys beyond those (a stdio server's type is what `claude mcp add` writes)
+                    "other_keys": sorted(str(k) for k in d if k not in {"command", "args", "cwd", "env"}
+                                         and not (k == "type" and d[k] == "stdio"))})
+    return out
+
+
+def _user_mcp() -> list[dict]:
+    top = _json_file(_user_config_file())
+    out = _mcp_servers(top.get("mcpServers"), "user", None)
+    for folder, proj in (top.get("projects") or {}).items():
+        if isinstance(proj, dict):
+            out += _mcp_servers(proj.get("mcpServers"), "local", folder)
+    return out
+
+
+def _folder_mcp(f) -> list[dict]:
+    return _mcp_servers(_json_file(pathlib.Path(f) / ".mcp.json").get("mcpServers"), "project", str(f))
+
+
 def mcp_registrations(folders=()) -> list[dict]:
     """runtime_ports.mcp_registrations: the MCP servers registered in the user's settings, each as {name, scope (user |
     local | project), folder (the folder a local or project one is for, else None), words (command and args), cwd,
     env_values}: ~/.claude.json's user and per-folder (local) servers, and .mcp.json in each of folders. Read only;
     ValueError when a file can't be read."""
-    out = []
-
-    def add(servers, scope, folder):
-        for name, d in (servers or {}).items():
-            if not isinstance(d, dict):
-                continue
-            words = [str(d.get("command") or ""), *[str(a) for a in d.get("args") or [] if isinstance(a, (str, int))]]
-            args = d.get("args") or []
-            out.append({"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
-                        "cwd": str(d.get("cwd") or "") or None,
-                        "env_values": [str(v) for v in (d.get("env") or {}).values() if isinstance(v, str)],
-                        "env": bool(d.get("env")),
-                        # words that are exactly its command and arguments (nothing in them left out or turned to text)
-                        "plain": isinstance(d.get("command"), str) and isinstance(args, list)
-                        and all(isinstance(a, str) for a in args),
-                        # the keys beyond those (a stdio server's type is what `claude mcp add` writes)
-                        "other_keys": sorted(str(k) for k in d if k not in {"command", "args", "cwd", "env"}
-                                             and not (k == "type" and d[k] == "stdio"))})
-    top = _json_file(_user_config_file())
-    add(top.get("mcpServers"), "user", None)
-    for folder, proj in (top.get("projects") or {}).items():
-        if isinstance(proj, dict):
-            add(proj.get("mcpServers"), "local", folder)
+    out = _user_mcp()
     for f in folders:
-        d = _json_file(pathlib.Path(f) / ".mcp.json")
-        add(d.get("mcpServers"), "project", str(f))
+        out += _folder_mcp(f)
     return out
+
+
+def mcp_registrations_everywhere(folders=()) -> tuple[list[dict], list[dict]]:
+    """runtime_ports.mcp_registrations_everywhere (the migration's reader): what mcp_registrations reads, each file on
+    its own, and each that couldn't be read ({file, why, scope}: user for ~/.claude.json, which holds the user and
+    local servers; project for a folder's .mcp.json). Read only."""
+    out: list[dict] = []
+    bad: list[dict] = []
+    try:
+        out += _user_mcp()
+    except ValueError as e:
+        bad.append({"file": str(_user_config_file()), "why": str(e), "scope": "user"})
+    for f in folders:
+        try:
+            out += _folder_mcp(f)
+        except ValueError as e:
+            bad.append({"file": str(pathlib.Path(f) / ".mcp.json"), "why": str(e), "scope": "project"})
+    return out, bad
 
 
 MANAGED_MCP = (pathlib.Path("/Library/Application Support/ClaudeCode/managed-mcp.json"),

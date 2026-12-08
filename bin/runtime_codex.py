@@ -124,52 +124,71 @@ def codex_home() -> pathlib.Path:
     return pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex").expanduser()
 
 
-def mcp_registrations(folders=()) -> list[dict]:
-    """runtime_ports.mcp_registrations: every MCP server a Codex session may load. The user's config.toml
-    [mcp_servers.<name>] (scope user), its profiles' [profiles.<p>.mcp_servers.<name>] (scope profile, folder: the
-    profile), and the .codex/config.toml of each folder the user's config trusts and of each of folders (scope project,
-    folder: that folder), each with command, args, cwd and env. Read only; ValueError naming the file when one can't be
-    read."""
+def _mcp_record(name, s: dict, scope: str, folder: str | None, profile: str | None = None) -> dict:
+    words = [str(s.get("command") or ""), *[str(a) for a in s.get("args") or [] if isinstance(a, (str, int))]]
+    args = s.get("args") or []
+    r = {"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
+         "cwd": str(s.get("cwd") or "") or None,
+         "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)],
+         "env": bool(s.get("env")),
+         # words that are exactly its command and arguments (nothing in them left out or turned to text)
+         "plain": isinstance(s.get("command"), str) and isinstance(args, list) and all(isinstance(a, str) for a in args),
+         "other_keys": sorted(str(k) for k in s if k not in {"command", "args", "cwd", "env"})}
+    if profile is not None:
+        r["profile"] = profile
+    return r
+
+
+def _mcp_servers(servers, scope: str, folder: str | None, profile: str | None = None) -> list[dict]:
+    return [_mcp_record(n, x, scope, folder, profile) for n, x in servers.items() if isinstance(x, dict)] \
+        if isinstance(servers, dict) else []
+
+
+def _toml_file(f: pathlib.Path) -> dict:
+    """A config.toml: missing = empty; present but unreadable or not TOML → ValueError naming it."""
     import tomllib
+    try:
+        return tomllib.loads(f.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read {f}: {e}") from None
 
-    def load(f: pathlib.Path) -> dict:
-        try:
-            d = tomllib.loads(f.read_text())
-        except (FileNotFoundError, NotADirectoryError):
-            return {}
-        except (OSError, ValueError) as e:
-            raise ValueError(f"cannot read {f}: {getattr(e, 'strerror', None) or e}") from None
-        return d
 
-    def add(servers, scope, folder):
-        for name, s in (servers or {}).items() if isinstance(servers, dict) else []:
-            if not isinstance(s, dict):
-                continue
-            words = [str(s.get("command") or ""), *[str(a) for a in s.get("args") or [] if isinstance(a, (str, int))]]
-            args = s.get("args") or []
-            out.append({"name": str(name), "scope": scope, "folder": folder, "words": [w for w in words if w],
-                        "cwd": str(s.get("cwd") or "") or None,
-                        "env_values": [str(v) for v in (s.get("env") or {}).values() if isinstance(v, str)],
-                        "env": bool(s.get("env")),
-                        # words that are exactly its command and arguments (nothing in them left out or turned to text)
-                        "plain": isinstance(s.get("command"), str) and isinstance(args, list)
-                        and all(isinstance(a, str) for a in args),
-                        "other_keys": sorted(str(k) for k in s if k not in {"command", "args", "cwd", "env"})})
+def mcp_registrations(folders=()) -> list[dict]:
+    """runtime_ports.mcp_registrations: the user's config.toml [mcp_servers.<name>] (command, args, cwd, env), all of
+    them user scope. Read only; ValueError when the file can't be read."""
+    return _mcp_servers(_toml_file(codex_home() / "config.toml").get("mcp_servers"), "user", None)
+
+
+def mcp_registrations_everywhere(folders=()) -> tuple[list[dict], list[dict]]:
+    """runtime_ports.mcp_registrations_everywhere (the migration's reader): every MCP server a Codex session may load,
+    and each file that couldn't be read ({file, why, scope}). The user's config.toml [mcp_servers.<name>] (scope user),
+    its profiles' (scope profile, the profile's name in profile, folder None), and the .codex/config.toml of each folder
+    the user's config trusts and of each of folders (scope project, folder: that folder). Read only."""
     out: list[dict] = []
-    d = load(codex_home() / "config.toml")
-    add(d.get("mcp_servers"), "user", None)
-    profiles = d.get("profiles") if isinstance(d.get("profiles"), dict) else {}
-    for n, x in profiles.items():
+    bad: list[dict] = []
+    user = codex_home() / "config.toml"
+    try:
+        d = _toml_file(user)
+    except ValueError as e:
+        return out, [{"file": str(user), "why": str(e), "scope": "user"}]
+    out += _mcp_servers(d.get("mcp_servers"), "user", None)
+    for n, x in (d.get("profiles") or {}).items() if isinstance(d.get("profiles"), dict) else []:
         if isinstance(x, dict):
-            add(x.get("mcp_servers"), "profile", f"[profiles.{n}]")
-    trusted = [os.path.expanduser(str(k)) for k, e in (d.get("projects") or {}).items()
-               if isinstance(e, dict) and e.get("trust_level") == "trusted"] if isinstance(d.get("projects"), dict) else []
+            out += _mcp_servers(x.get("mcp_servers"), "profile", None, str(n))
+    projects = d.get("projects") if isinstance(d.get("projects"), dict) else {}
+    trusted = [os.path.expanduser(str(k)) for k, e in projects.items()
+               if isinstance(e, dict) and e.get("trust_level") == "trusted"]
     for folder in dict.fromkeys([*trusted, *map(str, folders)]):
         f = pathlib.Path(folder) / TOOL_FOLDER / "config.toml"
-        if f.resolve() == (codex_home() / "config.toml").resolve():
+        if f.resolve() == user.resolve():
             continue   # ~ itself: the user's own config, read above
-        add(load(f).get("mcp_servers"), "project", folder)
-    return out
+        try:
+            out += _mcp_servers(_toml_file(f).get("mcp_servers"), "project", folder)
+        except ValueError as e:
+            bad.append({"file": str(f), "why": str(e), "scope": "project"})
+    return out, bad
 
 
 def credential_paths() -> dict:

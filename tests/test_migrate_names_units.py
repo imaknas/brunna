@@ -17,17 +17,60 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
+sys.path.insert(0, str(ROOT / "tests"))
 import hubconf  # noqa: E402
+import migrate_guard  # noqa: E402
 import migrate_names as mn  # noqa: E402
 import migrate_paths as mp  # noqa: E402
 import names  # noqa: E402
 
 UID = os.getuid()
+_MODULE: dict = {}
+
+
+def setUpModule():
+    """Every test here runs the migration in process: the config folder and the checkout are a temporary folder's
+    unless a test pins its own, and the guard fails a test that writes into this tree or runs git, commit-hub-files.sh
+    or sync-local-setup.sh on it (a test that reached the real checkout rewrote it once)."""
+    tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+    (tmp / "config").mkdir()
+    (tmp / "checkout").mkdir()
+    pins = [mock.patch.object(hubconf, "config_dir", return_value=tmp / "config"),
+            mock.patch.object(hubconf, "MAIN", tmp / "checkout")]
+    for p in pins:
+        p.start()
+    _MODULE.update(tmp=tmp, pins=pins)
+    migrate_guard.on()
+
+
+def tearDownModule():
+    hits = migrate_guard.off()
+    for p in reversed(_MODULE.get("pins") or []):
+        p.stop()
+    shutil.rmtree(_MODULE.get("tmp") or "/nonexistent", ignore_errors=True)
+    if hits:
+        raise AssertionError(f"tests reached the worktree: {hits[:5]}")
 
 
 def reg(name: str) -> dict:
     """A user-scope MCP registration as the platform makes it: the CLI's wrapper under that name, then mcp."""
     return {"name": name, "scope": "user", "words": [str(pathlib.Path.home() / ".local" / "bin" / name), "mcp"]}
+
+
+
+def ev(regs: dict) -> dict:
+    """{runtime: list | why it can't be read} as the migration's reader returns it: (records, unreadable)."""
+    return {rt: (got, []) if isinstance(got, list) else ([], [{"file": None, "why": got, "scope": "user"}])
+            for rt, got in regs.items()}
+
+
+def regs_patch(return_value=None, side_effect=None):
+    """The migration's MCP reader patched with what a test gives in the old shape (ev)."""
+    def read(folders=()):
+        if isinstance(side_effect, BaseException):
+            raise side_effect
+        return ev(side_effect(folders) if side_effect is not None else return_value)
+    return mock.patch("runtime_ports.mcp_registrations_everywhere", side_effect=read)
 
 
 class Base(unittest.TestCase):
@@ -332,8 +375,8 @@ class JournalledFirst(Base):
     def test_the_mcp_registration(self):
         with mock.patch.object(mn.runtime_ports, "folder_moved", return_value=[]), \
                 mock.patch.object(mn.runtime_ports, "settings_files", return_value=[]), \
-                mock.patch.object(mn, "mcp_moves", return_value=["claude"]), \
-                mock.patch.object(mn.runtime_ports, "mcp_registrations",
+                mock.patch.object(mn, "mcp_moves", return_value=(["claude"], {})), \
+                regs_patch(
                                   return_value={"claude": [reg(names.old("cli"))]}), \
                 mock.patch.object(mn, "mcp_register_again", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
@@ -354,8 +397,8 @@ class JournalledFirst(Base):
                     mock.patch.object(hubconf, "config_dir", return_value=cfg), \
                     mock.patch.object(hubconf, "MAIN", self.o), \
                     mock.patch.object(mn.inv, "tool_files", return_value=[]), \
-                    mock.patch.object(mn, "mcp_moves", return_value=["claude"]), \
-                    mock.patch.object(mn.runtime_ports, "mcp_registrations",
+                    mock.patch.object(mn, "mcp_moves", return_value=(["claude"], {})), \
+                    regs_patch(
                                       return_value={"claude": [{**reg(names.old("cli")), **extra}]}), \
                     mock.patch.object(mn, "mcp_register_again", side_effect=KeyboardInterrupt) as again, \
                     self.assertRaises(KeyboardInterrupt):
@@ -730,7 +773,7 @@ class RollbackState(Base):
         with mock.patch("runtime_ports.settings_files", return_value=list(files)), \
                 mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch("runtime_ports.folder_moved", side_effect=moved), \
-                mock.patch.object(mn, "mcp_moves", return_value=[]), mock.patch.object(mn, "Units", return_value=units), \
+                mock.patch.object(mn, "mcp_moves", return_value=([], {})), mock.patch.object(mn, "Units", return_value=units), \
                 mock.patch.object(mn, "save"), mock.patch.object(mn, "say"):
             return mn.recheck_left(j)
 
@@ -812,6 +855,49 @@ class RollbackState(Base):
         self.assertNotIn("rollback_pairs", mp.read_journal())
 
 
+class WorktreeLinks(Base):
+    def test_a_worktrees_tool_link_is_repointed_journalled_and_turned_back(self):
+        """worktree-memory.sh's link in a linked worktree's .claude to the main checkout's settings file names the old
+        checkout's path: the render points it at the new one (journalled first, with the target it had), the rollback's
+        render back again; the inventory sees it, so --verify never passes over one left dangling."""
+        old, new = self.tmp / "co-old", self.tmp / "co-new"
+        top = old / ".claude" / "worktrees" / "w"
+        (top / ".claude").mkdir(parents=True)
+        (old / ".claude" / "settings.local.json").write_text("{}\n")
+        admin = old / ".git" / "worktrees" / "w"
+        admin.mkdir(parents=True)
+        (admin / "gitdir").write_text(f"{top}/.git\n")
+        link = top / ".claude" / "settings.local.json"
+        link.symlink_to(old / ".claude" / "settings.local.json")
+        j = {"plan": {"checkout": {"old": str(old), "new": str(new)}, "projects": []}}
+        with mock.patch.object(hubconf, "MAIN", old):
+            hits = mn.inv._worktree_tool_links(top, mn._needles([(str(old), str(new))]))
+            self.assertEqual([h["where"] for h in hits], [str(link)])
+            self.assertEqual(mn.repoint_links(j, [(str(old), str(new))]), [str(link)])
+            self.assertEqual(os.readlink(link), str(new / ".claude" / "settings.local.json"))
+            self.assertEqual(mp.read_journal()["links"], {str(link): str(old / ".claude" / "settings.local.json")})
+            mn.repoint_links(j, [(str(new), str(old))])
+        self.assertEqual(os.readlink(link), str(old / ".claude" / "settings.local.json"))
+
+
+class Guard(unittest.TestCase):
+    def test_a_write_or_a_git_run_in_this_tree_is_refused_before_it_happens(self):
+        """The module's guard (setUpModule): a write into this tree, a commit run on it, or sync-local-setup.sh
+        aimed at it fails the test and never happens; this tree's .state and a temporary folder are written freely."""
+        probe = ROOT / "bin" / "guard-probe.txt"
+        with self.assertRaises(migrate_guard.TreeWrite):
+            probe.write_text("x")
+        self.assertFalse(probe.exists())
+        with self.assertRaises(migrate_guard.TreeWrite):
+            subprocess.run(["git", "-C", str(ROOT), "commit", "--allow-empty", "-m", "x"], capture_output=True)
+        with self.assertRaises(migrate_guard.TreeWrite):
+            subprocess.run([str(ROOT / "bin" / "sync-local-setup.sh"), str(ROOT)], capture_output=True)
+        migrate_guard._state["hits"].clear()   # these three were this test's own
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "x").write_text("x")
+        self.assertEqual(subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True).returncode, 0)
+
+
 class MaintenanceMark(Base):
     """The mark is held while the run goes on: a run longer than its hour isn't taken for one left half done."""
     def stale(self):
@@ -841,7 +927,7 @@ class Preflight(Base):
                   mock.patch.object(hubconf, "config_dir", return_value=self.cfg),
                   mock.patch.object(hubconf, "MAIN", self.tmp / "co"),
                   mock.patch.object(mn, "_worktrees", return_value=[]),
-                  mock.patch("runtime_ports.mcp_registrations", side_effect=lambda folders=(): self.regs)):
+                  regs_patch(side_effect=lambda folders=(): self.regs)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -862,12 +948,12 @@ class Preflight(Base):
             why = mn.preflight(plan, [], fresh=True)
         self.assertTrue(any(str(f) in w for w in why), why)
 
-    def preflight(self, files, behind=()):
+    def preflight(self, files, behind=(), blocking=()):
         plan = {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}, "settings": {}, "venv": {}}
         with mock.patch.object(mn.owner_terminal, "refusal", return_value=None), \
                 mock.patch.object(mn, "_git", return_value=subprocess.CompletedProcess([], 0, "main\n", "")), \
                 mock.patch.object(mn.inv, "moving", return_value=[("checkout", "/h/agent-hub", "/h/brunna")]), \
-                mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn.inv, "blocking", return_value=list(blocking)), \
                 mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
                 mock.patch.object(mn, "sessions_open", return_value=[]), \
                 mock.patch.object(mn, "still_running", return_value=[]), \
@@ -970,10 +1056,13 @@ class Preflight(Base):
         user, owner, tool = self.tmp / "settings.json", self.cfg / "services.tsv", self.tmp / "tool.json"
         for link, n in ((user, "settings.json"), (owner, "services.tsv"), (tool, "tool.json")):
             link.symlink_to(target / n)
-        with mock.patch.object(mn.inv, "tool_files", return_value=[(tool, False)]):
+        folder = self.tmp / "ws-claude"
+        folder.symlink_to(target)
+        with mock.patch.object(mn.inv, "tool_files", return_value=[(tool, False), (folder, False)]):
             why = self.preflight([user])
-        for f in (user, owner, tool):
+        for f in (user, owner, tool, folder):
             self.assertTrue(any(str(f) in w and "link" in w for w in why), (f, why))
+        self.assertTrue(any(str(folder) in w and "folder" in w for w in why), why)
 
     def test_an_owners_file_that_isnt_utf8_refuses_by_name_only_when_it_names_an_old_path(self):
         """Found in the config folder by itself (the contract, 5): one naming an old path, as UTF-8 or UTF-16 bytes,
@@ -1022,8 +1111,25 @@ class Preflight(Base):
         self.regs = {"claude": "cannot read /w/alpha/.mcp.json: not a JSON object", "codex": []}
         why = self.preflight([])
         self.assertTrue([w for w in why if w.startswith("claude") and "/w/alpha/.mcp.json" in w], why)
-        with mock.patch("runtime_ports.mcp_registrations", side_effect=OSError("boom")):
+        with regs_patch(side_effect=OSError("boom")):
             self.assertTrue([w for w in self.preflight([]) if "MCP" in w and "boom" in w])
+
+    def test_a_profiles_registration_and_a_folders_unreadable_config_refuse_by_name(self):
+        """Codex: the old name in a profile is refused naming the profile (never a folder); a trusted folder's config
+        that can't be read is refused naming its file, while the user's own is read."""
+        regs = {"codex": ([{"name": names.old("cli"), "scope": "profile", "folder": None, "profile": "work",
+                            "words": ["x"]}],
+                          [{"file": "/w/t/.codex/config.toml", "why": "cannot read /w/t/.codex/config.toml: bad",
+                            "scope": "project"}])}
+        with mock.patch("runtime_ports.mcp_registrations_everywhere", return_value=regs):
+            why = self.preflight([])
+        self.assertTrue([w for w in why if w.startswith("codex") and "work" in w and "profile" in w], why)
+        self.assertTrue([w for w in why if w.startswith("codex") and "/w/t/.codex/config.toml" in w], why)
+        # the inventory's unknown hit for the same file (it blocks --verify): said once, by the line above
+        seen = {"cls": "unknown", "where": "/w/t/.codex/config.toml", "what": "codex: can't be read", "mcp": True}
+        with mock.patch("runtime_ports.mcp_registrations_everywhere", return_value=regs):
+            why = self.preflight([], blocking=[seen])
+        self.assertEqual(len([w for w in why if "/w/t/.codex/config.toml" in w]), 1, why)
 
     def test_the_folders_above_the_checkout_and_workspaces_are_read_up_to_home(self):
         home = pathlib.Path.home()
@@ -1034,6 +1140,17 @@ class Preflight(Base):
             self.assertIn(str(f), got)
         self.assertNotIn(str(home.parent), got)
         self.assertNotIn("/srv", got)
+        # and the linked worktrees of the checkout and of each project, read from their git dirs
+        for common, top in ((home / "agent-hub" / ".git", home / "agent-hub" / ".claude" / "worktrees" / "w"),
+                            (home / "workspace" / "alpha" / ".git", home / "elsewhere" / "alpha-w")):
+            admin = common / "worktrees" / top.name
+            admin.mkdir(parents=True)
+            (admin / "gitdir").write_text(f"{top}/.git\n")
+        plan["projects"][0]["common"] = str(home / "workspace" / "alpha" / ".git")
+        with mock.patch.object(mn, "_worktrees", side_effect=lambda c: [t for _a, t in mn.repo_names.worktree_tops(c)]):
+            got = mn.mcp_folders(plan)
+        for f in (home / "agent-hub" / ".claude" / "worktrees" / "w", home / "elsewhere" / "alpha-w", home / "elsewhere"):
+            self.assertIn(str(f), got)
 
     def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
         why = self.preflight([], behind=["codex: config.toml is a link"])
@@ -1212,7 +1329,7 @@ class McpRegistration(Base):
         return subprocess.CompletedProcess(argv, 1 if bad else 0, "", "refused" if bad else "")
 
     def regs(self, name):
-        return mock.patch("runtime_ports.mcp_registrations",
+        return regs_patch(
                           return_value={"claude": [reg(name)], "codex": []})
 
     def test_the_old_name_is_registered_again_under_the_new_one_on_a_yes(self):
@@ -1239,7 +1356,7 @@ class McpRegistration(Base):
     def test_again_after_a_stop_between_the_two_only_what_is_left_is_done(self):
         """Stopped after the registration under the new name and before the old one's removal: the next run removes
         the old one and doesn't register the new one again (the tool refuses a name already there)."""
-        both = mock.patch("runtime_ports.mcp_registrations", return_value={
+        both = regs_patch(return_value={
             "claude": [reg(names.old("cli")), reg(names.new("cli"))]})
         with both, mock.patch.object(mn, "ask", return_value=True):
             left, _cfg = mn.owners_class(self.j, [], back=False)
@@ -1268,7 +1385,7 @@ class McpRegistration(Base):
         the old name is registered in that form, from the old checkout, not the one this release would give it."""
         self.j["plan"]["checkout"]["old"] = "/h/co"
         own = ["/h/co/bin/py", "/h/co/bin/agenthub", "mcp"]
-        old = mock.patch("runtime_ports.mcp_registrations",
+        old = regs_patch(
                          return_value={"claude": [{"name": names.old("cli"), "scope": "user", "words": own}]})
         with old, mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=False)
@@ -1288,6 +1405,38 @@ class McpRegistration(Base):
         self.assertEqual(mn.mcp_form(wrapper, "/h/co"), f"wrapper:{names.old('cli')}")
         self.assertEqual(mn.mcp_cli_words(mn.mcp_form(wrapper, "/h/co"), "/h/co"), wrapper[:1])
 
+    def test_settings_that_cant_be_read_are_never_taken_for_nothing_registered(self):
+        """The migration's reader says a runtime's user settings can't be read: forward, said so (not "isn't the
+        platform's own") and nothing run; back, a runtime the migration moved is left by name, nothing run and kept
+        in the journal; the look again leaves it too, so the rollback never ends rolled-back over it."""
+        unread = regs_patch(return_value={"claude": "cannot read /h/.claude.json: bad", "codex": []})
+        with unread, mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=False)
+        self.assertEqual(self.ran, [])
+        self.assertEqual([x for x in left if "MCP" in x], [mn.mcp_unread("claude", "cannot read /h/.claude.json: bad")])
+        # forward, the registration read again for its move: the same, never "isn't the platform's own"
+        both = mock.patch.object(mn, "mcp_moves", return_value=(["claude"], {}))
+        with unread, both, mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=False)
+        self.assertEqual(self.ran, [])
+        self.assertTrue(left and all("can't be read" in x for x in left if "MCP" in x), left)
+        self.j["owners"] = {"mcp": ["claude"]}
+        with unread, mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=True)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(self.j["owners"]["mcp"], ["claude"])
+        self.assertTrue([x for x in left if x.startswith("claude") and "can't be read" in x], left)
+        self.j.update({"status": "rolled-back-except", "rollback_pairs": []})
+        with unread, mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                mock.patch.object(mn.inv, "scan", return_value=[]), \
+                mock.patch.object(mn, "units_not_running", return_value=[]):
+            self.assertEqual(mn.recheck_left(self.j), mn.FAILED)
+        self.assertTrue([x for x in self.j["left"] if x.startswith("claude") and "can't be read" in x], self.j["left"])
+        # and the tool's commands, asked for one that can't be read: none run
+        with unread:
+            self.assertTrue(mn.mcp_register_again(["claude"], names.new("cli"), names.old("cli")))
+        self.assertEqual(self.ran, [])
+
     def with_codex(self):
         ah = self.ah
 
@@ -1300,13 +1449,13 @@ class McpRegistration(Base):
     def test_the_rollback_leaves_a_runtime_registered_under_the_new_name_before_the_migration(self):
         self.with_codex()
         before = {"claude": [reg(names.old("cli"))], "codex": [reg(names.new("cli"))]}
-        with mock.patch("runtime_ports.mcp_registrations", return_value=before), \
+        with regs_patch(return_value=before), \
                 mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=False)
         self.assertEqual(self.j["owners"]["mcp"], ["claude"], "only what it moves is journalled")
         self.ran.clear()
         after = {"claude": [reg(names.new("cli"))], "codex": [reg(names.new("cli"))]}
-        with mock.patch("runtime_ports.mcp_registrations", return_value=after), \
+        with regs_patch(return_value=after), \
                 mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=True)
         self.assertEqual([a[0] for a in self.ran], ["claude", "claude"], "codex was never moved: left alone")
@@ -1316,7 +1465,7 @@ class McpRegistration(Base):
         self.j["owners"] = {"mcp": ["claude", "codex"]}
         both = {"claude": [reg(names.new("cli"))], "codex": [reg(names.new("cli"))]}
         self.ah.fail = "codex"
-        with mock.patch("runtime_ports.mcp_registrations", return_value=both), \
+        with regs_patch(return_value=both), \
                 mock.patch.object(mn, "ask", return_value=True):
             left, _cfg = mn.owners_class(self.j, [], back=True)
         self.assertTrue(left)
@@ -1336,13 +1485,13 @@ class McpRegistration(Base):
         """A local (per-folder) registration under the old name: the tool's add and remove act on the user's, so it
         is never asked about, and a rollback never makes one at user scope for it."""
         local = {"claude": [{"name": names.old("cli"), "scope": "local", "folder": "/w/a"}]}
-        with mock.patch("runtime_ports.mcp_registrations", return_value=local), \
+        with regs_patch(return_value=local), \
                 mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
             self.assertEqual(mn.owners_class(self.j, [], back=False), ([], []))
         self.assertEqual(self.ran, [])
         self.j["owners"]["mcp"] = ["claude"]
         both = {"claude": [{"name": names.new("cli"), "scope": "local", "folder": "/w/a"}]}
-        with mock.patch("runtime_ports.mcp_registrations", return_value=both), \
+        with regs_patch(return_value=both), \
                 mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
             mn.owners_class(self.j, [], back=True)
         self.assertEqual(self.ran, [])
@@ -1612,7 +1761,7 @@ class Contract(unittest.TestCase):
     def look(self, j):
         with mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch.object(mn.inv, "scan", return_value=[]), \
-                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "mcp_moves", return_value=([], {})), \
                 mock.patch.object(mn, "units_not_running", return_value=[]):
             return mn.recheck_left(j)
 
@@ -1737,7 +1886,7 @@ class Contract(unittest.TestCase):
         with mock.patch("runtime_ports.settings_files", return_value=[]), \
                 mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch.object(mn.inv, "scan", return_value=[]), \
-                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "mcp_moves", return_value=([], {})), \
                 mock.patch.object(mn, "units_not_running", return_value=[]):
             self.assertEqual(mn.recheck_left(j), mn.FAILED)
             self.assertEqual(mn.recheck_left(j), mn.FAILED, "nothing changed: still left")
@@ -1829,7 +1978,7 @@ class Contract(unittest.TestCase):
         with mock.patch("runtime_ports.settings_files", return_value=[]), \
                 mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch.object(mn.inv, "scan", return_value=[]), \
-                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "mcp_moves", return_value=([], {})), \
                 mock.patch.object(mn, "units_not_running", return_value=[]):
             self.assertEqual(mn.recheck_left(j), mn.FAILED)
             self.assertTrue(mp.files_dir().exists())
@@ -1999,7 +2148,7 @@ class UserFiles(unittest.TestCase):
         with mock.patch("runtime_ports.folder_moved", return_value=[]), \
                 mock.patch("runtime_ports.user_hooks_behind", side_effect=behind), \
                 mock.patch("runtime_ports.settings_files", return_value=[str(x) for x in (files or [f])]), \
-                mock.patch("runtime_ports.mcp_registrations", return_value={}), \
+                regs_patch(return_value={}), \
                 mock.patch.object(mn, "ask", return_value=answer), \
                 mock.patch.object(mn, "say", side_effect=self.said.append), \
                 mock.patch.object(mn, "_hub", side_effect=hub), mock.patch.object(mn, "save"), \
@@ -2240,7 +2389,7 @@ class UserFiles(unittest.TestCase):
         pending = [{"runtime": "x", "file": str(f), "from": co_old, "to": co_new}]
         with mock.patch("runtime_ports.folder_moved", return_value=pending), \
                 mock.patch("runtime_ports.settings_files", return_value=[str(f)]), \
-                mock.patch("runtime_ports.mcp_registrations", return_value={}), \
+                regs_patch(return_value={}), \
                 mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch.object(mn, "ask", side_effect=lambda q: next(answers)), \
                 mock.patch.object(mn, "say"), mock.patch.object(mn, "save"), \

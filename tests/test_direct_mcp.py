@@ -113,28 +113,56 @@ class Readers(Base):
         self.assertEqual(got[0]["words"], ["uv", "run", "x"])
         self.assertEqual((got[0]["env"], got[0]["plain"], got[0]["other_keys"]), (False, True, []))
 
-    def test_codex_reads_its_profiles_and_the_folders_configs(self):
-        """A profile's servers and a trusted (or named) folder's own .codex/config.toml load too: each reported with its
-        scope; one that can't be read names its file."""
-        import runtime_codex
+    def codex_everywhere(self):
         home = self.tmp / "codex"
         home.mkdir()
         ws, named = self.tmp / "trusted", self.tmp / "named"
         for d in (ws, named):
             (d / ".codex").mkdir(parents=True)
         (home / "config.toml").write_text(
+            '[mcp_servers.u]\ncommand = "python"\nargs = ["/x/m.py"]\n'
             '[profiles.work.mcp_servers.p]\ncommand = "uv"\n'
             f'[projects."{ws}"]\ntrust_level = "trusted"\n')
         (ws / ".codex" / "config.toml").write_text('[mcp_servers.t]\ncommand = "uv"\n')
         (named / ".codex" / "config.toml").write_text('[mcp_servers.n]\ncommand = "uv"\n')
+        return home, ws, named
+
+    def test_codex_everywhere_reads_its_profiles_and_the_folders_configs(self):
+        """The migration's reader: a profile's servers (its name in profile, no folder) and a trusted (or named)
+        folder's own .codex/config.toml load too, each with its scope; one that can't be read is named by file, the
+        rest still read."""
+        import runtime_codex
+        home, ws, named = self.codex_everywhere()
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
-            got = {r["name"]: (r["scope"], r["folder"]) for r in runtime_codex.mcp_registrations([str(named)])}
-            self.assertEqual(got, {"p": ("profile", "[profiles.work]"), "t": ("project", str(ws)),
-                                   "n": ("project", str(named))})
+            recs, bad = runtime_codex.mcp_registrations_everywhere([str(named)])
+            self.assertEqual({r["name"]: (r["scope"], r["folder"], r.get("profile")) for r in recs},
+                             {"u": ("user", None, None), "p": ("profile", None, "work"), "t": ("project", str(ws), None),
+                              "n": ("project", str(named), None)})
+            self.assertEqual(bad, [])
             (named / ".codex" / "config.toml").write_text("[mcp_servers\n")
-            with self.assertRaises(ValueError) as cm:
-                runtime_codex.mcp_registrations([str(named)])
-            self.assertIn(str(named / ".codex" / "config.toml"), str(cm.exception))
+            recs, bad = runtime_codex.mcp_registrations_everywhere([str(named)])
+            self.assertEqual(sorted(r["name"] for r in recs), ["p", "t", "u"])
+            self.assertEqual([(b["file"], b["scope"]) for b in bad], [(str(named / ".codex" / "config.toml"), "project")])
+            (home / "config.toml").write_text("[mcp_servers\n")
+            recs, bad = runtime_codex.mcp_registrations_everywhere([str(named)])
+            self.assertEqual((recs, [(b["file"], b["scope"]) for b in bad]), ([], [(str(home / "config.toml"), "user")]))
+
+    def test_the_nightly_check_reads_codexs_user_servers_only_whatever_a_folder_holds(self):
+        """The ordinary reader (check-direct-mcp's) is the user's servers alone, as before: a profile and a trusted
+        folder's config are none of its, and one of those that can't be read changes nothing it finds."""
+        import runtime_codex
+        import runtime_ports
+        home, ws, _named = self.codex_everywhere()
+        (ws / ".codex" / "config.toml").write_text("[mcp_servers\n")
+        roots = {"svc": [pathlib.Path("/x")]}
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+            got = runtime_codex.mcp_registrations([str(ws)])
+            self.assertEqual([(r["name"], r["scope"], r["folder"]) for r in got], [("u", "user", None)])
+            with mock.patch.object(runtime_ports, "RUNTIMES", {"codex": "runtime_codex"}):
+                regs = runtime_ports.mcp_registrations([str(ws)])
+        self.assertIsInstance(regs["codex"], list)
+        self.assertEqual([(f["runtime"], f["name"], f["project"]) for f in cdm.findings(regs, roots)],
+                         [("codex", "u", None)])
 
     def test_what_words_leave_out_is_reported(self):
         """Keys the neutral record doesn't carry (Codex's env_vars, enabled, a timeout; Claude's other keys), any

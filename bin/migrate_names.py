@@ -494,6 +494,8 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
         if plan["settings"].get("new") and os.path.lexists(plan["settings"]["new"]):
             why.append(_("both {old} and {new} are there", old=plan["settings"]["old"], new=plan["settings"]["new"]))
         for h in inv.blocking(hits, after=False):
+            if h.get("mcp"):
+                continue   # an agent's MCP settings that can't be read: foreign_mcp below names it
             why.append(_("{where}: {what}", where=h["where"], what=h["what"]))
         # a file that can't be read can't be changed or checked: the migration would end unverified
         for h in hits:
@@ -516,7 +518,10 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
         for f, kind in unowned:
             if kind == "rules":
                 continue   # a rules file that is a link is the platform's own link (re-pointed, never written)
-            if f.is_symlink():
+            if f.is_symlink() and f.is_dir():
+                why.append(_("{folder} is a link to a folder: the migration doesn't write through links; make it a "
+                             "folder of its own or move it aside first", folder=f))
+            elif f.is_symlink():
                 why.append(_("{file} is a link: the migration doesn't write through links; make it a file of its own "
                              "or move it aside first", file=f))
             elif str(f) in said:
@@ -1141,14 +1146,28 @@ def _hub(*args: str, write_only: bool = True, pass_fds=()) -> subprocess.Complet
                           pass_fds=pass_fds)
 
 
-def repoint_links(j: dict, pairs: list[tuple[str, str]]) -> list[str]:
-    """Every link in the trees the inventory reads whose target names a moved folder, pointed at the new place."""
-    plan, out = j["plan"], []
+def link_folders(plan: dict) -> list[pathlib.Path]:
+    """The folders whose links the platform made (the inventory reads the same): the checkout's top and state folders,
+    each project's workspace, the linked worktrees of both, and the coding agents' folders in each of those tops
+    (worktree-memory.sh links a worktree's settings file there to the main checkout's)."""
     co = pathlib.Path(hubconf.MAIN)
     folders = [co, co / ".logs", co / ".state", co / ".state" / "status"]
-    folders += _worktrees(co / ".git")
-    folders += [pathlib.Path(p["workspace"]) for p in plan["projects"]]
-    for d in folders:
+    worktrees = _worktrees(co / ".git")
+    for p in plan["projects"]:
+        folders.append(pathlib.Path(p["workspace"]))
+        if p.get("common"):
+            worktrees += _worktrees(pathlib.Path(p["common"]))
+    for t in dict.fromkeys(worktrees):
+        folders += [t, *(t / f for f in runtime_ports.tool_folders())]
+    return list(dict.fromkeys(folders))
+
+
+def repoint_links(j: dict, pairs: list[tuple[str, str]]) -> list[str]:
+    """Every link in link_folders whose target names a moved folder, pointed at the new place (back: at the old one).
+    Each is journalled (its path and the target it had the first time) before it is changed."""
+    out = []
+    links = j.setdefault("links", {})
+    for d in link_folders(j["plan"]):
         if not d.is_dir() or d.is_symlink():
             continue
         for e in sorted(d.iterdir()):
@@ -1156,6 +1175,9 @@ def repoint_links(j: dict, pairs: list[tuple[str, str]]) -> list[str]:
                 continue
             target = os.readlink(e)
             if (new := mp.rewrite(target, pairs)) != target:
+                if str(e) not in links:
+                    links[str(e)] = target
+                    save(j)
                 tmp = e.with_name(f".{e.name}.{os.getpid()}.link")
                 os.symlink(new, tmp)
                 os.replace(tmp, e)
@@ -1444,12 +1466,16 @@ def own_mcp_form(r: dict, checkout: str, new: str | None = None) -> str | None:
 
 
 def mcp_folders(plan: dict) -> list[str]:
-    """The folders whose own MCP registrations a coding agent may load there: the checkout, each workspace, and every
-    folder above them up to and including HOME (Claude Code reads a .mcp.json in each)."""
+    """The folders whose own MCP registrations a coding agent may load there: the checkout, each workspace, the linked
+    worktrees of both, and every folder above them up to and including HOME (Claude Code reads a .mcp.json in each)."""
     home = pathlib.Path.home()
     out = []
-    for f in [plan["checkout"]["old"], *[p["workspace"] for p in plan.get("projects") or []]]:
-        f = pathlib.Path(f)
+    tops = [pathlib.Path(plan["checkout"]["old"]), *_worktrees(pathlib.Path(plan["checkout"]["old"]) / ".git")]
+    for p in plan.get("projects") or []:
+        tops.append(pathlib.Path(p["workspace"]))
+        if p.get("common"):
+            tops += _worktrees(pathlib.Path(p["common"]))
+    for f in tops:
         out.append(str(f))
         if f.is_relative_to(home):
             out += [str(a) for a in f.parents if a.is_relative_to(home)]
@@ -1462,21 +1488,22 @@ def foreign_mcp(plan: dict) -> list[str]:
     variables, no folder, no other key the tool would need kept (the contract, 5). Named by tool and server, never by
     its words: the preflight refuses on them."""
     try:
-        regs = runtime_ports.mcp_registrations(mcp_folders(plan))
+        regs = runtime_ports.mcp_registrations_everywhere(mcp_folders(plan))
     except Exception as e:   # noqa: BLE001
         return [_("the coding agents' MCP registrations can't be read ({why}): the migration couldn't tell the platform's "
                   "own from another; put it right first", why=str(e)[:300] or type(e).__name__)]
     out = []
-    for rt, got in regs.items():
-        if not isinstance(got, list):
-            # one file it can't read hides every registration of that runtime, the user's too
-            out.append(_("{tool}: its MCP registrations can't be read ({why}): the migration couldn't tell the "
-                         "platform's own from another; put it right first", tool=rt, why=str(got)[:300]))
-            continue
+    for rt, (got, bad) in regs.items():
+        # a file it can't read may hold one (the user's own, if it is the user's settings): refused, each by its file
+        out += [mcp_unread(rt, b["why"][:300]) for b in bad]
         for r in got:
             if r.get("name") != names.old("cli"):
                 continue
-            if r.get("scope") != "user":
+            if r.get("scope") == "profile":
+                out.append(_("{tool}: an MCP server is registered as {name} in the profile {profile}: the migration "
+                             "moves only the platform's own, in the user's settings; remove it first", tool=rt,
+                             name=r["name"], profile=r.get("profile") or "-"))
+            elif r.get("scope") != "user":
                 out.append(_("{tool}: an MCP server is registered as {name} for the folder {folder}: the migration moves "
                              "only the platform's own, in the user's settings; remove it first", tool=rt,
                              name=r["name"], folder=r.get("folder") or "-"))
@@ -1547,7 +1574,12 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         # hooks from the old checkout
         left += put_back_all(j, ("user", "tool"), lambda f: pathlib.Path(mp.rewrite(f, pairs)))
         moved = done_.get("mcp") if isinstance(done_.get("mcp"), list) else []
-        if (moves := sorted(set(mcp_moves(src)) & set(moved))):
+        found, unread = mcp_moves(src)
+        for rt in sorted(set(unread) & set(moved)):
+            why = mcp_unread(rt, unread[rt])   # never taken for nothing registered: left
+            say(_("  ✗ {what}", what=why))
+            left.append(why)
+        if (moves := sorted(set(found) & set(moved) - set(unread))):
             def one_done(rt: str):
                 moved.remove(rt)
                 save(j)
@@ -1637,16 +1669,26 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
     # are journalled before the act (never its words); the files the tool's command may write are copied first, and
     # one it changes is marked changed (that command records no intent)
     moved = done_.get("mcp") if isinstance(done_.get("mcp"), list) else []
-    if (moves := mcp_moves(src)):
+    found, unread = mcp_moves(src)
+    for rt in sorted(unread):
+        why = mcp_unread(rt, unread[rt])   # the preflight refused it; one unreadable since is left, never moved
+        say(_("  ✗ {what}", what=why))
+        left.append(why)
+    if (moves := found):
         say(_("  the MCP server is registered as {old} in {tools}; registered again as {new}:", old=src,
               tools=", ".join(moves), new=dst))
         if ask(_("register it again?")):
             forms = done_.setdefault("mcp_form", {})
-            regs = runtime_ports.mcp_registrations()
+            regs = runtime_ports.mcp_registrations_everywhere()
             for rt in list(moves):
-                got = regs.get(rt)
-                rec = next((r for r in got if isinstance(r, dict) and r.get("name") == src
-                            and r.get("scope") == "user"), None) if isinstance(got, list) else None
+                got, bad = regs.get(rt) or ([], [])
+                if (ub := [b for b in bad if b.get("scope") == "user"]):
+                    why = mcp_unread(rt, "; ".join(b["why"][:300] for b in ub))
+                    say(_("  ✗ {what}", what=why))
+                    left.append(why)
+                    moves.remove(rt)
+                    continue
+                rec = next((r for r in got if r.get("name") == src and r.get("scope") == "user"), None)
                 # the same record checked whole, as the preflight did (a variable, a folder, a key it would lose), and
                 # its form under either checkout path: the per-folder entries' step may have rewritten it already
                 form = rec and own_mcp_form(rec, co["old"], co.get("new"))
@@ -1845,15 +1887,22 @@ def _sha_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def mcp_moves(name: str) -> list[str]:
-    """The runtimes with an MCP server registered under name in the user's own settings."""
-    try:
-        regs = runtime_ports.mcp_registrations()
-    except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
-        return []
+def mcp_moves(name: str) -> tuple[list[str], dict[str, str]]:
+    """(the runtimes with an MCP server registered under name in the user's own settings, {runtime: why} for each
+    whose user settings can't be read): one that can't be read is never taken for one with nothing registered (the
+    migration's reader, runtime_ports.mcp_registrations_everywhere)."""
+    regs = runtime_ports.mcp_registrations_everywhere()
     # user scope only: the tool's add and remove act there, and a local or project one is the owner's, never moved
-    return sorted(rt for rt, got in regs.items()
-                  if isinstance(got, list) and any(r.get("name") == name and r.get("scope") == "user" for r in got))
+    found = sorted(rt for rt, (got, _bad) in regs.items()
+                   if any(r.get("name") == name and r.get("scope") == "user" for r in got))
+    unread = {rt: "; ".join(b["why"][:300] for b in bad if b.get("scope") == "user")
+              for rt, (_got, bad) in regs.items() if any(b.get("scope") == "user" for b in bad)}
+    return found, unread
+
+
+def mcp_unread(tool: str, why: str) -> str:
+    return _("{tool}: its MCP registrations can't be read ({why}): the migration couldn't tell the platform's own "
+             "from another; put it right first", tool=tool, why=why)
 
 
 def _agenthub():
@@ -1876,8 +1925,12 @@ def mcp_register_again(runtimes: list[str], src: str, dst: str, one_done=lambda 
     ah = _agenthub()
     presets = ah.agent_presets()
     out = []
-    has_dst, has_src = set(mcp_moves(dst)), set(mcp_moves(src))
+    (dsts, unread_d), (srcs, unread_s) = mcp_moves(dst), mcp_moves(src)
+    has_dst, has_src, unread = set(dsts), set(srcs), {**unread_d, **unread_s}
     for rt in runtimes:
+        if rt in unread:   # what is registered couldn't be told: nothing made or removed on a guess
+            out.append(mcp_unread(rt, unread[rt]))
+            continue
         info = presets.get(rt) or {}
         if not (info.get("mcp_register") and info.get("mcp_unregister")) or not ah.agent_found(info):
             out.append(_("{tool}: its command to register an MCP server isn't there", tool=rt))
@@ -2584,8 +2637,11 @@ def leftovers(j: dict) -> list[str]:
         save(j)
     out += commit_recheck_cfg(j)
     moved = (j.get("owners") or {}).get("mcp")
-    if isinstance(moved, list) and (still := sorted(set(mcp_moves(names.new("cli"))) & set(moved))):
-        out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
+    if isinstance(moved, list) and moved:
+        found, unread = mcp_moves(names.new("cli"))
+        if (still := sorted(set(found) & set(moved) - set(unread))):
+            out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
+        out += [mcp_unread(rt, unread[rt]) for rt in sorted(set(unread) & set(moved))]
     out += [_("your coding agents' user settings: {what}", what=w) for w in runtime_ports.user_hooks_behind()]
     if j.get("records_left"):
         # the coding agents' records the rollback couldn't move back: moved again (a record already back is left
