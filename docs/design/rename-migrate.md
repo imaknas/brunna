@@ -531,20 +531,35 @@ Where the build differs from the text above, and why:
   the owner's own entries. (Rewriting a sandboxed project's under its renderer was tried: the render back took the
   rewrite for the owner's drift and kept a copy of it, naming the new paths, in its saved copies.) A file partly the platform's is handled as the owner's: the render rewrites the platform's entries first,
   and what still names an old path after it is the owner's, shown by file and line only (it may hold a key), asked
-  once, journalled by hash before and after (`owners.tool_files`), and rewritten. The rollback turns back only a file
-  with a hash after (one the forward run rewrote); one journalled with only its hash before (the run stopped, or the
-  rewrite was refused) is left, and named while it names a new path. As for the user-level files, the fresh
+  once, journalled by hash before and after (`owners.tool_files`, saved after each file, so a run killed between two
+  files has the first's), and rewritten. The rollback leaves a file whose hash is still its hash before (never
+  rewritten: the run stopped first, or the rewrite was refused) and turns back any other, with or without a hash after:
+  one with none is the forward run's rewrite that was killed before its save, and since the preflight made sure none
+  of these named a new path before, turning every new path back is exact. One that is a link now is named, never
+  followed or dropped. As for the user-level files, the fresh
   preflight refuses while any of these names a new path already (by file and entry), since a rollback couldn't tell
   the owner's line from the migration's; a file that can't be read is left with its reason, never a crash.
 - **A file the inventory couldn't read refuses the migration** before anything moves (an owner's file, a rules file,
   a tool file, a project's hooks the project's job couldn't read): the migration could neither change it nor check it
-  after, so it would end unverified.
+  after, so it would end unverified. One the platform writes whole is said as such (it could write it, but no check
+  could say what it named).
+- **The back scan keeps the projects' tool files whatever their class**: an unsandboxed project's
+  `settings.local.json` is the owner's class, so a render back whose `sync-local-setup` failed left it naming the new
+  paths unseen. The preflight refused while any of these named a new path, so one that does after a rollback is left;
+  and a `sync-local-setup` that fails in the render back is on the rollback's list itself, not only said.
 - **The service manager's commands** run with a timeout (`UNIT_CMD_TIMEOUT_S`) and a command that is missing or
-  doesn't answer is an answer of its own (returncode -1), never a crash; `Units.pids()` then spares nothing, so the
-  preflight counts every process.
-- **An owner's line is counted, not only looked up**: `_lines_not_had` and `undo_owner_files` keep a line as many
-  times as the owner's text before had it, so a line the migration wrote that equals one of the owner's own is still
-  turned back (and still found).
+  doesn't answer is an answer of its own (returncode -1), never a crash, and never read as "not loaded" or "stopped":
+  `Units.loaded()` says `None`, the first stop refuses before `units_off` is journalled (read as not loaded, every unit
+  was the owner's stopped one: none stopped, none started again), `Units.stop()` refuses when `disable`/`bootout` or
+  `systemctl disable`/`stop` doesn't answer, `--verify` counts such a unit as not running, and `Units.pids()` spares
+  nothing, so the preflight counts every process.
+- **An owner's lines are put back by position**: the forward run's text is made again from the journalled text before
+  (`_written_by_migration`, the same rewrite and, in a config file, the same variable spelling), the file as it is now
+  is aligned against it line by line (`difflib`), and each line still as the migration wrote it goes back to the line
+  the owner had at that place; a line the owner inserted or changed since is left as it is, and named while it names a
+  new path. `_lines_not_had` aligns the file against the text before the same way. Matching lines by their text alone
+  (a count of each) swapped two lines alike but for the path: the owner's own new-path line turned back and the
+  migration's kept.
 - **The owner's rules files in linked worktrees** are asked about like the checkout's and each project's: the
   inventory read them, the plan listed them as the owner's, and the render didn't offer them, so `--verify` failed on
   them.
@@ -563,6 +578,14 @@ Where the build differs from the text above, and why:
   points at a folder that isn't there.
 - **The runtime ratchet.** `migrate-names`' own `--resume` flag, in `bin/migrate_names.py` and `bin/migrate_paths.py`,
   isn't a coding agent's and is left out of `tests/test_runtime_boundary.py`'s count; the baseline stays.
+- **A crash at any point.** `BRUNNA_MIGRATE_CRASH_AT=<n>` with `BRUNNA_MIGRATE_CRASH_LOG=<file>` (honoured only under
+  a HOME that isn't the account's, carried across the run's own execs) ends the process at once, as a kill would,
+  before the n-th journal save, file write, rename or call of the platform's own command; `0` only counts them.
+  `tests/test_migrate_names_faults.py` (slow: `BRUNNA_MIGRATE_FAULTS=all`, or a step) kills a forward `--apply` at
+  each point on one fixture (an owner's file, a project's own tool file, both coding agents' user-level hooks, units,
+  a bus) and then both resumes it (verified, every unit running, the hooks current and trusted) and rolls it back
+  (`rolled-back` with the tracked files byte for byte as they were, or `rolled-back-except` naming every one that
+  differs); and kills a `--rollback` at each of its points, then runs it again.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
   `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,

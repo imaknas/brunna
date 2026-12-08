@@ -29,8 +29,10 @@ class Pieces(unittest.TestCase):
         self.old = str(self.home / names.old("product"))
         self.plan = {"checkout": {"old": self.old, "new": str(self.home / names.new("product"))}}
 
-    def ndl(self):
-        with mock.patch.object(inv, "moving", return_value=[("checkout", self.old, self.plan["checkout"]["new"])]):
+    def ndl(self, back: bool = False):
+        """The needles for the old paths; back, for the new ones (as migrate-names looks after a rollback)."""
+        pair = ("checkout", self.old, self.plan["checkout"]["new"])
+        with mock.patch.object(inv, "moving", return_value=[(pair[0], pair[2], pair[1]) if back else pair]):
             return inv.needles(self.plan)
 
     def test_an_old_path_is_found_as_a_path_and_not_as_part_of_a_longer_name(self):
@@ -151,21 +153,21 @@ class Pieces(unittest.TestCase):
         self.assertTrue(any("no sandbox here" in h["what"] for h in got) and
                         any("nowhere" in h["what"] for h in got), got)
 
-    def tool_hits(self, sandboxed: bool) -> dict:
+    def tool_hits(self, sandboxed: bool, back: bool = False) -> dict:
         ws, plan = self.small_plan()
         plan["projects"][0]["sandboxed"] = sandboxed
         plan["checkout"]["new"] = self.plan["checkout"]["new"]
         for rel in (".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml"):
             f = ws / rel
             f.parent.mkdir(exist_ok=True)
-            f.write_text(f'command = "{self.old}/bin/hook"\n')
+            f.write_text(f'command = "{self.plan["checkout"]["new"] if back else self.old}/bin/hook"\n')
         import project_git
         with mock.patch.object(project_git, "data", return_value={}), \
                 mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
                 mock.patch.object(hubconf, "cli_folder", return_value=self.home / "bin"), \
                 mock.patch.object(runtime_ports, "settings_files", return_value=[]), \
                 mock.patch.object(runtime_ports, "mcp_registrations", return_value={}):
-            hits = inv.scan(plan)
+            hits = inv.scan(plan, back=self.ndl(back=True) if back else None)
         return {str(pathlib.Path(h["where"]).relative_to(ws)): h["cls"] for h in hits
                 if pathlib.Path(h["where"]).is_relative_to(ws) and "/" in str(pathlib.Path(h["where"]).relative_to(ws))}
 
@@ -182,6 +184,17 @@ class Pieces(unittest.TestCase):
         got = self.tool_hits(sandboxed=True)
         self.assertEqual(got, {".claude/settings.json": "owner's", ".claude/settings.local.json": "rebuilt",
                                ".codex/config.toml": "rebuilt"})
+
+    def test_after_a_rollback_a_projects_tool_file_naming_a_new_path_is_found_whatever_its_class(self):
+        """The back mode keeps only the platform's classes, but the projects' files in the coding agents' folders are
+        kept whatever their class: an unsandboxed project's settings.local.json whose sync-local-setup failed in the
+        render back still names the new paths, and the preflight refused while any did."""
+        for sandboxed in (False, True):
+            for d in ("workspace", "cfg"):
+                shutil.rmtree(self.home / d, ignore_errors=True)
+            got = self.tool_hits(sandboxed=sandboxed, back=True)
+            self.assertEqual(sorted(got), [".claude/settings.json", ".claude/settings.local.json",
+                                           ".codex/config.toml"], (sandboxed, got))
 
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]

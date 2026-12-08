@@ -715,34 +715,79 @@ class RollbackState(Base):
             self.assertEqual(mn.undo_owner_files(jj), [])
         self.assertEqual(mig.read_text(), "see /h/co/docs\nlater at /h/co2/x\nmine\n")
 
-    def test_a_tool_file_the_forward_run_never_rewrote_isnt_turned_back(self):
-        """Journalled with only its hash before (the run stopped, or the rewrite was refused): not the migration's to
-        turn back. Left as it is, and named while it names a new path."""
-        clean, named = self.tmp / "a.json", self.tmp / "b.json"
-        clean.write_text('{"x": "/h/co/y"}\n')
-        named.write_text('{"x": "/h/co2/y"}\n')
-        j = {"owners": {"tool_files": {str(clean): {"before": "h1"}, str(named): {"before": "h2"}}}}
+    def test_a_tool_file_as_it_was_before_is_left_and_any_other_turned_back(self):
+        """Back: a journalled file whose hash is its hash before was never rewritten (the run stopped first): left as
+        it is. Any other is the migration's, turned back even with no hash after (the run stopped before saving it;
+        the preflight made sure none named a new path before). One that is a link now is named, never followed."""
+        same, crashed, link = self.tmp / "a.json", self.tmp / "b.json", self.tmp / "c.json"
+        same.write_text('{"x": "/h/co/y"}\n')
+        crashed.write_text('{"x": "/h/co2/y"}\n')
+        link.symlink_to(same)
+        j = {"owners": {"tool_files": {str(same): {"before": mn._sha_file(same)},
+                                       str(crashed): {"before": mn._sha('{"x": "/h/co/y"}\n')},
+                                       str(link): {"before": "h3"}}}}
         with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True), \
                 mock.patch.object(mn, "save"):
             left = mn.project_tool_files(j, [("/h/co2", "/h/co")], back=True)
-        self.assertEqual(named.read_text(), '{"x": "/h/co2/y"}\n', "never turned back")
-        self.assertTrue(any(str(named) in x for x in left), left)
-        self.assertEqual(list(j["owners"]["tool_files"]), [str(named)])
+        self.assertEqual(same.read_text(), '{"x": "/h/co/y"}\n')
+        self.assertEqual(crashed.read_text(), '{"x": "/h/co/y"}\n', "the migration's rewrite, turned back")
+        self.assertEqual([x for x in left if str(link) in x] != [], True, left)
+        self.assertEqual(list(j["owners"]["tool_files"]), [str(link)])
 
-    def test_an_owners_new_path_line_counts_once(self):
-        """The owner had one line naming a new path; the migration wrote the same line from an old one: the rollback of
-        the file changed since keeps one and turns the other back."""
-        before = "x /h/co2/a\nx /h/co/a\n"
-        mig = self.tmp / "m.md"
-        mig.write_text("x /h/co2/a\nx /h/co2/a\nmine\n")
-        jj = {"rollback_pairs": [["/h/co", "/h/co2"]],
-              "rewrites": {"owner_files": {str(mig): before}, "owner_written": {str(mig): "other"}}}
-        with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True):
-            mn.undo_owner_files(jj)
-        self.assertEqual(mig.read_text(), "x /h/co2/a\nx /h/co/a\nmine\n")
-        self.assertEqual(mn._lines_not_had(mig, before, mn._needles([("/h/co2", "/h/co")])), None)
-        mig.write_text("x /h/co2/a\nx /h/co2/a\n")
-        self.assertIsNotNone(mn._lines_not_had(mig, before, mn._needles([("/h/co2", "/h/co")])))
+    def test_a_forward_run_stopped_inside_the_tool_files_is_turned_back(self):
+        """The forward run rewrote one project's tool file and stopped at the next: the journal it saved says the
+        first was rewritten, and the rollback puts it back byte for byte."""
+        import copy
+        a, b = self.tmp / "a" / "settings.json", self.tmp / "b" / "settings.json"
+        for f in (a, b):
+            f.parent.mkdir()
+            f.write_text('{"x": "/h/co/y"}\n')
+        saved = {}
+        real, calls = hubconf.write_atomic, []
+
+        def wa(path, text, **kw):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            return real(path, text, **kw)
+        j = {"plan": {"projects": []}, "owners": {}}
+        with mock.patch.object(mn.inv, "tool_files", return_value=[(a, False), (b, False)]), \
+                mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True), \
+                mock.patch.object(mn, "save", side_effect=lambda jj: saved.update(j=copy.deepcopy(jj))), \
+                mock.patch.object(hubconf, "write_atomic", side_effect=wa), self.assertRaises(OSError):
+            mn.project_tool_files(j, [("/h/co", "/h/co2")], back=False)
+        self.assertEqual(a.read_text(), '{"x": "/h/co2/y"}\n')
+        jj = saved["j"]
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True), \
+                mock.patch.object(mn, "save"):
+            left = mn.project_tool_files(jj, [("/h/co2", "/h/co")], back=True)
+        self.assertEqual((a.read_text(), b.read_text(), left), ('{"x": "/h/co/y"}\n',) * 2 + ([],))
+
+    def test_an_owners_new_path_line_is_kept_by_position(self):
+        """The owner had a line naming a new path, and the migration wrote the same text from an old one elsewhere in
+        the file: changed since, each line goes back to what the owner had at its place, whichever comes first, and
+        the owner's new lines stay as they are."""
+        nd = mn._needles([("/h/co2", "/h/co")])
+        for before in ("x /h/co2/a\nx /h/co/a\n", "x /h/co/a\nx /h/co2/a\n",
+                       "a:\n  path: /h/co/x\nb:\n  path: /h/co2/x\n", "a:\n  path: /h/co2/x\nb:\n  path: /h/co/x\n"):
+            mig = self.tmp / "m.md"
+            mig.write_text(mn.mp.rewrite(before, [("/h/co", "/h/co2")]) + "mine\n")
+            jj = {"rollback_pairs": [["/h/co", "/h/co2"]],
+                  "rewrites": {"owner_files": {str(mig): before}, "owner_written": {str(mig): "other"}}}
+            with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True):
+                self.assertEqual(mn.undo_owner_files(jj), [], before)
+            self.assertEqual(mig.read_text(), before + "mine\n", before)
+            self.assertIsNone(mn._lines_not_had(mig, before, nd), before)
+            # the owner's own new line naming a new path: kept, and named
+            mig.write_text(mn.mp.rewrite(before, [("/h/co", "/h/co2")]) + "y /h/co2/b\n")
+            with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True):
+                left = mn.undo_owner_files(jj)
+            self.assertEqual(mig.read_text(), before + "y /h/co2/b\n", before)
+            self.assertEqual(len(left), 1, left)
+            self.assertTrue(mn._lines_not_had(mig, before, nd).endswith(str(len(before.splitlines()) + 1)))
+            # the file as the migration left it, not put back: both lines found
+            mig.write_text(mn.mp.rewrite(before, [("/h/co", "/h/co2")]))
+            self.assertIsNotNone(mn._lines_not_had(mig, before, nd), before)
 
     def recheck(self, j, moved=lambda n, o, errors: None, files=()):
         units = mock.Mock(platform=lambda: [])
@@ -931,8 +976,13 @@ class Preflight(Base):
                 mock.patch.object(mn, "still_running", return_value=[]), \
                 mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch("runtime_ports.settings_files", return_value=[]):
-            why = mn.preflight(plan, [hit], fresh=True)
+            why = mn.preflight(plan, [hit, {**hit, "cls": "rebuilt", "where": "/w/beta/.codex/config.toml"}],
+                               fresh=True)
         self.assertTrue(any("/w/alpha/CLAUDE.local.md" in w and "/nowhere" in w for w in why), why)
+        # one the platform writes whole isn't said to be one it couldn't change
+        own = next(w for w in why if "/w/alpha/CLAUDE.local.md" in w)
+        rebuilt = next(w for w in why if "/w/beta/.codex/config.toml" in w)
+        self.assertNotEqual(own.replace("/w/alpha/CLAUDE.local.md", ""), rebuilt.replace("/w/beta/.codex/config.toml", ""))
 
     def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
         why = self.preflight([], behind=["codex: config.toml is a link"])
@@ -1615,6 +1665,23 @@ class Render(Base):
                          "the platform's block rewritten as text; the owner's line is the owner's question")
 
 
+class RenderBack(Base):
+    def test_a_sync_local_setup_that_fails_in_the_render_back_is_left(self):
+        """Back, an unsandboxed project's setup that couldn't be rendered again may still name the new paths (its
+        tool settings, its rules block): on the list of what the rollback left, never only said."""
+        j = {"plan": {"projects": [{"name": "alpha", "workspace": str(self.tmp)}]}, "done": [], "answers": {},
+             "rollback_pairs": [["/h/co", "/h/co2"]], "rollback_left": ["earlier"]}
+        with mock.patch.object(mn, "take_lock", return_value=0), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "save"), mock.patch.object(mn, "_render"), \
+                mock.patch.object(mn, "_git_configs"), mock.patch.object(mn, "repoint_links", return_value=[]), \
+                mock.patch.object(mn, "owners_class", return_value=([], [])), \
+                mock.patch.object(mn.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 1, "", "no disk")):
+            mn.do_render(j, back=True)
+        self.assertEqual(j["left"][0], "earlier")
+        self.assertTrue(len(j["left"]) == 2 and "alpha" in j["left"][1] and "no disk" in j["left"][1], j["left"])
+
+
 class WorktreePointers(unittest.TestCase):
     def test_both_pointers_follow_whatever_git_repair_left(self):
         """A git that still reaches the old path through its link (Linux's) leaves the pointers: they are written."""
@@ -1663,6 +1730,47 @@ class ServiceManagerMissing(unittest.TestCase):
                 with mock.patch.object(mn.subprocess, "run", side_effect=err):
                     self.assertEqual(u._run("launchctl", "print", "x").returncode, -1)
                     self.assertEqual(u.pids(), set(), (kind, err))
+
+    def run_hanging(self, verbs):
+        cmds = []
+
+        def run(cmd, **kw):
+            cmds.append(cmd)
+            if any(v in cmd for v in verbs):
+                raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return cmds, mock.patch.object(mn.subprocess, "run", side_effect=run)
+
+    def test_a_manager_that_doesnt_answer_at_the_first_stop_is_no_owners_stop(self):
+        """launchctl print / systemctl show hanging: never read as "not loaded" (every unit the owner's stopped one,
+        none stopped, none started again): refused before units_off is journalled."""
+        for kind, verb in (("launchd", "print"), ("systemd", "show")):
+            u = mn.Units()
+            u.kind = kind
+            j = {"plan": {}, "done": []}
+            cmds, run = self.run_hanging([verb])
+            with run, mock.patch.object(mn, "Units", return_value=u), \
+                    mock.patch.object(u, "watchdog", return_value=set()), \
+                    mock.patch.object(u, "platform", return_value=["local.alpha.web"]), \
+                    mock.patch.object(mn, "write_mark"), mock.patch.object(mn, "take_lock"), \
+                    mock.patch.object(mn, "save"), mock.patch.object(mn, "say"), \
+                    mock.patch.object(mn, "still_running", return_value=[]), self.assertRaises(mn.Refuse):
+                mn.do_stop(j)
+            self.assertNotIn("units_off", j, kind)
+            self.assertFalse([c for c in cmds if "disable" in c or "bootout" in c or "stop" in c], kind)
+            # and a unit it can't say runs is never counted as running
+            with run, mock.patch.object(mn, "Units", return_value=u), \
+                    mock.patch.object(u, "platform", return_value=["local.alpha.web"]):
+                self.assertEqual([x for x, _w in mn.units_not_running({"units_off": []})], ["local.alpha.web"], kind)
+
+    def test_a_stop_the_manager_doesnt_answer_is_refused(self):
+        for kind, verb in (("launchd", "bootout"), ("launchd", "disable"), ("systemd", "stop"),
+                           ("systemd", "disable")):
+            u = mn.Units()
+            u.kind = kind
+            _cmds, run = self.run_hanging([verb])
+            with run, self.assertRaises(mn.Refuse, msg=(kind, verb)):
+                u.stop("local.alpha.web")
 
     def test_a_file_that_cant_be_read_isnt_a_crash_of_the_rewrite(self):
         f = self.tmp / "settings.json"

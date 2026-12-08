@@ -194,7 +194,8 @@ def boot(argv: list[str], entry: str) -> None:
     flag = names.env_names("MIGRATE_EXEC")[1]
     if os.environ.get(flag):
         return
-    env = names.env_strip(os.environ) | {k: v for k, v in os.environ.items() if k in names.env_names("MIGRATE_STOP_AT")}
+    tests = {n for x in ("MIGRATE_STOP_AT", "MIGRATE_CRASH_AT", "MIGRATE_CRASH_LOG") for n in names.env_names(x)}
+    env = names.env_strip(os.environ) | {k: v for k, v in os.environ.items() if k in tests}
     env[flag] = "1"
     target, py = None, None
     moved_checkout = "checkout" in done(journal) and co.get("new")

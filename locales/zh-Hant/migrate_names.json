@@ -55,7 +55,6 @@
  "  your coding agents' entries for the checkout's folders ({n}):": "  你的 coding agent 對 checkout 資料夾的項目({n} 筆):",
  "move them?": "要搬嗎?",
  "your coding agents' user settings": "你的 coding agent 使用者設定",
- "  sync-local-setup {project}: {error}": "  sync-local-setup {project}:{error}",
  "  {key}: {path} keeps its name": "  {key}:{path} 保留原名",
  "Secret files are never read, so a path in one can't be found; look at these yourself:": "密鑰檔案從來不讀,所以裡面的路徑找不到;請自己看一下這些:",
  "Verifying:": "驗證:",
@@ -135,5 +134,11 @@
  "Nothing is undone, and the platform runs again as the migration left it: --resume would go on with the migration instead": "還沒有復原任何東西，平台已經照遷移留下的樣子重新跑起來:改用 --resume 會繼續把搬遷做完",
  "{file}: not rewritten, it can't be read ({error}); change it by hand": "{file}:沒有改寫，讀不到它({error});請手動改",
  "{where} can't be read ({what}): the migration could neither change nor check it; make it readable or move it aside first": "{where} 讀不到({what}):遷移既改不了也檢查不了它;請先讓它可讀，或把它移到別處",
- "{file}: the migration didn't change it, but it names a new path; change it by hand": "{file}:遷移沒有改過它，但它寫著新路徑;請手動改"
+ "sync-local-setup {project}: {error}": "sync-local-setup {project}:{error}",
+ "the service manager didn't answer whether these run: {labels}; try again when it does": "服務管理器沒有回答這些是否在跑:{labels};等它能回答時再試一次",
+ "{file}: a link now, not turned back; change it by hand": "{file}:現在是連結，沒有改回去;請手動改",
+ "{file}: your lines {lines} name a new path; change them by hand": "{file}:你的第 {lines} 行寫著新路徑;請手動改",
+ "{label}: the service manager didn't answer ({error}); nothing more is done until it does": "{label}:服務管理器沒有回答({error});在它回答之前不再做任何事",
+ "{where} can't be read ({what}): the platform writes it again, but nothing could check it before or after; make it readable or move it aside first": "{where} 讀不到({what}):平台會重寫它，但前後都沒辦法檢查;先讓它可讀，或先移到旁邊",
+ "the service manager didn't answer whether it runs": "服務管理器沒有回答它是否在跑"
 }

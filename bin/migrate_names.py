@@ -22,7 +22,6 @@ only recorded in the user state folder, never the account's units.
 """
 from __future__ import annotations
 
-import collections
 import fcntl
 import json
 import os
@@ -88,6 +87,43 @@ def stop_point(point: str) -> None:
         say(f"migrate-names: stopped at {point} (test)")
         sys.stdout.flush()
         os._exit(STOPPED)
+
+
+FAULT_VARS = ("MIGRATE_STOP_AT", "MIGRATE_CRASH_AT", "MIGRATE_CRASH_LOG")
+
+
+def arm_crash_points() -> None:
+    """A test's crash (MIGRATE_CRASH_AT=<n>, MIGRATE_CRASH_LOG=<file>), honoured only under a HOME that isn't the
+    account's: every journal save, file write, rename and call of the platform's command is a point, counted in the log
+    across the run's own execs; at the n-th, before it happens, the process ends at once (as a kill would: no handler,
+    no save). n=0 only counts (tests/test_migrate_names_faults.py)."""
+    at, log = names.env("MIGRATE_CRASH_AT"), names.env("MIGRATE_CRASH_LOG")
+    if not (at and log) or hubconf.home_is_the_accounts():
+        return
+
+    def point(kind, fn):
+        def crash_point(*a, **k):
+            with open(log, "a") as fh:
+                fh.write(f"{kind} {a[0] if a and isinstance(a[0], (str, os.PathLike)) else ''}\n")
+            with open(log) as fh:
+                n = sum(1 for _line in fh)
+            if n == int(at):
+                sys.stdout.flush()
+                os._exit(STOPPED)
+            return fn(*a, **k)
+        crash_point.armed = True
+        return crash_point
+    g = globals()
+    for owner, name, kind in ((g, "save", "save"), (g, "_hub", "hub"), (hubconf, "write_atomic", "write"),
+                              (mp, "write_atomic", "write"), (os, "rename", "rename"), (os, "replace", "replace")):
+        fn = owner[name] if owner is g else getattr(owner, name)
+        if getattr(fn, "armed", False):
+            continue
+        wrapped = point(kind, fn)
+        if owner is g:
+            g[name] = wrapped
+        else:
+            setattr(owner, name, wrapped)
 
 
 # ---------- the journal ----------
@@ -222,16 +258,20 @@ class Units:
         return [f.name for f in (d / f"{label}.timer", d / f"{label}.service") if f.exists()]
 
     def stop(self, label: str) -> None:
+        """Disabled and stopped. Raises Refuse when the service manager can't be run or doesn't answer in time: the
+        unit may still be running, and nothing goes on as if it were stopped."""
         if self.sim:
             return self._sim(label, "stopped")
         if self.kind == "launchd":
             dom = f"gui/{os.getuid()}"
-            self._run("launchctl", "disable", f"{dom}/{label}")
-            self._run("launchctl", "bootout", f"{dom}/{label}")
+            cmds = [("launchctl", "disable", f"{dom}/{label}"), ("launchctl", "bootout", f"{dom}/{label}")]
         else:
-            for name in self._files(label):
-                self._run("systemctl", "--user", "disable", "--", name)
-                self._run("systemctl", "--user", "stop", "--", name)
+            cmds = [c for name in self._files(label)
+                    for c in (("systemctl", "--user", "disable", "--", name), ("systemctl", "--user", "stop", "--", name))]
+        for cmd in cmds:
+            if (r := self._run(*cmd)).returncode == -1:
+                raise Refuse(_("{label}: the service manager didn't answer ({error}); nothing more is done until it "
+                               "does", label=label, error=r.stderr or "-"))
 
     def start(self, label: str) -> str | None:
         """None when started, else what the manager said."""
@@ -249,21 +289,26 @@ class Units:
         r = self._run("systemctl", "--user", "enable", "--now", "--", name)
         return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[:200]
 
-    def loaded(self, label: str) -> bool:
-        """The manager has the unit loaded and enabled, not failed (what a start that worked leaves)."""
+    def loaded(self, label: str) -> bool | None:
+        """The manager has the unit loaded and enabled, not failed (what a start that worked leaves); None when the
+        manager can't be run or doesn't answer in time (never read as "not loaded")."""
         if self.sim:
             return self.states().get(label) == "started"
         if self.kind == "launchd":
-            return self._run("launchctl", "print", f"gui/{os.getuid()}/{label}").returncode == 0
+            rc = self._run("launchctl", "print", f"gui/{os.getuid()}/{label}").returncode
+            return None if rc == -1 else rc == 0
         files = self._files(label)
         name = next((f for f in files if f.endswith(".timer")), files[0] if files else f"{label}.service")
         r = self._run("systemctl", "--user", "show", "-p", "ActiveState", "-p", "UnitFileState", "--", name)
+        if r.returncode == -1:
+            return None
         said = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
         return r.returncode == 0 and said.get("UnitFileState") == "enabled" and said.get("ActiveState") != "failed"
 
     def pids(self) -> set[int]:
         """The processes the service manager runs now for the platform's units (each unit's main process; under
-        systemd, every one in its cgroup). None simulated."""
+        systemd, every one in its cgroup). None simulated, and none at all when the manager can't be run or doesn't
+        answer for any unit: then nothing is spared, and the preflight counts every process as running."""
         if self.sim:
             return set()
         import re
@@ -468,7 +513,12 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
             why.append(_("{where}: {what}", where=h["where"], what=h["what"]))
         # a file that can't be read can't be changed or checked: the migration would end unverified
         for h in hits:
-            if h.get("unread"):
+            if h.get("unread") and h.get("cls") == "rebuilt":
+                # one the platform writes whole: it could write it, but no check could say what it named before
+                why.append(_("{where} can't be read ({what}): the platform writes it again, but nothing could check "
+                             "it before or after; make it readable or move it aside first", where=h["where"],
+                             what=h["what"]))
+            elif h.get("unread"):
                 why.append(_("{where} can't be read ({what}): the migration could neither change nor check it; make "
                              "it readable or move it aside first", where=h["where"], what=h["what"]))
         # a rollback turns every new path back in the user-level files and the projects' own files in the coding
@@ -599,7 +649,12 @@ def do_stop(j: dict) -> None:
     if "units_off" not in j:
         # the first stop only: one the owner had stopped or disabled stays so, never started again. A later stop (a
         # --resume, a --rollback) sees labels the write-only render wrote, never loaded yet: those are the platform's
-        j["units_off"] = [label for label in here if not units.loaded(label)]
+        said = {label: units.loaded(label) for label in here}
+        if (unsure := [label for label, v in said.items() if v is None]):
+            # read as "not loaded" these would be the owner's stopped ones: none stopped, none started again
+            raise Refuse(_("the service manager didn't answer whether these run: {labels}; try again when it does",
+                           labels=", ".join(unsure[:10])))
+        j["units_off"] = [label for label, v in said.items() if not v]
     stopped = [label for label in here if not owner_off(j, label)]
     j["units"] = sorted(set(j.get("units") or []) | set(stopped))
     save(j)
@@ -1044,7 +1099,7 @@ def exec_fresh(j: dict, flag: str, checkout: pathlib.Path, pin_old: bool) -> Non
     pairs = rollback_pairs(j) if pin_old else mp.pairs(j)
     env = names.env_strip(os.environ)
     env = mp.moved_env(env, [(n, o) for o, n in pairs]) if pin_old else mp.moved_env(env, pairs)
-    for k in ("MIGRATE_STOP_AT",):
+    for k in FAULT_VARS:
         if (v := names.env(k)):
             names.env_set(env, k, v)
     env[names.env_names("MIGRATE_EXEC")[1]] = "1"
@@ -1322,20 +1377,23 @@ def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
             return [_("your projects' own files in the coding agents' folders")]
         for f, rec in list(tf.items()):
             p = pathlib.Path(mp.rewrite(f, pairs))
-            if not rec.get("after"):
-                # journalled before a rewrite that never happened (the run stopped, or the rewrite was refused): it
-                # isn't the migration's to turn back. Left, and named while it names a new path
-                if p.is_file() and inv._file_hits(p, "owner's", _needles(pairs)):
-                    why = _("{file}: the migration didn't change it, but it names a new path; change it by hand",
-                            file=p)
-                    say(_("  ✗ {what}", what=why))
-                    left.append(why)
-                else:
-                    tf.pop(f)
+            if p.is_symlink():
+                why = _("{file}: a link now, not turned back; change it by hand", file=p)
+                say(_("  ✗ {what}", what=why))
+                left.append(why)
                 continue
-            if p.is_file() and _sha_file(p) != rec["after"]:
+            if not p.is_file():
+                tf.pop(f)   # gone: nothing of the migration's is left in it
+                continue
+            if _sha_file(p) == rec.get("before"):
+                tf.pop(f)   # as it was before: never rewritten (the run stopped before it, or the rewrite was refused)
+                continue
+            # rewritten by the migration (its hash after may be missing: the run stopped before it was journalled),
+            # or changed since: every new path turned back, which is safe because the preflight refused while any of
+            # these files named one before the migration
+            if rec.get("after") and _sha_file(p) != rec["after"]:
                 say(_("  {file} changed since the migration: its paths are turned back all the same", file=p))
-            why = rewrite_user_file(p, pairs) if p.is_file() and not p.is_symlink() else None
+            why = rewrite_user_file(p, pairs)
             if why:
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
@@ -1368,7 +1426,7 @@ def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
             left.append(why)
         else:
             tf[str(f)]["after"] = _sha_file(f)
-    save(j)
+            save(j)   # each as it is done: a stop before the next keeps what this one is
     return left
 
 
@@ -1411,18 +1469,13 @@ def undo_owner_files(j: dict) -> list[str]:
         if _sha(now) == (rw.get("owner_written") or {}).get(f):
             hubconf.write_atomic(p, before, mode=os.stat(p).st_mode & 0o7777)
             continue
-        # a line as the owner had it is kept, as many times as the owner had it: one that named a new path before the
-        # migration was the owner's; another the same (the migration's rewrite of an old one) is turned back
-        had = collections.Counter(before.splitlines())
-        out = []
-        for line in now.splitlines(True):
-            key = line.rstrip("\r\n")
-            if had[key] > 0:
-                had[key] -= 1
-                out.append(line)
-            else:
-                out.append(mp.rewrite(line, back))
-        turned = "".join(out)
+        # by position: each line still as the migration wrote it is put back as the owner had it (the same line of
+        # before); a line the owner wrote or changed since is the owner's, left as it is and named while it names a
+        # new path. Never by the line's text alone: two lines alike but for the path would swap.
+        turned, mine = _align_back(now, before, _written_by_migration(f, before, pairs), _needles(back))
+        if mine:
+            left.append(_("{file}: your lines {lines} name a new path; change them by hand",
+                          file=mp.rewrite(str(p), back), lines=", ".join(map(str, mine[:8]))))
         if turned == now:
             continue
         say("".join(difflib.unified_diff(now.splitlines(True), turned.splitlines(True), str(p), str(p), n=0)))
@@ -1656,6 +1709,7 @@ def do_render(j: dict, back: bool = False) -> None:
     _git_configs(j, pairs, back)
     for link in repoint_links(j, pairs):
         say(_("  link re-pointed: {link}", link=link))
+    sync_failed = []
     for p in j["plan"]["projects"]:
         ws = p["workspace"]
         if p.get("sandboxed"):
@@ -1666,11 +1720,15 @@ def do_render(j: dict, back: bool = False) -> None:
             continue
         r = subprocess.run([str(BIN / "sync-local-setup.sh"), ws], cwd=ws, capture_output=True, text=True)
         if r.returncode != 0:
-            say(_("  sync-local-setup {project}: {error}", project=p["name"],
-                  error=(r.stderr or r.stdout).strip()[-300:]))
+            why = _("sync-local-setup {project}: {error}", project=p["name"],
+                    error=(r.stderr or r.stdout).strip()[-300:])
+            say("  " + why)
+            # back: what it renders (the project's tool settings, its rules block) may still name the new paths
+            sync_failed.append(why)
     left, changed_cfg = owners_class(j, pairs, back)
-    # back: with what the rollback's first part left (the owner's files it was told no for)
-    j["left"] = list(dict.fromkeys([*(j.get("rollback_left") or []), *left])) if back else left
+    # back: with what the rollback's first part left (the owner's files it was told no for), and the projects whose
+    # setup couldn't be rendered again
+    j["left"] = list(dict.fromkeys([*(j.get("rollback_left") or []), *left, *sync_failed])) if back else left
     if changed_cfg:
         # the owner's config changed (a registry run: line, services.tsv): what is rendered from it again, before start
         say(_("  your config changed: rendered again"))
@@ -1831,7 +1889,12 @@ def units_not_running(j: dict) -> list[tuple[str, str]]:
         if not any(s in there for s in names.unit_spellings(label)):
             out.append((str(inv.unit_folder() / label), _("a unit stopped for the migration isn't there again")))
     for label in sorted(there):
-        if other_spelling(label) or owner_off(j, label) or units.loaded(label):
+        if other_spelling(label) or owner_off(j, label):
+            continue
+        if (on := units.loaded(label)) is None:
+            out.append((label, _("the service manager didn't answer whether it runs")))
+            continue
+        if on:
             continue
         why = next((f for f in j.get("start_failed") or [] if f.startswith(label + ":")), "")
         out.append((label, _("the service manager doesn't run it: {why}", why=why or "-")))
@@ -2179,21 +2242,54 @@ def leftovers(j: dict) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _written_by_migration(f: str, before: str, pairs) -> str:
+    """The text the forward run wrote for an owner's file from its text before: the paths moved, and in a config file
+    the variables' new spelling (as owners_class makes it)."""
+    plain = mp.rewrite(before, pairs)
+    try:
+        cfg = pathlib.Path(f).is_relative_to(hubconf.config_dir())
+    except (OSError, ValueError):
+        cfg = False
+    return _env_spelling(plain, False) if cfg else plain
+
+
+def _align_back(now: str, before: str, written: str, ndl) -> tuple[str, list[int]]:
+    """now with each line still as the migration wrote it (aligned by position against written, difflib) put back as
+    before had it at that position; the others (the owner's since) kept. Returns (that text, the line numbers in it of
+    the owner's lines naming a new path)."""
+    import difflib
+    b, w, n = before.splitlines(True), written.splitlines(True), now.splitlines(True)
+    if len(b) != len(w):   # a rewrite that changed the lines (a path holding a line break): nothing put back by
+        # position; the lines naming a new path are named for the owner
+        return now, [i for i, line in enumerate(n, 1) if any(rx.search(line) for _o, rx in ndl)]
+    out: list[str] = []
+    mine: list[int] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, w, n, autojunk=False).get_opcodes():
+        if tag == "equal":
+            out += b[i1:i2]
+            continue
+        for line in n[j1:j2]:
+            out.append(line)
+            if any(rx.search(line) for _o, rx in ndl):
+                mine.append(len(out))
+    return "".join(out), mine
+
+
 def _lines_not_had(p: pathlib.Path, before: str, ndl) -> str | None:
-    """Where p names a new path on a line the owner's text before the migration didn't have; "not read: …" when p
-    can't be read; None when it can't be found there (p as before, or gone)."""
+    """Where p names a new path on a line that isn't, by position, one of the owner's text before the migration
+    (difflib against before); "not read: …" when p can't be read; None when it can't be found there (p as before, or
+    gone)."""
+    import difflib
     text = inv._read_or_why(p)
     if text is None or text == before:
         return None
     if isinstance(text, inv.Unread):
         return str(text)
-    had = collections.Counter(before.splitlines())
+    b, t = before.splitlines(), text.splitlines()
     lines = []
-    for i, line in enumerate(text.splitlines(), 1):
-        if had[line] > 0:
-            had[line] -= 1   # as many times as the owner had it
-        elif any(rx.search(line) for _o, rx in ndl):
-            lines.append(i)
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, b, t, autojunk=False).get_opcodes():
+        if tag != "equal":
+            lines += [k + 1 for k in range(j1, j2) if any(rx.search(t[k]) for _o, rx in ndl)]
     return _("line {lines}", lines=", ".join(map(str, lines[:8]))) if lines else None
 
 
@@ -2306,6 +2402,7 @@ def main(argv: list[str]) -> int:
     if argv[:1] in (["-h"], ["--help"]):
         print(_(__doc__))
         return 0
+    arm_crash_points()
     flags = {a for a in argv if a.startswith("--")}
     known = {"--apply", "--resume", "--rollback", "--finish", "--verify"}
     if flags - known or len(flags) > 1 or len(argv) != len(flags):

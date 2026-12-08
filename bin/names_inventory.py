@@ -394,7 +394,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
     back: needles for the new paths, after a rollback (migrate-names' leftovers): the same files the platform renders
     and writes, looked at where they are again (the old places), for a new path; the forward run's own rules (the
     folders and refs still to move, the old command's wrapper, the owner's files, which the rollback's journal names)
-    aren't applied, and only the platform's classes are returned."""
+    aren't applied, and only the platform's classes are returned, with the projects' tool files of any class."""
     import repo_names
     import runtime_ports
     if back is not None:
@@ -512,7 +512,7 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
     # the coding agents' folders in the projects: what the platform renders is rebuilt; any other file there (a project's
     # own settings.json) is the owner's, shown and asked (migrate_names.owners_class)
     for f, rendered in tool_files(plan):
-        out += _file_hits(f, "rebuilt" if rendered else "owner's", ndl)
+        out += [{**h, "tool": True} for h in _file_hits(f, "rebuilt" if rendered else "owner's", ndl)]
     for r in plan["platform_repos"] if back is None else []:
         common = relocate(plan, r["common"], after)
         top = relocate(plan, r["top"], after) if r.get("top") else None
@@ -538,7 +538,9 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
     if back is not None:
         # a file that couldn't be read is never clean, the owner's class or not: unknown, as forward it blocks
         out = [{**h, "cls": "unknown"} if h.get("unread") else h for h in out]
-        out = [h for h in out if h["cls"] in ("rewritten", "rebuilt", "unknown")]
+        # and the projects' files in the coding agents' folders whatever their class: the preflight refused while any
+        # named a new path, so one that does now is left (a render back whose sync-local-setup failed, say)
+        out = [h for h in out if h["cls"] in ("rewritten", "rebuilt", "unknown") or h.get("tool")]
     return out
 
 
