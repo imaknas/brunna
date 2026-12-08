@@ -2,7 +2,8 @@
 """Encrypted cloud backup (restic → Backblaze B2). Settings in {settings}'s backup.
 
   backup.py run       nightly (platform job): stage consistent copies → restic backup → apply the retention rules on
-                      Sundays (grouped by host and tags; held while a migrate-names is unfinished) → restic check
+                      Sundays (grouped by host and tags once migrate-names has run, held while it is unfinished)
+                      → restic check
   backup.py verify    monthly (platform job): restore the latest snapshot into a temp dir, check SQLite, git bundles and
                       required files, then restic check --read-data-subset=10%; the temp dir is deleted afterwards
   backup.py restore <destination> [--include <path>]   restore (new machine: first put backup-password and b2-env back
@@ -48,6 +49,7 @@ import hubconf  # noqa: E402
 import project_data  # noqa: E402
 import i18n  # noqa: E402
 import migrate_paths  # noqa: E402
+import names_inventory  # noqa: E402
 import project_git  # noqa: E402
 from project_git import EX_SANDBOX  # noqa: E402
 
@@ -437,11 +439,25 @@ def last_retention() -> datetime.date | None:
         return None
 
 
+def migrated() -> bool:
+    """This instance's migrate-names is verified or finished, or the migrated stamp says nothing has an old name: only
+    then can its snapshots be under two sets of paths."""
+    if names_inventory.stamp() is not None:
+        return True
+    try:
+        doc = migrate_paths.read_journal()
+    except (OSError, ValueError):
+        return False
+    return bool(doc) and doc.get("status") in ("verified", "finished")
+
+
 def forget_args(keep: dict) -> list[str]:
-    """restic's retention, grouped by host and tags, never by paths (docs/design/rename-migrate.md, "Backups"): a moved
-    folder would start a group of its own, and a group that gets no new snapshots keeps its whole retention for good.
-    Every snapshot this script makes is tagged nightly, so the snapshots from before and after a move are one group."""
-    return ["forget", "--prune", "--group-by", "host,tags", "--keep-daily", str(keep.get("daily", 14)),
+    """restic's retention. On a migrated instance it is grouped by host and tags, never by paths
+    (docs/design/rename-migrate.md, "Backups"): a moved folder would start a group of its own, and a group that gets
+    no new snapshots keeps its whole retention for good. Every snapshot this script makes is tagged nightly, so the
+    snapshots from before and after a move are one group. Any other instance keeps restic's default grouping."""
+    group = ["--group-by", "host,tags"] if migrated() else []
+    return ["forget", "--prune", *group, "--keep-daily", str(keep.get("daily", 14)),
             "--keep-weekly", str(keep.get("weekly", 8)), "--keep-monthly", str(keep.get("monthly", 12))]
 
 

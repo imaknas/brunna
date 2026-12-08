@@ -263,16 +263,18 @@ old venv, then runs `--verify` again.
 
 A restic repository groups snapshots by host and paths, so after the move new snapshots form a new group. Retention
 (`--keep-daily` and the rest) counts the days that have snapshots, so a group that gets no new ones keeps its whole
-retention for good. The fix is to stop grouping by paths: from release 1, `backup.py`'s retention runs with
-`--group-by host,tags` (every snapshot is already tagged `nightly`), which puts the old and new snapshots in one group.
-That `forget --prune` can't be undone, so the first run after a migration waits until `--finish`; until then the old
-group is simply kept. With the backup module off, nothing is needed.
+retention for good. The fix is to stop grouping by paths on a migrated instance: from release 1, `backup.py`'s
+retention runs with `--group-by host,tags` (every snapshot is already tagged `nightly`), which puts the old and new
+snapshots in one group, but only once this instance's migration is verified or finished (the journal's status) or the
+migrated stamp is written. Every other instance keeps restic's default grouping, so an owner who hasn't migrated sees
+no change in which snapshots are kept. That `forget --prune` can't be undone, so the first run after a migration waits
+until `--finish`; until then the old group is simply kept. With the backup module off, nothing is needed.
 
 ## Release
 
 **The command** ships in one release: `migrate-names`, the `project_git` op, the watchdog's maintenance mark, Claude
 Code's `.claude.json` move and Codex's trust-entry move in `folder_moved`, the write-only mode of the renderers, the
-migrated stamp, `backup.py`'s `--group-by host,tags`, and **the platform's own registry entry moved to `BRUNNA_*`** (its
+migrated stamp, `backup.py`'s `--group-by host,tags` on a migrated instance, and **the platform's own registry entry moved to `BRUNNA_*`** (its
 lint tier's `run:` line and its tiers' tier-cache variable). Nothing changes on an instance until the owner runs the
 command. Proof: a test builds a v0.7 instance with old names in a fake HOME (projects, one sandboxed and one fenced off
 its git dir, open letters, a registrar task, today's scheduler state, stand-in units including a timer pair, a lease

@@ -6,8 +6,13 @@ B7: a machine that sleeps through Sunday doesn't wait a whole week).
 import datetime
 import importlib.machinery
 import importlib.util
+import json
+import os
 import pathlib
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader("backup_retention", str(ROOT / "bin" / "backup.py"))
@@ -72,11 +77,44 @@ class Grouping(unittest.TestCase):
     """Retention groups by host and tags, never by paths: after migrate-names moves the folders, the old snapshots and
     the new ones are one group (docs/design/rename-migrate.md, "Backups")."""
 
-    def test_grouped_by_host_and_tags(self):
+    def instance(self) -> pathlib.Path:
+        """A fake HOME and state folder: no journal and no migrated stamp to begin with."""
+        home = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        env = mock.patch.dict(os.environ, {"HOME": str(home)})
+        env.start()
+        self.addCleanup(env.stop)
+        stamp = mock.patch.object(backup.hubconf, "migrated_stamp", lambda: home / "names-migrated.json")
+        stamp.start()
+        self.addCleanup(stamp.stop)
+        return home
+
+    def test_an_unmigrated_instance_keeps_restics_default_grouping(self):
+        self.instance()
         args = backup.forget_args({"daily": 3})
-        self.assertEqual(args[args.index("--group-by") + 1], "host,tags")
+        self.assertNotIn("--group-by", args)
         self.assertEqual(args[args.index("--keep-daily") + 1], "3")
         self.assertIn("--prune", args)
+        mp = backup.migrate_paths
+        for status in ("planned", "running", "rolled-back", "rolled-back-except"):
+            mp.write_atomic(mp.journal_path(), json.dumps({"status": status}))
+            self.assertNotIn("--group-by", backup.forget_args({}), status)
+        mp.write_atomic(mp.journal_path(), "{not json")
+        self.assertNotIn("--group-by", backup.forget_args({}), "a journal it can't read isn't a migrated instance")
+
+    def test_a_migrated_instance_groups_by_host_and_tags(self):
+        home = self.instance()
+        mp = backup.migrate_paths
+        for status in ("verified", "finished"):
+            mp.write_atomic(mp.journal_path(), json.dumps({"status": status}))
+            args = backup.forget_args({"daily": 3})
+            self.assertEqual(args[args.index("--group-by") + 1], "host,tags", status)
+            self.assertEqual(args[args.index("--keep-daily") + 1], "3")
+        mp.journal_path().unlink()
+        self.assertNotIn("--group-by", backup.forget_args({}))
+        (home / "names-migrated.json").write_text(json.dumps({"release": "1", "by": "verify"}))
+        args = backup.forget_args({})
+        self.assertEqual(args[args.index("--group-by") + 1], "host,tags", "the migrated stamp")
 
     def test_held_while_a_migration_is_open(self):
         import json
