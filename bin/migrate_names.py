@@ -254,6 +254,31 @@ class Units:
         said = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
         return r.returncode == 0 and said.get("UnitFileState") == "enabled" and said.get("ActiveState") != "failed"
 
+    def pids(self) -> set[int]:
+        """The processes the service manager runs now for the platform's units (each unit's main process; under
+        systemd, every one in its cgroup). None simulated."""
+        if self.sim:
+            return set()
+        import re
+        out: set[int] = set()
+        for label in self.platform():
+            if self.kind == "launchd":
+                r = self._run("launchctl", "print", f"gui/{os.getuid()}/{label}")
+                out |= {int(m) for m in re.findall(r"^\s*pid = (\d+)\s*$", r.stdout, re.M)}
+                continue
+            for name in self._files(label):
+                r = self._run("systemctl", "--user", "show", "-p", "MainPID", "-p", "ControlGroup", "--", name)
+                said = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
+                if said.get("MainPID", "0").isdigit() and int(said.get("MainPID", "0")) > 0:
+                    out.add(int(said["MainPID"]))
+                if (cg := said.get("ControlGroup")):
+                    try:
+                        out |= {int(x) for x in pathlib.Path("/sys/fs/cgroup", cg.lstrip("/"), "cgroup.procs")
+                                .read_text().split()}
+                    except (OSError, ValueError):
+                        pass
+        return out
+
     def remove(self, label: str) -> None:
         self.stop(label)
         for name in [f"{label}.plist", *self._files(label)]:
@@ -345,10 +370,18 @@ def watched_roots(plan: dict) -> list[str]:
     return sorted({r for r in out if r})
 
 
-def still_running(plan: dict) -> list[str]:
+def still_running(plan: dict, spare=()) -> list[str]:
     """What still runs that the move would pull the floor from under: a process working in, running from or holding a
-    file open in a watched folder; a run the scheduler recorded. Raises Refuse when it can't be found out."""
-    mine = _ancestors()
+    file open in a watched folder; a run the scheduler recorded. Raises Refuse when it can't be found out.
+    spare: processes left out with every one under them (the platform's units before the stop, which step 2 stops and
+    waits for)."""
+    mine = set(_ancestors())
+    if spare:
+        tree = _ps()
+        kept = set(spare)
+        while (more := {pid for pid, (pp, _c) in tree.items() if pp in kept and pid not in kept}):
+            kept |= more
+        mine |= kept
     roots = watched_roots(plan)
     out = []
     cwds = hubconf.process_cwds()
@@ -433,8 +466,9 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
         # the platform's hooks in the user's settings, current and trusted before the migration rewrites them: one that
         # isn't (or can't be checked) can't be told apart afterwards
         for w in runtime_ports.user_hooks_behind():
-            why.append(_("your coding agents' user settings: {what}; put it right first ({cli} user-settings "
-                         "--update --every-runtime, or by hand)", what=w, cli=names.current("cli")))
+            why.append(_("your coding agents' user settings: {what}; put it right first: {cli} user-settings "
+                         "--update --every-runtime brings it current, or says ✗ where only you can, by hand",
+                         what=w, cli=names.current("cli")))
         why += checkout_entry_errors(plan)
         v = plan.get("venv") or {}
         if v.get("new") and v.get("old"):
@@ -446,7 +480,10 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
     try:
         if (s := sessions_open()):
             why.append(_("sessions are open: {sessions}; close them first", sessions=", ".join(s[:8])))
-        if (p := still_running(plan)):
+        # before anything moved, the platform's units still run: step 2 stops them and waits for every process, so
+        # theirs (and what runs under them) aren't a reason to refuse here
+        spare = Units().pids() if fresh and hubconf.home_is_the_accounts() else set()
+        if (p := still_running(plan, spare)):
             why += p
     except Refuse as e:
         why.append(str(e))
@@ -739,7 +776,7 @@ def folder_back_blocked(j: dict, key: str) -> str | None:
         return None
     if os.path.islink(e["old"]) and os.path.realpath(e["old"]) == os.path.realpath(e["new"]):
         return None
-    return _("{old} is there again, and the folder the migration moved is at {new}: the platform stays stopped. Move "
+    return _("{old} is there again, and the folder the migration moved is at {new}. Move "
              "{old} aside (if it holds nothing of yours), then run {command} again", old=e["old"], new=e["new"],
              command=rollback_cmd(j))
 
@@ -1203,6 +1240,7 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                 left.append(why)
         else:
             left.append(_("the MCP server registered as {name}", name=src))
+    left += project_tool_files(j, pairs, back)
     if back:
         # the owner's own files were put back by undo_owner_files, from the journal: exactly the ones changed, each
         save(j)
@@ -1215,7 +1253,13 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             continue
         files.append(f)
     rp = runtime_ports
-    for d in [pathlib.Path(hubconf.MAIN), *(pathlib.Path(p["workspace"]) for p in plan["projects"])]:
+    # the same folders the inventory reads them in (names_inventory.scan): the checkout and each project, and their
+    # linked worktrees, whose rules files the plan says are shown and asked too
+    main = pathlib.Path(hubconf.MAIN)
+    dirs = [main, *_worktrees(main / ".git")]
+    for p in plan["projects"]:
+        dirs += [pathlib.Path(p["workspace"]), *(t for t in _worktrees(pathlib.Path(p["common"])) if t.is_dir())]
+    for d in dict.fromkeys(dirs):
         files += [d / n for n in rp.rules_file_names() if (d / n).is_file() and not (d / n).is_symlink()]
     changed_cfg = []
     for f in files:
@@ -1239,6 +1283,62 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         _commit_config("config: the owner's files name the new paths (migrate-names)", *changed_cfg)
     save(j)
     return left, changed_cfg
+
+
+def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
+    """The projects' own files in the coding agents' folders (a settings.json the platform doesn't render; names_inventory
+    .tool_files): named by file and line only (they may hold a key), changed on one yes, journalled by hash before and
+    after as the user-level files (owners.tool_files). Back: the journalled ones turned back. Returns what was left."""
+    done_ = j.setdefault("owners", {})
+    tf = done_.get("tool_files") if isinstance(done_.get("tool_files"), dict) else {}
+    left: list[str] = []
+    if back:
+        if not tf:
+            return left
+        say(_("  your projects' own files in the coding agents' folders, as the forward run changed them:"))
+        for f in tf:
+            say(f"    {mp.rewrite(f, pairs)}")
+        if not ask(_("put them back?")):
+            return [_("your projects' own files in the coding agents' folders")]
+        for f, rec in list(tf.items()):
+            p = pathlib.Path(mp.rewrite(f, pairs))
+            if p.is_file() and rec.get("after") and _sha_file(p) != rec["after"]:
+                say(_("  {file} changed since the migration: its paths are turned back all the same", file=p))
+            why = rewrite_user_file(p, pairs) if p.is_file() and not p.is_symlink() else None
+            if why:
+                say(_("  ✗ {what}", what=why))
+                left.append(why)
+            else:
+                tf.pop(f)
+        save(j)
+        return left
+    ndl = _needles(pairs)
+    hits = [(f, h) for f, rendered in inv.tool_files(j["plan"]) if not rendered
+            for h in inv._file_hits(f, "owner's", ndl)]
+    if not hits:
+        return left
+    say(_("  your projects' own files in the coding agents' folders name the old paths:"))
+    for f, h in hits:
+        say(f"    {f}: {h['what']}")
+    files = list(dict.fromkeys(f for f, _h in hits))
+    if not ask(_("change them?")):
+        return [str(f) for f in files]
+    for f in files:   # journalled before the act: a rollback undoes what may have begun
+        tf.setdefault(str(f), {"before": _sha_file(f)})
+    done_["tool_files"] = tf
+    save(j)
+    for f in files:
+        if f.is_symlink() or not f.is_file():
+            why = _("{file}: not a file of its own (a link); change it by hand", file=f)
+        else:
+            why = rewrite_user_file(f, pairs)
+        if why:
+            say(_("  ✗ {what}", what=why))
+            left.append(why)
+        else:
+            tf[str(f)]["after"] = _sha_file(f)
+    save(j)
+    return left
 
 
 def entry_errors(errs: list[dict]) -> list[str]:
@@ -1280,7 +1380,10 @@ def undo_owner_files(j: dict) -> list[str]:
         if _sha(now) == (rw.get("owner_written") or {}).get(f):
             hubconf.write_atomic(p, before, mode=os.stat(p).st_mode & 0o7777)
             continue
-        turned = mp.rewrite(now, back)
+        # a line as the owner had it is kept: one that named a new path before the migration was the owner's
+        had = set(before.splitlines())
+        turned = "".join(line if line.rstrip("\r\n") in had else mp.rewrite(line, back)
+                         for line in now.splitlines(True))
         if turned == now:
             continue
         say("".join(difflib.unified_diff(now.splitlines(True), turned.splitlines(True), str(p), str(p), n=0)))
@@ -1335,8 +1438,8 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
 
 
 def user_update(left: list[str]) -> bool:
-    """user-settings --update, then the hooks checked: each installed runtime's current and trusted. What isn't, said
-    and put in left; True when anything is."""
+    """user-settings --update --every-runtime, then the hooks checked: every runtime's, wherever the owner installed
+    them, current and trusted. What isn't, said and put in left; True when anything is."""
     # every runtime's, wherever the owner installed its hooks (the migration rewrote them all, runtime.installed or not)
     r = _hub("user-settings", "--update", "--every-runtime", write_only=False)
     out = []
@@ -1878,10 +1981,22 @@ def cmd_rollback() -> int:
         for key in ("evals", "bus"):
             if key in j["done"] or j.get("doing") == key:
                 if (why := folder_back_blocked(j, key)):
-                    if not j.get("rollback_undone"):
-                        abandon_rollback(j)   # nothing undone: given up, so --resume stays open too
-                        why = "\n".join([why, _("Nothing is undone yet: --resume would go on with the migration "
-                                                 "instead")])
+                    if j.get("rollback_undone"):
+                        why = "\n".join([why, _("The platform stays stopped: {state}", state=rollback_state(j))])
+                    elif not layout_runs(j):
+                        # a step of the forward run half done: no unit is started on it (as for a refused stop); given
+                        # up, so --resume stays open too
+                        abandon_rollback(j)
+                        why = "\n".join([why, _("The platform stays stopped: {state}. Nothing is undone: --resume "
+                                                 "would go on with the migration instead", state=rollback_state(j))])
+                    else:
+                        # nothing undone, on a layout the units run on: started again (the stop above stopped them)
+                        # and given up, so --resume stays open too
+                        if stopping:
+                            undo_stop(j)
+                        abandon_rollback(j)
+                        why = "\n".join([why, _("Nothing is undone, and the platform runs again as the migration left "
+                                                 "it: --resume would go on with the migration instead")])
                     raise Refuse(why)
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
@@ -1979,12 +2094,25 @@ def leftovers(j: dict) -> list[str]:
     news = [(n, o) for o, n in (j.get("rollback_pairs") or [])]
     ndl = _needles(news)
     out = []
-    files = list(runtime_ports.settings_files())
-    # the owner's files were journalled where the forward render found them (at the new paths): at the old ones again
-    files += [mp.rewrite(f, news) for f in (j.get("rewrites") or {}).get("owner_files") or {}]
-    for f in dict.fromkeys(files):
+    # the user-level files: the preflight refused a migration while any of them named a new path, so any one is left
+    for f in runtime_ports.settings_files():
         for h in inv._file_hits(pathlib.Path(f), "owner's", ndl):
             out.append(_("{file} names a new path ({what})", file=f, what=h["what"]))
+    # the owner's files were journalled where the forward render found them (at the new paths), with their text then: at
+    # the old ones again, a new path counts only on a line the owner didn't have (one that named a new path before the
+    # migration is the owner's, and a rollback that put the file back as it was is clean)
+    for f, before in ((j.get("rewrites") or {}).get("owner_files") or {}).items():
+        p = pathlib.Path(mp.rewrite(f, news))
+        if (what := _lines_not_had(p, before, ndl)):
+            out.append(_("{file} names a new path ({what})", file=p, what=what))
+    # the projects' own files in the coding agents' folders the forward run changed: by hash, so one as the owner had it
+    # is clean, and otherwise a new path in it is left
+    for f, rec in ((j.get("owners") or {}).get("tool_files") or {}).items():
+        p = pathlib.Path(mp.rewrite(f, news))
+        if _sha_file(p) == rec.get("before"):
+            continue
+        for h in inv._file_hits(p, "owner's", ndl):
+            out.append(_("{file} names a new path ({what})", file=p, what=h["what"]))
     moved = (j.get("owners") or {}).get("mcp")
     if isinstance(moved, list) and (still := sorted(set(mcp_moves(names.new("cli"))) & set(moved))):
         out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
@@ -2003,6 +2131,20 @@ def leftovers(j: dict) -> list[str]:
         out.append(_("{file} names a new path ({what})", file=h["where"], what=h["what"]))
     out += [f"{where}: {what}" for where, what in units_not_running(j)]
     return list(dict.fromkeys(out))
+
+
+def _lines_not_had(p: pathlib.Path, before: str, ndl) -> str | None:
+    """Where p names a new path on a line the owner's text before the migration didn't have; "not read: …" when p
+    can't be read; None when it can't be found there (p as before, or gone)."""
+    text = inv._read_or_why(p)
+    if text is None or text == before:
+        return None
+    if isinstance(text, inv.Unread):
+        return str(text)
+    had = set(before.splitlines())
+    lines = [i for i, line in enumerate(text.splitlines(), 1)
+             if line not in had and any(rx.search(line) for _o, rx in ndl)]
+    return _("line {lines}", lines=", ".join(map(str, lines[:8]))) if lines else None
 
 
 def records_left(e: dict) -> str:

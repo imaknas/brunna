@@ -485,22 +485,27 @@ def settings_files() -> list[str]:
     return out
 
 
-def user_hooks_behind() -> list[str]:
+def user_hooks_behind(runtimes=None) -> list[str]:
     """For every runtime the platform knows, wherever the owner installed its user-level hooks (whether or not it is in
     runtime.installed: an adapter says nothing where they aren't), what isn't current: from another hub location or an
     earlier version (user_refresh(False)), or not trusted by the tool (user_untrusted() -> why or None). An adapter with
     user_refresh declares user_untrusted too, None for a tool with no trust step (tests/test_runtime_ports_features).
     [] when every one is current, or none is installed. brunna migrate-names checks it before it begins, after its
-    update (user-settings --update --every-runtime) and in --verify."""
+    update (user-settings --update --every-runtime) and in --verify. runtimes: only those (default every one).
+    An adapter with user_refresh and no user_untrusted is said, never taken as trusted."""
     out = []
-    for name in RUNTIMES:
+    for name in RUNTIMES if runtimes is None else runtimes:
         try:
             mod = _module(name)
             refresh = getattr(mod, "user_refresh", None)
             if not callable(refresh):
                 continue
             out += [f"{name}: {what}" for what in refresh(False)]
-            if (why := mod.user_untrusted()):
+            untrusted = getattr(mod, "user_untrusted", None)
+            if not callable(untrusted):
+                out.append(f"{name}: " + _("its adapter doesn't say whether the tool trusts the platform's hooks "
+                                           "(user_untrusted): not supported"))
+            elif (why := untrusted()):
                 out.append(f"{name}: {why}")
         except Exception as e:   # noqa: BLE001 (a runtime that can't say is one that isn't current)
             out.append(f"{name}: {type(e).__name__}: {e}"[:300])
@@ -517,6 +522,20 @@ def tool_folders() -> list[str]:
             continue
         if isinstance(f, str) and f not in out:
             out.append(f)
+    return out
+
+
+def rendered_tool_files() -> set[str]:
+    """The files in a project's tool folders that the platform renders (each adapter's optional RENDERED_TOOL_FILES,
+    paths from the project's folder). brunna migrate-names classes every other file there as the project owner's: shown,
+    asked and rewritten on a yes, never taken for one the render makes again."""
+    out: set[str] = set()
+    for name in RUNTIMES:
+        try:
+            got = getattr(_module(name), "RENDERED_TOOL_FILES", ())
+        except Exception:   # noqa: BLE001
+            continue
+        out |= {str(x) for x in got or ()}
     return out
 
 

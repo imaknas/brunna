@@ -123,6 +123,31 @@ class UserHooks(Home):
             self.assertEqual(runtime_ports.user_hooks_behind(), [])
         self.assertIn(str(self.hub), (self.home / "hooks.json").read_text())
 
+    def test_the_migrations_update_says_what_codex_refused(self):
+        """--every-runtime: an update the adapter refused (a config.toml that is a link, which it won't edit) is a ✗
+        with the reason and a non-zero exit, never a ✓; plain --update (upgrade's) is as it was."""
+        import contextlib
+        import io
+        import runtime_ports
+        import migrate_names
+        ah = migrate_names._agenthub()
+        with mock.patch.object(hubconf, "MAIN", self.tmp / "old"):
+            runtime_codex.user_install(True)
+        cfg = self.home / "config.toml"
+        real = self.tmp / "real-config.toml"
+        real.write_text(cfg.read_text())
+        cfg.unlink()
+        cfg.symlink_to(real)
+        with mock.patch.object(runtime_ports, "installed", return_value=["codex"]), \
+                mock.patch("runtime_claude.user_refresh", return_value=[]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(ah.cmd_user_settings(["--update", "--every-runtime"]), 1)
+            self.assertIn("✗", err.getvalue())
+            self.assertNotIn("✓ codex", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ah.cmd_user_settings(["--update"]), 0, "upgrade's --update unchanged")
+
     def test_the_migrations_update_adds_nothing_where_codex_hooks_arent_installed(self):
         """--every-runtime reaches every runtime the platform knows, but only where the owner installed its hooks:
         a Codex home with none gets nothing (AGENTS.md, user-level tool settings)."""

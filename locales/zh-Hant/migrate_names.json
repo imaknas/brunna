@@ -108,7 +108,6 @@
  "  your coding agents' records of folders made under {new} after the migration (a new worktree's sessions) stay under that path: not lost, but no folder opens them now": "  遷移之後才在 {new} 底下建的資料夾(例如新的 worktree 的 session),coding agent 對它們的紀錄會留在那個路徑下：沒有遺失，只是現在沒有資料夾會打開它們",
  "the platform stays stopped: {state}. {how}": "平台會繼續停著:{state}。{how}",
  "rolled back, except (change these by hand):": "已經還原，但以下這些沒有(請手動改):",
- "{old} is there again, and the folder the migration moved is at {new}: the platform stays stopped. Move {old} aside (if it holds nothing of yours), then run {command} again": "{old} 又出現了，而遷移搬走的資料夾在 {new}:平台會繼續停著。請把 {old} 移到別處(如果裡面沒有你自己的東西),然後再執行一次 {command}",
  "the bus at {path} has {n} events; it had {was} when the migration began. The platform stays stopped: find the real bus (the plan's bus path, old or new: {paths}), put it at {path}, then run {command} again": "{path} 的 bus 有 {n} 筆事件，但遷移開始時有 {was} 筆。平台會繼續停著：請找到真正的 bus(計畫裡的 bus 路徑，新的或舊的:{paths}),把它放到 {path},然後再執行一次 {command}",
  "{cli} user-settings --update: {error}": "{cli} user-settings --update:{error}",
  "  {file} changed since the migration: its paths are turned back all the same": "  {file} 在遷移之後又被改過：還是會把裡面的路徑改回去",
@@ -121,8 +120,17 @@
  "✓ rolled back: nothing is left": "✓ 已經還原：沒有剩下要處理的",
  "{file} names a new path ({what})": "{file} 寫著新的路徑({what})",
  "user settings": "使用者設定",
- "your coding agents' user settings: {what}; put it right first ({cli} user-settings --update --every-runtime, or by hand)": "你的 coding agent 使用者設定:{what};請先把它弄好({cli} user-settings --update --every-runtime,或手動改)",
  "{file} names a new path already ({what}: {entries}); a rollback couldn't tell it from the migration's. The platform doesn't clear these (an entry of a folder that is gone, a worktree from an earlier rolled-back run, say); remove them by hand": "{file} 已經寫著新的路徑({what}:{entries}),回復時分不出它和遷移改的。平台不會清掉這些(例如已經不在的資料夾、之前回復過的那次遷移留下的 worktree 的設定),請手動移除",
  "  {file}: the migration stopped while changing it; its paths are turned back": "  {file}:遷移在改它的時候中斷了;會把裡面的路徑改回去",
- "Nothing is undone yet: --resume would go on with the migration instead": "還沒有復原任何東西:改用 --resume 會繼續把搬遷做完"
+ "{old} is there again, and the folder the migration moved is at {new}. Move {old} aside (if it holds nothing of yours), then run {command} again": "{old} 又出現了，而遷移搬走的資料夾在 {new}。請把 {old} 移到別處(如果裡面沒有你自己的東西),然後再執行一次 {command}",
+ "  your projects' own files in the coding agents' folders name the old paths:": "  專案自己放在 coding agent 資料夾裡的檔案寫著舊路徑:",
+ "line {lines}": "第 {lines} 行",
+ "  your projects' own files in the coding agents' folders, as the forward run changed them:": "  專案自己放在 coding agent 資料夾裡、被遷移改過的檔案:",
+ "change them?": "要改嗎?",
+ "{file}: not a file of its own (a link); change it by hand": "{file}:不是一個獨立的檔案(是連結),請手動改",
+ "your coding agents' user settings: {what}; put it right first: {cli} user-settings --update --every-runtime brings it current, or says ✗ where only you can, by hand": "你的 coding agent 使用者設定:{what};請先把它弄好:{cli} user-settings --update --every-runtime 會把它更新，只能由你手動改的地方它會標 ✗",
+ "your projects' own files in the coding agents' folders": "專案自己放在 coding agent 資料夾裡的檔案",
+ "The platform stays stopped: {state}": "平台會繼續停著:{state}",
+ "The platform stays stopped: {state}. Nothing is undone: --resume would go on with the migration instead": "平台會繼續停著:{state}。還沒有復原任何東西:改用 --resume 會繼續把搬遷做完",
+ "Nothing is undone, and the platform runs again as the migration left it: --resume would go on with the migration instead": "還沒有復原任何東西，平台已經照遷移留下的樣子重新跑起來:改用 --resume 會繼續把搬遷做完"
 }

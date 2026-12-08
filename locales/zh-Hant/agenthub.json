@@ -476,5 +476,6 @@
  "{cli} migrate-names --resume goes on, --rollback goes back": "{cli} migrate-names --resume 會繼續做完,--rollback 則會退回原狀",
  "names: the rollback of the migration left {n} {n:thing|things} to change by hand: {first}": "名稱：遷移的回復留下 {n} 件要手動改的事:{first}",
  "{cli} migrate-names --verify looks for them again": "{cli} migrate-names --verify 會再檢查一次",
- "names: the migration's journal {journal} can't be read: {error}": "名稱：讀不到遷移的紀錄檔 {journal}:{error}"
+ "names: the migration's journal {journal} can't be read: {error}": "名稱：讀不到遷移的紀錄檔 {journal}:{error}",
+ "✗ {what} (change it by hand)": "✗ {what}(請手動改)"
 }

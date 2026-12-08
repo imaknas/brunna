@@ -509,9 +509,39 @@ Where the build differs from the text above, and why:
     either spelling, one there not running, one whose start failed). The rollback's end and its look again had only
     the second.
 
+  An owner's file counts against what the owner had, never against "names a new path": the journal keeps its text
+  before the migration, so a line that named a new path then is the owner's own, and a file put back exactly is
+  clean (`_lines_not_had`). The rollback of an owner's file changed since keeps each line as the owner had it and
+  turns back only the others. The user-level files need no such care: the preflight refused a migration while any of
+  them named a new path. A file that couldn't be read (a rules file, a project's hooks) is `unknown` in the back
+  scan, as it blocks forward, never dropped with the owner's class.
+
   A rollback refused at the folder check with nothing undone is given up (`abandon_rollback`) and says `--resume`
-  is open. An owner's file the forward run stopped inside (no hash after) is said as such on rollback, not "changed
-  since". Doctor's names row says when the journal can't be read.
+  is open; on a layout the units run on (the forward run complete, or stopped between steps) the units the stop has
+  just stopped are started again first (`undo_stop`), since a `--resume` of a finished migration only verifies. On a
+  step left half done they stay stopped, as for a refused stop. An owner's file the forward run stopped inside (no
+  hash after) is said as such on rollback, not "changed since". Doctor's names row says when the journal can't be
+  read.
+- **The projects' own files in the coding agents' folders.** Only what the platform renders there is rebuilt (each
+  adapter's `RENDERED_TOOL_FILES`: Claude Code's `settings.local.json`, Codex's session `config.toml`;
+  `runtime_ports.rendered_tool_files()`). Any other file at the top of such a folder (an untracked
+  `.claude/settings.json` with hooks under the old checkout's `bin/`) is the owner's: the plan lists it, the render
+  shows it by file and line only (it may hold a key), asks once, journals each by hash before and after
+  (`owners.tool_files`), and rewrites its paths; the rollback turns them back, and the look again counts one as clean
+  when its hash is the one before.
+- **The owner's rules files in linked worktrees** are asked about like the checkout's and each project's: the
+  inventory read them, the plan listed them as the owner's, and the render didn't offer them, so `--verify` failed on
+  them.
+- **`user-settings --update --every-runtime` says what it couldn't do.** An adapter that refused the update (a file it
+  won't edit) returns nothing to say, so after each runtime the mode asks `user_hooks_behind([runtime])` and prints a
+  ✗ with the reason, exit 1, instead of a ✓; plain `--update` (upgrade's) is unchanged. The preflight's remedy says
+  so. An adapter with `user_refresh` and no `user_untrusted` is said as not supported, never an `AttributeError`.
+- **The preflight before the stop leaves out the platform's units' processes.** Found by the dry run on the owner's
+  instance: every process of a unit (the scheduler's services, the projects' services under `services_root`, the
+  runners) works in or runs from a watched folder, so the fresh preflight refused every `--apply`. The service manager
+  says each unit's process (`launchctl print`'s pid; systemd's `MainPID` and cgroup), and those, with every process
+  under them, aren't counted there; step 2 stops the units and waits for every process as before, and `--resume`
+  and `--rollback` spare nothing. The fixture's units are simulated, which is why no test had seen it.
 - **The watchdog's alert** for a half-done migration names the command by its full path in the checkout that holds it
   now (the journal's plan, new or old): stopped between the checkout's rename and its link, the command on `PATH`
   points at a folder that isn't there.

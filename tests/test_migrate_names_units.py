@@ -77,6 +77,43 @@ class Launchd(Base):
                                       ["launchctl", "bootstrap", f"gui/{UID}",
                                        str(self.units_dir / "local.alpha.web.plist")]])
 
+    def test_the_units_processes_are_read_from_the_service_manager(self):
+        def run(*argv):
+            self.calls.append(list(argv))
+            out = "\tstate = running\n\tpid = 4242\n" if argv[-1].endswith("/local.alpha.web") else "\tstate = waiting\n"
+            return subprocess.CompletedProcess(list(argv), 0, out, "")
+        with mock.patch.object(mn.Units, "_run", side_effect=run):
+            self.assertEqual(self.units("launchd").pids(), {4242})
+
+    def test_before_the_stop_the_units_processes_dont_refuse_but_others_do(self):
+        """The fresh preflight runs while the platform's units still run (step 2 stops them and waits): a unit's
+        process and what runs under it are left out; a process of anything else working in a watched folder isn't."""
+        ws = str(self.tmp / "ws")
+        plan = {"checkout": {"old": str(self.tmp / "co")}, "projects": [{"workspace": ws}], "venv": {}}
+        tree = {100: (1, "python3 svc.py"), 101: (100, "python3 child.py"), 200: (1, "python3 mine.py")}
+        with mock.patch.object(hubconf, "process_cwds", return_value=[(100, "python3", ws), (101, "python3", ws),
+                                                                       (200, "python3", ws)]), \
+                mock.patch.object(mn, "_ps", return_value=tree), mock.patch.object(mn, "_ancestors", return_value=[1]), \
+                mock.patch.object(mn, "_open_files", return_value=[]), \
+                mock.patch.object(hubconf, "p", return_value=None):
+            got = mn.still_running(plan, spare={100})
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("200", got[0])
+            self.assertEqual(len(mn.still_running(plan)), 3, "after the stop, every one counts")
+            with mock.patch.object(mn.Units, "pids", return_value={100}), \
+                    mock.patch.object(mn.owner_terminal, "refusal", return_value=None), \
+                    mock.patch.object(mn, "sessions_open", return_value=[]):
+                why = mn.preflight(plan, [], fresh=False)
+                self.assertEqual(len([w for w in why if "pid" in w]), 3, "not fresh: nothing spared")
+                with mock.patch.object(mn, "_git", return_value=subprocess.CompletedProcess([], 0, "main\n", "")), \
+                        mock.patch.object(mn.inv, "moving", return_value=[]), \
+                        mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
+                        mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                        mock.patch("runtime_ports.settings_files", return_value=[]):
+                    why = mn.preflight({**plan, "settings": {}}, [], fresh=True)
+        self.assertEqual([w for w in why if "pid" in w and "200" not in w], [], why)
+        self.assertTrue(any("200" in w for w in why), why)
+
     def test_the_scheduler_lock_is_taken_before_a_unit_is_stopped(self):
         """A tick that runs ends its job first: the lock, then the stops (never a tick killed mid-job)."""
         with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(mn, "say"), \
@@ -622,6 +659,60 @@ class RollbackState(Base):
         self.assertFalse(j.get("rollback_undone"), "nothing undone")
         self.assertNotIn("rollback", j, "given up: --resume stays open")
         self.assertIn("--resume", str(cm.exception), "and the refusal says so")
+
+    def test_an_occupied_old_folder_after_a_completed_run_starts_the_units_again(self):
+        """The stop has stopped the units of a migration that ran to its end; the folder check refuses with nothing
+        undone: they are started again before the rollback is given up (--resume only verifies, it starts nothing)."""
+        old, new = self.tmp / "evals", self.tmp / "evals2"
+        old.mkdir()
+        new.mkdir()
+        self.journal(done=["stop", "repos", "bus", "evals", "settings", "instance", "checkout", "venv", "render",
+                           "start", "verify"], status="verified",
+                     plan={"checkout": {"old": "/h/co"}, "evals": {"old": str(old), "new": str(new)}})
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop"), mock.patch.object(mn, "undo_stop") as us, \
+                self.assertRaises(mn.Refuse) as cm:
+            mn.cmd_rollback()
+        us.assert_called_once()
+        self.assertNotIn("rollback", mp.read_journal())
+        self.assertIn("--resume", str(cm.exception))
+
+    def test_an_occupied_old_folder_on_a_half_done_step_keeps_the_units_stopped(self):
+        old, new = self.tmp / "evals", self.tmp / "evals2"
+        old.mkdir()
+        new.mkdir()
+        self.journal(done=["stop", "repos", "bus", "evals"], doing="settings",
+                     plan={"checkout": {"old": "/h/co"}, "evals": {"old": str(old), "new": str(new)}})
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop"), mock.patch.object(mn, "undo_stop") as us, \
+                self.assertRaises(mn.Refuse):
+            mn.cmd_rollback()
+        us.assert_not_called()
+        self.assertNotIn("rollback", mp.read_journal())
+
+    def test_an_owners_line_that_named_a_new_path_before_isnt_left_or_turned_back(self):
+        """An owner's file that already named a new path before the migration: put back as it was, it is clean; changed
+        since, its own line is kept as the owner had it and only the migration's lines are turned back."""
+        f = self.tmp / "co" / "CLAUDE.local.md"
+        f.parent.mkdir()
+        before = "see /h/co/docs\nlater at /h/co2/x\n"
+        f.write_text(before)
+        j = {"status": "rolled-back-except", "plan": {"checkout": {"old": str(f.parent)}},
+             "rollback_pairs": [[str(f.parent), "/h/co2"]], "left": ["x"],
+             "rewrites": {"owner_files": {str(f): before}}}
+        self.assertEqual(self.recheck(j), mn.OK, "as the owner had it: clean")
+        f.write_text(before + "mine\n")
+        self.assertEqual(self.recheck(j), mn.OK, "a line of the owner's own, no new path")
+        f.write_text(before + "and /h/co2/y\n")
+        self.assertEqual(self.recheck(j), mn.FAILED)
+        # undo_owner_files on a file changed since: the owner's line naming /h/co2 stays
+        mig = self.tmp / "m.md"
+        mig.write_text("see /h/co2/docs\nlater at /h/co2/x\nmine\n")
+        jj = {"rollback_pairs": [["/h/co", "/h/co2"]],
+              "rewrites": {"owner_files": {str(mig): before}, "owner_written": {str(mig): "other"}}}
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True):
+            self.assertEqual(mn.undo_owner_files(jj), [])
+        self.assertEqual(mig.read_text(), "see /h/co/docs\nlater at /h/co2/x\nmine\n")
 
     def recheck(self, j, moved=lambda n, o, errors: None, files=()):
         units = mock.Mock(platform=lambda: [])

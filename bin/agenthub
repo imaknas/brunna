@@ -3464,6 +3464,12 @@ def cmd_user_settings(argv: list[str]) -> int:
                     error=f"{type(e).__name__}: {e}"), file=sys.stderr)
             rc = 1
             continue
+        if "--every-runtime" in argv and (behind := runtime_ports.user_hooks_behind([name])):
+            # migrate-names': an update the adapter refused (a file it won't edit) is said, never a ✓
+            for why in behind:
+                print(_("✗ {what} (change it by hand)", what=why), file=sys.stderr)
+            rc = 1
+            continue
         for line in lines:
             print(_("✓ {what} brought up to this version", what=line) if apply else
                   _("{what}: from an earlier version (--update rewrites them)", what=line))

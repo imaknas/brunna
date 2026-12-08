@@ -167,6 +167,16 @@ class UserTrustDeclared(unittest.TestCase):
             if callable(getattr(mod, "user_refresh", None)):
                 self.assertTrue(callable(getattr(mod, "user_untrusted", None)), name)
 
+    def test_an_adapter_that_doesnt_say_is_said_never_taken_as_trusted(self):
+        import types
+        import runtime_ports
+        bare = types.SimpleNamespace(user_refresh=lambda apply: [])
+        with mock.patch.object(runtime_ports, "_module", return_value=bare):
+            got = runtime_ports.user_hooks_behind(["x"])
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("user_untrusted", got[0])
+        self.assertNotIn("AttributeError", got[0])
+
 
 if __name__ == "__main__":
     unittest.main()

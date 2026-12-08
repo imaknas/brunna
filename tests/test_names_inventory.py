@@ -127,6 +127,53 @@ class Pieces(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertIn("no sandbox here", got[0]["what"])
 
+    def small_plan(self):
+        ws = self.home / "workspace" / "alpha"
+        (ws / ".git").mkdir(parents=True)
+        cfg = self.home / "cfg"
+        cfg.mkdir()
+        return ws, {"checkout": {"old": self.old}, "settings": {"old": str(cfg / "x.json")}, "config": str(cfg),
+                    "state": str(self.home / "state"),
+                    "projects": [{"name": "alpha", "workspace": str(ws), "common": str(ws / ".git")}],
+                    "platform_repos": []}
+
+    def test_after_a_rollback_what_couldnt_be_read_is_never_clean(self):
+        """The back mode keeps only the platform's classes, but a rules file or hooks it couldn't read are unknown, as
+        they block forward, never dropped as the owner's."""
+        import project_git
+        ws, plan = self.small_plan()
+        os.symlink(self.home / "nowhere", ws / "CLAUDE.local.md")
+        with mock.patch.object(project_git, "data", side_effect=project_git.Unavailable("no sandbox here")), \
+                mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
+                mock.patch.object(hubconf, "cli_folder", return_value=self.home / "bin"):
+            got = inv.scan(plan, back=self.ndl())
+        self.assertEqual(sorted(h["cls"] for h in got), ["unknown", "unknown"], got)
+        self.assertTrue(any("no sandbox here" in h["what"] for h in got) and
+                        any("nowhere" in h["what"] for h in got), got)
+
+    def test_a_projects_own_file_in_a_tool_folder_is_the_owners(self):
+        """Only what the platform renders in a coding agent's folder is rebuilt; a project's own settings.json there
+        naming the old checkout is the owner's (shown and asked), not taken for one the render makes again."""
+        ws, plan = self.small_plan()
+        tool = ws / runtime_ports.tool_folders()[0]
+        tool.mkdir()
+        rendered = sorted(runtime_ports.rendered_tool_files())
+        self.assertTrue(rendered)
+        for f in (ws / rendered[0], tool / "own-settings.json"):
+            f.parent.mkdir(exist_ok=True)
+            f.write_text(f'{{"command": "{self.old}/bin/hook"}}\n')
+        plan["checkout"]["new"] = self.plan["checkout"]["new"]
+        import project_git
+        with mock.patch.object(project_git, "data", return_value={}), \
+                mock.patch.object(inv, "unit_folder", return_value=self.home / "units"), \
+                mock.patch.object(hubconf, "cli_folder", return_value=self.home / "bin"), \
+                mock.patch.object(runtime_ports, "settings_files", return_value=[]), \
+                mock.patch.object(runtime_ports, "mcp_registrations", return_value={}):
+            hits = inv.scan(plan)
+        got = {pathlib.Path(h["where"]).name: h["cls"] for h in hits if f"/{tool.name}/" in h["where"]}
+        self.assertEqual(got.get("own-settings.json"), "owner's", got)
+        self.assertEqual(got.get(pathlib.Path(rendered[0]).name), "rebuilt", got)
+
     def test_what_blocks(self):
         hits = [inv.hit(c, "/x", "") for c in inv.CLASSES]
         self.assertEqual([h["cls"] for h in inv.blocking(hits, False)], ["unknown"])

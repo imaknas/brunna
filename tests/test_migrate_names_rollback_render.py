@@ -134,6 +134,50 @@ class Leftovers(Base):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.journal()["status"], "rolled-back")
 
+    def test_an_owners_file_that_named_a_new_path_before_rolls_back_clean(self):
+        """A file the owner had naming a new path already, put back exactly by the rollback: rolled back, nothing
+        left (a --verify after a rollback looks at the instance as one still to migrate)."""
+        h = self.home
+        before = f"see {h / OLD}/docs\nafter the rename this lives at {h / NEW}\n"
+        (h / OLD / "CLAUDE.local.md").write_text(before)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.migrate("--rollback")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((h / OLD / "CLAUDE.local.md").read_text(), before)
+        self.assertEqual(self.journal()["status"], "rolled-back", "nothing left")
+
+    def test_a_projects_own_tool_settings_are_asked_rewritten_and_put_back(self):
+        """A project's untracked settings.json in its coding agent's folder, with hooks under the old checkout's bin/:
+        not one the platform renders, so the owner is asked once, it is rewritten (by hash in the journal, never its
+        text), --verify passes, and a rollback puts it back."""
+        h = self.home
+        f = h / "workspace" / "alpha" / ".claude" / "settings.json"
+        f.parent.mkdir(exist_ok=True)
+        text = json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command",
+                                                           "command": f"{h / OLD}/bin/py {h / OLD}/bin/x"}]}]}})
+        f.write_text(text)
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"{h / NEW}/bin/py", f.read_text())
+        self.assertNotIn(text, json.dumps(self.journal()), "never its text in the journal")
+        rc, out = self.migrate("--rollback")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(f.read_text(), text)
+        self.assertEqual(self.journal()["status"], "rolled-back")
+
+    def test_a_linked_worktrees_rules_file_is_asked_about_like_the_main_checkouts(self):
+        """The plan lists a project's linked worktree's rules file as the owner's (shown and asked): it is asked about
+        and rewritten, so --verify, which reads it, passes."""
+        h = self.home
+        f = h / "workspace" / "alpha-wt" / "CLAUDE.local.md"
+        if f.is_symlink():
+            f.unlink()
+        f.write_text(f"see {h / OLD}/docs\n")
+        rc, out = self.migrate("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(f.read_text(), f"see {h / NEW}/docs\n")
+
     def test_codex_hooks_of_a_runtime_not_in_use_are_trusted_after_the_migration(self):
         """Codex's hooks installed by the owner while Codex isn't in runtime.installed: the migration rewrites
         hooks.json, so it must make their trust again too, and --verify checks it."""

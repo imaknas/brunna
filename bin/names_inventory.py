@@ -252,7 +252,7 @@ def _file_hits(p: pathlib.Path, cls: str, ndl, show: bool = True) -> list[dict]:
     if text is None:
         return []
     if isinstance(text, Unread):
-        return [hit(cls, p, str(text))]
+        return [{**hit(cls, p, str(text)), "unread": True}]
     lines = find(text, ndl)
     if not lines:
         return []
@@ -301,7 +301,7 @@ def _rules_hits(folder: pathlib.Path, ndl) -> list[dict]:
         if text is None:
             continue
         if isinstance(text, Unread):
-            out.append(hit("owner's", f, str(text)))
+            out.append({**hit("owner's", f, str(text)), "unread": True})
             continue
         inside, mine, theirs = False, [], []
         begins = {names.block(s)[0] for s in names.all("marker")}
@@ -359,11 +359,32 @@ def _hooks_hits(p: dict, ndl) -> list[dict]:
                                "pre-push", "post-merge")
     except project_git.Unavailable as e:
         # not read is never clean: named, for the owner to look at
-        return [hit("owner's", pathlib.Path(p["common"]) / "hooks", _("not read: {error}", error=str(e)[:200]))]
+        return [{**hit("owner's", pathlib.Path(p["common"]) / "hooks", _("not read: {error}", error=str(e)[:200])),
+                 "unread": True}]
     out = []
     for name, text in ((got or {}).get("hooks") or {}).items():
         if isinstance(text, str) and find(text, ndl):
             out.append(hit("rebuilt", pathlib.Path(p["common"]) / "hooks" / name, _("a hook the platform renders")))
+    return out
+
+
+def tool_files(plan: dict) -> list[tuple[pathlib.Path, bool]]:
+    """(file, rendered) for every file at the top of a coding agent's folder in each project and its worktrees: rendered
+    when the platform renders it (runtime_ports.rendered_tool_files), else the project owner's."""
+    import repo_names
+    import runtime_ports
+    rendered = runtime_ports.rendered_tool_files()
+    out = []
+    for p in plan["projects"]:
+        ws = pathlib.Path(p["workspace"])
+        tops = [ws, *(t for _a, t in repo_names.worktree_tops(pathlib.Path(p["common"])) if t.is_dir())]
+        for top in tops:
+            for t in runtime_ports.tool_folders():
+                folder = top / t
+                if folder.is_dir() and not folder.is_symlink():
+                    for f in sorted(folder.iterdir()):
+                        if f.is_file() or f.is_symlink():
+                            out.append((f, f"{t}/{f.name}" in rendered))
     return out
 
 
@@ -465,7 +486,6 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
                 out.append(hit("rewritten", w, _("the old command's wrapper is still there")))
 
     # projects: per-repo folders, tool settings, rules files, links at the top, rendered hooks
-    tools = runtime_ports.tool_folders()
     for p in plan["projects"]:
         ws = pathlib.Path(p["workspace"])
         # a fenced project's live workspace folder is the new spelling's (policy.platform_dir): an old one beside it is
@@ -482,12 +502,6 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
                                            "switch: left; look at it and delete it")))
         tops = [ws, *(t for _a, t in repo_names.worktree_tops(pathlib.Path(p["common"])) if t.is_dir())]
         for top in tops:
-            for t in tools:
-                folder = top / t
-                if folder.is_dir() and not folder.is_symlink():
-                    for f in sorted(folder.iterdir()):
-                        if f.is_file() or f.is_symlink():
-                            out += _file_hits(f, "rebuilt", ndl)
             if top != ws:
                 out += _rules_hits(top, ndl)
                 out += _link_hits(top, ndl)
@@ -495,6 +509,10 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
         out += _link_hits(ws, ndl)
         if hooks:
             out += _hooks_hits(p, ndl)
+    # the coding agents' folders in the projects: what the platform renders is rebuilt; any other file there (a project's
+    # own settings.json) is the owner's, shown and asked (migrate_names.owners_class)
+    for f, rendered in tool_files(plan):
+        out += _file_hits(f, "rebuilt" if rendered else "owner's", ndl)
     for r in plan["platform_repos"] if back is None else []:
         common = relocate(plan, r["common"], after)
         top = relocate(plan, r["top"], after) if r.get("top") else None
@@ -518,6 +536,8 @@ def scan(plan: dict, after: bool = False, user: bool = True, hooks: bool = True,
                 if r.get("name") == names.old("cli"):
                     out.append(hit("owner's", runtime, _("the MCP server registered as {name}", name=r["name"])))
     if back is not None:
+        # a file that couldn't be read is never clean, the owner's class or not: unknown, as forward it blocks
+        out = [{**h, "cls": "unknown"} if h.get("unread") else h for h in out]
         out = [h for h in out if h["cls"] in ("rewritten", "rebuilt", "unknown")]
     return out
 

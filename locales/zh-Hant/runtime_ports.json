@@ -44,5 +44,6 @@
  "unattended jobs on the platform's own MCP grants (credentials:)": "使用平台自有 MCP 授權的無人值守 job(credentials:)",
  "way to let only a sandboxed project's sessions write a folder (brunna push requests)": "只讓沙盒專案的 session 寫一個資料夾的方法(brunna push 請求)",
  "way to render its own settings for a sandboxed project's sessions": "為沙盒專案的 session 渲染它自己設定的方法",
- "session {sid} can't be resumed in the background": "session {sid} 不能在背景接著跑"
+ "session {sid} can't be resumed in the background": "session {sid} 不能在背景接著跑",
+ "its adapter doesn't say whether the tool trusts the platform's hooks (user_untrusted): not supported": "它的 adapter 沒說這個工具是否信任平台的 hooks(user_untrusted):不支援"
 }
