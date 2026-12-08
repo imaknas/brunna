@@ -6,7 +6,9 @@ never rolled-back while anything does); and each such point inside a --rollback,
 
 The crash is the command's own test hook (MIGRATE_CRASH_AT: the process ends at once before the n-th point, as a kill
 would), honoured only under a HOME that isn't the account's. One fixture instance with an owner's file, a project's own
-tool file, the user-level Claude Code and Codex hooks, units and a bus (tests/migrate_fixture.py).
+tool file, the user-level Claude Code and Codex hooks, units and a bus (tests/migrate_fixture.py). Every tracked file is
+compared byte for byte but Claude Code's ~/.claude.json, which both ways rewrite as Claude Code writes it (indent 2):
+by its content.
 
 Slow (a few runs of the command per point): only when BRUNNA_MIGRATE_FAULTS is set, to "all" or a step ("5": every
 fifth point), e.g.
@@ -50,9 +52,12 @@ class Faults(e2e.Base):
             f.parent.mkdir(exist_ok=True)
             f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command",
                                                                     "command": f"{h / OLD}/bin/py {h / OLD}/bin/x"}]}]}}))
-            # Claude Code's own file as it writes it (the platform's rewrite of its entries keeps that form)
+            # Claude Code's own file, compact and with text beyond ASCII: the migration and the rollback rewrite its
+            # entries as Claude Code writes the file (indent 2), so it is compared by its content (cls.same)
             cj = h / ".claude.json"
-            cj.write_text(json.dumps(json.loads(cj.read_text()), indent=2) + "\n")
+            doc = json.loads(cj.read_text())
+            doc["projects"][str(h / "workspace" / "café")] = {"note": "é ✓"}
+            cj.write_text(json.dumps(doc, separators=(",", ":"), ensure_ascii=False) + "\n")
             for rt in ("claude", "codex"):
                 mf.run([str(h / OLD / "bin" / "brunna"), "user-settings", "--install", "--runtime", rt], i.env,
                        cwd=str(h))
@@ -94,7 +99,12 @@ class Faults(e2e.Base):
         log.unlink(missing_ok=True)
         rc, out = self.run_cli(*flags, crash_at=0, log=log)
         self.assertEqual(rc, 0, out)
-        return len(log.read_text().splitlines())
+        lines = log.read_text().splitlines()
+        kinds: dict[str, int] = {}
+        for line in lines:
+            kinds[line.split()[0]] = kinds.get(line.split()[0], 0) + 1
+        print(f"\n{' '.join(flags)}: {len(lines)} points {kinds}", file=sys.stderr)
+        return len(lines)
 
     def crash(self, flags, n: int) -> str | None:
         """The point crashed at; None when this run ended before it (a run may have a point or two fewer than the
@@ -140,8 +150,14 @@ class Faults(e2e.Base):
                    cwd=str(self.home / NEW))
         self.assertEqual(r.stdout.strip().splitlines()[-1], "current", f"{where}\n{r.stdout}{r.stderr}")
 
+    @staticmethod
+    def same(p: pathlib.Path, a: bytes | None, b: bytes | None) -> bool:
+        if p.name == ".claude.json" and a is not None and b is not None:
+            return json.loads(a) == json.loads(b)
+        return a == b
+
     def differing(self) -> list[pathlib.Path]:
-        return [p for p, b in self.tracked.items() if self.read(p) != b]
+        return [p for p, b in self.tracked.items() if not self.same(p, self.read(p), b)]
 
     def assertRolledBackOrNamed(self, where: str, rc: int, out: str) -> None:
         j = self.journal_or_none()

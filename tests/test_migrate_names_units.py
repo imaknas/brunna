@@ -789,6 +789,25 @@ class RollbackState(Base):
             mig.write_text(mn.mp.rewrite(before, [("/h/co", "/h/co2")]))
             self.assertIsNotNone(mn._lines_not_had(mig, before, nd), before)
 
+    def test_a_config_files_lines_go_back_with_their_variables_old_spelling(self):
+        """A config file the forward run rewrote with the variables' new spelling, changed since: its lines still as
+        written are found and put back with the old spelling, whichever name of the config folder the rollback runs
+        under (the written text is the one whose hash the journal has)."""
+        old_var = names.env_names("PROJECT")[0]
+        new_var = names.env_names("PROJECT")[1]
+        newcfg = self.tmp / "new" / "config"
+        newcfg.mkdir(parents=True)
+        f = newcfg / "services.tsv"
+        before = f"a\trun {old_var}=x /h/co/bin/a\nb\tkeep\n"
+        written = f"a\trun {new_var}=x /h/co2/bin/a\nb\tkeep\n"
+        f.write_text(written + "mine\n")
+        jj = {"rollback_pairs": [["/h/co", "/h/co2"]],
+              "rewrites": {"owner_files": {str(f): before}, "owner_written": {str(f): mn._sha(written)}}}
+        with mock.patch.object(mn.hubconf, "config_dir", return_value=self.tmp / "old" / "config"), \
+                mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True):
+            self.assertEqual(mn.undo_owner_files(jj), [])
+        self.assertEqual(f.read_text(), before + "mine\n")
+
     def recheck(self, j, moved=lambda n, o, errors: None, files=()):
         units = mock.Mock(platform=lambda: [])
         with mock.patch("runtime_ports.settings_files", return_value=list(files)), \

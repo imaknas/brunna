@@ -96,13 +96,17 @@ def arm_crash_points() -> None:
     """A test's crash (MIGRATE_CRASH_AT=<n>, MIGRATE_CRASH_LOG=<file>), honoured only under a HOME that isn't the
     account's: every journal save, file write, rename and call of the platform's command is a point, counted in the log
     across the run's own execs; at the n-th, before it happens, the process ends at once (as a kill would: no handler,
-    no save). n=0 only counts (tests/test_migrate_names_faults.py)."""
+    no save). A point inside another (a save's write, a write's rename) isn't one of its own: each point is one step of
+    the run. n=0 only counts (tests/test_migrate_names_faults.py)."""
     at, log = names.env("MIGRATE_CRASH_AT"), names.env("MIGRATE_CRASH_LOG")
     if not (at and log) or hubconf.home_is_the_accounts():
         return
+    depth = [0]
 
     def point(kind, fn):
         def crash_point(*a, **k):
+            if depth[0]:
+                return fn(*a, **k)
             with open(log, "a") as fh:
                 fh.write(f"{kind} {a[0] if a and isinstance(a[0], (str, os.PathLike)) else ''}\n")
             with open(log) as fh:
@@ -110,7 +114,11 @@ def arm_crash_points() -> None:
             if n == int(at):
                 sys.stdout.flush()
                 os._exit(STOPPED)
-            return fn(*a, **k)
+            depth[0] += 1
+            try:
+                return fn(*a, **k)
+            finally:
+                depth[0] -= 1
         crash_point.armed = True
         return crash_point
     g = globals()
@@ -1472,7 +1480,8 @@ def undo_owner_files(j: dict) -> list[str]:
         # by position: each line still as the migration wrote it is put back as the owner had it (the same line of
         # before); a line the owner wrote or changed since is the owner's, left as it is and named while it names a
         # new path. Never by the line's text alone: two lines alike but for the path would swap.
-        turned, mine = _align_back(now, before, _written_by_migration(f, before, pairs), _needles(back))
+        turned, mine = _align_back(now, before, _written_by_migration(f, before, pairs, (rw.get("owner_written") or {}).get(f)),
+                                  _needles(back))
         if mine:
             left.append(_("{file}: your lines {lines} name a new path; change them by hand",
                           file=mp.rewrite(str(p), back), lines=", ".join(map(str, mine[:8]))))
@@ -2242,15 +2251,23 @@ def leftovers(j: dict) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _written_by_migration(f: str, before: str, pairs) -> str:
+def _written_by_migration(f: str, before: str, pairs, sha: str | None = None) -> str:
     """The text the forward run wrote for an owner's file from its text before: the paths moved, and in a config file
-    the variables' new spelling (as owners_class makes it)."""
+    the variables' new spelling (as owners_class makes it). The one whose hash is the journalled hash after (sha) when
+    either is; else by where the file is, the config folder looked for under both its names (a rollback may run under
+    either)."""
     plain = mp.rewrite(before, pairs)
+    spelled = _env_spelling(plain, False)
+    for text in (plain, spelled):
+        if sha and _sha(text) == sha:
+            return text
     try:
-        cfg = pathlib.Path(f).is_relative_to(hubconf.config_dir())
+        cfg = hubconf.config_dir()
+        dirs = {str(cfg), mp.rewrite(str(cfg), pairs), mp.rewrite(str(cfg), [(n, o) for o, n in pairs])}
+        in_cfg = any(pathlib.Path(f).is_relative_to(d) for d in dirs)
     except (OSError, ValueError):
-        cfg = False
-    return _env_spelling(plain, False) if cfg else plain
+        in_cfg = False
+    return spelled if in_cfg else plain
 
 
 def _align_back(now: str, before: str, written: str, ndl) -> tuple[str, list[int]]:
