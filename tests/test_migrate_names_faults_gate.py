@@ -47,6 +47,17 @@ class Gate(tf.FaultBase):
             self.every_way(n, found, chain=True, edits=True)
         self.assertEqual(found, [])
 
+    def test_a_rollback_stopped_right_after_turning_back_an_owners_change(self):
+        """The owner's file and the tool file changed after the migration: the rollback turns each back in place, and a
+        crash right after that write (before the file leaves the journal) is rolled back again with the change kept."""
+        import re
+        edited, points = self.edited_rollback()
+        found: list[str] = []
+        for rx in (rf"^write .*/{NEW}/CLAUDE\.local\.md$", r"^write .*/workspace/alpha/\.claude/settings\.json$"):
+            n = next(k for k, line in enumerate(points, 1) if re.search(rx, line)) + 1
+            self.crash_edited_rollback(edited, n, found)
+        self.assertEqual(found, [])
+
     def test_an_owners_file_that_isnt_utf8_is_refused_by_name(self):
         """Nothing could write it back byte for byte: the preflight names it and nothing moves."""
         h = self.home

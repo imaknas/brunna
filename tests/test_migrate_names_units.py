@@ -25,6 +25,11 @@ import names  # noqa: E402
 UID = os.getuid()
 
 
+def reg(name: str) -> dict:
+    """A user-scope MCP registration as the platform makes it: the CLI's wrapper under that name, then mcp."""
+    return {"name": name, "scope": "user", "words": [str(pathlib.Path.home() / ".local" / "bin" / name), "mcp"]}
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
@@ -328,6 +333,8 @@ class JournalledFirst(Base):
         with mock.patch.object(mn.runtime_ports, "folder_moved", return_value=[]), \
                 mock.patch.object(mn.runtime_ports, "settings_files", return_value=[]), \
                 mock.patch.object(mn, "mcp_moves", return_value=["claude"]), \
+                mock.patch.object(mn.runtime_ports, "mcp_registrations",
+                                  return_value={"claude": [reg(names.old("cli"))]}), \
                 mock.patch.object(mn, "mcp_register_again", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
             mn.owners_class(self.j(), [(self.o, self.n)], False)
@@ -1087,7 +1094,7 @@ class McpRegistration(Base):
 
     def regs(self, name):
         return mock.patch("runtime_ports.mcp_registrations",
-                          return_value={"claude": [{"name": name, "scope": "user"}], "codex": []})
+                          return_value={"claude": [reg(name)], "codex": []})
 
     def test_the_old_name_is_registered_again_under_the_new_one_on_a_yes(self):
         with self.regs(names.old("cli")), mock.patch.object(mn, "ask", return_value=True):
@@ -1114,7 +1121,7 @@ class McpRegistration(Base):
         """Stopped after the registration under the new name and before the old one's removal: the next run removes
         the old one and doesn't register the new one again (the tool refuses a name already there)."""
         both = mock.patch("runtime_ports.mcp_registrations", return_value={
-            "claude": [{"name": names.old("cli"), "scope": "user"}, {"name": names.new("cli"), "scope": "user"}]})
+            "claude": [reg(names.old("cli")), reg(names.new("cli"))]})
         with both, mock.patch.object(mn, "ask", return_value=True):
             left, _cfg = mn.owners_class(self.j, [], back=False)
         self.assertEqual((left, self.ran), ([], [["claude", "mcp", "remove", names.old("cli")]]))
@@ -1153,6 +1160,10 @@ class McpRegistration(Base):
             mn.owners_class(self.j, [], back=True)
         self.assertEqual(self.ran, [["claude", "mcp", "add", names.old("cli"), "--", *own],
                                     ["claude", "mcp", "remove", names.new("cli")]])
+        # the checkout's script already under the new checkout's path (the per-folder entries' step rewrote the file
+        # first): still the platform's own script form, never a guessed wrapper
+        self.assertEqual(mn.mcp_form(["/h/co2/bin/py", "/h/co2/bin/agenthub", "mcp"], "/h/co2"), "script")
+        self.assertIsNone(mn.mcp_form(["/h/co2/bin/py", "/h/co2/bin/agenthub", "mcp"], "/h/co"))
         # the wrapper form: the old CLI's wrapper in ~/.local/bin, by name
         wrapper = [str(pathlib.Path.home() / ".local" / "bin" / names.old("cli")), "mcp"]
         self.assertEqual(mn.mcp_form(wrapper, "/h/co"), f"wrapper:{names.old('cli')}")
@@ -1169,13 +1180,13 @@ class McpRegistration(Base):
 
     def test_the_rollback_leaves_a_runtime_registered_under_the_new_name_before_the_migration(self):
         self.with_codex()
-        before = {"claude": [{"name": names.old("cli"), "scope": "user"}], "codex": [{"name": names.new("cli"), "scope": "user"}]}
+        before = {"claude": [reg(names.old("cli"))], "codex": [reg(names.new("cli"))]}
         with mock.patch("runtime_ports.mcp_registrations", return_value=before), \
                 mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=False)
         self.assertEqual(self.j["owners"]["mcp"], ["claude"], "only what it moves is journalled")
         self.ran.clear()
-        after = {"claude": [{"name": names.new("cli"), "scope": "user"}], "codex": [{"name": names.new("cli"), "scope": "user"}]}
+        after = {"claude": [reg(names.new("cli"))], "codex": [reg(names.new("cli"))]}
         with mock.patch("runtime_ports.mcp_registrations", return_value=after), \
                 mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=True)
@@ -1184,7 +1195,7 @@ class McpRegistration(Base):
     def test_a_rollback_that_stops_partway_keeps_what_is_left_to_put_back(self):
         self.with_codex()
         self.j["owners"] = {"mcp": ["claude", "codex"]}
-        both = {"claude": [{"name": names.new("cli"), "scope": "user"}], "codex": [{"name": names.new("cli"), "scope": "user"}]}
+        both = {"claude": [reg(names.new("cli"))], "codex": [reg(names.new("cli"))]}
         self.ah.fail = "codex"
         with mock.patch("runtime_ports.mcp_registrations", return_value=both), \
                 mock.patch.object(mn, "ask", return_value=True):
@@ -1389,6 +1400,30 @@ class Contract(unittest.TestCase):
             f.write_text('{"hooks": "/h/brunna/bin/x"}\n')
             self.assertEqual(mn.recheck_left(j), mn.OK)
         self.assertEqual(f.read_text(), '{"hooks": "/h/agent-hub/bin/x"}\n')
+
+    def test_a_rollback_stopped_after_its_own_turn_back_keeps_the_owners_change(self):
+        """The turn-back is a write like any other (its intent recorded): a rollback killed after it, before the file
+        left the journal, must not take the file for the migration's own and write the copy over the change."""
+        f = self.tmp / "settings.json"
+        f.write_text('{"hooks": "/h/agent-hub/bin/x"}\n')
+        self.forward(f)
+        f.write_text('{"hooks": "/h/brunna/bin/x", "mine": 1}\n')
+        note, why = mn.put_back(self.j, str(f), f)
+        self.assertTrue(note and not why)
+        self.assertTrue(mp.read_journal()["files"][str(f)]["changed"], "marked, and saved, before the write")
+        mp._intend(f, f.read_bytes())   # as record_intents leaves it for the write just made
+        self.j = mp.read_journal()      # the run killed here: the next one reads the journal
+        self.assertEqual(self.back(), [])
+        self.assertEqual(f.read_text(), '{"hooks": "/h/agent-hub/bin/x", "mine": 1}\n')
+
+    def test_an_owners_file_without_its_copy_is_done_once_it_names_no_new_path(self):
+        f = self.tmp / "CLAUDE.local.md"
+        f.write_text("see /h/agent-hub/docs\n")
+        self.forward(f, kind="owner")
+        mn._copy_of(f).unlink()
+        self.assertEqual(len(self.back()), 1, "the copy gone, the migration's write still there: left")
+        f.write_text("see /h/agent-hub/docs\nmine\n")   # the owner put it right by hand
+        self.assertEqual(self.back(), [])
 
     def test_a_file_the_migration_made_is_removed(self):
         f = self.tmp / "made.json"

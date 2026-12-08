@@ -1264,20 +1264,29 @@ def put_back(j: dict, f: str, at: pathlib.Path) -> tuple[str | None, str | None]
             return None, _("{file}: not as it was before the migration; look at it by hand", file=at)
         return None, None
     back = [(n, o) for o, n in rec["pairs"]]
+    # changed by someone else, for good, before this writes it: the turned-back write records an intent like any of
+    # the migration's, and a rollback stopped after it would otherwise take the file for the migration's own and
+    # write the copy over the owner's change
+    if not rec.get("changed"):
+        rec["changed"] = True
+        save(j)
     if rec["kind"] == "owner":
         # an owner's file may have named a new path before the migration (the preflight refuses that only in the
-        # user-level and tool files): what was the owner's then can only be told from the copy
-        if not copy.is_file():
-            return None, _("{file}: its private copy is gone; not put back", file=at)
+        # user-level and tool files): what was the owner's then can only be told from the copy. Either way, one that
+        # names no new path now needs nothing (the owner put it right by hand)
         try:
             text = inv.read_owned(at)
         except (OSError, UnicodeDecodeError) as e:
             return None, _("{file}: not turned back, it can't be read ({error}); change it by hand", file=at,
                            error=getattr(e, "strerror", None) or type(e).__name__)
         ndl = _needles(back)
+        if not copy.is_file():
+            if not any(rx.search(text) for _o, rx in ndl):
+                return None, None
+            return None, _("{file}: its private copy is gone; not put back", file=at)
         if any(rx.search(copy.read_bytes().decode("utf-8", "replace")) for _o, rx in ndl):
             if not any(rx.search(text) for _o, rx in ndl):
-                return None, None   # the owner put it right by hand: done
+                return None, None
             return None, _("{file} changed since the migration and named a new path before it: its paths aren't turned "
                            "back blindly; change it by hand", file=at)
         if (new := mp.rewrite(text, back)) != text:
@@ -1491,13 +1500,23 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         say(_("  the MCP server is registered as {old} in {tools}; registered again as {new}:", old=src,
               tools=", ".join(moves), new=dst))
         if ask(_("register it again?")):
-            done_["mcp"] = sorted(set(moved) | set(moves))
             forms = done_.setdefault("mcp_form", {})
             regs = runtime_ports.mcp_registrations()
-            for rt in moves:
+            for rt in list(moves):
                 words = next((list(r.get("words") or []) for r in regs.get(rt) or []
                               if isinstance(r, dict) and r.get("name") == src and r.get("scope") == "user"), [])
-                forms.setdefault(rt, mcp_form(words, co["old"]) or f"wrapper:{src}")
+                # the checkout's script under either path: the per-folder entries' step may have rewritten it already
+                form = forms.get(rt) or mcp_form(words, co["old"]) or (co.get("new") and mcp_form(words, co["new"]))
+                if not form:   # the preflight refused any other; one changed since is never moved on a guess
+                    why = _("{tool}: the MCP server registered as {name} isn't the platform's own registration (its "
+                            "command, environment or folder differ); remove it first, then register the platform's "
+                            "own with {cli} init --register-mcp", tool=rt, name=src, cli=names.current("cli"))
+                    say(_("  ✗ {what}", what=why))
+                    left.append(why)
+                    moves.remove(rt)
+                    continue
+                forms[rt] = form
+            done_["mcp"] = sorted(set(moved) | set(moves))
             user_files = [pathlib.Path(f) for f in runtime_ports.settings_files()]
             for f in user_files:
                 own(j, f, "user")["inflight"] = True

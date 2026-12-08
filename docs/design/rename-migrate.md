@@ -314,10 +314,14 @@ the rest of this design, not this section.
      written back byte for byte, and its hash checked against the original. Equal is clean; not equal is left. A file
      the migration made (none was there at its first touch) is removed.
    - (b) Anything else (changed since, by the owner or by an app such as Claude Code, which writes `~/.claude.json` as
-     it runs): the new paths the migration applied to it are turned back in place, its bytes, line endings and encoding
-     otherwise kept, and it is reported as a **note**. In a config file the variables' new spelling stays (the platform
+     it runs): the file is marked changed (saved) first, so that a rollback stopped after the turn-back, whose write
+     records an intent like any other, never takes it for the migration's own; then the new paths the migration applied
+     to it are turned back in place, its bytes, line endings and encoding otherwise kept (a user-level or tool file
+     through the same guarded rewrite as forward: a key or table it would make twice, a file that keeps changing, is
+     left), and it is reported as a **note**. In a config file the variables' new spelling stays (the platform
      reads both), and the note says so. An owner's file whose original already named a new path isn't turned back
-     blindly: it is left, named.
+     blindly: it is left, named; so is an owner's file whose copy is gone. Either is done once it names no new path
+     (the owner put it right by hand).
    - (c) The file or its copy is gone: left.
    Then the platform's own render runs from the old checkout (`user-settings --update --every-runtime`,
    `sync-local-setup`, `config apply`): what the platform writes in these files is made again, never reversed as text.
@@ -325,14 +329,17 @@ the rest of this design, not this section.
    checkout's script), only where it isn't there already.
 4. **Notes and left.** A note is information: the rollback still ends `rolled-back`, exit 0, and prints it. Left is what
    the rollback needed to do and couldn't: `rolled-back-except`, exit 2. `leftovers()`, the look `--rollback` and
-   `--verify` take again after one, keeps the same rule: a file still journalled is done with once it is as it was,
-   or names no new path and is no link (the owner put it right by hand); otherwise it is still left.
+   `--verify` take again after one, keeps the same rule by running the same per-file step again on each file still
+   journalled, where it is now: what can be put back now is (so the look again may write), a note is kept, and what
+   is still left stays on the list. A file that is gone stays left until it is there again.
 5. **The preflight refuses, by name, before anything stops or moves**: a user-level file, an owner's config file or a
    project's tool file that is a link (the platform's own links to rules files are links it re-points, not files); a
    file that isn't UTF-8; any MCP registration under the old name that isn't exactly the platform's own (the old
    command's wrapper, or the checkout's `bin/py` and script, then `mcp`; user scope, no environment, no folder), named
    by runtime and server, never by its words; and, as before, a user-level or tool file that names a new path already.
-   Nothing of a registration's words is journalled but which of those forms it had. A write meets a link it wasn't
+   Nothing of a registration's words is journalled but which of those forms it had, matched against the checkout's
+   old path or its new one (the per-folder entries' step may have rewritten the file first); one that matches neither
+   by then is left, never moved as a guessed form. A write meets a link it wasn't
    refused for (one made since) and refuses it.
 6. The old command's wrapper (`~/.local/bin/<old name>`), which the render removes, is kept the same way: copied
    before it goes, written back from the copy (0755) by the render back.

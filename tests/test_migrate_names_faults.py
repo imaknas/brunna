@@ -362,6 +362,30 @@ class FaultBase(e2e.Base):
                     raise
 
 
+    def edited_rollback(self) -> tuple[pathlib.Path, list[str]]:
+        """A completed migration, then the owner's edits (each file is then turned back in place, a note): the
+        snapshot to crash its rollback from, and the rollback's counted points."""
+        rc, out = self.run_cli("--apply")
+        self.assertEqual(rc, 0, out)
+        self.owner_edits()
+        self.after_edits = dict(self.expected)
+        edited = self.snapshot("edited")
+        points = self.count("--rollback")
+        return edited, points
+
+    def crash_edited_rollback(self, edited: pathlib.Path, n: int, found: list[str]) -> None:
+        self.back_to(edited)
+        self.expected = dict(self.after_edits)
+        what = self.crash(["--rollback"], n)
+        where = f"rollback point {n}/{len(self.points)} ({what}) after the owner's edits"
+        with self.subTest(where=where):
+            try:
+                self.rollback(where)
+            except AssertionError as e:
+                found.append(f"{where}: {str(e)[:400]}")
+                raise
+
+
 @unittest.skipUnless(FAULTS, "slow: set BRUNNA_MIGRATE_FAULTS=all (or a step) to run")
 class Faults(FaultBase):
     def test_a_crash_at_every_point_of_the_forward_run(self):
@@ -392,6 +416,16 @@ class Faults(FaultBase):
                     raise
         print(f"\nrollback: {len(points)} points, {len(chosen(len(points)))} crashed at; failures: {len(found)}",
               *found, sep="\n", file=sys.stderr)
+
+    def test_a_crash_at_every_point_of_a_rollback_after_the_owners_edits(self):
+        """The rollback's turn-back in place (the owner's files changed since): a crash after it, before the file left
+        the journal, must never let the run again write the copy over the owner's change."""
+        edited, points = self.edited_rollback()
+        found: list[str] = []
+        for n in chosen(len(points)):
+            self.crash_edited_rollback(edited, n, found)
+        print(f"\nrollback after the owner's edits: {len(points)} points, {len(chosen(len(points)))} crashed at; "
+              f"failures: {len(found)}", *found, sep="\n", file=sys.stderr)
 
     def test_the_owner_says_no_to_the_owners_files(self):
         """No to each owner's file: they are left as they were, named, and the rollback ends clean."""
