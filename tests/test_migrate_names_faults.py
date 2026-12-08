@@ -10,7 +10,8 @@ either), crash → resume → rollback chains, and a run where the owner says no
 
 The crash is the command's own test hook (bin/crash_points.py: MIGRATE_CRASH_AT ends the process at once before the
 n-th point, as a kill would), honoured only under a HOME that isn't the account's. One fixture instance with an owner's
-file, a project's own tool file, the user-level Claude Code and Codex hooks, the MCP server registered under the old
+file and a project's own tool file with CRLF line endings, a user-level file with CRLF (Claude Code's folder
+marketplace), the user-level Claude Code and Codex hooks, the MCP server registered under the old
 name (through a stand-in `claude` command that edits ~/.claude.json as the real one does), units and a bus
 (tests/migrate_fixture.py). Every tracked file is compared byte for byte but Claude Code's ~/.claude.json, which both
 ways rewrite as Claude Code writes it (indent 2): by its content.
@@ -82,12 +83,14 @@ class FaultBase(e2e.Base):
         i, h = cls.i, cls.i.home
         try:
             # an owner's file (the checkout's rules file, outside any block), a project's own tool file, the user-level
-            # hooks of both coding agents
-            (h / OLD / "CLAUDE.local.md").write_text(f"local\nsee {h / OLD}/docs\n")
+            # hooks of both coding agents. The owner's file and the tool file with CRLF
+            # line endings: each must come back byte for byte
+            (h / OLD / "CLAUDE.local.md").write_bytes(f"local\r\nsee {h / OLD}/docs\r\n".encode())
             f = h / "workspace" / "alpha" / ".claude" / "settings.json"
             f.parent.mkdir(exist_ok=True)
-            f.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command",
-                                                                    "command": f"{h / OLD}/bin/py {h / OLD}/bin/x"}]}]}}))
+            f.write_bytes(json.dumps({"hooks": {"Stop": [{"hooks": [{
+                "type": "command", "command": f"{h / OLD}/bin/py {h / OLD}/bin/x"}]}]}}, indent=2)
+                .replace("\n", "\r\n").encode() + b"\r\n")
             # Claude Code's own file, compact and with text beyond ASCII: the migration and the rollback rewrite its
             # entries as Claude Code writes the file (indent 2), so it is compared by its content (cls.same)
             cj = h / ".claude.json"
@@ -97,6 +100,9 @@ class FaultBase(e2e.Base):
             for rt in ("claude", "codex"):
                 mf.run([str(h / OLD / "bin" / "brunna"), "user-settings", "--install", "--runtime", rt], i.env,
                        cwd=str(h))
+            # a user-level file the platform knows (Claude Code's folder marketplace, naming the checkout) with CRLF
+            us = h / ".claude" / "plugins" / "known_marketplaces.json"
+            us.write_bytes(us.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
             # Claude Code's command (a stand-in), with the platform's MCP server registered under the old name as init
             # registers it
             fake = h / ".local" / "bin" / "claude"
@@ -126,6 +132,7 @@ class FaultBase(e2e.Base):
         return [h / OLD / "CLAUDE.local.md", h / "workspace" / "alpha" / ".claude" / "settings.json",
                 h / "workspace" / "alpha" / "CLAUDE.local.md", h / ".claude" / "settings.json",
                 h / ".codex" / "hooks.json", h / ".codex" / "config.toml", h / ".claude.json",
+                h / ".claude" / "plugins" / "known_marketplaces.json",
                 h / f".{OLD}" / "config" / "hub.json"]
 
     @staticmethod
@@ -203,7 +210,7 @@ class FaultBase(e2e.Base):
         tool file, both naming the old checkout's path (as the owner would, the migration not done)."""
         h = self.home
         f = self.owner_file()
-        f.write_text(f.read_text() + f"my own line {h / OLD}/notes\n")
+        f.write_bytes(f.read_bytes() + f"my own line {h / OLD}/notes\n".encode())
         t = self.tool_file()
         doc = json.loads(t.read_text())
         doc["mine"] = f"{h / OLD}/notes"
@@ -247,9 +254,24 @@ class FaultBase(e2e.Base):
             self.assertIn(f"my own line {h / NEW}/notes\n", (h / NEW / "CLAUDE.local.md").read_text(), where)
         self.assertEqual(json.loads(self.tool_file().read_text()), want, where)
 
-    def resume(self, where: str) -> None:
+    def resume(self, where: str, late: bool = False) -> None:
         rc, out = self.run_cli("--resume") if self.journal_or_none() else self.run_cli("--apply")
-        self.assertResumed(where, rc, out)
+        if late:
+            self.assertResumedLate(where, rc, out)
+        else:
+            self.assertResumed(where, rc, out)
+
+    def assertResumedLate(self, where: str, rc: int, out: str) -> None:
+        """The owner's edits made after the render (its questions about the owner's files all answered): the lines
+        naming the old paths are the owner's since the migration, never rewritten unasked. The resume ends unverified,
+        naming the owner's file and the tool file, and everything else as a resumed run has it."""
+        h = self.home
+        self.assertEqual((rc, self.journal()["status"]), (2, "verify-failed"), f"{where}\n{out[-3000:]}")
+        self.assertIn(str(h / NEW / "CLAUDE.local.md"), out, where)
+        self.assertIn(str(self.tool_file()), out, where)
+        self.assertEqual(self.units_down(), [], where)
+        self.assertEqual(self.mcp(), [mf.names.new("cli")], where)
+        self.assertIn(f"my own line {h / OLD}/notes\n", (h / NEW / "CLAUDE.local.md").read_text(), where)
 
     @staticmethod
     def same(p: pathlib.Path, a: bytes | None, b: bytes | None) -> bool:
@@ -288,16 +310,18 @@ class FaultBase(e2e.Base):
         self.expected, self.edited = dict(self.tracked), False
         what = self.crash(["--apply"], n)
         where = f"forward point {n}/{len(self.points)} ({what})"
+        late = False
         if edits:
+            late = "render" in ((self.journal_or_none() or {}).get("done") or [])
             self.owner_edits()
-            where += " + the owner's edits"
+            where += " + the owner's edits" + (" (after the render)" if late else "")
         crashed = self.snapshot("crashed")
         for then in ("resume", "rollback"):
             self.back_to(crashed)
             with self.subTest(where=where, then=then):
                 try:
                     if then == "resume":
-                        self.resume(where)
+                        self.resume(where, late)
                         if chain:
                             self.rollback(where + " → rollback")
                     else:

@@ -37,6 +37,19 @@ class Gate(tf.FaultBase):
             self.every_way(n, found, chain=True, edits=True)
         self.assertEqual(found, [])
 
+    def test_an_owners_file_that_isnt_utf8_is_refused_by_name(self):
+        """Nothing could write it back byte for byte: the preflight names it and nothing moves."""
+        h = self.home
+        f = h / f".{tf.OLD}" / "config" / "notes.md"
+        f.write_bytes(b"caf\xe9 " + str(h / tf.OLD).encode() + b"/docs\n")
+        rc, out = self.run_cli("--apply")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn(str(f), out)
+        self.assertIn("UTF-8", out)
+        self.assertTrue((h / tf.OLD).is_dir() and not (h / tf.OLD).is_symlink(), "nothing moved")
+        self.assertEqual(self.differing(), [])
+        self.assertEqual(f.read_bytes(), b"caf\xe9 " + str(h / tf.OLD).encode() + b"/docs\n")
+
 
 if __name__ == "__main__":
     unittest.main()

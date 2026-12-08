@@ -68,6 +68,12 @@ class Refresh(unittest.TestCase):
         self.assertEqual(runtime_claude.user_refresh(True), [], "current: nothing to do")
         self.assertEqual(list(self.tmp.iterdir()), [self.f], "no temp file left")
 
+    def test_a_rewrite_keeps_the_files_line_endings(self):
+        self.f.write_bytes(json.dumps(self.installed(timeout=86400), indent=2).replace("\n", "\r\n").encode())
+        self.assertTrue(runtime_claude.user_refresh(True))
+        raw = self.f.read_bytes()
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), raw[:200])
+
     def test_current_settings_are_not_rewritten_for_their_formatting(self):
         self.write(self.installed())
         before = self.f.read_text()

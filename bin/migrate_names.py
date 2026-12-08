@@ -782,10 +782,10 @@ def _settings_file(j: dict) -> pathlib.Path:
 
 def _rewrite_settings(j: dict, pairs: list[tuple[str, str]]) -> None:
     f = _settings_file(j)
-    text = f.read_text()
+    text = inv.read_owned(f)
     new = mp.rewrite(text, pairs)
     if new != text:
-        hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+        inv.write_owned(f, new, mode=os.stat(f).st_mode & 0o7777)
     hubconf._cfg = None
 
 
@@ -817,9 +817,9 @@ def undo_folder(j: dict, key: str) -> None:
         os.rename(e["new"], e["old"])
     f = _settings_file(j)
     if f.exists():
-        text = f.read_text()
+        text = inv.read_owned(f)
         if (new := mp.rewrite(text, [(e["new"], e["old"])])) != text:
-            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+            inv.write_owned(f, new, mode=os.stat(f).st_mode & 0o7777)
     hubconf._cfg = None
     save(j)
 
@@ -859,9 +859,9 @@ def do_settings(j: dict) -> None:
         # changes the old one, and the owner may have since: schedulectl set-model between a stop and --resume), the
         # old file goes if it is still there, and both names are committed (a deletion not committed yet included)
         if old.exists():
-            text = old.read_text()
+            text = inv.read_owned(old)
             if not new.exists():
-                hubconf.write_atomic(new, mp.rewrite(text, pairs), mode=os.stat(old).st_mode & 0o7777)
+                inv.write_owned(new, mp.rewrite(text, pairs), mode=os.stat(old).st_mode & 0o7777)
             stop_point("settings:written")
             old.unlink()
             stop_point("settings:removed")
@@ -893,12 +893,12 @@ def undo_settings(j: dict) -> None:
     old, new = cfg / old_name, cfg / names.new("config_file")
     back = [(n, o) for o, n in rollback_pairs(j)]
     if s.get("new") and new.exists():
-        hubconf.write_atomic(old, mp.rewrite(new.read_text(), back), mode=os.stat(new).st_mode & 0o7777)
+        inv.write_owned(old, mp.rewrite(inv.read_owned(new), back), mode=os.stat(new).st_mode & 0o7777)
         new.unlink()
     elif old.exists():
-        text = old.read_text()
+        text = inv.read_owned(old)
         if (turned := mp.rewrite(text, back)) != text:
-            hubconf.write_atomic(old, turned, mode=os.stat(old).st_mode & 0o7777)
+            inv.write_owned(old, turned, mode=os.stat(old).st_mode & 0o7777)
     else:
         return
     hubconf._cfg = None
@@ -1139,9 +1139,9 @@ def _git_configs(j: dict, pairs, back: bool = False) -> None:
         f = f if f.is_file() else None
         if f is None:
             continue
-        text = f.read_text()
+        text = inv.read_owned(f)
         if (new := mp.rewrite(text, pairs)) != text:
-            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+            inv.write_owned(f, new, mode=os.stat(f).st_mode & 0o7777)
     # the config repo's hooks path: the value it had before (or none) journalled before it is set; back, that value
     cfg = hubconf.config_dir()
     if not (cfg / ".git").is_dir():
@@ -1193,6 +1193,9 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                 say(f"    {r.get('runtime')}: {r.get('file', '')}  {r['from']} -> {r['to']}")
             if ask(_("move them?")):
                 done_["folder_entries"] = True   # journalled before the act: a rollback undoes what may have begun
+                # and the files holding them, in the same save: a --resume after the move finds none pending (below)
+                done_["entry_files"] = sorted(set(done_.get("entry_files") or [])
+                                              | {r["file"] for r in pending if r.get("file")})
                 save(j)
                 errs = []
                 runtime_ports.folder_moved(o, n, user_files=True, errors=errs)
@@ -1235,6 +1238,10 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                 say(f"    {f}")
             if ask(_("put them back?")):
                 put_back = []
+                # as the migration left them: turned back, each must be byte for byte what it was before (checked once
+                # the update has run too). One changed since can't be held to that: its paths are turned back, said
+                as_left = {f for f, rec in changed.items()
+                           if rec.get("after") and not rec.get("changed") and _sha_file(pathlib.Path(f)) == rec["after"]}
                 for f, rec in changed.items():
                     p = pathlib.Path(f)
                     if not p.is_file():
@@ -1242,7 +1249,7 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                         continue
                     if "after" not in rec:
                         say(_("  {file}: the migration stopped while changing it; its paths are turned back", file=f))
-                    elif _sha_file(p) != rec["after"]:
+                    elif _sha_file(p) != rec["after"] or rec.get("changed"):
                         say(_("  {file} changed since the migration: its paths are turned back all the same", file=f))
                     if (why := rewrite_user_file(p, pairs_for(f))):
                         say(_("  ✗ {what}", what=why))
@@ -1251,6 +1258,11 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                         put_back.append(f)
                 if not (bad := user_update(left)):
                     for f in put_back:
+                        if f in as_left and _sha_file(pathlib.Path(f)) != changed[f].get("before"):
+                            why = _("{file}: not as it was before the migration; look at it by hand", file=f)
+                            say(_("  ✗ {what}", what=why))
+                            left.append(why)
+                            continue   # kept in the journal: --verify and a --rollback again still see it
                         changed.pop(f)
                     save(j)
             else:
@@ -1266,7 +1278,11 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             # stopped inside this keeps the first hash taken; the rollback's rewrite doesn't need it.
             files = list(dict.fromkeys([*hit_files, *runtime_ports.settings_files()]))
             for f in files:
-                changed.setdefault(f, {"before": _sha_file(pathlib.Path(f))})
+                rec = changed.setdefault(f, {"before": _sha_file(pathlib.Path(f))})
+                if rec.get("after") and _sha_file(pathlib.Path(f)) not in (rec["before"], rec["after"]):
+                    # changed by the owner since the stop: the update writes more than paths (Codex's trust), so what
+                    # it had can't be made again from it; the rollback turns its paths back and says so
+                    rec["changed"] = True
             done_["user_settings"] = changed
             save(j)
             bad = user_update(left)
@@ -1295,11 +1311,22 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
         if ask(_("register it again?")):
             if not back:
                 done_["mcp"] = sorted(set(moved) | set(moves))
-                # the command each was registered with (its words only: no environment), for the rollback to register
-                # the old name with again exactly as the owner had it
+                # the command each was registered with (its words only), for the rollback to register the old name with
+                # again as the owner had it. Never a value the platform shouldn't keep: a registration with its own
+                # environment or folder (their values aren't journalled, and the tool's add can't take them back
+                # whole), or with words that look like a secret, is named for the owner to set again by hand
                 words = done_.setdefault("mcp_words", {})
+                by_hand = set(done_.get("mcp_by_hand") or [])
                 for rt in moves:
-                    words.setdefault(rt, mcp_words(rt, src))
+                    if rt in words:
+                        continue
+                    reg = mcp_registration(rt, src) or {}
+                    w = list(reg.get("words") or [])
+                    secret = _secret_like(w)
+                    words[rt] = None if secret else w
+                    if secret or reg.get("env_values") or reg.get("cwd"):
+                        by_hand.add(rt)
+                done_["mcp_by_hand"] = sorted(by_hand)
                 save(j)
 
             def one_done(rt: str):
@@ -1308,8 +1335,15 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                     save(j)
             # back: the owner's command as it was. A new path in it is the migration's own (the preflight refused while
             # a user-level file named one), so it is turned back
-            words = {rt: [mp.rewrite(w, pairs) for w in ws] for rt, ws in (done_.get("mcp_words") or {}).items()}
+            words = {rt: [mp.rewrite(w, pairs) for w in ws] for rt, ws in (done_.get("mcp_words") or {}).items()
+                     if ws}
             for why in mcp_register_again(moves, src, dst, one_done, words if back else {}):
+                say(_("  ✗ {what}", what=why))
+                left.append(why)
+            for rt in sorted(set(done_.get("mcp_by_hand") or []) & set(moves)):
+                why = _("{tool}: the MCP server registered as {old} had its own environment, folder or arguments the "
+                        "platform doesn't keep; it is registered as {new} without them: set them again by hand",
+                        tool=rt, old=src, new=dst)
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
         else:
@@ -1351,13 +1385,18 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                 # journalled by a run that stopped, and changed since (by the owner, or never written): what the owner
                 # had is the first text with the owner's lines since, each line the migration wrote put back by
                 # position. Never the first text alone, which a rollback would write over the owner's new lines
-                had[str(f)] = _align_back(text, had[str(f)],
-                                          _written_by_migration(str(f), had[str(f)], pairs, wrote.get(str(f))), [])[0]
+                had[str(f)], mine, alike = _align_back(
+                    text, had[str(f)], _written_by_migration(str(f), had[str(f)], pairs, wrote.get(str(f))),
+                    _needles([(n, o) for o, n in pairs]))
+                if mine or alike:
+                    # the owner's own lines naming a new path, or two lines the rewrite made alike: kept in what the
+                    # owner had, so a rollback writing it back would leave them as they are; named then (undo_owner_files)
+                    rw.setdefault("owner_kept", {})[str(f)] = {"mine": mine, "alike": alike}
             else:
                 had.setdefault(str(f), text)
             wrote[str(f)] = _sha(new)
             save(j)
-            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+            inv.write_owned(f, new, mode=os.stat(f).st_mode & 0o7777)
             if f.is_relative_to(cfg):
                 changed_cfg.append(str(f.relative_to(cfg)))
         else:
@@ -1399,9 +1438,13 @@ def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
             # rewritten by the migration (its hash after may be missing: the run stopped before it was journalled),
             # or changed since: every new path turned back, which is safe because the preflight refused while any of
             # these files named one before the migration
-            if rec.get("after") and _sha_file(p) != rec["after"]:
+            as_left = bool(rec.get("after")) and _sha_file(p) == rec["after"]
+            if rec.get("after") and not as_left:
                 say(_("  {file} changed since the migration: its paths are turned back all the same", file=p))
             why = rewrite_user_file(p, pairs)
+            if not why and as_left and _sha_file(p) != rec.get("before"):
+                # as the migration left it, turned back: byte for byte what it was, or named (never called done)
+                why = _("{file}: not as it was before the migration; look at it by hand", file=p)
             if why:
                 say(_("  ✗ {what}", what=why))
                 left.append(why)
@@ -1421,7 +1464,10 @@ def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
     if not ask(_("change them?")):
         return [str(f) for f in files]
     for f in files:   # journalled before the act: a rollback undoes what may have begun
-        tf.setdefault(str(f), {"before": _sha_file(f)})
+        if str(f) in tf:
+            _rebase_before(f, tf[str(f)], pairs)
+        else:
+            tf[str(f)] = {"before": _sha_file(f)}
     done_["tool_files"] = tf
     save(j)
     for f in files:
@@ -1436,6 +1482,23 @@ def project_tool_files(j: dict, pairs, back: bool) -> list[str]:
             tf[str(f)]["after"] = _sha_file(f)
             save(j)   # each as it is done: a stop before the next keeps what this one is
     return left
+
+
+def _rebase_before(f: pathlib.Path, rec: dict, pairs) -> None:
+    """A project's tool file journalled by a run that stopped, not as it was before (rewritten, perhaps changed by the
+    owner since, or changed by the owner and never rewritten): what it was before is now its text with the new paths
+    turned back, byte for byte as the rollback turns it back (the migration's rewrite of such a file is its paths only,
+    and none named a new path before: the preflight), so the owner's change since is what a rollback is checked
+    against. Its hash after is taken again once rewritten."""
+    now = _sha_file(f)
+    if now is None or now == rec.get("before"):
+        return
+    try:
+        text = inv.read_owned(f)
+    except (OSError, UnicodeDecodeError):
+        return
+    rec["before"] = _sha(mp.rewrite(text, [(n, o) for o, n in pairs]))
+    rec.pop("after", None)
 
 
 def entry_errors(errs: list[dict]) -> list[str]:
@@ -1469,13 +1532,29 @@ def undo_owner_files(j: dict) -> list[str]:
     pairs = rollback_pairs(j)
     back = [(n, o) for o, n in pairs]
     left = []
+    for f, kept in (rw.get("owner_kept") or {}).items():
+        # what a --resume found the owner had changed in a file it had begun: those lines stay the owner's to look at
+        if kept.get("mine"):
+            left.append(_("{file}: your lines {lines} name a new path; change them by hand",
+                          file=mp.rewrite(f, back), lines=", ".join(map(str, kept["mine"][:8]))))
+        if kept.get("alike"):
+            left.append(_("{file}: the migration made two of your lines alike and you changed the file since; check "
+                          "those lines by hand", file=mp.rewrite(f, back)))
     for f, before in (rw.get("owner_files") or {}).items():
         p = pathlib.Path(mp.rewrite(f, pairs))
         if not p.exists():
             continue
-        now = p.read_text(newline="")   # its line endings as they are
+        try:
+            now = inv.read_owned(p)   # its bytes as they are, line endings included
+        except (OSError, UnicodeDecodeError) as e:
+            left.append(_("{file}: not turned back, it can't be read ({error}); change it by hand",
+                          file=mp.rewrite(str(p), back), error=getattr(e, "strerror", None) or type(e).__name__))
+            continue
         if _sha(now) == (rw.get("owner_written") or {}).get(f):
-            hubconf.write_atomic(p, before, mode=os.stat(p).st_mode & 0o7777)
+            inv.write_owned(p, before, mode=os.stat(p).st_mode & 0o7777)
+            if _sha_file(p) != _sha(before):
+                left.append(_("{file}: not as it was before the migration; look at it by hand",
+                              file=mp.rewrite(str(p), back)))
             continue
         # by position: each line still as the migration wrote it is put back as the owner had it (the same line of
         # before); a line the owner wrote or changed since is the owner's, left as it is and named while it names a
@@ -1494,7 +1573,7 @@ def undo_owner_files(j: dict) -> list[str]:
             continue
         say("".join(difflib.unified_diff(now.splitlines(True), turned.splitlines(True), str(p), str(p), n=0)))
         if ask(_("{file} changed since the migration; change it so?", file=p)):
-            hubconf.write_atomic(p, turned, mode=os.stat(p).st_mode & 0o7777)
+            inv.write_owned(p, turned, mode=os.stat(p).st_mode & 0o7777)
         else:
             left.append(mp.rewrite(str(p), back))   # where it is once the rollback has moved everything back
     return left
@@ -1530,7 +1609,7 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
     was left, said; None when written or nothing to do."""
     for _try in range(3):
         try:
-            text = f.read_text()
+            text = inv.read_owned(f)
         except (OSError, UnicodeDecodeError) as e:
             return _("{file}: not rewritten, it can't be read ({error}); change it by hand", file=f,
                      error=getattr(e, "strerror", None) or type(e).__name__)
@@ -1540,11 +1619,11 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
         if _duplicate(f, new):   # its why may quote a key of the user's: the file only is named
             return _("{file}: not rewritten, it would no longer read; change it by hand", file=f)
         try:
-            if f.read_text() != text:
+            if inv.read_owned(f) != text:
                 continue
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
-        hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+        inv.write_owned(f, new, mode=os.stat(f).st_mode & 0o7777)
         return None
     return _("{file}: not rewritten, it kept changing; run {cli} migrate-names --verify after changing it by hand",
              file=f, cli=names.current("cli"))
@@ -1585,7 +1664,9 @@ def mcp_moves(name: str) -> list[str]:
         regs = runtime_ports.mcp_registrations()
     except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
         return []
-    return sorted(rt for rt, got in regs.items() if isinstance(got, list) and any(r.get("name") == name for r in got))
+    # user scope only: the tool's add and remove act there, and a local or project one is the owner's, never moved
+    return sorted(rt for rt, got in regs.items()
+                  if isinstance(got, list) and any(r.get("name") == name and r.get("scope") == "user" for r in got))
 
 
 def _agenthub():
@@ -1598,14 +1679,39 @@ def _agenthub():
     return ah
 
 
-def mcp_words(runtime: str, name: str) -> list[str]:
-    """The command (and its arguments) of the user-level MCP server registered as name in runtime; [] if none."""
+def mcp_registration(runtime: str, name: str) -> dict | None:
+    """The user-level MCP server registered as name in runtime ({words, cwd, env_values, ...}); None if none."""
     try:
         got = runtime_ports.mcp_registrations().get(runtime)
     except Exception:   # noqa: BLE001 (a runtime that can't say is said by doctor)
-        return []
-    return next((list(r.get("words") or []) for r in got or [] if r.get("name") == name and r.get("scope") == "user"),
-                [])
+        return None
+    return next((r for r in got if isinstance(r, dict) and r.get("name") == name and r.get("scope") == "user"), None) \
+        if isinstance(got, list) else None
+
+
+def mcp_words(runtime: str, name: str) -> list[str]:
+    """The command (and its arguments) of the user-level MCP server registered as name in runtime; [] if none."""
+    return list((mcp_registration(runtime, name) or {}).get("words") or [])
+
+
+_SECRET_FLAGS = ("--header", "-H", "--token", "--api-key", "--apikey", "--key", "--secret", "--password", "--auth",
+                 "--authorization", "--bearer")
+
+
+def _secret_like(words: list[str]) -> bool:
+    """Whether any of an MCP registration's words could be a secret (never journalled): the value of a header or
+    token flag, a KEY=value, or a long token-like string with no path in it."""
+    import re
+    prev = ""
+    for w in words:
+        if prev in _SECRET_FLAGS or any(w.startswith(f + "=") for f in _SECRET_FLAGS if f.startswith("--")):
+            return True
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w):
+            return True
+        if "/" not in w and re.fullmatch(r"[A-Za-z0-9_+\-.=:]{24,}", w):
+            return True
+        prev = w
+    return False
 
 
 def mcp_register_again(runtimes: list[str], src: str, dst: str, one_done=lambda rt: None,
@@ -1634,7 +1740,9 @@ def mcp_register_again(runtimes: list[str], src: str, dst: str, one_done=lambda 
         for argv in steps:
             r = _child(argv, env=ah.agent_env(info), capture_output=True, text=True)
             if r.returncode != 0:
-                out.append(_("{tool}: {error}", tool=rt, error=(r.stderr or r.stdout).strip()[:200]))
+                # its output said only (it may quote the registration's arguments); the journal has the tool and code
+                say("  " + _("{tool}: {error}", tool=rt, error=(r.stderr or r.stdout).strip()[:300]))
+                out.append(_("{tool}: its MCP command ended with exit {code}", tool=rt, code=r.returncode))
                 break
         else:
             one_done(rt)
@@ -1694,7 +1802,7 @@ def new_paths_in(f: pathlib.Path, news) -> list[str]:
     """The paths in f under a new path (an entry's folder, a hook's script): the paths only, never the rest of a line."""
     import re
     try:
-        text = f.read_text()
+        text = inv.read_owned(f)
     except (OSError, UnicodeDecodeError):
         return []
     out = []
@@ -1727,9 +1835,9 @@ def do_render(j: dict, back: bool = False) -> None:
         if back:
             saved = (j.get("rewrites") or {}).get("wrappers", {}).get(str(w))
             if saved is not None and not w.exists():
-                hubconf.write_atomic(w, mp.rewrite(saved, pairs), mode=0o755)
+                inv.write_owned(w, mp.rewrite(saved, pairs), mode=0o755)
         elif w.is_file() and not w.is_symlink():
-            j.setdefault("rewrites", {}).setdefault("wrappers", {})[str(w)] = w.read_text()
+            j.setdefault("rewrites", {}).setdefault("wrappers", {})[str(w)] = inv.read_owned(w)
             save(j)
             w.unlink()
     units = Units()
@@ -1794,10 +1902,13 @@ def _rewrite_rules_blocks(ws: pathlib.Path, pairs) -> None:
         f = ws / n
         if not f.is_file() or f.is_symlink():
             continue
-        text = f.read_text()
+        try:
+            text = inv.read_owned(f)
+        except (OSError, UnicodeDecodeError):
+            continue   # refused by the preflight (unread); one made unreadable since is --verify's to name
         new = _in_blocks(text, lambda block: mp.rewrite(block, pairs))
         if new != text:
-            hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
+            inv.write_owned(f, new, mode=os.stat(f).st_mode & 0o7777)
 
 
 # ---------- step 5: start and verify ----------

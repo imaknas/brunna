@@ -575,10 +575,35 @@ Where the build differs from the text above, and why:
 - **The MCP registration again after a stop.** A registration under the new name already there isn't made again
   (the tool refuses a name it has), and a removal of one already gone isn't run. The forward run journals the old
   registration's command (`owners.mcp_words`, its words only), and the rollback registers the old name with it, its
-  new paths turned back, so the owner's registration comes back as it was, not as this release would make it. The
+  new paths turned back, so the owner's registration comes back with its own command, not this release's. The
   files holding the coding agents' per-folder entries are journalled (`owners.entry_files`): a `--resume` after the
   entries moved found none pending and rewrote the checkout's paths in the rest of `~/.claude.json` (the MCP
   server's command among them), which a run that didn't stop leaves.
+- **Byte for byte.** Every file the migration reads to change or turn back (an owner's, a project's tool file, a
+  user-level file, a rules file's block, the platform's own settings, a wrapper) goes through one pair,
+  `names_inventory.read_owned` / `write_owned`: strict UTF-8 with the line endings as they are, written back as those
+  bytes. The user-level and tool files went through `read_text()`, which turned CRLF into LF both ways, and the
+  inventory decoded with `errors="replace"`, so a Latin-1 or Big5 owner's file lost its bytes going forward and the
+  journalled text before had lost them too; both still said `rolled-back`. A file that isn't UTF-8 is now unread, and
+  the fresh preflight refuses it by name (the rule for a file it can't read). Claude Code's `user_refresh` keeps the
+  file's line endings, as Codex's already did. After a rollback turns back a hash-tracked file (a tool file, a
+  user-level file) that was as the migration left it, its hash must be the one before, or it is named and stays in the
+  journal: never called done. One changed since can't be held to that; it is turned back and said. A project's tool
+  file found by a `--resume` not as it was before has its hash before taken again as its text with the new paths
+  turned back (its rewrite is paths only), so an owner's change between the stop and the resume is what the rollback
+  is checked against. A user-level file the owner changed then can't be made again that way (the update writes more
+  than paths: Codex's trust), so it is marked changed and the rollback turns it back and says so. The lines a resume
+  kept as the owner's in an owner's file (a new path named, two lines made alike) are journalled
+  (`rewrites.owner_kept`) and named by the rollback, which writes that text back whole.
+- **The MCP registration's environment, folder and secrets.** Only user scope is moved, both ways (`mcp_moves`): a
+  local or project registration under the old name is the owner's, never moved or made at user scope. The adapters
+  give an environment's values without their keys, so neither is journalled, and the tool's add can't take them back
+  whole: a registration with its own environment or folder is registered under the other name without them and named
+  for the owner to set again, forward and back (`owners.mcp_by_hand`). So the rollback's "as it was" is the command's
+  words only. Words that could be a secret (a header or token flag's value, a `KEY=value`, a long token-like string)
+  aren't journalled either: that registration comes back with this release's command, named the same way. A failed
+  `mcp add|remove` journals the runtime and exit code only; its output is said. The files holding the per-folder
+  entries (`owners.entry_files`) are saved in the same save as `folder_entries`, before the entries move.
 - **The first stop refused, a unit not started again**: `undo_stop` says each unit that doesn't start, and the journal
   isn't closed as `rolled-back` while one is down (`--rollback` starts it). A `sync-local-setup` that fails in the
   render back is journalled by project and exit code only; its output is said, never journalled.
@@ -607,7 +632,8 @@ Where the build differs from the text above, and why:
   call of a tool (a commit, `sync-local-setup`, an MCP registration); a child that reached the n-th ends its parent
   as soon as it returns. One inside another (a save's own write) isn't a point of its own; `0` only counts them.
   `tests/test_migrate_names_faults.py` (slow: `BRUNNA_MIGRATE_FAULTS=all`, or a step) kills a forward `--apply` at
-  each point on one fixture (an owner's file, a project's own tool file, both coding agents' user-level hooks, the
+  each point on one fixture (an owner's file and a project's own tool file with CRLF line endings, a user-level file
+  with CRLF (Claude Code's folder marketplace), both coding agents' user-level hooks, the
   MCP server registered under the old name through a stand-in `claude` command, units, a bus), each crash checked to
   be the counted run's same point, and then both resumes it (verified, every unit running, the hooks current and
   trusted, the tool file and the MCP registration as the migration makes them) and rolls it back (`rolled-back`, exit
@@ -615,10 +641,13 @@ Where the build differs from the text above, and why:
   MCP server under the old name with its own command, the tracked files byte for byte as they were, Claude Code's
   `~/.claude.json` by its content since both ways rewrite it as Claude Code writes it). Every third point has the
   owner's edits between the crash and the next run (a line in the owner's file, a key in the tool file: both
-  survive), every fifth a chain through the resume to a rollback; one run answers no to the owner's files. It kills a
+  survive; made after the render, whose questions about them were answered, their old paths are the owner's and the
+  resume ends unverified naming both files, never rewriting them unasked), every fifth a chain through the resume to
+  a rollback; one run answers no to the owner's files. It kills a
   `--rollback` at each of its points, then runs it again. Five fixed points that cover the windows (inside the child
   between Codex's `hooks.json` and `config.toml`, between the MCP registrations, the owner's file's write, the tool
-  file's write unjournalled, a link of the render) run in the gate: `tests/test_migrate_names_faults_gate.py`.
+  file's write unjournalled, a link of the render) run in the gate: `tests/test_migrate_names_faults_gate.py`, with an
+  owner's file that isn't UTF-8, which the preflight refuses by name.
 - **The test's interruptions.** `BRUNNA_MIGRATE_STOP_AT=<step>` (or `settings:written`, `settings:removed`,
   `instance:renamed`, `instance:link`, `checkout:renamed`, `venv:built`) ends the process there, honoured only under a
   HOME that isn't the account's. `tests/migrate_fixture.py` builds the v0.7 instance; `tests/test_migrate_names_e2e.py`,

@@ -2482,9 +2482,11 @@ def user_refresh(apply: bool) -> list[str]:
     if not path.is_file() or path.is_symlink():
         return []
     try:
-        before = json.loads(path.read_text())
+        raw = path.read_bytes().decode("utf-8")
+        before = json.loads(raw)
     except (OSError, ValueError):
         return []
+    nl = "\r\n" if "\r\n" in raw else "\n"   # the file's own line endings kept
     try:
         if not _has_worktree_hooks(before):
             return []
@@ -2496,7 +2498,7 @@ def user_refresh(apply: bool) -> list[str]:
     if apply:
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
         try:
-            tmp.write_text(json.dumps(after, indent=2, ensure_ascii=False) + "\n")
+            tmp.write_bytes((json.dumps(after, indent=2, ensure_ascii=False) + "\n").replace("\n", nl).encode())
             os.chmod(tmp, path.stat().st_mode & 0o7777)
             os.replace(tmp, path)
         finally:

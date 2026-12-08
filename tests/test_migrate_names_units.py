@@ -311,6 +311,9 @@ class JournalledFirst(Base):
                 self.assertRaises(KeyboardInterrupt):
             mn.owners_class(self.j(), [(self.o, self.n)], False)
         self.assertTrue(self.saved()["owners"]["folder_entries"])
+        # and the files holding them, in the same save: a --resume finds none pending, and would rewrite the
+        # checkout's path in the rest of such a file
+        self.assertEqual(self.saved()["owners"]["entry_files"], ["f"])
 
     def test_the_user_settings(self):
         f = self.tmp / "settings.json"
@@ -1044,6 +1047,24 @@ class Preflight(Base):
         rebuilt = next(w for w in why if "/w/beta/.codex/config.toml" in w)
         self.assertNotEqual(own.replace("/w/alpha/CLAUDE.local.md", ""), rebuilt.replace("/w/beta/.codex/config.toml", ""))
 
+    def test_a_file_that_isnt_utf8_refuses(self):
+        """An owner's file that isn't UTF-8 couldn't be written back as it was: unread, so the preflight names it."""
+        f = self.tmp / "notes.md"
+        f.write_bytes(b"caf\xe9 /h/agent-hub/bin\n")
+        hits = mn.inv._file_hits(f, "owner's", mn._needles([("/h/agent-hub", "/h/brunna")]))
+        plan = {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}, "settings": {}, "venv": {}}
+        with mock.patch.object(mn.owner_terminal, "refusal", return_value=None), \
+                mock.patch.object(mn, "_git", return_value=subprocess.CompletedProcess([], 0, "main\n", "")), \
+                mock.patch.object(mn.inv, "moving", return_value=[("checkout", "/h/agent-hub", "/h/brunna")]), \
+                mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
+                mock.patch.object(mn, "sessions_open", return_value=[]), \
+                mock.patch.object(mn, "still_running", return_value=[]), \
+                mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
+                mock.patch("runtime_ports.settings_files", return_value=[]):
+            why = mn.preflight(plan, hits, fresh=True)
+        self.assertTrue(any(str(f) in w and "UTF-8" in w for w in why), why)
+
     def test_hooks_behind_or_untrusted_refuse_before_anything_moves(self):
         why = self.preflight([], behind=["codex: config.toml is a link"])
         self.assertTrue(any("config.toml is a link" in w for w in why), why)
@@ -1305,13 +1326,13 @@ class McpRegistration(Base):
 
     def test_the_rollback_leaves_a_runtime_registered_under_the_new_name_before_the_migration(self):
         self.with_codex()
-        before = {"claude": [{"name": names.old("cli")}], "codex": [{"name": names.new("cli")}]}
+        before = {"claude": [{"name": names.old("cli"), "scope": "user"}], "codex": [{"name": names.new("cli"), "scope": "user"}]}
         with mock.patch("runtime_ports.mcp_registrations", return_value=before), \
                 mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=False)
         self.assertEqual(self.j["owners"]["mcp"], ["claude"], "only what it moves is journalled")
         self.ran.clear()
-        after = {"claude": [{"name": names.new("cli")}], "codex": [{"name": names.new("cli")}]}
+        after = {"claude": [{"name": names.new("cli"), "scope": "user"}], "codex": [{"name": names.new("cli"), "scope": "user"}]}
         with mock.patch("runtime_ports.mcp_registrations", return_value=after), \
                 mock.patch.object(mn, "ask", return_value=True):
             mn.owners_class(self.j, [], back=True)
@@ -1320,13 +1341,209 @@ class McpRegistration(Base):
     def test_a_rollback_that_stops_partway_keeps_what_is_left_to_put_back(self):
         self.with_codex()
         self.j["owners"] = {"mcp": ["claude", "codex"]}
-        both = {"claude": [{"name": names.new("cli")}], "codex": [{"name": names.new("cli")}]}
+        both = {"claude": [{"name": names.new("cli"), "scope": "user"}], "codex": [{"name": names.new("cli"), "scope": "user"}]}
         self.ah.fail = "codex"
         with mock.patch("runtime_ports.mcp_registrations", return_value=both), \
                 mock.patch.object(mn, "ask", return_value=True):
             left, _cfg = mn.owners_class(self.j, [], back=True)
         self.assertTrue(left)
         self.assertEqual(self.j["owners"]["mcp"], ["codex"], "claude is back; codex is still to put back")
+
+    def test_a_registration_with_its_own_environment_or_folder_is_named_and_none_of_it_journalled(self):
+        """The adapters give an environment's values, never its keys: not journalled, and the registration under the
+        other name is made without them, so it is named for the owner both ways."""
+        own = {"name": names.old("cli"), "scope": "user", "words": ["/h/co/bin/py", "mcp"],
+               "env_values": ["sk-VALUE"], "cwd": "/h/somewhere"}
+        with mock.patch("runtime_ports.mcp_registrations", return_value={"claude": [own]}), \
+                mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=False)
+        self.assertNotIn("sk-VALUE", json.dumps(self.j))
+        self.assertNotIn("/h/somewhere", json.dumps(self.j))
+        self.assertEqual(self.j["owners"]["mcp_by_hand"], ["claude"])
+        self.assertTrue(any("claude" in x and names.old("cli") in x for x in left), left)
+        with self.regs(names.new("cli")), mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=True)
+        self.assertTrue(any("claude" in x and names.new("cli") in x for x in left), left)
+
+    def test_words_that_look_like_a_secret_are_never_journalled(self):
+        for words in (["npx", "srv", "--header", "Authorization: Bearer abc"], ["srv", "API_KEY=abc"],
+                      ["srv", "--token=abc"], ["srv", "ghp_0123456789abcdefghijklmnopqrstuv"]):
+            self.j = {"plan": {"checkout": {"old": "/x", "new": None}, "projects": []}, "answers": {}, "done": []}
+            reg = {"name": names.old("cli"), "scope": "user", "words": words}
+            with mock.patch("runtime_ports.mcp_registrations", return_value={"claude": [reg]}), \
+                    mock.patch.object(mn, "ask", return_value=True):
+                mn.owners_class(self.j, [], back=False)
+            self.assertEqual(self.j["owners"]["mcp_words"], {"claude": None}, words)
+            self.assertEqual(self.j["owners"]["mcp_by_hand"], ["claude"], words)
+        # back: registered with this release's command, and named
+        self.ran.clear()
+        with self.regs(names.new("cli")), mock.patch.object(mn, "ask", return_value=True):
+            left, _cfg = mn.owners_class(self.j, [], back=True)
+        self.assertEqual(self.ran[0], ["claude", "mcp", "add", names.old("cli"), "--", "cli", "mcp"])
+        self.assertTrue(left)
+
+    def test_the_tools_output_is_said_and_never_journalled(self):
+        self.ah.fail = "add"
+        said = []
+        with self.regs(names.old("cli")), mock.patch.object(mn, "ask", return_value=True), \
+                mock.patch.object(mn, "say", side_effect=said.append):
+            left, _cfg = mn.owners_class(self.j, [], back=False)
+        self.assertFalse(any("refused" in x for x in left), left)
+        self.assertTrue(any("exit 1" in x for x in left), left)
+        self.assertTrue(any("refused" in x for x in said), said)
+
+    def test_a_registration_of_another_scope_is_neither_moved_nor_made(self):
+        """A local (per-folder) registration under the old name: the tool's add and remove act on the user's, so it
+        is never asked about, and a rollback never makes one at user scope for it."""
+        local = {"claude": [{"name": names.old("cli"), "scope": "local", "folder": "/w/a"}]}
+        with mock.patch("runtime_ports.mcp_registrations", return_value=local), \
+                mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
+            self.assertEqual(mn.owners_class(self.j, [], back=False), ([], []))
+        self.assertEqual(self.ran, [])
+        self.j["owners"]["mcp"] = ["claude"]
+        both = {"claude": [{"name": names.new("cli"), "scope": "local", "folder": "/w/a"}]}
+        with mock.patch("runtime_ports.mcp_registrations", return_value=both), \
+                mock.patch.object(mn, "ask", side_effect=AssertionError("asked")):
+            mn.owners_class(self.j, [], back=True)
+        self.assertEqual(self.ran, [])
+
+
+class ByteForByte(unittest.TestCase):
+    """What the migration changes in a file of the owner's comes back byte for byte: line endings, and bytes that
+    aren't UTF-8 (such a file is refused instead: nothing could write it back)."""
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "cfg").mkdir()
+        # owners_class forward reads the config folder and the checkout's rules files: never the test's own tree
+        for p in (mock.patch.object(mn, "say"), mock.patch.object(mn, "ask", return_value=True),
+                  mock.patch.object(mn, "save"),
+                  mock.patch.object(mn.hubconf, "config_dir", return_value=self.tmp / "cfg"),
+                  mock.patch.object(mn.hubconf, "MAIN", str(self.tmp)),
+                  mock.patch.object(mn, "_worktrees", return_value=[]),
+                  mock.patch.object(mn, "_commit_config", side_effect=AssertionError("a commit"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_crlf_user_or_tool_file_round_trips(self):
+        f = self.tmp / "settings.json"
+        orig = b'{\r\n  "hooks": {"x": "/old/place/bin/hook"},\r\n  "k": 1\r\n}\r\n'
+        f.write_bytes(orig)
+        self.assertIsNone(mn.rewrite_user_file(f, [("/old/place", "/new/place")]))
+        self.assertEqual(f.read_bytes(), orig.replace(b"/old/place", b"/new/place"))
+        self.assertIsNone(mn.rewrite_user_file(f, [("/new/place", "/old/place")]))
+        self.assertEqual(f.read_bytes(), orig)
+
+    def test_a_crlf_rules_block_and_settings_keep_their_line_endings(self):
+        begin, end = names.block(names.current("marker"))
+        rules = self.tmp / "CLAUDE.local.md"
+        orig = f"mine\r\n{begin}\r\nsee /old/place/x\r\n{end}\r\n".encode()
+        rules.write_bytes(orig)
+        with mock.patch.object(mn.runtime_ports, "rules_file_names", return_value=["CLAUDE.local.md"]):
+            mn._rewrite_rules_blocks(self.tmp, [("/old/place", "/new/place")])
+        self.assertEqual(rules.read_bytes(), orig.replace(b"/old/place", b"/new/place"))
+        settings = self.tmp / "hub.json"
+        settings.write_bytes(b'{\r\n "x": "/old/place"\r\n}\r\n')
+        with mock.patch.object(mn, "_settings_file", return_value=settings):
+            mn._rewrite_settings({}, [("/old/place", "/new/place")])
+        self.assertEqual(settings.read_bytes(), b'{\r\n "x": "/new/place"\r\n}\r\n')
+
+    def test_a_file_that_isnt_utf8_is_unread(self):
+        p = self.tmp / "notes.txt"
+        p.write_bytes(b"caf\xe9 /old/place/bin\n")
+        self.assertIsInstance(mn.inv._read_or_why(p), mn.inv.Unread)
+        hits = mn.inv._file_hits(p, "owner's", mn._needles([("/old/place", "/new/place")]))
+        self.assertEqual([h.get("unread") for h in hits], [True])
+        with self.assertRaises(UnicodeDecodeError):
+            mn.inv.read_owned(p)
+        self.assertIsNotNone(mn.rewrite_user_file(p, [("/old/place", "/new/place")]))
+        self.assertEqual(p.read_bytes(), b"caf\xe9 /old/place/bin\n")
+
+    def test_a_tool_file_not_back_to_its_bytes_is_named_and_kept(self):
+        """As the migration left it, turned back: it must hash to what it was before, or it is named and stays in
+        the journal (never popped as done)."""
+        f = self.tmp / "settings.json"
+        f.write_text('{"x": "/h/co2/y"}\n')
+        j = {"owners": {"tool_files": {str(f): {"before": mn._sha('{"x": "/h/co/y"}\r\n'),
+                                                "after": mn._sha_file(f)}}}}
+        left = mn.project_tool_files(j, [("/h/co2", "/h/co")], back=True)
+        self.assertTrue(any(str(f) in x for x in left), left)
+        self.assertIn(str(f), j["owners"]["tool_files"])
+
+    def test_an_owners_edit_to_a_tool_file_between_a_stop_and_the_resume_is_what_it_goes_back_to(self):
+        """The tool file was rewritten and journalled; the run stopped later, and the owner added a key naming an old
+        path. The resume rewrites it again: what it had before is now the owner's text, which the rollback puts back
+        byte for byte (not named as changed). Its hash after not journalled yet (stopped right after the write) is the
+        same."""
+        orig = '{"x": "/h/co/y"}\r\n'
+        for after in (True, False):
+            f = self.tmp / "settings.json"
+            f.write_bytes(mn.mp.rewrite(orig, [("/h/co", "/h/co2")]).encode())
+            rec = {"before": mn._sha(orig), **({"after": mn._sha_file(f)} if after else {})}
+            j = {"plan": {"projects": []}, "owners": {"tool_files": {str(f): rec}}}
+            f.write_bytes(b'{"x": "/h/co2/y", "mine": "/h/co/n"}\r\n')
+            with mock.patch.object(mn.inv, "tool_files", return_value=[(f, False)]):
+                self.assertEqual(mn.project_tool_files(j, [("/h/co", "/h/co2")], back=False), [])
+            self.assertEqual(f.read_bytes(), b'{"x": "/h/co2/y", "mine": "/h/co2/n"}\r\n')
+            self.assertEqual(mn.project_tool_files(j, [("/h/co2", "/h/co")], back=True), [], after)
+            self.assertEqual(f.read_bytes(), b'{"x": "/h/co/y", "mine": "/h/co/n"}\r\n')
+            self.assertEqual(j["owners"]["tool_files"], {})
+
+    def test_a_user_file_not_back_to_its_bytes_is_named_and_kept(self):
+        f = self.tmp / "settings.json"
+        f.write_text('{"x": "/h/co2/y"}\n')
+        j = {"plan": {"checkout": {"old": "/h/co", "new": None}, "projects": []}, "answers": {},
+             "owners": {"user_settings": {str(f): {"before": mn._sha('{"x": "/h/co/y"}\r\n'),
+                                                    "after": mn._sha_file(f)}}}}
+        with mock.patch.object(mn.runtime_ports, "settings_files", return_value=[str(f)]), \
+                mock.patch.object(mn, "user_update", return_value=False), \
+                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "project_tool_files", return_value=[]):
+            left, _cfg = mn.owners_class(j, [("/h/co2", "/h/co")], back=True)
+        self.assertEqual(f.read_text(), '{"x": "/h/co/y"}\n')
+        self.assertTrue(any(str(f) in x for x in left), left)
+        self.assertIn(str(f), j["owners"]["user_settings"])
+
+    def test_a_user_file_the_owner_changed_before_the_resume_isnt_held_to_its_first_bytes(self):
+        """The update writes more than paths (Codex's trust), so a user-level file the owner changed between a stop and
+        the resume can't have its text before made again: marked, and the rollback turns its paths back and says so
+        rather than naming it as not back."""
+        f = self.tmp / "config.toml"
+        f.write_text('x = "/h/co2/y"\n')
+        rec = {"before": mn._sha('x = "/h/co/y"\n'), "after": mn._sha_file(f)}
+        f.write_text('x = "/h/co2/y"\nmine = "/h/co/n"\n')
+        j = {"plan": {"checkout": {"old": "/h/co", "new": None}, "projects": []}, "answers": {},
+             "owners": {"user_settings": {str(f): dict(rec)}}}
+        with mock.patch.object(mn.runtime_ports, "settings_files", return_value=[str(f)]), \
+                mock.patch.object(mn.runtime_ports, "rules_file_names", return_value=[]), \
+                mock.patch.object(mn, "user_update", return_value=False), \
+                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "project_tool_files", return_value=[]):
+            mn.owners_class(j, [("/h/co", "/h/co2")], back=False)
+            self.assertTrue(j["owners"]["user_settings"][str(f)].get("changed"))
+            left, _cfg = mn.owners_class(j, [("/h/co2", "/h/co")], back=True)
+        self.assertEqual(f.read_text(), 'x = "/h/co/y"\nmine = "/h/co/n"\n')
+        self.assertEqual((left, j["owners"]["user_settings"]), ([], {}))
+
+    def test_a_resumes_kept_lines_are_named_by_the_rollback(self):
+        """Between a stop and the resume the owner added a line naming an old path and one naming a new path: the
+        resume rewrites the file, and what the owner had keeps both. The rollback writes that back whole, so the new
+        path line stays, and is named."""
+        f = self.tmp / "CLAUDE.local.md"
+        first = "local\nsee /h/co/docs\n"
+        pairs = [("/h/co", "/h/co2")]
+        f.write_text(mn.mp.rewrite(first, pairs) + "my own line /h/co/notes\nand /h/co2/new\n")
+        j = {"plan": {"projects": [], "checkout": {"old": "/h/co", "new": None}}, "answers": {}, "owners": {},
+             "rewrites": {"owner_files": {str(f): first},
+                          "owner_written": {str(f): mn._sha(mn.mp.rewrite(first, pairs))}}}
+        with mock.patch.object(mn.runtime_ports, "settings_files", return_value=[]), \
+                mock.patch.object(mn.runtime_ports, "rules_file_names", return_value=["CLAUDE.local.md"]), \
+                mock.patch.object(mn, "mcp_moves", return_value=[]), \
+                mock.patch.object(mn, "project_tool_files", return_value=[]):
+            mn.owners_class(j, pairs, back=False)
+        left = mn.undo_owner_files({"rollback_pairs": [["/h/co", "/h/co2"]], "rewrites": j["rewrites"]})
+        self.assertEqual(f.read_text(), first + "my own line /h/co/notes\nand /h/co2/new\n")
+        self.assertTrue(any(str(f) in x and "4" in x for x in left), left)
 
 
 class AppArmor(unittest.TestCase):
@@ -1891,7 +2108,7 @@ class ServiceManagerMissing(unittest.TestCase):
     def test_a_file_that_cant_be_read_isnt_a_crash_of_the_rewrite(self):
         f = self.tmp / "settings.json"
         f.write_text("{}")
-        with mock.patch.object(pathlib.Path, "read_text", side_effect=PermissionError(13, "Permission denied")):
+        with mock.patch.object(pathlib.Path, "read_bytes", side_effect=PermissionError(13, "Permission denied")):
             why = mn.rewrite_user_file(f, [("/a", "/b")])
         self.assertIn(str(f), why)
 

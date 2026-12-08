@@ -239,7 +239,22 @@ def _read_or_why(p: pathlib.Path) -> str | Unread | None:
             data = head + fh.read()
     except OSError as e:
         return Unread(_("not read: {error}", error=e.strerror or e))
-    return data.decode("utf-8", "replace")
+    try:
+        return data.decode("utf-8")   # strictly: a byte the migration couldn't write back as it was is never read past
+    except UnicodeDecodeError:
+        return Unread(_("not read: not UTF-8 text"))
+
+
+def read_owned(p: pathlib.Path) -> str:
+    """A file the migration reads to change or turn back (an owner's, a tool's, a user-level or rules file, the
+    platform's own settings): its bytes as strict UTF-8, line endings as they are, so that write_owned of the same text
+    gives the same bytes. OSError or UnicodeDecodeError when it can't be."""
+    return pathlib.Path(p).read_bytes().decode("utf-8")
+
+
+def write_owned(p: pathlib.Path, text: str, mode: int | None = None) -> None:
+    """text as the file's bytes, nothing translated (read_owned's inverse), written whole (hubconf.write_atomic)."""
+    hubconf.write_atomic(pathlib.Path(p), text.encode("utf-8"), mode=mode)
 
 
 def find(text: str, ndl) -> list[int]:
