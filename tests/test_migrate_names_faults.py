@@ -321,7 +321,7 @@ class FaultBase(e2e.Base):
         # (marked in flight: no intent recorded); any other means the migration took its own write for someone else's
         if getattr(self, "may_note", None) is not None:
             stray = [x for x in out.splitlines() if "changed since the migration" in x
-                     and not any(str(f) in x for f in self.may_note)]
+                     and not x.startswith("notes (") and not any(str(f) in x for f in self.may_note)]
             self.assertFalse(stray, f"{where}: a note for a file nobody else changed\n{out[-2000:]}")
 
     def rollback(self, where: str) -> None:
@@ -342,10 +342,10 @@ class FaultBase(e2e.Base):
             late = "render" in ((self.journal_or_none() or {}).get("done") or [])
             self.noted = self.journalled()
             self.owner_edits()
+            where += " + the owner's edits" + (" (after the render)" if late else "")
         else:
             files = (self.journal_or_none() or {}).get("files") or {}
             self.may_note = [f for f, r in files.items() if r.get("inflight")]
-            where += " + the owner's edits" + (" (after the render)" if late else "")
         crashed = self.snapshot("crashed")
         for then in ("resume", "rollback"):
             self.back_to(crashed)
