@@ -2494,7 +2494,8 @@ def user_refresh(apply: bool) -> list[str]:
         before = json.loads(raw)
     except (OSError, ValueError):
         return []
-    nl = "\r\n" if "\r\n" in raw else "\n"   # the file's own line endings kept
+    import user_file
+    nl = user_file.line_end(raw)   # the file's own line ends, CRLF only when all are
     try:
         if not _has_worktree_hooks(before):
             return []

@@ -9,6 +9,12 @@ import secrets
 import stat
 
 
+def line_end(text: str) -> str:
+    """The line end to write a file again in: CRLF only when the file's every line ends so, else LF (a file of mixed
+    ends written whole comes out LF, as it did before)."""
+    return "\r\n" if "\r\n" in text and text.count("\n") == text.count("\r\n") else "\n"
+
+
 def replace(path, text: str | bytes, mode: int | None = None) -> None:
     """mode: for a file that isn't there yet (else 0644 less the umask, as any new file's). Text is written as it is, its line
     ends too."""

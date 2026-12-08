@@ -74,6 +74,21 @@ class Refresh(unittest.TestCase):
         raw = self.f.read_bytes()
         self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), raw[:200])
 
+    def test_a_file_of_mixed_line_endings_is_written_with_lf(self):
+        """CRLF only when the file's every line ends so: one of mixed ends (an editor added a line) comes out LF, as
+        any other whole rewrite, never CRLF on every line."""
+        text = json.dumps(self.installed(timeout=86400), indent=2)
+        self.f.write_bytes(text.replace("\n", "\r\n", 1).encode())
+        self.assertTrue(runtime_claude.user_refresh(True))
+        self.assertNotIn(b"\r\n", self.f.read_bytes())
+
+    def test_the_line_end_rule(self):
+        import user_file
+        self.assertEqual(user_file.line_end("a\r\nb\r\n"), "\r\n")
+        self.assertEqual(user_file.line_end("a\r\nb\n"), "\n")
+        self.assertEqual(user_file.line_end("a\nb\n"), "\n")
+        self.assertEqual(user_file.line_end(""), "\n")
+
     def test_current_settings_are_not_rewritten_for_their_formatting(self):
         self.write(self.installed())
         before = self.f.read_text()
