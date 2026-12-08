@@ -226,6 +226,10 @@ class Readers(unittest.TestCase):
     def test_a_finding_beyond_the_rebuilds_baseline_marks_and_an_off_project_drops_its_job_marks(self):
         import git_fence
         on, since = {"p": self.gb.REBUILT}, {"p": "2026-12-08T09:00:00+00:00"}
+        # every mark is stamped before the scans below, whatever the clock says
+        clock = mock.patch.object(git_marks, "now", lambda: "2026-12-08T08:00:00+00:00")
+        clock.start()
+        self.addCleanup(clock.stop)
 
         def f(i, sha=None):
             return {"id": i, "kind": "key", "where": "workspace", "key": i, **({"sha": sha} if sha else {})}
