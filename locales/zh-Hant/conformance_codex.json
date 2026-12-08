@@ -22,7 +22,6 @@
  "the run with the run home's config didn't start: {error}": "用執行 home 的設定跑不起來:{error}",
  "the run's profile let through or refused the wrong things: {what}": "這次執行的 profile 放行或擋錯了:{what}",
  "the user's rc files ran for a platform run, or a snapshot kept what they export": "平台的執行跑了使用者的 rc 檔,或 snapshot 存下了它們匯出的變數",
- "{exe} isn't the native binary of an npm copy": "{exe} 不是 npm 安裝副本裡的原生執行檔",
  "{model}: {what}": "{model}:{what}",
  "tests nothing: the rc files didn't run with {what}": "什麼都沒測到:{what}時 rc 檔也沒跑",
  "the snapshot on": "打開 snapshot",
@@ -110,5 +109,6 @@
  "a bundled model has no slug": "內建的模型目錄裡有個模型沒有 slug",
  "the check's own turns made calls outside what was recorded as offered: {calls}": "檢查自己跑的那幾輪呼叫了沒有記為「有提供」的工具:{calls}",
  "the model {slug} was offered no tools in a turn": "模型 {slug} 在一輪裡沒有拿到任何工具",
- "what a turn is offered can't be recorded: {why}": "記錄不了一輪會拿到哪些工具:{why}"
+ "what a turn is offered can't be recorded: {why}": "記錄不了一輪會拿到哪些工具:{why}",
+ "{exe} isn't a copy installed by the platform (no record or npm lockfile)": "{exe} 不是平台安裝的副本(沒有紀錄,也沒有 npm 的 lockfile)"
 }

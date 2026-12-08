@@ -636,8 +636,8 @@ def agent_found(info: dict, name: str | None = None) -> pathlib.Path | None:
     nb = hubconf.nvm_bin()
     if nb and (nb / info["find"]).exists():
         return nb / info["find"]
-    w = shutil.which(info["find"]) or next((str(pathlib.Path(b) / info["find"]) for b in info.get("bins") or ()
-                                             if os.access(pathlib.Path(b) / info["find"], os.X_OK)), None)
+    w = shutil.which(info["find"]) or next((str(pathlib.Path(b).expanduser() / info["find"]) for b in info.get("bins") or ()
+                                             if os.access(pathlib.Path(b).expanduser() / info["find"], os.X_OK)), None)
     if w:
         return pathlib.Path(w)
     if name:
@@ -654,7 +654,7 @@ def agent_env(info: dict | None = None) -> dict:
     """The environment for the tools' own commands, run by name: nvm's default node first on PATH, then where the
     tool's installer puts it (info's bins), which a shell started before the install may not have yet."""
     head = [str(nb)] if (nb := hubconf.nvm_bin()) else []
-    head += [b for b in (info or {}).get("bins") or () if pathlib.Path(b).is_dir()]
+    head += [str(pathlib.Path(b).expanduser()) for b in (info or {}).get("bins") or () if pathlib.Path(b).expanduser().is_dir()]
     return {**os.environ, "PATH": ":".join([*head, os.environ.get("PATH", "")])} if head else dict(os.environ)
 
 
@@ -723,8 +723,8 @@ def install_agent(choice: str, presets: dict[str, dict]) -> bool:
 
 
 def install_blocker(choice: str) -> str | None:
-    """Why this machine can't install the runtime's checked copy (the adapter's install_blocker: no build for this
-    machine, or Codex's missing npm), or None."""
+    """Why this machine can't install the runtime's checked copy (the adapter's install_blocker: the vendor publishes no
+    build for this machine), or None."""
     import runtime_ports
     if choice not in runtime_ports.RUNTIMES:
         return None

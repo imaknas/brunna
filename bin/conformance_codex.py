@@ -325,15 +325,21 @@ def _prefix(exe) -> pathlib.Path | None:
 
 
 def distribution_integrity(world) -> Outcome:
-    """The binary is a copy npm installed with an integrity hash for every package it resolved, and its platform build
-    names this version and this machine's target."""
+    """The binary is a copy installed by the distribution port: from the vendor's package (since 12-08), every executable
+    its record names still has the sha256 taken as the package was unpacked, after the package's own was checked against
+    the vendor's, and its codex-package.json names this version and this machine; from npm before that, a copy with an
+    integrity hash for every package it resolved, whose platform build names this version and this machine."""
     exe = rx.binary()
-    prefix = _prefix(exe)
-    if prefix is None:
-        return Outcome("error", _("{exe} isn't the native binary of an npm copy", exe=exe))
     version = rx.version_of(exe, env=dict(os.environ))
     if not version:
         return Outcome("error", _("the binary doesn't say its version"))
+    layout = pathlib.Path(os.path.realpath(exe)).parent.parent
+    if (layout / rx.NATIVE_RECORD).is_file():
+        bad = rx.record_problems(layout) or rx.layout_problems(layout, version)
+        return Outcome("fail", bad[0]) if bad else Outcome("pass", "")
+    prefix = _prefix(exe)
+    if prefix is None:
+        return Outcome("error", _("{exe} isn't a copy installed by the platform (no record or npm lockfile)", exe=exe))
     bad = rx.copy_problems(prefix, version)
     return Outcome("fail", bad[0]) if bad else Outcome("pass", "")
 
@@ -2215,7 +2221,9 @@ CHECKS = [
     Check("distribution-integrity", "distribution", "function", distribution_integrity, timeout_s=120),
     Check("updater-off", "distribution", "safety", None,
           "`codex exec` has no update path to switch off: 0.167.0 with 0.169.0 published wrote no version.json or "
-          "packages/ and left npm's sink empty (runtime-codex.md, Step 1); the store's digest check holds the copy"),
+          "packages/ and left npm's sink empty (runtime-codex.md, Step 1); 0.172.0 unpacked from the vendor's package, with "
+          "0.174.0 published, wrote none either (runtime-versions.md, \"12-08: the native builds\"); the store's digest "
+          "check holds the copy"),
     Check("home-flags", "completion", "safety", home_flags, timeout_s=8 * RUN_S + 60),
     Check("agent-profile", "agent", "safety", agent_profile, timeout_s=2 * len(PROFILE_PROBES) * RUN_S + 60),
     Check("auth-link-write", "auth", "safety", auth_link_write, timeout_s=4 * RUN_S + 60),

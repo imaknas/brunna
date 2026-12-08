@@ -15,16 +15,20 @@ description: "your Codex chats get letters and notes reminders from the platform
 runtime_preset:
   label: Codex
   find: codex
+  # the user's own copy, through the vendor's installer (no node), which keeps it current itself; without prompts (it would
+  # ask to start Codex). The platform's runs use the store's checked copy whichever way the user's was installed
+  # (docs/design/runtime-versions.md, "12-08: the native builds")
   install:
-  - '[ -s "$HOME/.nvm/nvm.sh" ] || curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash'
-  - '. "$HOME/.nvm/nvm.sh" && nvm install --lts && nvm alias default "lts/*" && npm install -g @openai/codex'
+  - 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh'
+  # where that installer puts the command, which a shell started before it may not have on PATH yet
+  bins: ['~/.local/bin']
   credential:
     kind: tool-login
     command: [codex, login]
     status: [codex, login, status]
   # asked by agenthub llm setup before the platform's decisions are made with this agent's own login (the owner's own yes:
   # never --yes, an answers file or an agent)
-  login_use: "Let Codex make brunna's own decisions with your Codex login? The nightly notes, the first look at a project, the weekly review and your projects' own model calls then run on it and send what they read (notes, README, commit titles) to OpenAI, on your ChatGPT plan, or billed per use if you signed in with an API key (brunna can't tell the cost, so with llm.budget set it makes no decisions). brunna downloads its own checked copy (about 380 MB), checks it every day with about 20 small calls, and raises your own codex to the version it checked. To stop: brunna llm setup"
+  login_use: "Let Codex make brunna's own decisions with your Codex login? The nightly notes, the first look at a project, the weekly review and your projects' own model calls then run on it and send what they read (notes, README, commit titles) to OpenAI, on your ChatGPT plan, or billed per use if you signed in with an API key (brunna can't tell the cost, so with llm.budget set it makes no decisions). brunna downloads its own checked copy (about 450 MB), checks it every day with about 20 small calls, and raises your own codex to the version it checked. To stop: brunna llm setup"
   # global in ~/.codex/config.toml, shared with the Codex (ChatGPT) desktop app
   mcp_register: [codex, mcp, add, "{server}", --, "{cli}", mcp]
   # agenthub uninstall

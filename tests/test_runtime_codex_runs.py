@@ -215,11 +215,6 @@ class StoreDenied(unittest.TestCase):
 
 
 class Distribution(Temp):
-    def test_published_keeps_only_releases(self):
-        out = json.dumps(["0.169.0", "0.169.0-darwin-arm64", "0.170.0-alpha.1", "0.168.0"])
-        with mock.patch.object(rx.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, "")):
-            self.assertEqual(rx.published(), ["0.169.0", "0.168.0"])
-
     def lay_out(self, version="0.169.0", integrity=True, target=None):
         prefix = self.tmp / "copy"
         vendor = rx.vendor_folder(prefix)

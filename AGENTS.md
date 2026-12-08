@@ -428,8 +428,8 @@ memory tracking and runs nothing long-lived (most projects) needs nothing under 
   alerts when a service is not running.
   **node is managed only by nvm**: services and schedules use the nvm default version
   (`hubconf.nvm_bin()`, `$PLATFORM_PATH` in env); don't install node with Homebrew (the reason is in known-issues.md
-  "Settings, installs, credentials"). Claude Code's checked copy is the vendor's native build and needs no node; Codex's
-  is still installed with nvm's npm.
+  "Settings, installs, credentials"). The coding agents' checked copies need no node: Claude Code's is the vendor's native
+  build, Codex's the vendor's release package, each downloaded and checked against the vendor's sha256.
   **The coding agents' versions** (docs/design/runtime-versions.md): `brunna/update-runtimes` (nightly,
   `bin/update-runtimes.py`) keeps each runtime the platform uses on a checked copy in the store (`bin/runtime_store.py`,
   `<instance>/runtimes`): a new version is installed, run through its conformance checks (`bin/conformance.py`, the

@@ -113,8 +113,9 @@
   full path of the nvm default version (first in `LAUNCHD_PATH`; a service's env writes `$PLATFORM_PATH`), and
   render-services follows when nvm is upgraded.
   **Don't install node with Homebrew or install global CLIs with its npm** (that copy of claude stayed on an old version
-  and never updated once node was deleted). The platform's own Claude Code needs no node since 12-08: its checked copy is
-  the vendor's native build, downloaded and checked against the vendor's manifest (docs/design/runtime-versions.md).
+  and never updated once node was deleted). The platform's own Claude Code and Codex need no node since 12-08: their
+  checked copies are the vendors' native builds, downloaded and checked against the sha256 the vendor publishes
+  (docs/design/runtime-versions.md).
 - **Read the whole output of `brew install/uninstall`**: it autoremoves dependencies along the way, and `| tail -2`
   hides the "Uninstalling node…". Afterwards run `brew missing` to confirm nothing else broke; to keep a formula,
   `brew install` it once (marked installed on request, so autoremove won't delete it).

@@ -1254,7 +1254,8 @@ holds):
 **1. The ports `runtime_codex.py` gains.** Codex's syntax stays in the adapter; the neutral files get only the small
 additions named here.
 
-*a. distribution* (`latest`, `install`, `version_of`, `pin_env`, `MIN_VERSION`), as Claude's:
+*a. distribution* (`latest`, `install`, `version_of`, `pin_env`, `MIN_VERSION`), as Claude's. As built in Step 1, from npm;
+since 12-08 the copy is the vendor's release package, with no npm (runtime-versions.md, "12-08: the native builds"):
 - `PACKAGE = "@openai/codex"`. `latest()` is `npm view … version`. `published()` keeps only `X.Y.Z`: the package lists
   about 5,900 versions, most of them platform-suffixed builds (`0.169.0-darwin-arm64`) and alphas.
 - `install(version, folder)`: `npm install --prefix <folder> @openai/codex@<version> --save-exact`. It runs in a clean

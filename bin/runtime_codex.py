@@ -18,8 +18,9 @@ Ports (runtime_ports infers them from the functions below):
                .codex/config.toml, the permission profile rendered from the policy (Step 4 layer 1); confinement() checks
                per project and per turn that it is what loads; none is confined until the git broker's fence closes B1
                (unconfined(), the owner's decision 12-01)
-  distribution latest / published / install / version_of / pin_env / MIN_VERSION, executables: the store's copies, npm's
-               package installed into a prefix of its own, the native binary returned (Step 1)
+  distribution latest / publishes / install / version_of / pin_env / MIN_VERSION, executables: the store's copies, the
+               vendor's release package checked and unpacked into a folder of its own, the native binary returned (no
+               npm since 12-08)
   completion   complete / health: the platform's own runs on the store's checked copy, in a run home of their own
                (HOME_CONFIG), tool-free, checked before (prompt-input) and after (the rollout) against the pinned shape
   agent        run / describe: the judgment points that work in a copy of a memory branch (point_refusal), in a
@@ -3398,14 +3399,30 @@ import sys  # noqa: E402
 MIN_VERSION = "0.169.0"
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 NPM_SINK = ".npm-sink"
-# (sys.platform, machine) → (the platform package under @openai/, its target triple): the wrapper's optionalDependencies
+# (sys.platform, machine) → (npm's platform package under @openai/, the target triple the vendor's releases are named by)
 TARGETS = {("darwin", "arm64"): ("codex-darwin-arm64", "aarch64-apple-darwin"),
            ("darwin", "x86_64"): ("codex-darwin-x64", "x86_64-apple-darwin"),
            ("linux", "x86_64"): ("codex-linux-x64", "x86_64-unknown-linux-musl"),
            ("linux", "aarch64"): ("codex-linux-arm64", "aarch64-unknown-linux-musl")}
-# what a copy's runs execute besides the binary, relative to its vendor/<triple>/ folder
-OTHER_EXECUTABLES = ("bin/codex-code-mode-host", "codex-path/rg")
+# what a copy's runs may execute besides the binary, relative to its layout folder (the one holding codex-package.json: the
+# version folder of a copy from the vendor's package, vendor/<triple>/ of one npm installed before 12-08)
+OTHER_EXECUTABLES = ("bin/codex-code-mode-host", "bin/codex-exec-server", "codex-path/rg")
 LOGIN_VARS = ("OPENAI_API_KEY", "CODEX_API_KEY")   # an API key: billed per use, ahead of the ChatGPT login
+
+# The vendor's release service, which its own installer (chatgpt.com/codex/install.sh) reads before GitHub's:
+# <RELEASES>/channels/latest and <RELEASES>/releases/<version>/release.json name a release (tag_name rust-v<version>) and the
+# sha256 of each of its assets (digest; the same as GitHub's release of that tag, measured 12-08 on 0.172.0), a version it
+# doesn't have is a 404, and there is no list of versions. codex-package-<triple>.tar.gz is the package that installer
+# unpacks (bin/codex, its code-mode host and exec server, codex-path/rg, codex-resources/, codex-package.json), and
+# codex-package_SHA256SUMS the packages' sha256 again. The package's files are byte for byte the ones npm's platform package
+# holds under vendor/<triple>/ (0.172.0, darwin-arm64; the package adds the exec server), so npm was only the transport
+# (runtime-versions.md, "12-08: the native builds")
+RELEASES = "https://releases.openai.com/codex"
+SUMS_ASSET = "codex-package_SHA256SUMS"
+NATIVE_RECORD = "native.json"   # in the version folder: the package's sha256 and each executable's, taken as it was unpacked
+PACKAGE_MAX = 1 << 30   # a package larger than this isn't downloaded (0.174.0's is about 180 MB)
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_STORE_NAMES = frozenset({".lock", "installed.json", NATIVE_RECORD, ".version-home", ".package.part"})   # the store's own
 
 
 def _target() -> tuple[str, str] | None:
@@ -3419,13 +3436,12 @@ def _npm() -> str:
     return str(d / "npm") if d else "npm"
 
 
-def _npm_env(home=None) -> dict:
-    """npm's environment, built from nothing of the caller's: nvm's node on PATH, the store's cache, the language, and a
-    HOME (home: the install's own folder, where the candidate's code may run; else the user's, for npm view and the
-    user's own copy)."""
+def _npm_env() -> dict:
+    """npm's environment for raising the user's own nvm copy (install_global), built from nothing of the caller's: nvm's
+    node on PATH (npm is a `#!/usr/bin/env node` script), the store's cache, the user's HOME and the language."""
     import hubconf
     env = {"PATH": hubconf.LAUNCHD_PATH, "npm_config_cache": str(hubconf.runtimes_dir() / ".npm-cache"),
-           "HOME": str(home if home is not None else pathlib.Path.home())}
+           "HOME": str(pathlib.Path.home())}
     for k in ("LANG", "LC_ALL", "USER", "LOGNAME", "TMPDIR"):
         if os.environ.get(k):
             env[k] = os.environ[k]
@@ -3433,54 +3449,167 @@ def _npm_env(home=None) -> dict:
 
 
 def install_blocker() -> str | None:
-    """Why the store's copies of Codex can't be installed here, or None."""
-    import hubconf
+    """Why the store's copies of Codex can't be installed on this machine (the vendor publishes no build for it), or None.
+    Nothing else is needed: the copy is the vendor's package, downloaded and unpacked (no node, no npm)."""
     if _target() is None:
         import platform
         return _("Codex publishes no build for this machine ({system} {machine})", system=sys.platform,
                  machine=platform.machine())
-    nb = hubconf.nvm_bin()
-    if nb and (nb / "npm").exists():
+    return None
+
+
+class _NotThere(RuntimeError):
+    """The vendor answered 404: no such release. Any other failure, a 403 among them (a block, a limit), is a plain
+    RuntimeError: it can't be told."""
+
+
+def _get(url: str, limit: int = 4 << 20) -> bytes:
+    """A small file from the vendor (a release's metadata, its checksums). Raises _NotThere on a 404, else RuntimeError:
+    the error's kind only, never a body."""
+    import http.client
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "brunna"}), timeout=60) as r:
+            body = r.read(limit + 1)
+    except urllib.error.HTTPError as e:
+        raise (_NotThere if e.code == 404 else RuntimeError)(_("{url}: HTTP {code}", url=url, code=e.code)) from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise RuntimeError(_("{url} could not be read: {error}", url=url, error=type(e).__name__)) from None
+    if len(body) > limit:
+        raise RuntimeError(_("{url}: larger than expected", url=url))
+    return body
+
+
+def _release(version: str | None) -> dict | None:
+    """{version, assets: {name: sha256}} of a release the vendor publishes (version None: its latest), None when it has no
+    such version (HTTP 404). Raises RuntimeError when it can't be told or read."""
+    url = f"{RELEASES}/channels/latest" if version is None else f"{RELEASES}/releases/{version}/release.json"
+    try:
+        doc = json.loads(_get(url))
+    except _NotThere:
+        if version is None:
+            raise RuntimeError(_("the vendor's latest release can't be read")) from None
         return None
-    return _("no npm from nvm's node on this machine: the platform installs its own copy of Codex with it")
+    except ValueError:
+        doc = None
+    tag = doc.get("tag_name") if isinstance(doc, dict) else None
+    got = tag[len("rust-v"):] if isinstance(tag, str) and tag.startswith("rust-v") else ""
+    assets = doc.get("assets") if isinstance(doc, dict) else None
+    if not _SEMVER.match(got) or (version is not None and got != version) or not isinstance(assets, list):
+        raise RuntimeError(_("the vendor's release of {version} can't be read", version=version or "latest"))
+    sums = {}
+    for a in assets:
+        digest = str(a.get("digest") or "") if isinstance(a, dict) else ""
+        if isinstance(a, dict) and isinstance(a.get("name"), str) and digest.startswith("sha256:"):
+            sums[a["name"]] = digest[len("sha256:"):].lower()
+    return {"version": got, "assets": sums}
 
 
 def latest() -> str:
-    """The newest version npm publishes. RuntimeError with the reason when it can't be told."""
-    try:
-        r = subprocess.run([_npm(), "view", PACKAGE, "version"], capture_output=True, text=True, timeout=120,
-                           env=_npm_env(), stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise RuntimeError(_("npm could not be asked for the latest version: {error}", error=type(e).__name__)) from e
-    got = r.stdout.strip()
-    if r.returncode != 0 or not _SEMVER.match(got):
-        raise RuntimeError(_("npm could not say the latest version (exit {code})", code=r.returncode))
-    return got
+    """The newest version the vendor publishes (its latest channel). Raises RuntimeError with the reason when it can't
+    be told."""
+    return _release(None)["version"]
 
 
-def published() -> list[str]:
-    """Every X.Y.Z version npm publishes (the package also lists each platform build, 0.169.0-darwin-arm64, and alphas)."""
+def _package(version: str) -> dict | None:
+    """{asset, checksum} of this version's package for this machine, None when the vendor doesn't publish the version
+    (HTTP 404) or no package of it for here. Raises RuntimeError when it can't be told."""
+    t = _target()
+    rel = _release(version) if t else None
+    if rel is None:
+        return None
+    asset = f"codex-package-{t[1]}.tar.gz"
+    if asset not in rel["assets"]:
+        return None
+    if not _SHA256.match(rel["assets"][asset]):
+        raise RuntimeError(_("the vendor's release of {version} has no usable checksum for {asset}", version=version,
+                             asset=asset))
+    return {"asset": asset, "checksum": rel["assets"][asset]}
+
+
+def publishes(version: str) -> bool:
+    """Whether the vendor publishes this version for this machine (a session's version is installed into the store only
+    then, runtime-versions.md section 6). Raises RuntimeError when it can't be told."""
+    return bool(_SEMVER.match(version or "")) and _package(version) is not None
+
+
+def _sums(version: str) -> dict[str, str]:
+    """The release's codex-package_SHA256SUMS: {asset: sha256}. Raises RuntimeError."""
     try:
-        r = subprocess.run([_npm(), "view", PACKAGE, "versions", "--json"], capture_output=True, text=True, timeout=120,
-                           env=_npm_env(), stdin=subprocess.DEVNULL)
-        got = json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        raise RuntimeError(_("npm could not list the published versions: {error}", error=type(e).__name__)) from e
-    if not isinstance(got, list):
-        raise RuntimeError(_("npm could not list the published versions (exit {code})", code=r.returncode))
-    return [v for v in got if isinstance(v, str) and _SEMVER.match(v)]
+        text = _get(f"{RELEASES}/releases/{version}/{SUMS_ASSET}", 1 << 16).decode("utf-8", "replace")
+    except _NotThere:
+        raise RuntimeError(_("the vendor's release of {version} has no {file}", version=version, file=SUMS_ASSET)) from None
+    out = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and _SHA256.match(parts[0].lower()):
+            out.setdefault(parts[1].lstrip("*"), parts[0].lower())
+    return out
+
+
+def _download(url: str, dest: pathlib.Path, checksum: str) -> None:
+    """The package into dest, refused unless it has this sha256 (and is no larger than PACKAGE_MAX). Raises RuntimeError."""
+    import hashlib
+    import http.client
+    import urllib.error
+    import urllib.request
+    h, got = hashlib.sha256(), 0
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "brunna"}), timeout=120) as r, \
+                open(dest, "wb") as f:
+            while chunk := r.read(1 << 20):
+                got += len(chunk)
+                if got > PACKAGE_MAX:
+                    raise RuntimeError(_("the download is larger than a Codex package can be"))
+                h.update(chunk)
+                f.write(chunk)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(_("{url}: HTTP {code}", url=url, code=e.code)) from None
+    except (OSError, http.client.HTTPException) as e:
+        raise RuntimeError(_("the download failed: {error}", error=type(e).__name__)) from None
+    if h.hexdigest() != checksum:
+        raise RuntimeError(_("the download doesn't match the vendor's checksum"))
+
+
+def _sha256(path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def layout_problems(layout, version: str) -> list[str]:
+    """Why a layout folder isn't Codex <version> for this machine: its codex-package.json doesn't name this version, this
+    machine's target and an entrypoint at bin/<name> that is a file inside it. [] when it is."""
+    layout = pathlib.Path(layout)
+    try:
+        meta = json.loads((layout / LAYOUT_FILE).read_text())
+    except (OSError, ValueError):
+        meta = None
+    entry = meta.get("entrypoint") if isinstance(meta, dict) else None
+    if not isinstance(meta, dict) or meta.get("version") != version or meta.get("target") != (_target() or ("", ""))[1] \
+            or not isinstance(entry, str):
+        return [_("the platform build in {folder} isn't Codex {version} for this machine", folder=layout, version=version)]
+    exe = layout / entry
+    if exe.resolve().parent.parent != layout.resolve() or not exe.is_file():
+        return [_("the platform build's executable isn't a file inside it")]
+    return []
 
 
 def vendor_folder(folder) -> pathlib.Path | None:
-    """<folder>/node_modules/@openai/<platform package>/vendor/<triple>/ of an npm prefix, or None (no build for here)."""
+    """<folder>/node_modules/@openai/<platform package>/vendor/<triple>/ of an npm prefix, or None (no build for here):
+    where a copy npm installed before 12-08 has its layout (the store keeps such copies until they are pruned)."""
     t = _target()
     return pathlib.Path(folder) / "node_modules" / "@openai" / t[0] / "vendor" / t[1] if t else None
 
 
 def copy_problems(folder, version: str) -> list[str]:
-    """Why an installed copy in this npm prefix isn't the one asked for: a resolved package with no integrity hash in the
-    lockfile (the wrapper and the platform builds, optional ones included), or a platform package whose codex-package.json
-    doesn't name this version and this machine's target. [] when it is."""
+    """Why a copy npm installed into this prefix (before 12-08) isn't the one asked for: a resolved package with no
+    integrity hash in the lockfile (the wrapper and the platform builds, optional ones included), or a platform package
+    whose layout isn't this version for this machine (layout_problems). [] when it is."""
     folder = pathlib.Path(folder)
     try:
         lock = json.loads((folder / "package-lock.json").read_text())
@@ -3492,42 +3621,81 @@ def copy_problems(folder, version: str) -> list[str]:
         return [_("the install resolved packages with no integrity hash: {names}",
                   names=", ".join(unhashed) or _("(none resolved)"))]
     vendor = vendor_folder(folder)
+    if vendor is None:
+        return [_("the platform build in {folder} isn't Codex {version} for this machine", folder=folder, version=version)]
+    return layout_problems(vendor, version)
+
+
+def record_problems(folder) -> list[str]:
+    """Why a copy installed from the vendor's package (folder: its version folder) no longer has the files it was
+    installed with: an executable native.json names whose sha256 isn't the one taken as the package was unpacked, after
+    the package's own sha256 was checked against the vendor's. [] when every one is."""
+    folder = pathlib.Path(folder)
     try:
-        meta = json.loads((vendor / "codex-package.json").read_text()) if vendor else None
+        rec = json.loads((folder / NATIVE_RECORD).read_text())
     except (OSError, ValueError):
-        meta = None
-    if not isinstance(meta, dict) or meta.get("version") != version or meta.get("target") != (_target() or ("", ""))[1] \
-            or not isinstance(meta.get("entrypoint"), str):
-        return [_("the platform build in {folder} isn't Codex {version} for this machine", folder=vendor or folder,
-                  version=version)]
-    exe = vendor / meta["entrypoint"]
-    if vendor.resolve() not in exe.resolve().parents or not exe.is_file():
-        return [_("the platform build's executable isn't a file inside it")]
+        rec = None
+    files = rec.get("files") if isinstance(rec, dict) else None
+    if not isinstance(files, dict) or not files or not _SHA256.match(str(rec.get("checksum") or "")):
+        return [_("its record ({file}) can't be read", file=NATIVE_RECORD)]
+    for rel, want in sorted(files.items()):
+        p = folder / rel
+        try:
+            ok = p.resolve().is_relative_to(folder.resolve()) and _sha256(p) == want
+        except OSError:
+            ok = False
+        if not ok:
+            return [_("{file} isn't the one unpacked from the vendor's package", file=rel)]
     return []
 
 
+def _unpack(archive: pathlib.Path, folder: pathlib.Path) -> None:
+    """The package's files into folder, through tarfile's data filter (no absolute or escaping path, no link out of the
+    folder, no device, no setuid bit); a package naming one of the store's own files is refused. Raises RuntimeError."""
+    import tarfile
+    try:
+        with tarfile.open(archive, "r:gz") as tf:
+            members = tf.getmembers()
+            if any(pathlib.PurePosixPath(m.name).parts[:1] and pathlib.PurePosixPath(m.name).parts[0] in _STORE_NAMES
+                   for m in members):
+                raise RuntimeError(_("the package names a file the store keeps beside it"))
+            tf.extractall(folder, members=members, filter="data")
+    except (OSError, tarfile.TarError, EOFError) as e:
+        raise RuntimeError(_("the package could not be unpacked: {error}", error=type(e).__name__)) from None
+
+
 def install(version: str, folder) -> pathlib.Path:
-    """Install exactly this version from npm into folder (an npm prefix of its own) and return its native binary, never
-    npm's node shim (.bin/codex), whose digest would say nothing. npm checks each tarball against the registry's integrity
-    hash; copy_problems refuses an install whose lockfile lacks one. Raises RuntimeError."""
+    """Install exactly this version, the vendor's package for this machine, into folder (bin/codex, beside the package's
+    other files) and return its binary. The package's sha256 must be the one both the release's metadata and its
+    SHA256SUMS name, checked as it downloads; it is unpacked through tarfile's data filter, its codex-package.json must
+    name this version and this machine, and the sha256 of each executable is recorded (native.json) for the distribution
+    check. Nothing of the vendor's runs to install it; asking it its version then runs it with a home of its own. Raises
+    RuntimeError with the reason."""
     folder = pathlib.Path(folder)
     if not _SEMVER.match(version or ""):
         raise RuntimeError(_("not a version: {version!r}", version=version))
     if (why := install_blocker()):
         raise RuntimeError(why)
+    entry = _package(version)
+    if entry is None:
+        raise RuntimeError(_("the vendor publishes no build of {version} for {target}", version=version,
+                             target=_target()[1]))
+    if _sums(version).get(entry["asset"]) != entry["checksum"]:
+        raise RuntimeError(_("the release's {file} doesn't name the checksum its metadata gives {asset}", file=SUMS_ASSET,
+                             asset=entry["asset"]))
     folder.mkdir(parents=True, exist_ok=True)
+    part = folder / ".package.part"
     try:
-        r = subprocess.run([_npm(), "install", "--prefix", str(folder), f"{PACKAGE}@{version}", "--no-audit", "--no-fund",
-                            "--save-exact", "--ignore-scripts"], capture_output=True, text=True, timeout=900, env=_npm_env(folder),
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise RuntimeError(_("npm install did not run: {error}", error=type(e).__name__)) from e
-    if r.returncode != 0:
-        raise RuntimeError(_("npm install failed (exit {code})", code=r.returncode))
-    if (bad := copy_problems(folder, version)):
+        _download(f"{RELEASES}/releases/{version}/{entry['asset']}", part, entry["checksum"])
+        _unpack(part, folder)
+    finally:
+        part.unlink(missing_ok=True)
+    if (bad := layout_problems(folder, version)):
         raise RuntimeError(bad[0])
-    vendor = vendor_folder(folder)
-    exe = vendor / json.loads((vendor / "codex-package.json").read_text())["entrypoint"]
+    exe = folder / json.loads((folder / LAYOUT_FILE).read_text())["entrypoint"]
+    files = {str(p.relative_to(folder)): _sha256(p) for p in executables(exe)}
+    (folder / NATIVE_RECORD).write_text(json.dumps({"version": version, "target": _target()[1], **entry,
+                                                    "files": files}) + "\n")
     # asking its version runs the candidate's code: a home of its own, nothing of the user's
     home = folder / ".version-home"
     home.mkdir(exist_ok=True)
@@ -3543,10 +3711,10 @@ def install(version: str, folder) -> pathlib.Path:
 
 
 def executables(exe) -> list[pathlib.Path]:
-    """Every executable a run of this copy starts: the binary, its code-mode host and its rg (runtime_store records and
-    verifies each)."""
-    vendor = pathlib.Path(exe).parent.parent
-    return [pathlib.Path(exe), *(p for p in (vendor / rel for rel in OTHER_EXECUTABLES) if p.is_file())]
+    """Every executable a run of this copy may start: the binary, its code-mode host, its exec server and its rg
+    (runtime_store records and verifies each)."""
+    layout = pathlib.Path(exe).parent.parent
+    return [pathlib.Path(exe), *(p for p in (layout / rel for rel in OTHER_EXECUTABLES) if p.is_file())]
 
 
 def pin_env(folder) -> dict:

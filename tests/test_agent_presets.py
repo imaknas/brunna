@@ -124,7 +124,7 @@ class LoginUse(unittest.TestCase):
         rc, asked, _out = self.setup_llm("y")
         self.assertEqual((rc, len(asked)), (0, 1))
         ask = yaml.safe_load((ROOT / "modules" / "codex.yaml").read_text())["runtime_preset"]["login_use"]
-        for what in ("login", "OpenAI", "380 MB", "every day", "raises", "billed per use", "To stop"):
+        for what in ("login", "OpenAI", "450 MB", "every day", "raises", "billed per use", "To stop"):
             self.assertIn(what, ask)
         llm = self.written[-1]["llm"]
         self.assertEqual(llm["providers"], {"local": {"impl": "ollama"}, "codex": {"impl": "codex"}})

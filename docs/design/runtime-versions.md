@@ -71,8 +71,8 @@ and say why") applied over time.
 
 Getting, installing and pinning a tool is tool syntax, so it lives in the adapter as a new port, `distribution`:
 `latest()` (the newest version the vendor publishes), `install(version, folder)` (the exact version from the vendor's source, its
-integrity checked as the vendor publishes it: npm's `dist.integrity` for Codex, the native manifest's sha256 for Claude Code since
-12-08, below), `version(binary)`, `pin_env()` / `pin_config()` (what turns
+integrity checked as the vendor publishes it: since 12-08 (below) the native manifest's sha256 for Claude Code and the release's
+sha256 for Codex, before that npm's `dist.integrity`), `version(binary)`, `pin_env()` / `pin_config()` (what turns
 the tool's own updater off for a run of this copy: Claude `DISABLE_AUTOUPDATER=1` plus `npm_config_prefix` at a sink folder of
 the store's own beside the copies (`<store>/claude/.npm-sink`), since its updater writes npm's global prefix, not the running copy; Codex `check_for_update_on_startup`, `features.daemon_auto_start`
 and `features.in_app_updates` off in the platform home; V-M5), and `MIN_VERSION`. The neutral job and runner only call these. A runtime without the port (ACP, a
@@ -363,7 +363,34 @@ keeps until it is pruned. The platform name follows the vendor's installer (Rose
 by its loader). The manifest is also PGP-signed (`manifest.json.sig`); checking it needs gpg and the vendor's key, left as later
 hardening: the checksum over HTTPS is what npm's integrity gave. init offers the vendor's installer for the user's own copy
 (`~/.local/bin/claude`, which `agent_found` also looks in, since a shell started before it may not have it on PATH yet).
-Codex's store still installs with nvm's npm.
+
+**Codex, the same day.** Codex was the last part of brunna that needed nvm, only to install its checked copy. Measured first:
+
+- Each release on GitHub (`rust-v<version>`) carries `codex-package-<triple>.tar.gz` for darwin and linux-musl, arm64 and x64,
+  with `codex-package_SHA256SUMS`, and the vendor's installer (`chatgpt.com/codex/install.sh`) unpacks that package. Its files are
+  byte for byte the ones npm's platform package holds under `vendor/<triple>/` (0.172.0, darwin-arm64: `bin/codex`, the code-mode
+  host, `codex-path/rg`, `codex-resources/`); it adds `bin/codex-exec-server` and names it in `codex-package.json`. Every release
+  from 0.160.0 to 0.174.0 has the package, so `MIN_VERSION` and every version a session ran is covered.
+- The vendor's release service, which its installer reads before GitHub's, serves `releases.openai.com/codex/channels/latest`
+  and `…/releases/<version>/release.json` (the tag and each asset's sha256 `digest`, the same as GitHub's for 0.172.0), the assets
+  beside it, and a 404 for a version it doesn't have; there is no list. GitHub's API would answer the same, under a limit of 60
+  requests an hour without a login, so the service is the one read, and nothing falls back to the other.
+- 0.172.0 unpacked from the package and run `exec` in a throwaway home, with 0.174.0 published, wrote no `version.json` and no
+  `packages/`, and changed nothing in the copy: the updater (`codex update` reruns the installer for a copy under
+  `CODEX_HOME/packages/standalone`) doesn't start from `exec`. `pin_env` is kept as it is.
+
+So `runtime_codex`'s distribution port reads the service: `latest()` the latest channel's tag; `publishes(version)` whether the
+version's release has a package for this machine (a 404 is no, a 403 or a release naming another tag can't be told), replacing
+`published()`; `install(version, folder)` refuses unless the release's metadata and its `SHA256SUMS` name the same sha256,
+downloads the package checking it, unpacks it into the version folder through tarfile's `data` filter (no absolute or escaping
+path, no link out, no device, no setuid; a name the store keeps beside a copy is refused), requires `codex-package.json` to name
+the version, this machine's target and `bin/<name>`, records the package's sha256 and each executable's (`native.json`), and asks
+it its version in a home of its own. The copy is `<version>/bin/codex`, so `executables()` and the run profile's read-back of the
+layout folder hold for both layouts; the exec server joins the executables the store verifies. The distribution check re-hashes
+what `native.json` names (the package's sha256 itself is the vendor's, checked once as it downloaded); a copy npm installed before
+keeps its lockfile check until it is pruned. `install_blocker()` says only "no build for this machine". init offers the vendor's
+installer for the user's own Codex (`CODEX_NON_INTERACTIVE=1`, so it doesn't ask to start Codex), found in `~/.local/bin` too.
+Raising the user's copy (section 8) still uses nvm's npm, and only for a copy nvm's npm installed.
 
 ## Steps
 

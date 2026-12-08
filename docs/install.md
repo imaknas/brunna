@@ -76,8 +76,9 @@ your own Anthropic API key. Make one in the [Claude Console](https://platform.cl
     which `brunna init` offers, npm, Homebrew or the desktop app); brunna's background work runs a checked copy of its
     own, the same native build Anthropic's installer downloads, and needs no node for it. Only a copy installed with nvm's
     npm is raised by brunna to the version it has checked; the others update themselves (the installer's and the desktop
-    app's) or are yours to update. Codex's checked copy is still
-    installed with [nvm](https://github.com/nvm-sh/nvm)'s npm, so Codex needs nvm with a default node (`nvm install --lts`);
+    app's) or are yours to update. Codex is the same: its checked copy is the vendor's own package, downloaded from
+    OpenAI's releases and checked, with no node, and your own copy may come from OpenAI's installer (which `brunna init`
+    offers), npm, Homebrew or the desktop app;
   - `gh`, logged in (`gh auth login`) before `brunna init`, to create GitHub repos on onboarding (a folder with no history
     yet starts with an empty commit: none of its files is committed or published until you or an agent does): init reads
     `github.owner` from it. Without it, `brunna onboard` keeps a new project on this machine and says so (`--public`

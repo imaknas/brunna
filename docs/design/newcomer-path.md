@@ -455,7 +455,7 @@ table above.
 
 **Story 1: terminal, new to Claude Code / Codex CLI.**
 1. Paste the one line. install.sh asks before installing Apple's tools (or the Linux packages).
-2. init asks its questions. At the agent step it offers Claude Code or Codex, installs the CLI through nvm on yes, and
+2. init asks its questions. At the agent step it offers Claude Code or Codex, installs the CLI with its vendor's installer on yes, and
    runs the credential step.
 3. init asks "let your AI apps use agent-hub everywhere?" (B5) and "where are your existing projects?" (B6), or offers
    to create a first one.
@@ -539,7 +539,8 @@ Once picked, the text goes in the README's first lines, the GitHub description, 
    the same channel rules, doctor's sleep row (`pmset -g` sleep, or a battery on Linux), the README table.
 3. **B4**: the agent step, the credential step, the Codex preset, `init --agent`. **Done 11-02**: init asks which
    agent the platform runs (offered from `install_info()` in runtime adapters and `runtime_preset` in modules:
-   `runtime_claude`, `modules/codex.yaml`), offers the nvm-based install on a yes, and sets hub.json `runtime`;
+   `runtime_claude`, `modules/codex.yaml`), offers the install on a yes (the vendors' installers since 12-08, nvm's npm
+   before), and sets hub.json `runtime`;
    once hub.json exists, the credential step runs. Claude: the owner makes and saves the token in their own shell (since
    11-02; at first init took it in a hidden prompt), and init checks it with one real request (llm.py `login-check`). Codex: `codex login status`, else `codex login`. `--agent
    <name>` answers it; on an existing instance it re-runs only this step, offers llm setup, commits hub.json alone
