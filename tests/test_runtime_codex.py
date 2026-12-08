@@ -106,6 +106,15 @@ class Home(unittest.TestCase):
 
 
 class UserHooks(Home):
+    def test_hooks_installed_but_untrusted_are_behind_through_the_neutral_port(self):
+        import runtime_ports
+        with mock.patch.object(runtime_ports, "installed", return_value=["codex"]):
+            self.assertEqual(runtime_ports.user_hooks_behind(), [], "none installed: nothing behind")
+            runtime_codex.user_install(True)
+            self.assertEqual(runtime_ports.user_hooks_behind(), [])
+            (self.home / "config.toml").write_text("")
+            self.assertTrue(runtime_ports.user_hooks_behind(), "untrusted")
+
     def test_install_writes_the_hooks_and_their_trust_once(self):
         self.assertTrue(runtime_codex.user_install(True))
         doc = self.hooks()

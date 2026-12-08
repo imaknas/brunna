@@ -485,6 +485,25 @@ def settings_files() -> list[str]:
     return out
 
 
+def user_hooks_behind() -> list[str]:
+    """For each installed runtime, what of the platform's user-level hooks the owner installed isn't current: from
+    another hub location or an earlier version (user_refresh(False)), or not trusted by the tool (the optional adapter
+    function user_untrusted() -> why or None). [] when every one is current, or none is installed. brunna
+    migrate-names checks it after its user-settings --update and in --verify."""
+    out = []
+    for name in installed():
+        try:
+            mod = _module(name)
+            refresh = getattr(mod, "user_refresh", None)
+            out += [f"{name}: {what}" for what in (refresh(False) if callable(refresh) else [])]
+            untrusted = getattr(mod, "user_untrusted", None)
+            if callable(untrusted) and (why := untrusted()):
+                out.append(f"{name}: {why}")
+        except Exception as e:   # noqa: BLE001 (a runtime that can't say is one that isn't current)
+            out.append(f"{name}: {type(e).__name__}: {e}"[:300])
+    return out
+
+
 def tool_folders() -> list[str]:
     """Each runtime's own folder in a project (its TOOL_FOLDER), whichever is installed."""
     out = []

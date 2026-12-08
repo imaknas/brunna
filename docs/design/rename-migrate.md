@@ -421,10 +421,18 @@ Where the build differs from the text above, and why:
     platform knows is journalled by the sha256 of its content (never its text: these files hold the user's own keys;
     Codex's `config.toml` is among them, since `--update` writes the hooks' trust there), and by the hash of the
     result after; a file the run didn't change leaves the journal, and a run stopped inside this keeps the first hash.
-    The rollback turns the new paths back to the old ones throughout each journalled file, the exact inverse of the
-    forward rewrite (the preflight found no new path anywhere before the migration); a file whose hash isn't the one
-    journalled after is turned back all the same and named. Then `user-settings --update` from the old checkout
-    brings the hooks to it and makes their trust again (Codex hashes each hook's command). (Recording the changed
+    A forward run stopped inside this (a file journalled with no hash after, Codex's `hooks.json` written but not
+    yet its trust) runs the update again on `--resume` without asking, though no old path may be left to find; the
+    hashes after are written only once `--update` exits 0 and every installed runtime's hooks are current and
+    trusted (`runtime_ports.user_hooks_behind`, the adapters' `user_refresh(False)` and optional `user_untrusted()`),
+    so a run that isn't done is done again. `--verify` fails while any of them isn't. The rollback turns the new paths
+    back to the old ones throughout each journalled file, the exact inverse of the forward rewrite (the preflight
+    refuses a migration while any of the runtimes' user-level settings files names a new path, so nothing but the
+    migration put one there); a file whose hash isn't the one journalled after is turned back all the same and named.
+    Then `user-settings --update` from the old checkout brings the hooks to it and makes their trust again (Codex
+    hashes each hook's command), with the same check: until it passes, the files stay in the journal and the rollback
+    lists them as left. A file that would no longer read after a rewrite is named by its path only (the reader's
+    reason can quote a key of the user's, and the list is journalled). (Recording the changed
     lines instead was tried and dropped: the same hook command in two places, SessionEnd and PreCompact, can't be told
     apart, and a line beside a change can be a key.) The MCP registration only for the runtimes the
     forward run moved (`owners.mcp`, the list journalled before the act) that are registered under the new name now;
@@ -435,11 +443,17 @@ Where the build differs from the text above, and why:
     migration (so whatever is there is the migration's), or rewrite links, configs and rules blocks by the journalled
     pairs, whose new paths nothing named before the migration either. The bus and the evals folder go back only to an
     old path that is free (or a link to the moved folder, which gives way): something made there since is a refusal
-    that names both paths, and the settings aren't pointed at it.
+    that names both paths, checked right after the stop, before anything is undone, so the refusal changes nothing
+    (the settings would otherwise already name the occupied path).
 - **A rollback never says "rolled back" over what it left.** What its first part left (an owner's file it was told
-  no for, `rollback_left`) and what its render left go into one list; with anything on it the status is
-  `rolled-back-except`, the run ends with "rolled back, except" and the list, and `--rollback` and `--verify` say the
-  same and exit 1. The instance runs on the old names again, so no migration counts as open (`migrate_paths.CLOSED`).
+  no for, `rollback_left`), what its render left, a coding agent's records of the checkout it couldn't move back and
+  a unit that didn't start go into one list; with anything on it the status is `rolled-back-except` and the run ends
+  with "rolled back, except" and the list, exit 2 (as a failed `--verify`). `--verify` and `--rollback` then look
+  again on the instance as it is: a user-level or owner's file still naming a new path, the MCP server still under
+  the new name where the migration moved it, the hooks not current or trusted, a unit of the platform's not running.
+  Nothing found moves the status to `rolled-back`; otherwise the new list is said, exit 2. Doctor's names row says
+  what is left while it is. The instance runs on the old names again, so no migration counts as open
+  (`migrate_paths.CLOSED`).
 - **A refusal before the rollback's render names the command to run again by its path**, the old checkout's
   `bin/<cli> migrate-names --rollback` (the move's link keeps it working before the checkout is back; the bare name
   may not be on PATH then).

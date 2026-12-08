@@ -569,9 +569,54 @@ class RollbackState(Base):
         self.assertFalse(mp.migration_open(), "the instance runs on the old names again")
         for again in (mn.cmd_rollback, lambda: mn.main(["--verify"])):
             said.clear()
-            with mock.patch.object(mn, "say", side_effect=said.append), mock.patch.object(mn, "terminal_check"):
+            with mock.patch.object(mn, "say", side_effect=said.append), mock.patch.object(mn, "terminal_check"), \
+                    mock.patch.object(mn, "leftovers", return_value=["settings.json names a new path"]):
                 self.assertEqual(again(), mn.FAILED)
             self.assertTrue(any("settings.json" in str(x) for x in said), said)
+            self.assertEqual(mp.read_journal()["status"], "rolled-back-except")
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "terminal_check"), \
+                mock.patch.object(mn, "leftovers", return_value=[]):
+            self.assertEqual(mn.main(["--verify"]), mn.OK, "put right by hand: found so")
+        self.assertEqual(mp.read_journal()["status"], "rolled-back")
+
+    def test_a_unit_that_didnt_start_and_records_not_moved_are_left(self):
+        self.journal(rollback="paths-undone", answers={"checkout": True}, records_moved=[["/h/co", "/h/co2"]],
+                     plan={"checkout": {"old": "/h/co", "new": "/h/co2"}, "bus": {}})
+
+        def start(j):
+            j["start_failed"] = ["local.x: refused"]
+
+        def moved(n, o, errors):
+            errors.append({"runtime": "claude", "error": "unreadable"})
+        with mock.patch.object(mn, "say"), mock.patch.object(mn, "do_render"), \
+                mock.patch.object(mn, "do_start", side_effect=start), \
+                mock.patch("runtime_ports.folder_moved", side_effect=moved), \
+                mock.patch.object(hubconf, "migrated_stamp", return_value=self.tmp / "stamp"):
+            self.assertEqual(mn.cmd_rollback(), mn.FAILED)
+        j = mp.read_journal()
+        self.assertEqual(j["status"], "rolled-back-except")
+        self.assertTrue(any("local.x" in x for x in j["left"]) and any("unreadable" in x for x in j["left"]), j["left"])
+
+    def test_an_occupied_old_folder_refuses_before_anything_is_undone(self):
+        old, new = self.tmp / "evals", self.tmp / "evals2"
+        old.mkdir()
+        new.mkdir()
+        self.journal(done=["stop", "repos", "bus", "evals", "settings"],
+                     plan={"checkout": {"old": "/h/co"}, "evals": {"old": str(old), "new": str(new)}})
+        with mock.patch.object(mn, "sessions_open", return_value=[]), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "do_stop"), mock.patch.object(mn, "undo_settings") as us, \
+                self.assertRaises(mn.Refuse) as cm:
+            mn.cmd_rollback()
+        us.assert_not_called()
+        self.assertIn(str(old), str(cm.exception))
+        self.assertFalse(mp.read_journal().get("rollback_undone"), "nothing undone")
+
+    def test_doctor_names_what_the_rollback_left(self):
+        self.journal(status="rolled-back-except", left=["settings.json names a new path"])
+        level, what, fix = mn._agenthub().names_row()
+        self.assertEqual(level, "warn")
+        self.assertIn("settings.json", what)
+        self.assertIn("--verify", fix)
 
     def test_the_first_parts_leftovers_reach_the_end(self):
         """The owner's files left in the rollback's first part are kept for its render's list, never overwritten."""
@@ -617,6 +662,37 @@ class MaintenanceMark(Base):
         self.stale()
         mn.undoing({"done": ["stop"]}, "settings")
         self.assertGreater(self.until(), time.time() + 1800)
+
+
+class Preflight(Base):
+    def test_a_user_file_that_names_a_new_path_already_refuses(self):
+        """A rollback turns every new path back in the user-level files the migration changed: one naming a new path
+        before it would be turned to the old one too."""
+        f = self.tmp / "settings.json"
+        f.write_text('{"mine": "/h/brunna/x"}\n')
+        plan = {"checkout": {"old": "/h/agent-hub", "new": "/h/brunna"}, "settings": {}, "venv": {}}
+        with mock.patch.object(mn.owner_terminal, "refusal", return_value=None), \
+                mock.patch.object(mn, "_git", return_value=subprocess.CompletedProcess([], 0, "main\n", "")), \
+                mock.patch.object(mn.inv, "moving", return_value=[("checkout", "/h/agent-hub", "/h/brunna")]), \
+                mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "checkout_entry_errors", return_value=[]), \
+                mock.patch.object(mn, "sessions_open", return_value=[]), \
+                mock.patch.object(mn, "still_running", return_value=[]), \
+                mock.patch("runtime_ports.settings_files", return_value=[str(f)]):
+            why = mn.preflight(plan, [], fresh=True)
+        self.assertTrue(any(str(f) in w for w in why), why)
+
+
+class Verify(Base):
+    def test_hooks_not_current_or_untrusted_fail_it(self):
+        j = {"done": ["start"], "plan": {"venv": {}, "checkout": {}}, "answers": {}}
+        units = mock.Mock(platform=lambda: [], loaded=lambda label: True)
+        with mock.patch.object(mn.inv, "scan", return_value=[]), mock.patch.object(mn.inv, "blocking", return_value=[]), \
+                mock.patch.object(mn, "Units", return_value=units), mock.patch.object(mn, "say"), \
+                mock.patch.object(mn, "save"), \
+                mock.patch("runtime_ports.user_hooks_behind", return_value=["codex: some hooks aren't trusted"]):
+            self.assertEqual(mn.verify(j), mn.FAILED)
+        self.assertEqual(j["status"], "verify-failed")
 
 
 class ConfigHooksPath(Base):
@@ -969,7 +1045,8 @@ class UserFiles(unittest.TestCase):
         text = json.dumps({"projects": {"/h/old-co": {"a": 1}, "/h/new-co": {"a": 2}}, "hooks": "/h/old-co/bin/x"})
         f.write_text(text)
         why = mn.rewrite_user_file(f, [("/h/old-co", "/h/new-co")])
-        self.assertIn("/h/new-co", why, "the key made twice is named")
+        self.assertIn(str(f), why, "the file is named")
+        self.assertNotIn("/h/new-co", why, "never a key of the user's file: the list it goes in is journalled")
         self.assertEqual(f.read_text(), text, "left as it was")
 
     def test_a_rewrite_that_would_make_a_toml_table_twice_is_refused(self):
@@ -994,12 +1071,13 @@ class UserFiles(unittest.TestCase):
             self.assertIsNone(mn.rewrite_user_file(f, [("/h/old-inst", "/h/new-inst")]))
         self.assertEqual(json.loads(f.read_text()), {"hooks": "/h/new-inst/x", "theirs": 1})
 
-    def owners(self, f, j, pairs, back, answer=True, hub=None, files=None):
+    def owners(self, f, j, pairs, back, answer=True, hub=None, files=None, behind=lambda: []):
         cfg = self.tmp / "config"
         cfg.mkdir(exist_ok=True)
         self.said = []
         hub = hub or (lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
         with mock.patch("runtime_ports.folder_moved", return_value=[]), \
+                mock.patch("runtime_ports.user_hooks_behind", side_effect=behind), \
                 mock.patch("runtime_ports.settings_files", return_value=[str(x) for x in (files or [f])]), \
                 mock.patch("runtime_ports.mcp_registrations", return_value={}), \
                 mock.patch.object(mn, "ask", return_value=answer), \
@@ -1081,6 +1159,76 @@ class UserFiles(unittest.TestCase):
         named = [x for x in self.said if str(f) in str(x) and str(x).strip() != str(f)]
         self.assertTrue(named, f"the file is named as changed since: {self.said}")
 
+    def codex(self):
+        import runtime_codex
+        home = self.tmp / "codex"
+        home.mkdir()
+        p = mock.patch.object(runtime_codex, "codex_home", lambda: home)
+        p.start()
+        self.addCleanup(p.stop)
+        return runtime_codex, home / "hooks.json", home / "config.toml"
+
+    def codex_behind(self, rc, main):
+        def behind():
+            with mock.patch.object(hubconf, "MAIN", main):
+                return [w for w in (*rc.user_refresh(False), rc.user_untrusted()) if w]
+        return behind
+
+    def codex_update(self, rc, main, calls=None):
+        def run(*a, **k):
+            (calls if calls is not None else []).append(a)
+            with mock.patch.object(hubconf, "MAIN", main):
+                rc.user_refresh(True)
+            return subprocess.CompletedProcess(a, 0, "", "")
+        return run
+
+    def test_a_run_killed_between_the_hooks_and_their_trust_is_trusted_after_the_resume(self):
+        """--update wrote hooks.json, and the run died before config.toml: the resume finds no old path left, and
+        runs the update again from the journal (the owner's yes is there)."""
+        rc, hooks, cfg = self.codex()
+        old, new = self.tmp / "agent-hub", self.tmp / "brunna"
+        with mock.patch.object(hubconf, "MAIN", old):
+            rc.user_install(True)
+
+        class Killed(BaseException):
+            pass
+
+        def killed(*a, **k):
+            with mock.patch.object(hubconf, "MAIN", new):
+                plan = rc._plan()
+            rc._write(hooks, plan[1])
+            raise Killed()
+        j = {"plan": {"checkout": {"old": str(old), "new": str(new)}, "projects": []}, "answers": {"checkout": True},
+             "done": []}
+        with self.assertRaises(Killed):
+            self.owners(hooks, j, [(str(old), str(new))], back=False, hub=killed, files=[cfg, hooks])
+        calls = []
+        left, _c = self.owners(hooks, j, [(str(old), str(new))], back=False, hub=self.codex_update(rc, new, calls),
+                               files=[cfg, hooks], behind=self.codex_behind(rc, new), answer=False)
+        self.assertTrue(calls, "the update ran again")
+        self.assertEqual(left, [])
+        self.assertEqual(self.codex_behind(rc, new)(), [], "the hooks are current and trusted")
+        self.assertTrue(all("after" in r for r in j["owners"]["user_settings"].values()))
+
+    def test_an_update_that_fails_is_said_and_done_again_on_resume(self):
+        f = self.tmp / "agent.json"
+        f.write_text('{"hooks": "/h/agent-hub/bin/x"}\n')
+        j = self.plan()
+        left, _c = self.owners(f, j, [("/h/agent-hub", "/h/brunna")], back=False,
+                               hub=lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "refused"))
+        self.assertTrue(any("refused" in x for x in left), left)
+        self.assertNotIn("after", j["owners"]["user_settings"][str(f)], "not done: a --resume runs it again")
+
+    def test_hooks_left_behind_by_the_rollbacks_update_keep_the_journal(self):
+        f = self.tmp / "agent.json"
+        f.write_text('{"hooks": "/h/agent-hub/bin/x"}\n')
+        j = self.plan()
+        self.owners(f, j, [("/h/agent-hub", "/h/brunna")], back=False)
+        left, _c = self.owners(f, j, [("/h/brunna", "/h/agent-hub")], back=True,
+                               behind=lambda: ["codex: some hooks aren't trusted"])
+        self.assertTrue(left)
+        self.assertIn(str(f), j["owners"]["user_settings"], "not done: kept")
+
     def test_codex_trusts_its_hooks_again_after_the_rollback(self):
         """Codex trusts a hook by a hash of its command: after the paths are turned back, the rollback's --update (from
         the old checkout) makes the trust again."""
@@ -1124,8 +1272,10 @@ class UserFiles(unittest.TestCase):
         with mock.patch("runtime_ports.folder_moved", return_value=pending), \
                 mock.patch("runtime_ports.settings_files", return_value=[str(f)]), \
                 mock.patch("runtime_ports.mcp_registrations", return_value={}), \
+                mock.patch("runtime_ports.user_hooks_behind", return_value=[]), \
                 mock.patch.object(mn, "ask", side_effect=lambda q: next(answers)), \
-                mock.patch.object(mn, "say"), mock.patch.object(mn, "_hub"), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn, "say"), mock.patch.object(mn, "save"), \
+                mock.patch.object(mn, "_hub", return_value=subprocess.CompletedProcess([], 0, "", "")), \
                 mock.patch.object(mn, "_worktrees", return_value=[]), \
                 mock.patch.object(hubconf, "config_dir", return_value=cfg), \
                 mock.patch.object(hubconf, "MAIN", self.tmp / "co2"):

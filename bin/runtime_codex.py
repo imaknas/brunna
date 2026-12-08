@@ -3442,6 +3442,20 @@ def _hooks_cleanup(apply: bool) -> list[str]:
     return [_("the platform's Codex hooks in {file}", file=hooks_file)]
 
 
+def user_untrusted() -> str | None:
+    """runtime_ports.user_hooks_behind: where the owner installed the platform's hooks, why they aren't all trusted (or
+    can't be told); None when they are, or none are installed (that is user_missing's to say)."""
+    if not installed_hooks():
+        return None
+    try:
+        plan = _plan()
+    except Refused as e:
+        return _("the platform's Codex hooks can't be checked: {why}", why=e)
+    if plan[3] != plan[2]:
+        return _("some of the platform's Codex hooks aren't trusted in config.toml (Codex skips them without a word)")
+    return None
+
+
 def user_missing() -> str | None:
     """For doctor: why Codex sessions get nothing from the platform's hooks, or None when they're installed and trusted."""
     if not installed_hooks():

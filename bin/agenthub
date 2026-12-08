@@ -2272,6 +2272,15 @@ def names_row() -> tuple[str, str, str]:
     none, the inventory once; a pass writes the stamp, so a clean instance has one without ever migrating."""
     import migrate_paths
     import names_inventory
+    try:
+        jr = migrate_paths.read_journal() or {}
+    except ValueError:
+        jr = {}
+    if jr.get("status") == "rolled-back-except":
+        left = jr.get("left") or []
+        return "warn", _("names: the rollback of the migration left {n} {n:thing|things} to change by hand: {first}",
+                         n=len(left), first=(left or ["-"])[0][:200]), \
+            _("{cli} migrate-names --verify looks for them again", cli=names.current("cli"))
     if migrate_paths.migration_open():
         # half moved: what doesn't move any more isn't clean, and no stamp is written until the command verifies it
         try:

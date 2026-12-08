@@ -91,7 +91,6 @@
  "{tool}: its command to register an MCP server isn't there": "{tool}:找不到它註冊 MCP 伺服器的指令",
  "{tool}: {error}": "{tool}:{error}",
  "{file}: not rewritten, it kept changing; run {cli} migrate-names --verify after changing it by hand": "{file}:沒有改寫，因為它一直在變;請手動改好後再執行 {cli} migrate-names --verify",
- "{file}: not rewritten, it would no longer read ({why}); change it by hand": "{file}:沒有改寫，因為改了之後就讀不了({why});請手動修改",
  "  your config changed: rendered again": "  你的設定改了，所以重新產生一次",
  "the migration isn't through yet ({done} done): {cli} migrate-names --resume": "遷移還沒完成(已完成:{done}):請執行 {cli} migrate-names --resume",
  "another {cli} migrate-names runs now: wait for it to end": "另一個 {cli} migrate-names 正在執行，請等它結束",
@@ -114,5 +113,15 @@
  "{cli} user-settings --update: {error}": "{cli} user-settings --update:{error}",
  "  {file} changed since the migration: its paths are turned back all the same": "  {file} 在遷移之後又被改過：還是會把裡面的路徑改回去",
  "End what still runs, then run {command} again; it goes on from there": "請先結束還在跑的東西，再執行一次 {command},它會從這裡接著做",
- "End what still runs, then run {command} again, or --resume": "請先結束還在跑的東西，再執行一次 {command},或是改用 --resume"
+ "End what still runs, then run {command} again, or --resume": "請先結束還在跑的東西，再執行一次 {command},或是改用 --resume",
+ "your coding agents' user settings: {what}": "你的 coding agent 使用者設定:{what}",
+ "{file}: not rewritten, it would no longer read; change it by hand": "{file}:沒有改寫，因為改了之後就讀不了;請手動修改",
+ "{tool}: its records of the checkout's folder weren't moved back: {error}": "{tool}:它對 checkout 資料夾的紀錄沒有搬回去:{error}",
+ "the MCP server registered as {name} in {tools}": "在 {tools} 裡以 {name} 登記的 MCP server",
+ "✓ rolled back: nothing is left": "✓ 已經還原：沒有剩下要處理的",
+ "a unit didn't start: {what}": "有個 unit 沒有啟動:{what}",
+ "{file} names a new path ({what})": "{file} 寫著新的路徑({what})",
+ "a unit isn't running: {label}": "有個 unit 沒在跑:{label}",
+ "{file} names a new path already ({what}): a rollback couldn't tell it from the migration's; change it by hand": "{file} 已經寫著新的路徑({what}):回復時分不出它和遷移改的，請先手動改掉",
+ "user settings": "使用者設定"
 }

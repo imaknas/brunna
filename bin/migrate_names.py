@@ -422,6 +422,12 @@ def preflight(plan: dict, hits: list[dict], fresh: bool) -> list[str]:
             why.append(_("both {old} and {new} are there", old=plan["settings"]["old"], new=plan["settings"]["new"]))
         for h in inv.blocking(hits, after=False):
             why.append(_("{where}: {what}", where=h["where"], what=h["what"]))
+        # a rollback turns every new path back in the user-level files the migration changed: none may name one now
+        news = [(new, old) for _k, old, new in inv.moving(plan)]
+        for f in runtime_ports.settings_files():
+            for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(news)):
+                why.append(_("{file} names a new path already ({what}): a rollback couldn't tell it from the "
+                             "migration's; change it by hand", file=f, what=h["what"]))
         why += checkout_entry_errors(plan)
         v = plan.get("venv") or {}
         if v.get("new") and v.get("old"):
@@ -702,15 +708,10 @@ def undo_folder(j: dict, key: str) -> None:
     e = j["plan"][key]
     if not e.get("new") or e.get("inside"):
         return
-    if os.path.isdir(e["new"]) and os.path.lexists(e["old"]):
-        if os.path.islink(e["old"]) and os.path.realpath(e["old"]) == os.path.realpath(e["new"]):
-            os.unlink(e["old"])   # a link to the moved folder: the folder takes its place
-        else:
-            # something was made at the old path since (a bus made empty there by a unit started too early): never
-            # the moved folder's place, and the settings aren't pointed at it
-            raise Refuse(_("{old} is there again, and the folder the migration moved is at {new}: the platform stays "
-                           "stopped. Move {old} aside (if it holds nothing of yours), then run {command} again",
-                           old=e["old"], new=e["new"], command=rollback_cmd(j)))
+    if (why := folder_back_blocked(j, key)):
+        raise Refuse(why)
+    if os.path.isdir(e["new"]) and os.path.islink(e["old"]):
+        os.unlink(e["old"])   # a link to the moved folder (folder_back_blocked): the folder takes its place
     if os.path.isdir(e["new"]) and not os.path.lexists(e["old"]):
         os.rename(e["new"], e["old"])
     f = _settings_file(j)
@@ -720,6 +721,20 @@ def undo_folder(j: dict, key: str) -> None:
             hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
     hubconf._cfg = None
     save(j)
+
+
+def folder_back_blocked(j: dict, key: str) -> str | None:
+    """Why the folder the migration moved (the bus, the evals) can't go back: something made at its old path since (a
+    bus made empty there by a unit started too early), which is never taken for it. A link to the moved folder gives
+    way. None when it can go back, or has."""
+    e = j["plan"].get(key) or {}
+    if not e.get("new") or e.get("inside") or not os.path.isdir(e["new"]) or not os.path.lexists(e["old"]):
+        return None
+    if os.path.islink(e["old"]) and os.path.realpath(e["old"]) == os.path.realpath(e["new"]):
+        return None
+    return _("{old} is there again, and the folder the migration moved is at {new}: the platform stays stopped. Move "
+             "{old} aside (if it holds nothing of yours), then run {command} again", old=e["old"], new=e["new"],
+             command=rollback_cmd(j))
 
 
 def _commit_config(message: str, *paths: str) -> None:
@@ -1095,10 +1110,14 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
             for h in inv._file_hits(pathlib.Path(f), "owner's", _needles(pairs_for(f)))]
     # Every user-level file the platform knows is journalled by its hash before --update or a rewrite touches it (never
     # its text: these files hold the user's own keys), and by its hash after. Back: the new paths turned back to the old
-    # ones throughout each journalled file, the exact inverse of the forward rewrite (the preflight saw no new path
-    # before the migration); a file changed since gets the same and is named. Then --update from the checkout as it is
-    # now, which also makes the hooks' trust again (Codex hashes each hook's command).
+    # ones throughout each journalled file, the exact inverse of the forward rewrite (the preflight refused a migration
+    # while any of these files named a new path); a file changed since gets the same and is named. Then --update from
+    # the checkout as it is now, which also makes the hooks' trust again (Codex hashes each hook's command). Either way
+    # the hooks must then be current and trusted (runtime_ports.user_hooks_behind), or it isn't done.
     changed = done_.get("user_settings") if isinstance(done_.get("user_settings"), dict) else {}
+    # a forward run stopped inside the update (a file journalled with no hash after): the owner's yes is in the journal,
+    # and the update runs again though no old path may be left in the files to find (Codex's trust, written last)
+    resuming = not back and any("after" not in rec for rec in changed.values())
     if back:
         if changed:
             say(_("  the platform's entries in your coding agents' user settings, as the forward run changed them:"))
@@ -1118,23 +1137,18 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                         left.append(why)
                     else:
                         put_back.append(f)
-                r = _hub("user-settings", "--update", write_only=False)
-                if r.returncode != 0:
-                    why = _("{cli} user-settings --update: {error}", cli=names.current("cli"),
-                            error=(r.stderr or r.stdout).strip()[-300:])
-                    say(_("  ✗ {what}", what=why))
-                    left.append(why)
-                else:
+                if not (bad := user_update(left)):
                     for f in put_back:
                         changed.pop(f)
                     save(j)
             else:
                 left.append(_("your coding agents' user settings"))
-    elif hits:
-        say(_("  the platform's entries in your coding agents' user settings name the old paths:"))
-        for h in hits:
-            say(f"    {h['where']}: {h['what']}")
-        if ask(_("update them?")):
+    elif hits or resuming:
+        if hits:
+            say(_("  the platform's entries in your coding agents' user settings name the old paths:"))
+            for h in hits:
+                say(f"    {h['where']}: {h['what']}")
+        if resuming or ask(_("update them?")):
             hit_files = list(dict.fromkeys(h["where"] for h in hits))
             # --update may write any of them (Codex's trust in config.toml, which names no path): all journalled. A run
             # stopped inside this keeps the first hash taken; the rollback's rewrite doesn't need it.
@@ -1143,15 +1157,17 @@ def owners_class(j: dict, pairs, back: bool) -> tuple[list[str], list[str]]:
                 changed.setdefault(f, {"before": _sha_file(pathlib.Path(f))})
             done_["user_settings"] = changed
             save(j)
-            _hub("user-settings", "--update", write_only=False)
+            bad = user_update(left)
             for f in hit_files:
                 if (why := rewrite_user_file(pathlib.Path(f), pairs_for(f))):
                     say(_("  ✗ {what}", what=why))
                     left.append(why)
-            for f in files:
-                changed[f]["after"] = _sha_file(pathlib.Path(f))
-                if changed[f]["after"] == changed[f]["before"]:
-                    changed.pop(f)   # not changed: nothing to put back
+                    bad = True
+            if not bad:   # done: the hash after for each (one left without stays to be done again by a --resume)
+                for f in list(changed):
+                    changed[f]["after"] = _sha_file(pathlib.Path(f))
+                    if changed[f]["after"] == changed[f]["before"]:
+                        changed.pop(f)   # not changed: nothing to put back
             save(j)
         else:
             left.append(_("your coding agents' user settings"))
@@ -1299,14 +1315,29 @@ def rewrite_user_file(f: pathlib.Path, pairs) -> str | None:
         new = mp.rewrite(text, pairs)
         if new == text:
             return None
-        if (why := _duplicate(f, new)):
-            return _("{file}: not rewritten, it would no longer read ({why}); change it by hand", file=f, why=why)
+        if _duplicate(f, new):   # its why may quote a key of the user's: the file only is named
+            return _("{file}: not rewritten, it would no longer read; change it by hand", file=f)
         if f.read_text() != text:
             continue
         hubconf.write_atomic(f, new, mode=os.stat(f).st_mode & 0o7777)
         return None
     return _("{file}: not rewritten, it kept changing; run {cli} migrate-names --verify after changing it by hand",
              file=f, cli=names.current("cli"))
+
+
+def user_update(left: list[str]) -> bool:
+    """user-settings --update, then the hooks checked: each installed runtime's current and trusted. What isn't, said
+    and put in left; True when anything is."""
+    r = _hub("user-settings", "--update", write_only=False)
+    out = []
+    if r.returncode != 0:
+        out.append(_("{cli} user-settings --update: {error}", cli=names.current("cli"),
+                     error=(r.stderr or r.stdout).strip()[-300:]))
+    out += [_("your coding agents' user settings: {what}", what=w) for w in runtime_ports.user_hooks_behind()]
+    for why in out:
+        say(_("  ✗ {what}", what=why))
+        left.append(why)
+    return bool(out)
 
 
 def _sha_file(f: pathlib.Path) -> str | None:
@@ -1589,6 +1620,10 @@ def verify(j: dict | None) -> int:
     if j and (j.get("answers") or {}).get("checkout") and "rollback" not in j:
         for e in checkout_entry_errors(plan):
             bad.append(inv.hit("unknown", "checkout", e))
+    if j:
+        # the platform's hooks in the user's settings: current, and trusted where the tool asks for it
+        for why in runtime_ports.user_hooks_behind():
+            bad.append(inv.hit("unknown", _("user settings"), why))
     if j and j.get("bus_events") is not None:
         n = bus_count(hubconf.bus_db())
         if n is None or n < j["bus_events"]:
@@ -1772,7 +1807,7 @@ def cmd_rollback() -> int:
         say(_("rolled back already"))
         return OK
     if j.get("status") == "rolled-back-except":
-        return say_left(j)
+        return recheck_left(j)
     plan = j["plan"]
     if j.get("rollback") != "paths-undone":
         stopping = "stop" in j["done"] or j.get("doing") == "stop"
@@ -1807,6 +1842,12 @@ def cmd_rollback() -> int:
                 undo_stop(j)
                 abandon_rollback(j)
                 raise
+        # the folders' old places free before anything is undone: a refusal here changes nothing (the settings would
+        # otherwise already name an old place something else holds)
+        for key in ("evals", "bus"):
+            if key in j["done"] or j.get("doing") == key:
+                if (why := folder_back_blocked(j, key)):
+                    raise Refuse(why)
         # what needs the platform's code, at the places as they are now
         if "render" in j["done"] or j.get("doing") == "render":
             undoing(j, "owner_files")
@@ -1864,8 +1905,10 @@ def cmd_rollback() -> int:
         for o, n in j.get("records_moved") or []:
             runtime_ports.folder_moved(n, o, errors=errs)
         for e in errs:
-            say(_("  {tool}: its records of the checkout's folder weren't moved: {error}", tool=e["runtime"],
-                  error=e["error"][:300]))
+            why = _("{tool}: its records of the checkout's folder weren't moved back: {error}", tool=e["runtime"],
+                    error=e["error"][:300])
+            say(f"  {why}")
+            j["left"] = [*(j.get("left") or []), why]
         # a folder made under the new checkout after the migration (a new worktree) was never journalled: its records
         # stay under its new path, which no folder has now
         say(_("  your coding agents' records of folders made under {new} after the migration (a new worktree's "
@@ -1875,6 +1918,7 @@ def cmd_rollback() -> int:
     hubconf.migrated_stamp().unlink(missing_ok=True)
     say(_("start:"))
     do_start(j)
+    j["left"] = [*(j.get("left") or []), *(_("a unit didn't start: {what}", what=f) for f in j.get("start_failed") or [])]
     # never "rolled back" over what was left: said, and kept as the status --rollback and --verify report
     j["status"] = "rolled-back-except" if j.get("left") else "rolled-back"
     j["done"] = []
@@ -1890,6 +1934,42 @@ def say_left(j: dict) -> int:
     for what in j.get("left") or []:
         say(f"  - {what}")
     return FAILED
+
+
+def leftovers(j: dict) -> list[str]:
+    """What a rollback left, looked for again on the instance as it is: a user-level file or an owner's file still
+    naming a new path, the MCP server still under the new name where the migration moved it, the platform's hooks in
+    the user's settings not current, a unit of the platform's not running."""
+    news = [(n, o) for o, n in (j.get("rollback_pairs") or [])]
+    ndl = _needles(news)
+    out = []
+    files = list(runtime_ports.settings_files())
+    files += list((j.get("rewrites") or {}).get("owner_files") or {})   # at their old paths again
+    for f in dict.fromkeys(files):
+        for h in inv._file_hits(pathlib.Path(f), "owner's", ndl):
+            out.append(_("{file} names a new path ({what})", file=f, what=h["what"]))
+    moved = (j.get("owners") or {}).get("mcp")
+    if isinstance(moved, list) and (still := sorted(set(mcp_moves(names.new("cli"))) & set(moved))):
+        out.append(_("the MCP server registered as {name} in {tools}", name=names.new("cli"), tools=", ".join(still)))
+    out += [_("your coding agents' user settings: {what}", what=w) for w in runtime_ports.user_hooks_behind()]
+    units = Units()
+    for label in units.platform():
+        if not other_spelling(label) and not owner_off(j, label) and not units.loaded(label):
+            out.append(_("a unit isn't running: {label}", label=label))
+    return out
+
+
+def recheck_left(j: dict) -> int:
+    """--verify and --rollback after a rollback that left something: looked for again; nothing left moves the status to
+    rolled-back."""
+    j["left"] = leftovers(j)
+    if not j["left"]:
+        j["status"] = "rolled-back"
+        save(j)
+        say(_("✓ rolled back: nothing is left"))
+        return OK
+    save(j)
+    return say_left(j)
 
 
 def rollback_cmd(j: dict) -> str:
@@ -2007,7 +2087,7 @@ def main(argv: list[str]) -> int:
         if "--verify" in flags:
             j = mp.read_journal()
             if j and j.get("status") == "rolled-back-except":
-                return say_left(j)
+                return recheck_left(j)
             if j and j.get("status") in ("rolled-back", "finished"):
                 j = None   # nothing open: the instance as it is now
             return verify(j)
