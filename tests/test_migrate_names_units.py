@@ -895,7 +895,8 @@ class Guard(unittest.TestCase):
         migrate_guard._state["hits"].clear()   # these three were this test's own
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d) / "x").write_text("x")
-        self.assertEqual(subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True).returncode, 0)
+        subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True)   # a read: not refused
+        self.assertEqual(migrate_guard._state["hits"], [])
 
 
 class MaintenanceMark(Base):
