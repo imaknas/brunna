@@ -76,16 +76,56 @@ class Rename(unittest.TestCase):
 
     def test_origin_given_is_re_pointed_fetch_and_push(self):
         p, old = self.onboarded_with_origin()
-        git(p, "config", "remote.origin.pushurl", str(old), env=self.env)   # a push URL of its own goes too
+        git(p, "config", "remote.origin.pushurl", str(old), env=self.env)   # push URLs of its own go too
+        git(p, "config", "--add", "remote.origin.pushurl", str(self.bare("o/backup.git")), env=self.env)
+        git(p, "config", "--add", "remote.origin.url", str(self.bare("o/second.git")), env=self.env)   # every url line
         new = self.bare("n/store.git")
         out = self.rename("shop", "store", "--origin", new)
-        self.assertIn(f"origin {old} → {new} (fetch and push)", out)
+        self.assertIn(f"origin {old} {self.home / 'remotes' / 'o' / 'backup.git'} → {new} (fetch and push)", out)
         self.assertEqual(git(p, "remote", "get-url", "origin", env=self.env).strip(), str(old), "a dry-run changes nothing")
         self.rename("shop", "store", "--origin", new, "--apply")
         s = self.ws / "store"
         self.assertEqual(git(s, "remote", "get-url", "origin", env=self.env).strip(), str(new))
         self.assertEqual(git(s, "remote", "get-url", "--push", "--all", "origin", env=self.env).split(), [str(new)])
+        self.assertEqual(git(s, "config", "--get-all", "remote.origin.url", env=self.env).split(), [str(new)])
+        self.assertEqual(subprocess.run(["git", "-C", str(s), "config", "--get-all", "remote.origin.pushurl"],
+                                        env=self.env, capture_output=True).returncode, 1, "no pushurl left")
         self.assertIn(str(new), (self.hub / "projects" / "store.yaml").read_text())
+
+    def rename_fails(self, *args, env=None) -> str:
+        r = subprocess.run(["bash", str(ROOT / "bin" / "rename-project.sh"), *map(str, args)], capture_output=True,
+                           text=True, env={**self.env, **(env or {})}, timeout=120, cwd=self.home)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def test_a_hub_step_that_stops_leaves_origin_as_it_was(self):
+        """Its message says nothing was moved: origin is re-pointed only after the hub machine's step."""
+        p, old = self.onboarded_with_origin()
+        new = self.bare("n/store.git")
+        record = self.home / "state" / "restore" / "shop" / "record.json"
+        record.parent.mkdir(parents=True)
+        record.write_text("{}")
+        out = self.rename_fails("shop", "store", "--origin", new, "--apply", env={"AGENT_HUB_STATE": str(self.home / "state")})
+        self.assertIn("nothing was moved on the hub machine", out)
+        self.assertEqual(git(p, "remote", "get-url", "origin", env=self.env).strip(), str(old))
+
+    def test_a_repo_left_without_origin_touches_no_mirror(self):
+        p, old = self.onboarded_with_origin()
+        mirrors = self.home / "git-origin" / "mirrors"
+        git(self.home, "clone", "-q", "--mirror", str(old), str(mirrors / "shop.git"), env=self.env)
+        (self.hub / "mirror-list.txt").write_text(f"{old}\n")
+        git(p, "remote", "remove", "origin", env=self.env)
+        out = self.rename("shop", "store")
+        self.assertNotIn("moved aside to", out)
+        self.rename("shop", "store", "--apply")
+        self.assertEqual((self.hub / "mirror-list.txt").read_text(), f"{old}\n", "no (native) line")
+        self.assertTrue((mirrors / "shop.git").is_dir())
+
+    def test_no_old_mirror_is_said(self):
+        p, old = self.onboarded_with_origin()
+        new = self.bare("n/store.git")
+        out = self.rename("shop", "store", "--origin", new, "--apply")
+        self.assertIn("no mirror shop.git in ~/git-origin/mirrors", out)
 
     def test_without_origin_a_mismatch_is_said(self):
         p, old = self.onboarded_with_origin()

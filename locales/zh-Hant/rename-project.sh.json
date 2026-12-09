@@ -51,7 +51,8 @@
  "  origin                  {path}: origin {cur} → {new} (fetch and push)": "  origin                  {path}:origin {cur} → {new}(fetch 和 push 都改)",
  "Note: {path}'s origin ({cur}, pushes to {push}) is not the registry's paths.origin ({reg}): the registry and mirror-list take {cur}. To point the repo somewhere else, give --origin <URL>": "注意:{path} 的 origin({cur},push 到 {push})跟登錄的 paths.origin({reg})不一樣:登錄和 mirror-list 會改成 {cur}。要讓 repo 指到別的地方,加 --origin <URL>",
  "  mirror backup           mirrors/{old}.git (of {url}) moved aside to {aside}, never updated or pruned again; the new URL gets its own mirror. Keeping or deleting the old one is yours to decide": "  mirror 備份             mirrors/{old}.git({url} 的)移到一旁成為 {aside},之後不再更新也不會被 prune;新 URL 會有自己的 mirror。舊的要留還是刪,由你決定",
- "{path}: origin couldn't be re-pointed to {url} (see above); nothing was changed": "{path}:origin 改不成 {url}(見上面);什麼都沒改",
  "[local] origin → {url} (fetch and push)": "[本機] origin → {url}(fetch 和 push 都改)",
- "Note: the old mirror {old}.git couldn't be moved aside (see above): move it out of mirrors/ by hand before the next mirror backup": "注意:舊的 mirror {old}.git 沒能移到一旁(見上面):在下次 mirror 備份之前,手動把它移出 mirrors/"
+ "Note: no mirror {old}.git in {dir}, so none was moved aside; if the old one is kept elsewhere, move it out of the mirrors' folder by hand": "注意:{dir} 裡沒有 mirror {old}.git,所以沒有東西移到一旁;如果舊的放在別處,手動把它移出 mirror 資料夾",
+ "Note: the old mirror {old}.git couldn't be moved aside (see above): move it out of {dir} by hand before the next mirror backup": "注意:舊的 mirror {old}.git 沒能移到一旁(見上面):在下次 mirror 備份之前,手動把它移出 {dir}",
+ "⚠️ {path}: origin couldn't be re-pointed to {url} (see above); the rename goes on. Once it is done, in the new folder: {command}": "⚠️ {path}:origin 改不成 {url}(見上面);改名照樣繼續。做完之後,在新資料夾裡跑:{command}"
 }

@@ -90,9 +90,11 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           lacks is left out of that. Exit 3: nothing the given commits don't reach
                                           (stdout: the branch's commit id instead), 4: no such branch
   set-origin <ws> <url> <branch>          origin = url, the branch tracking it
-  origin-urls <ws>                        JSON {url: origin's URL or null, push: [its push URLs, as git push uses them]}
-  repoint-origin <ws> <url>               origin's URL = url for fetch and push (a pushurl of its own removed), the
-                                          remote added when there is none; branches' tracking left as it is
+  origin-urls <ws>                        JSON {url: origin's URL or null, urls: [every one], push: [its push URLs, as
+                                          git push uses them]}
+  repoint-origin <ws> <url>               origin's URL = url for fetch and push (every url line replaced by it, every
+                                          pushurl removed), the remote added when there is none; branches' tracking left
+                                          as it is
                                           (rename-project.sh --origin)
   set-identity <ws> <name> <email>        user.name and user.email in the repo's own config: the address the
                                           platform's push allows (brunna push setup, bin/git_push_grant.py)
@@ -996,17 +998,19 @@ def op_origin_urls(ws: str) -> int:
     url = git(ws, "remote", "get-url", "origin")
     if url.returncode != 0:
         return emit({"url": None, "push": []})
+    urls = out(ws, "remote", "get-url", "--all", "origin").splitlines()
     push = out(ws, "remote", "get-url", "--push", "--all", "origin").splitlines()
-    return emit({"url": url.stdout.strip(), "push": push})
+    return emit({"url": url.stdout.strip(), "urls": urls, "push": push})
 
 
 def op_repoint_origin(ws: str, url: str) -> int:
     """Fetch and push both go to url: a pushurl left behind would keep pushing to the old repo."""
-    has = git(ws, "remote", "get-url", "origin").returncode == 0
-    if git(ws, "remote", "set-url" if has else "add", "origin", url).returncode != 0:
-        return 1
-    r = git(ws, "config", "--local", "--unset-all", "remote.origin.pushurl")
-    return 0 if r.returncode in (0, 5) else 1   # 5: there was none
+    if git(ws, "remote", "get-url", "origin").returncode != 0:
+        return 0 if git(ws, "remote", "add", "origin", url).returncode == 0 else 1
+    for key in ("remote.origin.url", "remote.origin.pushurl"):   # several url lines: all of them go
+        if git(ws, "config", "--local", "--unset-all", key).returncode not in (0, 5):   # 5: there was none
+            return 1
+    return 0 if git(ws, "config", "--local", "remote.origin.url", url).returncode == 0 else 1
 
 
 def op_set_identity(ws: str, name: str, email: str) -> int:

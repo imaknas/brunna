@@ -9,13 +9,16 @@
 # the project's code (the project's own business).
 #
 # origin: with --origin <URL> that isn't the repo's own origin (fetch or push URL), the repo's origin is re-pointed to
-# it, fetch and push both (a pushurl of its own removed), as the project (project_git.py repoint-origin: sandboxed when
-# it is), before anything else moves. Without --origin the registry and mirror-list take the repo's origin as it is,
-# and a repo whose origin isn't the registry's paths.origin is said in the dry-run.
+# it, fetch and push both (every url and pushurl of origin replaced), as the project (project_git.py repoint-origin:
+# sandboxed when it is), after the hub machine's step and before the folder moves (the registry still names the old
+# folder, which the sandbox is made from); one that fails is said with the command to do it by hand, the rename goes
+# on, and it exits 1. Without --origin the registry and mirror-list take the repo's origin as it is, and a repo whose
+# origin isn't the registry's paths.origin is said in the dry-run.
 # The mirror backup: when origin changes, the old URL's mirror (~/git-origin/mirrors/<name>.git) is never re-pointed
 # (the next mirror-backup's `remote update --prune` would drop whatever the new repo lacks: a new public repo holds
 # less than the old private one). It is moved aside to <name>.before-<new>.git, which mirror-backup never touches, and
-# the new URL gets a mirror of its own at the next run. Keeping or deleting the old one is the owner's call.
+# the new URL gets a mirror of its own at the next run. Keeping or deleting the old one is the owner's call. A repo
+# left with no origin ("(native)") changes neither the mirror nor mirror-list.
 #
 # Fails outright, without guessing, when a precondition is not met:
 #   - <old> is in the project registry (projects/*.yaml), <new> is not
@@ -76,19 +79,24 @@ git -C "$OLD_PATH/.agent-memory" fetch -q "$MEMORY_REMOTE"
 origin_json=$("$HUB/bin/py" "$HUB/bin/project_git.py" origin "$OLD") \
   || fail "$(hub_msg "{path}: its origin can't be read (see above); nothing was changed" path="$OLD_PATH")"
 CUR_ORIGIN=$("$HUB/bin/py" -c 'import json,sys; print(json.load(sys.stdin)["url"] or "(native)")' <<<"$origin_json")
+CUR_URLS=$("$HUB/bin/py" -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(d.get("urls") or []) or d["url"] or "(native)")' <<<"$origin_json")
 CUR_PUSH=$("$HUB/bin/py" -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(d["push"]) or d["url"] or "(native)")' <<<"$origin_json")
 GIVEN_ORIGIN="$NEW_ORIGIN"
 NEW_ORIGIN="${NEW_ORIGIN:-$CUR_ORIGIN}"
 # re-pointed when --origin names another URL than the one it fetches from or pushes to
 REPOINT=false
-if [ -n "$GIVEN_ORIGIN" ] && { [ "$GIVEN_ORIGIN" != "$CUR_ORIGIN" ] || [ "$CUR_PUSH" != "$GIVEN_ORIGIN" ]; }; then REPOINT=true; fi
+if [ -n "$GIVEN_ORIGIN" ] && { [ "$CUR_URLS" != "$GIVEN_ORIGIN" ] || [ "$CUR_PUSH" != "$GIVEN_ORIGIN" ]; }; then REPOINT=true; fi
 if [ "$NEW_ORIGIN" != "(native)" ]; then
   git ls-remote -q "$NEW_ORIGIN" HEAD >/dev/null 2>&1 || fail "$(hub_msg "cannot reach {origin}" origin="$NEW_ORIGIN")"
 fi
 OLD_MIRROR_NAME=$(basename "$OLD_ORIGIN" .git)
 # the old URL's mirror is kept as it is, aside, when origin changes (see the header)
 ASIDE=""
-[ "$OLD_ORIGIN" = "(native)" ] || [ "$OLD_ORIGIN" = "$NEW_ORIGIN" ] || ASIDE="$OLD_MIRROR_NAME.before-$NEW.git"
+[ "$OLD_ORIGIN" = "(native)" ] || [ "$NEW_ORIGIN" = "(native)" ] || [ "$OLD_ORIGIN" = "$NEW_ORIGIN" ] \
+  || ASIDE="$OLD_MIRROR_NAME.before-$NEW.git"
+# the mirrors' folder on the hub machine, as mirror-backup.sh finds it (hub.json git_origin); a ~ path is expanded there
+GO_MIRRORS="$(hub_json_get git_origin || true)"; GO_MIRRORS="${GO_MIRRORS:-~/git-origin}/mirrors"
+case "$GO_MIRRORS" in "~/"*) go_mirrors="~/$(printf %q "${GO_MIRRORS#"~/"}")" ;; *) go_mirrors=$(printf %q "$GO_MIRRORS") ;; esac
 
 mini_sh "[ -d ~/git-origin/$OLD-memory.git ] && [ ! -e ~/git-origin/$NEW-memory.git ] && [ ! -e ~/.memory-copies/$NEW ]" \
   || fail "$(hub_msg "on the hub machine, the old bare repo is missing or a path with the new name already exists")"
@@ -179,14 +187,7 @@ if [ "$NEW_PATH" != "$OLD_PATH" ]; then
   [ -z "$users" ] || { hub_say "rename-project: processes still have their working directory in {path}: {users}(close that project's agent sessions / terminal tabs first, then run again)" path="$OLD_PATH" users="$users" >&2; exit 75; }
 fi
 
-# --- origin, first: re-pointed as the project, in its folder as the registry has it now; if it can't be, nothing has moved ---
-if $REPOINT; then
-  "$HUB/bin/py" "$HUB/bin/project_git.py" repoint-origin "$OLD" "$NEW_ORIGIN" \
-    || fail "$(hub_msg "{path}: origin couldn't be re-pointed to {url} (see above); nothing was changed" path="$OLD_PATH" url="$NEW_ORIGIN")"
-  hub_say "[local] origin → {url} (fetch and push)" url="$NEW_ORIGIN"
-fi
-
-# --- the runtime folder: if it can't move, nothing else has ---
+# --- the runtime folder, first: if it can't move, nothing else has ---
 if [ "$RUNTIME_STATE" = move ]; then
   mini_bash_stdin <<EOF || fail "$(hub_msg "moving the runtime folder {old} → {new} failed (see above); nothing else was changed, so fix that and run again" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW")"
 set -euo pipefail
@@ -233,17 +234,34 @@ EOF
 # the mv before it had run (the 10-25 idea-upgrade trial run; idea sandboxes have no remote)
 if [ -n "$ASIDE" ]; then
   a=$(printf %q "$ASIDE"); m=$(printf %q "$OLD_MIRROR_NAME.git")
-  mini_bash_stdin <<EOF || hub_say "Note: the old mirror {old}.git couldn't be moved aside (see above): move it out of mirrors/ by hand before the next mirror backup" old="$OLD_MIRROR_NAME"
+  # exit 3: there is no mirror of it there to move
+  rc=0; mini_bash_stdin <<EOF || rc=$?
 set -euo pipefail
-cd ~/git-origin/mirrors 2>/dev/null || exit 0
-[ -d $m ] || exit 0
-[ ! -e $a ] || { echo "mirrors/$ASIDE exists" >&2; exit 1; }
-mv $m $a
+[ -d $go_mirrors/$m ] || exit 3
+[ ! -e $go_mirrors/$a ] || { echo "$GO_MIRRORS/$ASIDE exists" >&2; exit 1; }
+mv $go_mirrors/$m $go_mirrors/$a
 EOF
+  case "$rc" in
+    0) ;;
+    3) hub_say "Note: no mirror {old}.git in {dir}, so none was moved aside; if the old one is kept elsewhere, move it out of the mirrors' folder by hand" old="$OLD_MIRROR_NAME" dir="$GO_MIRRORS" ;;
+    *) hub_say "Note: the old mirror {old}.git couldn't be moved aside (see above): move it out of {dir} by hand before the next mirror backup" old="$OLD_MIRROR_NAME" dir="$GO_MIRRORS" ;;
+  esac
 fi
 hub_say "[hub machine] bare repo / ~/.memory-copies / checkpoint / mirror renamed"
 
 # --- local ---
+# origin, as the project, while the registry still names the folder it is in (the sandbox is made from it); the hub
+# machine's part is done by now, so one that fails is said, with the command, and the rest goes on
+REPOINT_FAILED=false
+if $REPOINT; then
+  if "$HUB/bin/py" "$HUB/bin/project_git.py" repoint-origin "$OLD" "$NEW_ORIGIN"; then
+    hub_say "[local] origin → {url} (fetch and push)" url="$NEW_ORIGIN"
+  else
+    REPOINT_FAILED=true
+    hub_say "⚠️ {path}: origin couldn't be re-pointed to {url} (see above); the rename goes on. Once it is done, in the new folder: {command}" \
+      path="$OLD_PATH" url="$NEW_ORIGIN" command="git remote set-url origin $(printf %q "$NEW_ORIGIN") && git config --unset-all remote.origin.pushurl" >&2
+  fi
+fi
 git -C "$OLD_PATH" remote set-url "$MEMORY_REMOTE" "$(mini_memory_url "$NEW")"
 if [ "$NEW_PATH" != "$OLD_PATH" ]; then
   # every worktree of the repo, not only the notes': the ones inside the folder move with it, the others stay where they
@@ -317,7 +335,7 @@ hub_say "[local] remote / folder / worktree updated"
 # that moved away too
 awk -F'\t' -v OFS='\t' -v o="$OLD" -v n="$NEW" '$1==o{$1=n} {print}' "$LEGACY" > "$LEGACY.tmp" && mv "$LEGACY.tmp" "$LEGACY"
 [ "$NEW_PATH" != "$OLD_PATH" ] && printf '%s\t%s\t%s\n' "$NEW" "$OLD_PATH" "$(hub_msg "where it was before the rename ({old})" old="$OLD")" >> "$LEGACY"
-if [ "$OLD_ORIGIN" != "$NEW_ORIGIN" ] && grep -qxF "$OLD_ORIGIN" "$MIRRORS"; then
+if [ "$OLD_ORIGIN" != "$NEW_ORIGIN" ] && [ "$NEW_ORIGIN" != "(native)" ] && grep -qxF "$OLD_ORIGIN" "$MIRRORS"; then
   { grep -vxF "$OLD_ORIGIN" "$MIRRORS" || true; } > "$MIRRORS.tmp"   # grep exits 1 when it was the only line
   echo "$NEW_ORIGIN" >> "$MIRRORS.tmp"; mv "$MIRRORS.tmp" "$MIRRORS"
 fi
@@ -334,3 +352,4 @@ if [ -n "$VENVS" ]; then
   now=$(echo "$VENVS" | tr ' ' '\n' | sed -e "s|^$OLD_PATH/|$NEW_PATH/|" ${RUNTIMES:+-e "s|^$RUNTIMES/$OLD/|$RUNTIMES/$NEW/|"} | tr '\n' ' ')
   hub_say "Rebuild these venvs at their new paths (their scripts still name the old one): {venvs}" venvs="$now"
 fi
+! $REPOINT_FAILED || exit 1
