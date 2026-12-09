@@ -124,6 +124,31 @@ class Rename(unittest.TestCase):
         self.assertNotIn("only-in-the-old", git(self.home, "--git-dir", str(mirrors / "store.git"), "for-each-ref",
                                                 env=self.env))
 
+    def test_the_memory_sync_gets_through_the_pre_push_guard(self):
+        """An onboarded project's own memory sync, through the managed pre-push (tests/test_memory_push_guard.py): its
+        registered memory repo is let through, its code remote is not."""
+        import importlib.machinery
+        import importlib.util
+        import shlex
+        loader = importlib.machinery.SourceFileLoader("rps_rename", str(ROOT / "bin" / "render-project-settings.py"))
+        rps = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(rps)
+        p, old = self.onboarded_with_origin()
+        hook = p / ".git" / "hooks" / "pre-push"
+        hook.write_text(rps.pre_push_hook({"name": "shop"}, shlex.quote(sys.executable), self.hub / "bin"))
+        hook.chmod(0o755)
+        mem = p / ".agent-memory"
+        (mem / "memory" / "2026-12-09.md").write_text("a note\n")
+        r = subprocess.run(["bash", str(self.hub / "bin" / "git-sync-memory.sh")], cwd=mem, env=self.env,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        bare = self.home / "git-origin" / "shop-memory.git"
+        self.assertEqual(git(bare, "rev-parse", "agent-memory", env=self.env), git(mem, "rev-parse", "HEAD", env=self.env))
+        r = subprocess.run(["git", "-C", str(mem), "push", "origin", "agent-memory"], env=self.env, capture_output=True,
+                           text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not the platform's memory repo", r.stderr)
+
     def test_without_other_worktrees(self):
         p = self.repo("shop")
         self.assertEqual(self.onboard("--no-remote", p).returncode, 0)
