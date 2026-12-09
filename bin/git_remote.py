@@ -19,7 +19,7 @@ code run as the owner, outside every sandbox. Here instead:
      in.git, checked.git fetches it from there over file:// with git's fsck (a `.git` tree entry refused), the checks
      (bin/push_checks.py) run in checked.git, and only when they pass does the owned repo fetch from it (r1 S9): a
      refused push leaves nothing there;
-  4. policy: fast-forward only (no force of any kind), no tags, no deletes, one branch per call; the default branch is the
+  4. policy: fast-forward only (no force of any kind), no tags, no deletes, one branch per call, never the memory branch; the default branch is the
      remote's HEAD by ls-remote --symref (refused when that can't be told, e.g. an empty remote);
   5. `push --no-verify --force-with-lease=refs/heads/<branch>:<old> <url> <sha>:refs/heads/<branch>` from the owned
      repo: the lease pins the push to the remote's ref as checked (it forces nothing: old..sha is a fast-forward). The
@@ -77,6 +77,7 @@ import gitdirs  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import isolation  # noqa: E402
+import memory_paths  # noqa: E402
 import names  # noqa: E402
 import policy  # noqa: E402
 import project_git  # noqa: E402
@@ -721,6 +722,9 @@ def prepare(project: str, doc: dict, branch: str | None, tmp: pathlib.Path, *, o
     owned = Owned(broker_dir(project) / "remote.git", env)
     owned.init()
     branch = valid_branch(owned, branch)
+    if branch == memory_paths.BRANCH:   # the notes are private: they go only to the platform's memory repo, by its sync
+        raise Refused(_("{branch} is the project's memory branch: its notes go only to the platform's memory repo, never to "
+                        "its code remote", branch=branch), check="ref")
     url = push_url(project, origin, owner_form)
     default, has = remote_heads(owned, url, branch)
     if not owner_form and branches == "others" and branch == default:

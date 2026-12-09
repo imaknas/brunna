@@ -44,6 +44,10 @@ CLI (git-sync-memory.sh, sync-all-memory.sh):
                                       origin-urls, as the project, in its registered workspace); exit 1 when it can't be read
   project_git.py repoint-origin <name> <url>
                                       rename-project.sh --origin: origin's fetch and push URL = url, as the project
+  project_git.py memory-push-guard <remote> <url>
+                                      the managed pre-push hook (render-project-settings.py): git's pre-push lines on
+                                      stdin; exit 1, saying why, when one would put the memory branch (as its source or its
+                                      destination, a delete too) anywhere but the platform's memory repo, or it can't tell
   project_git.py sync-memory [--lock] <name>
                                       sync_memory for that project (exit 1 with the reason on stderr); --lock: the job
                                       takes with-lock.sh's lock (a caller under with-lock.sh holds it already)
@@ -447,6 +451,28 @@ def _memory_url_ok(url: str, name: str | None, docs: dict) -> bool:
     return host == hubconf.host("server").rpartition("@")[2].casefold() and path.endswith("-memory.git")
 
 
+def memory_push_refusal(lines: str, remote: str, url: str, cwd) -> str | None:
+    """Why a push git describes this way (its pre-push stdin: `<local ref> <local sha> <remote ref> <remote sha>` lines)
+    may not go to url, or None. Only a push naming the memory branch is judged: to or from refs/heads/<branch>, a delete
+    of it, as --all and --mirror name it too. It may go only to the platform's memory repo (_memory_url_ok: the project's
+    by the folder git runs the hook in, else one under the memory repos' folder that is no other project's)."""
+    ref = f"refs/heads/{memory_paths.BRANCH}"
+    if not any(ref in line.split()[0:3:2] for line in lines.splitlines() if len(line.split()) == 4):
+        return None
+    try:
+        found = project_at(cwd)
+        if _memory_url_ok(url, found[0] if found else None, hubconf.projects()):
+            return None
+        why = ""
+    except Exception as e:   # noqa: BLE001 (it can't tell: refused, said)
+        why = f" ({type(e).__name__}: {e})"
+    return _("push refused: it would put the memory branch {branch} on {remote} ({url}), which is not the platform's memory "
+             "repo{why}. The notes are private and go only there (the platform syncs them). Push the other branches by "
+             "name (not --all or --mirror). To take {branch} down from a remote it reached: git push --no-verify {remote} "
+             ":{branch}", branch=memory_paths.BRANCH, remote=memory_paths.one_line(remote, 60),
+             url=memory_paths.one_line(memory_paths.scrub(url), 120), why=why)
+
+
 def _urls(cwd, remote: str, *flags) -> list[str]:
     r = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", "--all", *flags, remote], capture_output=True, text=True, timeout=30)
     return r.stdout.splitlines() if r.returncode == 0 else []
@@ -590,6 +616,11 @@ def main(argv: list[str]) -> int:
             return memory_paths.REMOTE_BAD
         print(remote)
         return 0
+    if argv[:1] == ["memory-push-guard"] and len(argv) == 3:
+        why = memory_push_refusal(sys.stdin.read(), argv[1], argv[2], os.getcwd())
+        if why:
+            print(why, file=sys.stderr)
+        return 1 if why else 0
     if argv[:1] in (["origin"], ["repoint-origin"]) and len(argv) == (2 if argv[0] == "origin" else 3):
         found = by_name(argv[1])
         if not found:

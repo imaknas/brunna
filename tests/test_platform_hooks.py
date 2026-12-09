@@ -24,14 +24,16 @@ _loader.exec_module(rps)
 class WantedHooks(unittest.TestCase):
     def test_strict_alone_is_todays_hook(self):
         want = rps.wanted_hooks({"gate": "strict"})
-        self.assertEqual(set(want), {"pre-commit", "pre-merge-commit"})
+        self.assertEqual(set(want), {"pre-commit", "pre-merge-commit", "pre-push"})
         self.assertEqual(want["pre-commit"][0], "#!/bin/sh\n" + rps.gate_hook())
 
     def test_fields_choose_the_hooks(self):
-        self.assertEqual(rps.wanted_hooks({}), {})
-        self.assertEqual(set(rps.wanted_hooks({"commits": "conventional"})), {"commit-msg"})
-        self.assertEqual(set(rps.wanted_hooks({"commit_gate": True})), {"pre-commit"})
-        self.assertEqual(set(rps.wanted_hooks({"commit_gate": True, "gate": "strict"})), {"pre-commit", "pre-merge-commit"})
+        # pre-push: every repo's, its memory branch kept off its code remotes (tests/test_memory_push_guard.py)
+        self.assertEqual(set(rps.wanted_hooks({})), {"pre-push"})
+        self.assertEqual(set(rps.wanted_hooks({"commits": "conventional"})), {"commit-msg", "pre-push"})
+        self.assertEqual(set(rps.wanted_hooks({"commit_gate": True})), {"pre-commit", "pre-push"})
+        self.assertEqual(set(rps.wanted_hooks({"commit_gate": True, "gate": "strict"})),
+                         {"pre-commit", "pre-merge-commit", "pre-push"})
         for text, _why in rps.wanted_hooks({"commit_gate": True, "gate": "strict", "commits": "conventional"}).values():
             self.assertTrue(text.startswith("#!/bin/sh\n" + rps.MARK))
 
@@ -52,7 +54,7 @@ class WantedHooks(unittest.TestCase):
             for line in text.splitlines():
                 if line.startswith("exec "):
                     self.assertIn(pathlib.Path(line.split()[2].strip("'")).name, allowed, line)
-        self.assertEqual(rps.wanted_hooks({**doc, "commit_gate": "yes", "gate": "x", "commits": "y"}), {},
+        self.assertEqual(set(rps.wanted_hooks({**doc, "commit_gate": "yes", "gate": "x", "commits": "y"})), {"pre-push"},
                          "only the exact values choose a hook")
 
 

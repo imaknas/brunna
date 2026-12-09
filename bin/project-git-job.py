@@ -73,6 +73,8 @@ readable. Nothing here decides anything for the platform; the caller treats the 
   hook-write <repo> <hook>                stdin → <repo>/.git/hooks/<hook>, replacing a symlink instead of writing
                                           through it
   hook-remove <repo> <hook>
+  hook-move <repo> <hook> <to>            <repo>/.git/hooks/<hook> renamed to <to> there (a symlink as itself); exit 3
+                                          when <to> is there already or <hook> isn't (nothing moved)
   bundle-unpushed <ws>                    stdout: a bundle of the branches not on any remote (exit 3: nothing)
   diff-head <ws>                          stdout: git diff HEAD --binary
   exclude <repo> <pattern>                the pattern into the repo's .git/info/exclude
@@ -710,6 +712,14 @@ def op_hook_remove(repo: str, hook: str) -> int:
     return 0
 
 
+def op_hook_move(repo: str, hook: str, to: str) -> int:
+    f, t = hook_file(repo, hook), hook_file(repo, to)
+    if t.is_symlink() or t.exists() or not (f.is_symlink() or f.exists()):
+        return NOTHING
+    os.rename(f, t)
+    return 0
+
+
 def op_bundle_unpushed(ws: str) -> int:
     r = git(ws, "bundle", "create", "-", "--branches", "--not", "--remotes", text=False, real=True, stdout=sys.stdout.buffer,
             stderr=subprocess.PIPE)
@@ -1100,7 +1110,7 @@ OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_se
        "worktree-remove": op_worktree_remove, "worktree-plan": op_worktree_plan, "session-worktree": op_session_worktree,
        "session-worktree-undo": op_session_worktree_undo, "session-worktree-remove": op_session_worktree_remove, "branch-delete": op_branch_delete, "remove-dep": op_remove_dep,
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,
-       "hook-write": op_hook_write, "hook-remove": op_hook_remove, "bundle-unpushed": op_bundle_unpushed, "diff-head": op_diff_head,
+       "hook-write": op_hook_write, "hook-remove": op_hook_remove, "hook-move": op_hook_move, "bundle-unpushed": op_bundle_unpushed, "diff-head": op_diff_head,
        "memory-sync": op_memory_sync, "memory-remotes": op_memory_remotes, "exclude": op_exclude, "save": op_save, "head": op_head, "rev": op_rev, "first-look": op_first_look,
        "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "origin-urls": op_origin_urls,
        "repoint-origin": op_repoint_origin, "tracked": op_tracked,

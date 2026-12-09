@@ -595,6 +595,9 @@ memory tracking and runs nothing long-lived (most projects) needs nothing under 
 - A memory branch holds AGENT.md, RULES, STATE.md and `memory/**`, plain files under no runtime's rules-file name (`bin/memory_paths.py`;
   adapters declare `RULES_FILE_NAMES`): the syncs leave anything else in the folder, uncommitted; `project_git.fetch_bundle` refuses a
   sandboxed project's new commits holding more, and `llm.py` starts no agent in a copy holding more (`works_in: memory`), whatever the runtime
+- The memory branch is pushed only to the platform's memory repo: every onboarded repo's managed `pre-push` refuses a push
+  naming it (`--all`, `--mirror` and deletes included) to any other URL, chaining to a `pre-push` the project had
+  (`pre-push.local`); `brunna push` refuses it too
 - The hub machine is never the origin of any project's main branch; memory tracking goes only through the separate
   `.agent-memory` worktree. This safety property must not be relaxed because "this project happens to have no external
   remote yet"

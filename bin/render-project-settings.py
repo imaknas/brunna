@@ -1230,8 +1230,9 @@ HOOKS = ("pre-commit", "pre-merge-commit", "commit-msg", "pre-push")
 def wanted_hooks(doc: dict) -> dict[str, tuple[str, str]]:
     """hook -> (its text, which registry field wants it). gate: strict refuses commits on main; commit_gate runs the
     commit tiers on a branch and the merge tiers on main through the main checkout's runner (gate code from main,
-    docs/design/test-waiting.md A1); commits: conventional checks commit titles; the platform's own repo gets a
-    pre-push check of the messages it publishes. One pre-commit serves gate and
+    docs/design/test-waiting.md A1); commits: conventional checks commit titles; every repo gets a pre-push that keeps
+    its memory branch off every remote but the platform's memory repo (pre_push_hook), the platform's own also checking
+    the messages it publishes. One pre-commit serves gate and
     commit_gate (strict wins on main: no commit there at all)."""
     import shlex
     strict, cg = doc.get("gate") == "strict", doc.get("commit_gate") is True
@@ -1250,15 +1251,38 @@ def wanted_hooks(doc: dict) -> dict[str, tuple[str, str]]:
                              ' --index --when "$moment"\n', "commit_gate")
     if strict:
         out["pre-merge-commit"] = ("#!/bin/sh\n" + gate_hook(), "gate strict")
-    if doc.get("name") == hubconf.hub_project():
-        # the platform's history is public: no pushed commit or tag message names a private project, however it was
-        # made (cherry-pick, revert, --no-verify skip the commit-msg hook; bin/private_names.py)
-        out["pre-push"] = ("#!/bin/sh\n" + MARK + " (managed; the platform's own repo)\nexec " + py + " " +
-                           shlex.quote(str(hub / "private_names.py")) + ' --pre-push "$@"\n', "the platform's own repo")
+    out["pre-push"] = (pre_push_hook(doc, py, hub), "the platform's own repo" if doc.get("name") == hubconf.hub_project()
+                       else "the memory branch goes only to the memory repo")
     if doc.get("commits") == "conventional":
         out["commit-msg"] = ("#!/bin/sh\n" + MARK + " (managed; registry commits: conventional)\nexec " + py + " " +
                              shlex.quote(str(hub / "commit_title.py")) + ' --file "$1"\n', "commits: conventional")
     return out
+
+
+LOCAL = ".local"   # a pre-push the project had before the platform's: moved to pre-push.local, run after the platform's checks
+
+
+def pre_push_hook(doc: dict, py: str, hub: pathlib.Path) -> str:
+    """Every onboarded repo's pre-push. Its memory branch goes only to the platform's memory repo: a push naming it (as
+    source or destination, a delete, --all, --mirror) to any other URL is refused (project_git.memory_push_refusal),
+    judged by the platform's Python only when a line names it, so any other push costs nothing more. In the platform's
+    own repo, no pushed message names a private project either (cherry-pick, revert, --no-verify skip the commit-msg
+    hook; bin/private_names.py). Then the project's own hook, if it had one (pre-push.local), with the same arguments
+    and lines. No message of its own: it says the same in every language (git_fence compares the text)."""
+    import shlex
+    import memory_paths
+    hub_repo = doc.get("name") == hubconf.hub_project()
+    return ("#!/bin/sh\n" + MARK + (" (managed; the platform's own repo)\n" if hub_repo else
+                                    " (managed; the memory branch goes only to the platform's memory repo)\n") +
+            "# git's pre-push lines, kept: each check below reads them\n"
+            "in=$(cat)\n"
+            "replay() { [ -z \"$in\" ] || printf '%s\\n' \"$in\"; }\n"
+            f"case \"$in\" in *refs/heads/{memory_paths.BRANCH}*)\n"
+            f"  replay | {py} {shlex.quote(str(hub / 'project_git.py'))} memory-push-guard \"$1\" \"$2\" || exit 1 ;;\n"
+            "esac\n" +
+            (f"replay | {py} {shlex.quote(str(hub / 'private_names.py'))} --pre-push \"$@\" || exit 1\n" if hub_repo else "") +
+            f"if [ -x \"$0{LOCAL}\" ]; then replay | \"$0{LOCAL}\" \"$@\" || exit 1; fi\n"
+            "exit 0\n")
 
 
 def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bool = False) -> list[tuple[str, str]]:
@@ -1280,7 +1304,7 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
     # planted in .git/hooks then reaches only what the project can write itself; the job replaces it rather than
     # writing through it)
     try:
-        st = project_git.data(name, ws, "hooks", ws, *HOOKS)
+        st = project_git.data(name, ws, "hooks", ws, *HOOKS, "pre-push" + LOCAL)
     except project_git.Unavailable as e:
         say(_("{project}: the gate hooks could not be checked ({why})", project=name, why=e))
         return []
@@ -1303,15 +1327,26 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
     for hook in HOOKS:
         text = texts.get(hook) if isinstance(texts.get(hook), str) else None
         mine = text is not None and any(text.startswith("#!/bin/sh\n" + m) for m in MARKS)
+        # the project's own pre-push is kept and run by the platform's, after its checks (pre_push_hook); the other
+        # hooks of its own stay where they are, the platform's only detecting
+        adopt = hook == "pre-push" and text is not None and not mine and texts.get(hook + LOCAL) is None
         if hook in want:
             body, why = want[hook]
-            if text is not None and not mine:
+            if text is not None and not mine and not adopt:
                 say(_("{project}: .git/hooks/{hook} is already the project's own hook; not overwriting it (the gate only "
                       "detects)", project=name, hook=hook))
                 continue
             if text == body:
                 continue
             acts.append(("update" if mine else "add", hook))
+            if not report and adopt:
+                r = project_git.job(name, ws, "hook-move", ws, hook, hook + LOCAL)
+                if r.returncode != 0:
+                    say(_("{project}: {hook} couldn't be written ({why})", project=name, hook=hook,
+                          why=(r.stderr or "").strip()[-200:] or r.returncode))
+                    continue
+                say(_("{project}: its own {hook} is now {kept}; the platform's {hook} runs it after its checks",
+                      project=name, hook=hook, kept=hook + LOCAL))
             if not report:
                 r = project_git.job(name, ws, "hook-write", ws, hook, input=body)
                 if r.returncode != 0:   # never said installed when it wasn't
@@ -1329,6 +1364,9 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
                           why=(r.stderr or "").strip()[-200:] or r.returncode))
                     continue
                 say(_("{project}: the registry no longer wants {hook}; removed it", project=name, hook=hook))
+                if texts.get(hook + LOCAL) is not None and \
+                        project_git.job(name, ws, "hook-move", ws, hook + LOCAL, hook).returncode == 0:
+                    say(_("{project}: its own {hook} is back from {kept}", project=name, hook=hook, kept=hook + LOCAL))
     return acts
 
 
