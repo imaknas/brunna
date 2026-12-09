@@ -160,10 +160,12 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   "upgrade X, public/private", the session runs that script; "keep X an idea" is `bin/check-idea-upgrades.py --keep X`.
   The owner never runs either. Design in `docs/design/idea-sandboxes.md`
 - **Renaming a project** (after the GitHub repo has been renamed):
-  `bin/rename-project.sh <old> <new> [--path <new path>]` — registration, memory bare repo / `~/.memory-copies` copy /
+  `bin/rename-project.sh <old> <new> [--path <new path>] [--origin <URL>]` — registration, memory bare repo / `~/.memory-copies` copy /
   checkpoint / mirror and the local folder all change in one go, memory history kept; a service project's runtime folder
   (`<services_root>/<name>`) moves too, its old path left as a link to the new one, its labels and data paths follow, and
-  other entries' `consumes` and `callers` naming it are rewritten (listed in the dry-run); the old folder path is left
+  other entries' `consumes` and `callers` naming it are rewritten (listed in the dry-run); `--origin` re-points the
+  repo's origin (fetch and push), and when origin changes the old URL's backup mirror is moved aside, never pruned
+  (keeping it is the owner's call); the old folder path is left
   as a link (the Desktop app keeps a session's folder as it started) and Claude Code's records of it move with a link left,
   and the dry-run lists the venvs to rebuild. Dry-run first, then add `--apply`
 - **Scripts such as onboard/rename that touch the hub machine**: run on the hub machine they work locally; only run on

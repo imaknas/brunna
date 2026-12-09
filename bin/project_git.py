@@ -40,6 +40,10 @@ CLI (git-sync-memory.sh, sync-all-memory.sh):
                                       a shell hook's work as the project <dir> belongs to (HUB_AS_PROJECT=1 set, stdin
                                       and output passed through); exit 3 when it isn't sandboxed
   project_git.py memory-remote <dir>  memory_remote's name on stdout; exit 8 (memory_paths.REMOTE_BAD) with the reason on stderr
+  project_git.py origin <name>        rename-project.sh: the project's origin, JSON {url, push} (project-git-job.py
+                                      origin-urls, as the project, in its registered workspace); exit 1 when it can't be read
+  project_git.py repoint-origin <name> <url>
+                                      rename-project.sh --origin: origin's fetch and push URL = url, as the project
   project_git.py sync-memory [--lock] <name>
                                       sync_memory for that project (exit 1 with the reason on stderr); --lock: the job
                                       takes with-lock.sh's lock (a caller under with-lock.sh holds it already)
@@ -586,6 +590,21 @@ def main(argv: list[str]) -> int:
             return memory_paths.REMOTE_BAD
         print(remote)
         return 0
+    if argv[:1] in (["origin"], ["repoint-origin"]) and len(argv) == (2 if argv[0] == "origin" else 3):
+        found = by_name(argv[1])
+        if not found:
+            return _not_in_index(argv[1])
+        ws = hubconf.path((found[1].get("paths") or {}).get("workspace"))
+        if argv[0] == "origin":
+            try:
+                print(json.dumps(data(found[0], ws, "origin-urls", ws)))
+            except Unavailable as e:
+                print(e, file=sys.stderr)
+                return 1
+            return 0
+        r = job(found[0], ws, "repoint-origin", ws, argv[2])
+        sys.stderr.write(r.stderr)
+        return 0 if r.returncode == 0 else 1
     lock = "--lock" in argv
     argv = [a for a in argv if a != "--lock"]
     if len(argv) != 2 or argv[0] not in ("sandboxed-project", "sync-memory"):

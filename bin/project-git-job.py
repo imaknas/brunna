@@ -88,6 +88,10 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           lacks is left out of that. Exit 3: nothing the given commits don't reach
                                           (stdout: the branch's commit id instead), 4: no such branch
   set-origin <ws> <url> <branch>          origin = url, the branch tracking it
+  origin-urls <ws>                        JSON {url: origin's URL or null, push: [its push URLs, as git push uses them]}
+  repoint-origin <ws> <url>               origin's URL = url for fetch and push (a pushurl of its own removed), the
+                                          remote added when there is none; branches' tracking left as it is
+                                          (rename-project.sh --origin)
   set-identity <ws> <name> <email>        user.name and user.email in the repo's own config: the address the
                                           platform's push allows (brunna push setup, bin/git_push_grant.py)
   tracked <repo> <name>…                  JSON [the tracked paths at or under one of the names, at any depth] (at
@@ -978,6 +982,23 @@ def op_set_origin(ws: str, url: str, branch: str) -> int:
     return 0
 
 
+def op_origin_urls(ws: str) -> int:
+    url = git(ws, "remote", "get-url", "origin")
+    if url.returncode != 0:
+        return emit({"url": None, "push": []})
+    push = out(ws, "remote", "get-url", "--push", "--all", "origin").splitlines()
+    return emit({"url": url.stdout.strip(), "push": push})
+
+
+def op_repoint_origin(ws: str, url: str) -> int:
+    """Fetch and push both go to url: a pushurl left behind would keep pushing to the old repo."""
+    has = git(ws, "remote", "get-url", "origin").returncode == 0
+    if git(ws, "remote", "set-url" if has else "add", "origin", url).returncode != 0:
+        return 1
+    r = git(ws, "config", "--local", "--unset-all", "remote.origin.pushurl")
+    return 0 if r.returncode in (0, 5) else 1   # 5: there was none
+
+
 def op_set_identity(ws: str, name: str, email: str) -> int:
     """The repo's commits carry this name and email (its own config; worktrees share it)."""
     if any(c in name + email for c in "\n\r\0") or "@" not in email:
@@ -1081,7 +1102,8 @@ OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_se
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,
        "hook-write": op_hook_write, "hook-remove": op_hook_remove, "bundle-unpushed": op_bundle_unpushed, "diff-head": op_diff_head,
        "memory-sync": op_memory_sync, "memory-remotes": op_memory_remotes, "exclude": op_exclude, "save": op_save, "head": op_head, "rev": op_rev, "first-look": op_first_look,
-       "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "tracked": op_tracked,
+       "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "origin-urls": op_origin_urls,
+       "repoint-origin": op_repoint_origin, "tracked": op_tracked,
        "set-identity": op_set_identity, "drivers": op_drivers}
 
 

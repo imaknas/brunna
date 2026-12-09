@@ -82,7 +82,7 @@ rename-project: alpha → beta
   hub machine             mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta (origin points at the new bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git (if the name changes)
+                          mirrors/(native).git kept as it is (if origin changes: moved aside, see below)
   this machine            remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          (no runtime folder)
@@ -104,13 +104,15 @@ rename-project: zeta → zeta2
   hub machine             mv ~/git-origin/zeta-memory.git → zeta2-memory.git
                           mv ~/.memory-copies/zeta → ~/.memory-copies/zeta2 (origin points at the new bare repo)
                           mv .state/zeta.sha → zeta2.sha
-                          mirrors/zeta.git → zeta2.git (if the name changes)
+                          mirrors/zeta.git kept as it is (if origin changes: moved aside, see below)
   this machine            remote memory → <TMP>/home/git-origin/zeta2-memory.git
                           the local folder stays where it is
   runtime folder          (no runtime folder)
   other entries           consumes and callers naming zeta: none
   by hand                 service run/env strings that spell the runtime folder out: none
                           venvs to rebuild after the move (their scripts name the old path): none
+  origin                  <TMP>/home/workspace/zeta: origin <TMP>/remotes/o/zeta.git → <TMP>/remotes/o/zeta2.git (fetch and push)
+  mirror backup           mirrors/zeta.git (of git@github.com:o/zeta.git) moved aside to zeta.before-zeta2.git, never updated or pruned again; the new URL gets its own mirror. Keeping or deleting the old one is yours to decide
 (dry-run; add --apply to carry it out)
 --- stderr
 
@@ -126,7 +128,7 @@ rename-project: alpha → beta
   hub machine             mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta (origin points at the new bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git (if the name changes)
+                          mirrors/(native).git kept as it is (if origin changes: moved aside, see below)
   this machine            remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          (no runtime folder)
@@ -148,7 +150,7 @@ rename-project: alpha → beta
   hub machine             mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta (origin points at the new bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git (if the name changes)
+                          mirrors/(native).git kept as it is (if origin changes: moved aside, see below)
   this machine            remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          (no runtime folder)
@@ -170,7 +172,7 @@ rename-project: alpha → beta
   hub machine             mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta (origin points at the new bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git (if the name changes)
+                          mirrors/(native).git kept as it is (if origin changes: moved aside, see below)
   this machine            remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          mv <TMP>/home/services/alpha → <TMP>/home/services/beta, and <TMP>/home/services/alpha left as a link to it
@@ -192,7 +194,7 @@ rename-project: alpha → beta
   hub machine             mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta (origin points at the new bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git (if the name changes)
+                          mirrors/(native).git kept as it is (if origin changes: moved aside, see below)
   this machine            remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   runtime folder          mv <TMP>/home/services/alpha → <TMP>/home/services/beta, and <TMP>/home/services/alpha left as a link to it

@@ -82,7 +82,7 @@ rename-project: alpha → beta
   hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git(如果名稱有變)
+                          mirrors/(native).git 原樣保留(origin 換了的話:移到一旁,見下面)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              (沒有執行資料夾)
@@ -104,13 +104,15 @@ rename-project: zeta → zeta2
   hub 主機                    mv ~/git-origin/zeta-memory.git → zeta2-memory.git
                           mv ~/.memory-copies/zeta → ~/.memory-copies/zeta2(origin 指向新 bare repo)
                           mv .state/zeta.sha → zeta2.sha
-                          mirrors/zeta.git → zeta2.git(如果名稱有變)
+                          mirrors/zeta.git 原樣保留(origin 換了的話:移到一旁,見下面)
   本機                    remote memory → <TMP>/home/git-origin/zeta2-memory.git
                           本機資料夾不搬
   執行資料夾              (沒有執行資料夾)
   其他登錄                consumes 和 callers 寫到 zeta 的:沒有
   要手動改的              服務的 run/env 裡寫死執行資料夾路徑的:沒有
                           搬完要重建的 venv(它們的腳本寫著舊路徑):沒有
+  origin                  <TMP>/home/workspace/zeta:origin <TMP>/remotes/o/zeta.git → <TMP>/remotes/o/zeta2.git(fetch 和 push 都改)
+  mirror 備份             mirrors/zeta.git(git@github.com:o/zeta.git 的)移到一旁成為 zeta.before-zeta2.git,之後不再更新也不會被 prune;新 URL 會有自己的 mirror。舊的要留還是刪,由你決定
 (dry-run,加 --apply 才會執行)
 --- stderr
 
@@ -126,7 +128,7 @@ rename-project: alpha → beta
   hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git(如果名稱有變)
+                          mirrors/(native).git 原樣保留(origin 換了的話:移到一旁,見下面)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              (沒有執行資料夾)
@@ -148,7 +150,7 @@ rename-project: alpha → beta
   hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git(如果名稱有變)
+                          mirrors/(native).git 原樣保留(origin 換了的話:移到一旁,見下面)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              (沒有執行資料夾)
@@ -170,7 +172,7 @@ rename-project: alpha → beta
   hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git(如果名稱有變)
+                          mirrors/(native).git 原樣保留(origin 換了的話:移到一旁,見下面)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              mv <TMP>/home/services/alpha → <TMP>/home/services/beta,<TMP>/home/services/alpha 留一個指向它的連結
@@ -192,7 +194,7 @@ rename-project: alpha → beta
   hub 主機                    mv ~/git-origin/alpha-memory.git → beta-memory.git
                           mv ~/.memory-copies/alpha → ~/.memory-copies/beta(origin 指向新 bare repo)
                           mv .state/alpha.sha → beta.sha
-                          mirrors/(native).git → (native).git(如果名稱有變)
+                          mirrors/(native).git 原樣保留(origin 換了的話:移到一旁,見下面)
   本機                    remote memory → <TMP>/home/git-origin/beta-memory.git
                           mv <TMP>/home/workspace/alpha → <TMP>/home/workspace/beta + git worktree repair
   執行資料夾              mv <TMP>/home/services/alpha → <TMP>/home/services/beta,<TMP>/home/services/alpha 留一個指向它的連結

@@ -60,6 +60,70 @@ class Rename(unittest.TestCase):
         subprocess.run(line[line.index("git -C"):], shell=True, check=True, env=self.env, capture_output=True)
         git(gone, "status", env=self.env)
 
+    def bare(self, rel) -> pathlib.Path:
+        b = self.home / "remotes" / rel
+        git(self.home, "init", "-q", "--bare", str(b), env=self.env)
+        return b
+
+    def onboarded_with_origin(self) -> tuple[pathlib.Path, pathlib.Path]:
+        old = self.bare("o/shop.git")
+        p = self.repo("shop", str(old))
+        git(p, "push", "-q", "origin", "HEAD:main", env=self.env)
+        r = self.onboard(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (self.hub / "legacy-paths.tsv").write_text("")
+        return p, old
+
+    def test_origin_given_is_re_pointed_fetch_and_push(self):
+        p, old = self.onboarded_with_origin()
+        git(p, "config", "remote.origin.pushurl", str(old), env=self.env)   # a push URL of its own goes too
+        new = self.bare("n/store.git")
+        out = self.rename("shop", "store", "--origin", new)
+        self.assertIn(f"origin {old} → {new} (fetch and push)", out)
+        self.assertEqual(git(p, "remote", "get-url", "origin", env=self.env).strip(), str(old), "a dry-run changes nothing")
+        self.rename("shop", "store", "--origin", new, "--apply")
+        s = self.ws / "store"
+        self.assertEqual(git(s, "remote", "get-url", "origin", env=self.env).strip(), str(new))
+        self.assertEqual(git(s, "remote", "get-url", "--push", "--all", "origin", env=self.env).split(), [str(new)])
+        self.assertIn(str(new), (self.hub / "projects" / "store.yaml").read_text())
+
+    def test_without_origin_a_mismatch_is_said(self):
+        p, old = self.onboarded_with_origin()
+        other = self.bare("o/elsewhere.git")
+        git(p, "remote", "set-url", "origin", str(other), env=self.env)
+        out = self.rename("shop", "store")
+        self.assertIn(f"origin ({other}, pushes to {other}) is not the registry's paths.origin ({old})", out)
+        self.assertNotIn("(fetch and push)", out, "nothing to re-point: no --origin")
+        # the same URL given again: nothing to re-point, nothing said
+        out = self.rename("shop", "store", "--origin", other)
+        self.assertNotIn("(fetch and push)", out)
+        self.assertNotIn("is not the registry's", out)
+
+    def test_the_old_mirror_is_kept_not_pruned(self):
+        p, old = self.onboarded_with_origin()
+        git(p, "push", "-q", "origin", "HEAD:only-in-the-old", env=self.env)
+        mirrors = self.home / "git-origin" / "mirrors"
+        git(self.home, "clone", "-q", "--mirror", str(old), str(mirrors / "shop.git"), env=self.env)
+        (self.hub / "mirror-list.txt").write_text(f"{old}\n")
+        new = self.bare("n/store.git")
+        git(p, "push", "-q", str(new), "HEAD:main", env=self.env)
+        out = self.rename("shop", "store", "--origin", new)
+        self.assertIn("moved aside to shop.before-store.git", out)
+        self.rename("shop", "store", "--origin", new, "--apply")
+        aside = mirrors / "shop.before-store.git"
+        self.assertFalse((mirrors / "shop.git").exists())
+        self.assertEqual(git(self.home, "--git-dir", str(aside), "remote", "get-url", "origin", env=self.env).strip(),
+                         str(old), "never re-pointed")
+        self.assertEqual((self.hub / "mirror-list.txt").read_text(), f"{new}\n")
+        # the next mirror backup leaves it as it was: the branch only the old repo had is still there
+        r = subprocess.run(["bash", str(ROOT / "bin" / "mirror-backup.sh")], env=self.env, capture_output=True,
+                           text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("refs/heads/only-in-the-old", git(self.home, "--git-dir", str(aside), "for-each-ref", env=self.env))
+        self.assertTrue((mirrors / "store.git").is_dir(), "the new URL got its own mirror")
+        self.assertNotIn("only-in-the-old", git(self.home, "--git-dir", str(mirrors / "store.git"), "for-each-ref",
+                                                env=self.env))
+
     def test_without_other_worktrees(self):
         p = self.repo("shop")
         self.assertEqual(self.onboard("--no-remote", p).returncode, 0)
