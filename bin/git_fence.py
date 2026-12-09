@@ -92,6 +92,9 @@ class Late(Exception):
 
 # ---------- reading a project's files ----------
 
+OWN_HOOKS = "own"   # render-project-settings OWN: .git/hooks/own/<hook>, a hook the project had
+
+
 def read_capped(path, cap: int = FILE_CAP) -> bytes:
     """A regular file's bytes: no link followed, no blocking open (a FIFO), at most cap."""
     try:
@@ -816,17 +819,26 @@ class Scan:
         if lexists(hooks) and not is_dir(hooks):
             self.add(finding("hook", self.where(gd), name="hooks"))
             return
-        for e in self.entries(hooks, self.where(hooks)) if lexists(hooks) else ():
+        for e, name in self.hook_entries(hooks) if lexists(hooks) else ():
             if e.name.endswith(".sample") and e.is_file(follow_symlinks=False):
                 continue
             try:
                 body = read_capped(e.path).decode(errors="replace")
             except Unreadable as err:   # no content to compare: the scan is partial (third review B2)
                 body = None
-                self.add(finding("unreadable", self.where(gd), path=f"hooks/{shown(e.name)}", why=str(err)))
-            if body is None or body not in self.wanted_hooks.get(e.name, ()):
-                self.add(finding("hook", self.where(gd), name=shown(e.name),
+                self.add(finding("unreadable", self.where(gd), path=f"hooks/{shown(name)}", why=str(err)))
+            if body is None or body not in self.wanted_hooks.get(name, ()):
+                self.add(finding("hook", self.where(gd), name=shown(name),
                                  sha=fingerprint(body if body is not None else "\0unreadable")))
+
+    def hook_entries(self, hooks):
+        """(entry, its name under hooks/): own/ (a real folder, never a link) is where the platform keeps a hook the
+        project had (render-project-settings OWN), each in it a hook of the project's own by the name own/<hook>."""
+        for e in self.entries(hooks, self.where(hooks)):
+            if e.name == OWN_HOOKS and is_dir(e.path):
+                yield from ((o, f"{OWN_HOOKS}/{o.name}") for o in self.entries(e.path, self.where(hooks)))
+            else:
+                yield e, e.name
 
     def worktree_admin(self, wt: pathlib.Path) -> None:
         """A worktree's admin dir: its commondir must lead to its repo's git dir (`../..`, read as git reads it), and its

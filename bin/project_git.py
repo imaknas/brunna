@@ -45,9 +45,10 @@ CLI (git-sync-memory.sh, sync-all-memory.sh):
   project_git.py repoint-origin <name> <url>
                                       rename-project.sh --origin: origin's fetch and push URL = url, as the project
   project_git.py memory-push-guard <remote> <url>
-                                      the managed pre-push hook (render-project-settings.py): git's pre-push lines on
-                                      stdin; exit 1, saying why, when one would put the memory branch (as its source or its
-                                      destination, a delete too) anywhere but the platform's memory repo, or it can't tell
+                                      the managed pre-push hook (render-project-settings.py pre_push_hook), for a push
+                                      its shell found carrying the memory branch (by name, or a commit sharing its
+                                      history), git's pre-push lines on stdin: exit 1, saying why, unless url is the
+                                      platform's memory repo, or when it can't tell
   project_git.py sync-memory [--lock] <name>
                                       sync_memory for that project (exit 1 with the reason on stderr); --lock: the job
                                       takes with-lock.sh's lock (a caller under with-lock.sh holds it already)
@@ -451,13 +452,14 @@ def _memory_url_ok(url: str, name: str | None, docs: dict) -> bool:
     return host == hubconf.host("server").rpartition("@")[2].casefold() and path.endswith("-memory.git")
 
 
-def memory_push_refusal(lines: str, remote: str, url: str, cwd) -> str | None:
+def memory_push_refusal(lines: str, remote: str, url: str, cwd, shared: bool = False) -> str | None:
     """Why a push git describes this way (its pre-push stdin: `<local ref> <local sha> <remote ref> <remote sha>` lines)
-    may not go to url, or None. Only a push naming the memory branch is judged: to or from refs/heads/<branch>, a delete
-    of it, as --all and --mirror name it too. It may go only to the platform's memory repo (_memory_url_ok: the project's
-    by the folder git runs the hook in, else one under the memory repos' folder that is no other project's)."""
+    may not go to url, or None. Judged: a push naming the memory branch (to or from refs/heads/<branch>, a delete of
+    it, as --all and --mirror name it too), or one the hook's shell found sending commits that share the memory branch's
+    history (shared). It may go only to the platform's memory repo (_memory_url_ok: the project's by the folder git runs
+    the hook in, else one under the memory repos' folder that is no other project's)."""
     ref = f"refs/heads/{memory_paths.BRANCH}"
-    if not any(ref in line.split()[0:3:2] for line in lines.splitlines() if len(line.split()) == 4):
+    if not shared and not any(ref in line.split()[0:3:2] for line in lines.splitlines() if len(line.split()) == 4):
         return None
     try:
         found = project_at(cwd)
@@ -617,7 +619,7 @@ def main(argv: list[str]) -> int:
         print(remote)
         return 0
     if argv[:1] == ["memory-push-guard"] and len(argv) == 3:
-        why = memory_push_refusal(sys.stdin.read(), argv[1], argv[2], os.getcwd())
+        why = memory_push_refusal(sys.stdin.read(), argv[1], argv[2], os.getcwd(), shared=True)
         if why:
             print(why, file=sys.stderr)
         return 1 if why else 0

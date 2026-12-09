@@ -69,11 +69,12 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           is never written over, and then nothing is copied; JSON {copied, refused,
                                           conflicts}
   hooks <repo> <hook>…                    JSON {hooks_path, hooks: {name: text, "-> target" for a symlink, or null}}
-                                          for <repo>/.git/hooks
+                                          for <repo>/.git/hooks (a name may be own/<hook>)
   hook-write <repo> <hook>                stdin → <repo>/.git/hooks/<hook>, replacing a symlink instead of writing
                                           through it
   hook-remove <repo> <hook>
-  hook-move <repo> <hook> <to>            <repo>/.git/hooks/<hook> renamed to <to> there (a symlink as itself); exit 3
+  hook-move <repo> <hook> <to>            <repo>/.git/hooks/<hook> renamed to <to> there (a symlink as itself); either
+                                          may be own/<name> (the folder made when needed, removed once empty); exit 3
                                           when <to> is there already or <hook> isn't (nothing moved)
   bundle-unpushed <ws>                    stdout: a bundle of the branches not on any remote (exit 3: nothing)
   diff-head <ws>                          stdout: git diff HEAD --binary
@@ -123,6 +124,7 @@ readable. Nothing here decides anything for the platform; the caller treats the 
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import errno
 import hashlib
@@ -682,10 +684,19 @@ def op_copy_back(src: str, dst: str, base: str, *rels: str) -> int:
     return emit({"copied": copied, "refused": refused, "conflicts": conflicts})
 
 
+OWN_HOOKS = "own"   # .git/hooks/own/<hook>: a hook the project had, kept by the platform's (render-project-settings OWN)
+
+
 def hook_file(repo: str, hook: str) -> pathlib.Path:
-    if "/" in hook:
+    """<repo>/.git/hooks/<hook>, or own/<hook> there: nothing else, and never through an own/ that is a link."""
+    sub, _sep, name = hook.rpartition("/")
+    if sub not in ("", OWN_HOOKS) or not name or name in (".", ".."):
         sys.exit(2)
-    return pathlib.Path(repo) / ".git" / "hooks" / hook
+    hooks = pathlib.Path(repo) / ".git" / "hooks"
+    if sub and (hooks / sub).is_symlink():
+        sys.stderr.write(f"hooks/{sub} is a link: not followed\n")
+        sys.exit(2)
+    return hooks / hook
 
 
 def op_hooks(repo: str, *hooks: str) -> int:
@@ -718,7 +729,11 @@ def op_hook_move(repo: str, hook: str, to: str) -> int:
     f, t = hook_file(repo, hook), hook_file(repo, to)
     if t.is_symlink() or t.exists() or not (f.is_symlink() or f.exists()):
         return NOTHING
+    t.parent.mkdir(exist_ok=True)
     os.rename(f, t)
+    if f.parent.name == OWN_HOOKS and f.parent != t.parent:
+        with contextlib.suppress(OSError):   # anything else of the project's left there: kept
+            f.parent.rmdir()
     return 0
 
 

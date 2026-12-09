@@ -1259,29 +1259,45 @@ def wanted_hooks(doc: dict) -> dict[str, tuple[str, str]]:
     return out
 
 
-LOCAL = ".local"   # a pre-push the project had before the platform's: moved to pre-push.local, run after the platform's checks
+OWN = "own"   # a hook the project had before the platform's: kept as .git/hooks/own/<hook>, the same name, run after the
+             # platform's checks (a hook manager reads its hook's type from the name it runs under: husky, overcommit)
 
 
 def pre_push_hook(doc: dict, py: str, hub: pathlib.Path) -> str:
-    """Every onboarded repo's pre-push. Its memory branch goes only to the platform's memory repo: a push naming it (as
-    source or destination, a delete, --all, --mirror) to any other URL is refused (project_git.memory_push_refusal),
-    judged by the platform's Python only when a line names it, so any other push costs nothing more. In the platform's
-    own repo, no pushed message names a private project either (cherry-pick, revert, --no-verify skip the commit-msg
-    hook; bin/private_names.py). Then the project's own hook, if it had one (pre-push.local), with the same arguments
-    and lines. No message of its own: it says the same in every language (git_fence compares the text)."""
+    """Every onboarded repo's pre-push. Its memory branch goes only to the platform's memory repo: a push to any other URL
+    is refused (project_git.memory_push_refusal) when a line names refs/heads/<branch> (as source or destination, a
+    delete, --all, --mirror), or when a commit it sends shares history with the memory branch or a remote's copy of it
+    (the branch is an orphan, so code never does: `HEAD:notes` from its worktree, a sha, a remote-tracking ref under
+    another name). The shell decides that with git merge-base, only when the repo has a memory branch; the platform's
+    Python starts only for such a push, so any other costs a few milliseconds more. In the platform's own repo, no
+    pushed message names a private project either (cherry-pick, revert, --no-verify skip the commit-msg hook;
+    bin/private_names.py). Then the project's own hook, if it had one (own/pre-push), under its own name, with the same
+    arguments and lines. No message of its own: it says the same in every language (git_fence compares the text)."""
     import shlex
     import memory_paths
     hub_repo = doc.get("name") == hubconf.hub_project()
+    ref = f"refs/heads/{memory_paths.BRANCH}"
     return ("#!/bin/sh\n" + MARK + (" (managed; the platform's own repo)\n" if hub_repo else
                                     " (managed; the memory branch goes only to the platform's memory repo)\n") +
             "# git's pre-push lines, kept: each check below reads them\n"
             "in=$(cat)\n"
             "replay() { [ -z \"$in\" ] || printf '%s\\n' \"$in\"; }\n"
-            f"case \"$in\" in *refs/heads/{memory_paths.BRANCH}*)\n"
-            f"  replay | {py} {shlex.quote(str(hub / 'project_git.py'))} memory-push-guard \"$1\" \"$2\" || exit 1 ;;\n"
-            "esac\n" +
+            "judge=\n"
+            f"case \"$in\" in *{ref}*) judge=1 ;; esac\n"
+            "# a commit sharing history with the memory branch (an orphan: code never does), under any name\n"
+            f"mem=$([ -n \"$judge\" ] || git for-each-ref --format='%(objectname)' {ref} 'refs/remotes/*/{memory_paths.BRANCH}' 2>/dev/null)\n"
+            "if [ -n \"$mem\" ]; then\n"
+            "  for sha in $(replay | while read -r _l s _r _o; do echo \"$s\"; done); do\n"
+            "    case \"$sha\" in *[!0]*) ;; *) continue ;; esac\n"
+            "    for m in $mem; do git merge-base \"$sha\" \"$m\" >/dev/null 2>&1 && judge=1; done\n"
+            "  done\n"
+            "fi\n"
+            "if [ -n \"$judge\" ]; then\n"
+            f"  replay | {py} {shlex.quote(str(hub / 'project_git.py'))} memory-push-guard \"$1\" \"$2\" || exit 1\n"
+            "fi\n" +
             (f"replay | {py} {shlex.quote(str(hub / 'private_names.py'))} --pre-push \"$@\" || exit 1\n" if hub_repo else "") +
-            f"if [ -x \"$0{LOCAL}\" ]; then replay | \"$0{LOCAL}\" \"$@\" || exit 1; fi\n"
+            f"own=\"$(dirname \"$0\")/{OWN}/$(basename \"$0\")\"\n"
+            "if [ -x \"$own\" ]; then replay | \"$own\" \"$@\" || exit 1; fi\n"
             "exit 0\n")
 
 
@@ -1304,7 +1320,7 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
     # planted in .git/hooks then reaches only what the project can write itself; the job replaces it rather than
     # writing through it)
     try:
-        st = project_git.data(name, ws, "hooks", ws, *HOOKS, "pre-push" + LOCAL)
+        st = project_git.data(name, ws, "hooks", ws, *HOOKS, f"{OWN}/pre-push")
     except project_git.Unavailable as e:
         say(_("{project}: the gate hooks could not be checked ({why})", project=name, why=e))
         return []
@@ -1329,7 +1345,7 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
         mine = text is not None and any(text.startswith("#!/bin/sh\n" + m) for m in MARKS)
         # the project's own pre-push is kept and run by the platform's, after its checks (pre_push_hook); the other
         # hooks of its own stay where they are, the platform's only detecting
-        adopt = hook == "pre-push" and text is not None and not mine and texts.get(hook + LOCAL) is None
+        adopt = hook == "pre-push" and text is not None and not mine and texts.get(f"{OWN}/{hook}") is None
         if hook in want:
             body, why = want[hook]
             if text is not None and not mine and not adopt:
@@ -1340,13 +1356,13 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
                 continue
             acts.append(("update" if mine else "add", hook))
             if not report and adopt:
-                r = project_git.job(name, ws, "hook-move", ws, hook, hook + LOCAL)
+                r = project_git.job(name, ws, "hook-move", ws, hook, f"{OWN}/{hook}")
                 if r.returncode != 0:
                     say(_("{project}: {hook} couldn't be written ({why})", project=name, hook=hook,
                           why=(r.stderr or "").strip()[-200:] or r.returncode))
                     continue
                 say(_("{project}: its own {hook} is now {kept}; the platform's {hook} runs it after its checks",
-                      project=name, hook=hook, kept=hook + LOCAL))
+                      project=name, hook=hook, kept=f".git/hooks/{OWN}/{hook}"))
             if not report:
                 r = project_git.job(name, ws, "hook-write", ws, hook, input=body)
                 if r.returncode != 0:   # never said installed when it wasn't
@@ -1364,9 +1380,10 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
                           why=(r.stderr or "").strip()[-200:] or r.returncode))
                     continue
                 say(_("{project}: the registry no longer wants {hook}; removed it", project=name, hook=hook))
-                if texts.get(hook + LOCAL) is not None and \
-                        project_git.job(name, ws, "hook-move", ws, hook + LOCAL, hook).returncode == 0:
-                    say(_("{project}: its own {hook} is back from {kept}", project=name, hook=hook, kept=hook + LOCAL))
+                if texts.get(f"{OWN}/{hook}") is not None and \
+                        project_git.job(name, ws, "hook-move", ws, f"{OWN}/{hook}", hook).returncode == 0:
+                    say(_("{project}: its own {hook} is back from {kept}", project=name, hook=hook,
+                          kept=f".git/hooks/{OWN}/{hook}"))
     return acts
 
 

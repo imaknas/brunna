@@ -84,6 +84,7 @@ class Base(unittest.TestCase):
 
     def install(self, hook, text):
         f = self.ws / ".git" / "hooks" / hook
+        f.parent.mkdir(exist_ok=True)
         f.write_text(text)
         f.chmod(0o755)
 
@@ -111,6 +112,45 @@ class Hook(Base):
                 self.refused(*args)
                 self.assertNotIn("refs/heads/agent-memory", self.heads(self.code))
         self.assertEqual(self.heads(self.code), set(), "a refused push pushes nothing, the other branches neither")
+
+    def test_refuses_the_notes_under_another_name(self):
+        """The branch is an orphan: a commit sharing its history is the notes, whatever name it is pushed under."""
+        mem = self.tmp / "notes-worktree"
+        self.git(self.ws, "worktree", "add", "-q", mem, "agent-memory")
+        self.git(self.ws, "fetch", "-q", self.memory, "+agent-memory:refs/remotes/memory/agent-memory", check=False)
+        self.git(self.ws, "push", "-q", "memory", "agent-memory")
+        self.git(self.ws, "fetch", "-q", "memory")
+        tip = self.git(self.ws, "rev-parse", "agent-memory").stdout.strip()
+        for cwd, args in ((mem, ["origin", "HEAD:refs/heads/notes"]), (self.ws, ["origin", f"{tip}:refs/heads/x"]),
+                          (self.ws, ["origin", "refs/remotes/memory/agent-memory:refs/heads/x"])):
+            with self.subTest(args=args):
+                r = self.git(cwd, "push", *args, check=False)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("not the platform's memory repo", r.stderr)
+        # a branch made on top of the notes is the notes too
+        self.git(mem, "checkout", "-q", "-b", "drafts")
+        (mem / "d.md").write_text("d\n")
+        self.git(mem, "add", "d.md")
+        self.git(mem, "commit", "-q", "-m", "d")
+        self.assertNotEqual(self.git(mem, "push", "origin", "drafts", check=False).returncode, 0)
+        # with only a remote's copy of the notes here, the same
+        self.git(mem, "checkout", "-q", "--detach")
+        self.git(self.ws, "branch", "-D", "drafts")
+        self.git(self.ws, "worktree", "remove", "--force", mem)
+        self.git(self.ws, "branch", "-D", "agent-memory")
+        self.assertNotEqual(self.git(self.ws, "push", "origin", f"{tip}:refs/heads/x", check=False).returncode, 0)
+        self.assertEqual(self.heads(self.code), set())
+        # code still goes, by any name
+        self.git(self.ws, "push", "origin", "main", "HEAD:refs/heads/other")
+        self.assertEqual(self.heads(self.code), {"refs/heads/main", "refs/heads/other"})
+
+    def test_an_ordinary_push_starts_no_python(self):
+        guard = self.tmp / "guard-ran"
+        self.install("pre-push", self.hook_text().replace(shlex.quote(PY), f"touch {guard}; {shlex.quote(PY)}"))
+        self.git(self.ws, "push", "origin", "main")
+        self.assertFalse(guard.exists())
+        self.git(self.ws, "push", "memory", "agent-memory")
+        self.assertTrue(guard.exists(), "the memory branch's push is judged")
 
     def test_refuses_deleting_it_there(self):
         self.git(self.ws, "push", "--no-verify", "origin", "agent-memory")   # one that got there before the guard
@@ -146,11 +186,13 @@ class Hook(Base):
 
     def test_chains_to_the_projects_own_hook(self):
         rec = self.tmp / "asked"
-        self.install("pre-push.local", f'#!/bin/sh\necho "$1 $2" >> {rec}\ncat >> {rec}\n'
-                                       '[ "$(git rev-parse --abbrev-ref HEAD)" != refuse ] || exit 1\n')
+        # under its own name: a hook manager (husky, overcommit) reads its hook's type from it
+        self.install("own/pre-push", f'#!/bin/sh\necho "$(basename "$0") $1 $2" >> {rec}\ncat >> {rec}\n'
+                                     '[ "$(basename "$0")" = pre-push ] || exit 1\n'
+                                     '[ "$(git rev-parse --abbrev-ref HEAD)" != refuse ] || exit 1\n')
         self.git(self.ws, "push", "origin", "main")
         got = rec.read_text().splitlines()
-        self.assertEqual(got[0], f"origin {self.code}")
+        self.assertEqual(got[0], f"pre-push origin {self.code}")
         self.assertTrue(got[1].startswith("refs/heads/main ") and got[1].endswith(" refs/heads/main " + "0" * 40), got)
         self.git(self.ws, "checkout", "-q", "-b", "refuse")
         self.assertNotEqual(self.git(self.ws, "push", "origin", "refuse", check=False).returncode, 0,
@@ -192,9 +234,10 @@ class Gate(Base):
         self.install("pre-push", own)
         acts, said = self.gate()
         self.assertEqual(acts, [("add", "pre-push")])
-        self.assertIn("pre-push.local", said)
-        self.assertEqual(self.hook("pre-push.local").read_text(), own)
-        self.assertIn('"$0.local"', self.hook("pre-push").read_text())
+        self.assertIn("own/pre-push", said)
+        self.assertEqual(self.hook("own/pre-push").read_text(), own)
+        self.assertTrue(os.access(self.hook("own/pre-push"), os.X_OK))
+        self.assertIn('/own/$(basename "$0")', self.hook("pre-push").read_text())
         self.assertEqual(self.gate()[0], [], "idempotent")
         # uninstalled: the project's own comes back
         r = subprocess.run([PY, "-c", GATE.replace("sys.argv[4] == 'report')", "False, remove_all=True)"), str(BIN),
@@ -202,15 +245,44 @@ class Gate(Base):
                            env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.hook("pre-push").read_text(), own)
-        self.assertFalse(self.hook("pre-push.local").exists())
+        self.assertFalse(self.hook("own").exists(), "its folder goes once empty")
 
     def test_both_taken_the_platform_only_detects(self):
         self.install("pre-push", "#!/bin/sh\nexit 0\n")
-        self.install("pre-push.local", "#!/bin/sh\nexit 0\n")
+        self.install("own/pre-push", "#!/bin/sh\nexit 0\n")
         acts, said = self.gate()
         self.assertEqual(acts, [])
         self.assertIn("not overwriting", said)
         self.assertEqual(self.hook("pre-push").read_text(), "#!/bin/sh\nexit 0\n")
+
+
+    def test_an_own_folder_that_is_a_link_is_not_followed(self):
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        self.install("pre-push", "#!/bin/sh\nexit 0\n")
+        self.hook("own").symlink_to(elsewhere)
+        r = subprocess.run([PY, "-c", GATE, str(BIN), json.dumps({"v": 2, "name": "shop", "paths": {
+            "workspace": str(self.ws)}}), "shop", "apply"], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertEqual(self.hook("pre-push").read_text(), "#!/bin/sh\nexit 0\n", r.stdout + r.stderr)
+
+
+class Fence(unittest.TestCase):
+    def test_the_projects_own_hook_is_named_by_its_place(self):
+        import git_fence
+        self.assertEqual(git_fence.OWN_HOOKS, rps.OWN)
+        with tempfile.TemporaryDirectory() as tmp:
+            gd = pathlib.Path(tmp) / ".git"
+            (gd / "hooks" / "own").mkdir(parents=True)
+            (gd / "hooks" / "own" / "pre-push").write_text("#!/bin/sh\n")
+            scan = git_fence.Scan.__new__(git_fence.Scan)
+            scan.findings, found = [], []
+            scan.wanted_hooks, scan.deadline = {}, float("inf")
+            scan.add = found.append
+            scan.where = lambda p: str(p)
+            scan.entries = lambda d, where=None: iter(sorted(os.scandir(d), key=lambda e: e.name))
+            scan.hooks(gd)
+            self.assertEqual([(f.get("kind"), f.get("name")) for f in found], [("hook", "own/pre-push")], found)
 
 
 class BrunnaPush(unittest.TestCase):
