@@ -17,6 +17,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 sys.path.insert(0, str(ROOT / "tests"))
+import names  # noqa: E402
 import runtime_claude  # noqa: E402
 import test_new_user  # noqa: E402
 
@@ -120,8 +121,10 @@ class Uninstall(unittest.TestCase):
         before = self.snapshot(docs)
         out = self.purge()
         after = self.snapshot(docs)
-        self.assertEqual({p: after.get(p) for p in before if ".claude" not in p.parts and p.name != "CLAUDE.local.md"},
-                         {p: before[p] for p in before if ".claude" not in p.parts and p.name != "CLAUDE.local.md"})
+        # the platform's own in a project's repo go: its settings, its rules block, its git hooks (by their mark)
+        mine = {p for p in before if ".claude" in p.parts or p.name == "CLAUDE.local.md"
+                or (p.parent.name == "hooks" and before[p].startswith(b"#!/bin/sh\n" + names.gate_mark().encode()))}
+        self.assertEqual({p: after.get(p) for p in before if p not in mine}, {p: before[p] for p in before if p not in mine})
         for path in (docs / "config", docs / "data", docs / "secrets", docs / "repos" / "app-memory.git", app / ".agent-memory"):
             self.assertIn(str(path), out, "named, to remove by hand")
         self.assertIn(f"{self.hub}/bin/brunna credentials revoke app a", out, "the command on PATH may be gone")

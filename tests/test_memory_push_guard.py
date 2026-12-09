@@ -226,7 +226,8 @@ class BrunnaPush(unittest.TestCase):
                 mock.patch.object(git_remote, "remote_heads") as heads, tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(git_remote.Refused) as e:
                 git_remote.prepare("shop", doc, "agent-memory", pathlib.Path(tmp), owner_form=True)
-            self.assertIn("memory branch", str(e.exception))
+            self.assertIn("agent-memory", str(e.exception))
+            self.assertEqual(e.exception.check, "ref")
             heads.assert_not_called()   # refused before the remote is contacted
 
 

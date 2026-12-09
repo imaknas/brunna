@@ -1,8 +1,10 @@
 === plan, first
 + hook:alpha/pre-commit  gate strict
 + hook:alpha/pre-merge-commit  gate strict
++ hook:alpha/pre-push  the memory branch goes only to the memory repo
 + agent-settings:alpha  sandbox、權限規則、紀錄
 + hook:beta/pre-merge-commit  gate strict
++ hook:beta/pre-push  the memory branch goes only to the memory repo
 === report
 [exit 0]
 alpha:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/alpha/.claude/settings.local.json
@@ -14,8 +16,10 @@ gamma:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 
 [exit 0]
 alpha:裝了 pre-commit(gate strict)
 alpha:裝了 pre-merge-commit(gate strict)
+alpha:裝了 pre-push(the memory branch goes only to the memory repo)
 beta:.git/hooks/pre-commit 已經有專案自己的 hook,不覆蓋(gate 只偵測)
 beta:裝了 pre-merge-commit(gate strict)
+beta:裝了 pre-push(the memory branch goes only to the memory repo)
 gamma:平台的 hook 沒裝(專案用自己的 core.hooksPath=.husky),只偵測
 === alpha pre-commit
 #!/bin/sh

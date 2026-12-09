@@ -1,8 +1,10 @@
 === plan, first
 + hook:alpha/pre-commit  gate strict
 + hook:alpha/pre-merge-commit  gate strict
++ hook:alpha/pre-push  the memory branch goes only to the memory repo
 + agent-settings:alpha  sandbox, permission rules, record
 + hook:beta/pre-merge-commit  gate strict
++ hook:beta/pre-push  the memory branch goes only to the memory repo
 === report
 [exit 0]
 alpha: would write sandbox (allowWrite 2, denyRead 1, 3 domains), 2 deny rules, 1 allow rule → <TMP>/ws/alpha/.claude/settings.local.json
@@ -14,8 +16,10 @@ gamma: would write sandbox (allowWrite 2, denyRead 1, 3 domains), 2 deny rules, 
 [exit 0]
 alpha: installed pre-commit (gate strict)
 alpha: installed pre-merge-commit (gate strict)
+alpha: installed pre-push (the memory branch goes only to the memory repo)
 beta: .git/hooks/pre-commit is already the project's own hook; not overwriting it (the gate only detects)
 beta: installed pre-merge-commit (gate strict)
+beta: installed pre-push (the memory branch goes only to the memory repo)
 gamma: the platform's hooks are not installed (the project uses its own core.hooksPath=.husky); detecting only
 === alpha pre-commit
 #!/bin/sh
