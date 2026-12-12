@@ -30,7 +30,7 @@ brunna 的指令。`brunna --help` 列出你自己會用到的幾個;`brunna <�
                         寫 config/hub.json(問幾個問題,--yes 用預設值),最後寫 <hub>/.hub-home 指過去;建需要的資料夾;
                         問平台的判斷要交給哪家模型(= brunna llm setup);裝排程器跟看門狗(launchd/ 的樣板;內容一樣就不動);
                         套用 config(--verbose 會列出每一項改動,不然寫進 log)。已經有 hub.json 就不動它
-  brunna doctor            一次看完哪裡壞了:平台的 Python、config、登入、排程器、看門狗、背景服務、commit 閘門,
+  brunna doctor            一次看完哪裡壞了:平台的 Python、config、登入、排程器、看門狗、背景服務、commit 閘門、CPU 核心,
                         還有有沒有新的 release
   brunna upgrade [--to vX.Y.Z | --main] [--check] [--yes]
                         把這個 checkout 移到最新的 release(或指定的 tag、remote 的 main),再讓機器跟上:Python 套件、

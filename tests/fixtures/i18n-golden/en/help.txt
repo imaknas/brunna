@@ -34,7 +34,7 @@ Getting started:
                         templates; left alone when unchanged); applies the config (--verbose prints each change, else
                         they go to a log). With a hub.json already there, leaves it alone
   brunna doctor            everything that is broken, at a glance: the platform's Python, config, logins, scheduler, watchdog,
-                        background services, commit gate, and whether a newer release is out
+                        background services, commit gate, CPU cores, and whether a newer release is out
   brunna upgrade [--to vX.Y.Z | --main] [--check] [--yes]
                         move this checkout to the newest release (or that tag, or the remote's main) and bring the machine
                         in step: Python packages, registry, config apply, scheduler, hooks, CLI, doctor. Shows the

@@ -264,6 +264,7 @@ class Doctor(unittest.TestCase):
             mock.patch.object(self.ah, "global_git_setting", lambda key: self.git_global.get(key)),
             mock.patch.object(self.ah, "report", lambda results: rows.extend(results) or 0),
             mock.patch.object(self.ah, "machine_sleeps", lambda: None),   # pmset / batteries: the machine's, not here
+            mock.patch.object(self.ah, "cpu_cores", lambda: None),   # busy work on this machine's cores: not here
         ]
         for p in patches:
             p.start()

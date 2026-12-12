@@ -16,6 +16,8 @@ $ agenthub doctor    # launchd, problems
 ✗ config:config-check:✗ hub.json:不認得的鍵 `unknown_key`;要新增就先加進 contracts/hub.v1.schema.json
     → 照訊息改 hub.json / projects/,再 bin/hub config check
 ✓ 語言:介面 zh-Hant,筆記和專案狀態 zh-Hant(要改:brunna init --lang <介面>[,<筆記>])
+! CPU 核心:每顆核心都有工作可做時,14 顆裡有 10 顆完全沒接,所以一切都擠在其餘核心上跑,慢好幾倍(完整測試可能跑不完)
+    → 重開這台機器(之前就是重開後恢復的)
 · 名稱:這個實例還在用改名前的名稱(1 處),照常能用
     → brunna migrate-names 會列出計畫(要關掉所有 session,花幾分鐘)
 · brunna who 沒有開:還沒有檢查過的 Claude Code:brunna runtimes install claude 會做一份(每晚的 brunna/update-runtimes 也會)
@@ -63,7 +65,7 @@ $ agenthub doctor    # launchd, problems
 · 沒裝 gitleaks:平台推送只用內建規則掃描
     → 裝 gitleaks(8.19 以上)掃得更廣
 
-5 個問題、6 個提醒
+5 個問題、7 個提醒
 --- stderr
 
 $ agenthub doctor    # launchd, all fine
@@ -72,6 +74,7 @@ $ agenthub doctor    # launchd, all fine
 ✓ python 3.13 ok
 ✓ config:都合格
 ✓ 語言:介面 zh-Hant,筆記和專案狀態 zh-Hant(要改:brunna init --lang <介面>[,<筆記>])
+✓ CPU 核心:14 顆都有在接工作
 ! brunna v0.3.0 出了;這個 checkout 在 v0.2.0(<TS> 查的)
     → brunna upgrade --check 看會改什麼;brunna upgrade 裝上
 ! 上次 brunna upgrade 讓這台機器對齊之後(在 v0.1.0),checkout 移到了 v0.2.0:Python 套件、服務、排程器跟 hook 可能是舊的
@@ -200,6 +203,7 @@ $ agenthub doctor    # two coding agents
 ✓ python ok
 ✓ config:都合格
 ✓ 語言:介面 zh-Hant,筆記和專案狀態 zh-Hant(要改:brunna init --lang <介面>[,<筆記>])
+· CPU 核心:沒有檢查,因為 doctor 在這裡以背景優先權執行(QoS 0x9),本來就不會用到效能核心
 · 名稱:這個實例還在用改名前的名稱(1 處),照常能用
     → brunna migrate-names 會列出計畫(要關掉所有 session,花幾分鐘)
 ✓ brunna who:每個專案都有名片，或已經說不要

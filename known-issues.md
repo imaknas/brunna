@@ -199,6 +199,20 @@
 - **Another pitfall**: when a launchd job ends, it kills the processes in the same process group, and `nohup ... &`
   does not prevent it; to keep running in the background takes a double fork + setsid (what `run-agent-job.sh` does).
 
+## macOS: the performance cores stop taking work
+
+- **Symptom**: the whole machine is several times slower while looking idle: the load average is high, yet the same
+  tree's tests take far longer (the full tier runs out of its 30 minutes and nightly-tests alerts), and even native
+  tools such as ruff slow down. Counted core by core, the performance cores sit at 0% and the efficiency cores at 100%;
+  four busy processes at once run as fast as one, eight already take twice as long.
+- **Cause**: not known. It has come and gone over days, and a restart brought the cores back each time.
+- **Check**: `brunna doctor` offers one busy process per core for half a second and names the cores that took none
+  (`bin/cpu_cores.py`). A process held at background priority (`taskpolicy -b`, a background QoS clamp, a launchd job
+  with `ProcessType: Background`) is kept off the performance cores on a healthy machine too and shows the same
+  picture, so under it doctor says it can't judge rather than guessing. Before blaming the code for slow tests, compare
+  with a tier that didn't change (lint, static): if they slowed down as much, it is the machine.
+- **Fix**: restart the machine, then run doctor again.
+
 ## Transcripts that must not go to the cloud
 
 - Some transcripts (e.g. a work profile) may only be read by a local model. Anything that calls a cloud model (weekly

@@ -258,7 +258,8 @@ class Golden(unittest.TestCase):
         self.write_cfg()
         out.append(self.agenthub("doctor", label="launchd, problems", sc={
             "sm": "launchd", "launchd": {"local.brunna-scheduler-watchdog": "path = /elsewhere/bin/x"},
-            "plan": {"services": ["a", "b"], "scheduler": ["c"]}, "hooks": ""}))
+            "plan": {"services": ["a", "b"], "scheduler": ["c"]}, "hooks": "",
+            "cpu": {"cores": 14, "idle": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]}}))
         # launchd; everything in order; an assistant; claude with its token
         del self.cfg["llm"], self.cfg["unknown_key"]
         self.valid_cfg(owner_side="assistant", assistant={"project": "helper", "api": "http://127.0.0.1:9", "name": "Robin"},
@@ -278,7 +279,7 @@ class Golden(unittest.TestCase):
             "sm": "launchd", "launchd": {"local.brunna-scheduler": "path = {bin}/scheduler.py",
                                          "local.brunna-scheduler-watchdog": "path = {bin}/scheduler-watchdog.py"},
             "plan": {}, "hooks": "githooks", "which": {"agenthub": "/usr/local/bin/agenthub"},
-            "python": [0, "python 3.13 ok\n", ""]}))
+            "python": [0, "python 3.13 ok\n", ""], "cpu": {"cores": 14, "idle": []}}))
         # systemd; no coding agent; an old heartbeat
         self.cfg.pop("assistant")
         self.cfg.pop("owner_side")
@@ -303,7 +304,8 @@ class Golden(unittest.TestCase):
         self.heartbeat(0)
         (self.tmp / "state" / "scheduler-tick.json").write_text(json.dumps(
             {"running": False, "unfinished": 2, "error": "RuntimeError('boom')"}))
-        out.append(self.agenthub("doctor", label="two coding agents", sc={"sm": None, "plan": {}, "hooks": "githooks"}))
+        out.append(self.agenthub("doctor", label="two coding agents", sc={"sm": None, "plan": {}, "hooks": "githooks",
+                                                                          "cpu": {"held": "QoS 0x9"}}))
         self.check("agenthub-doctor", "\n".join(out))
 
     def test_agenthub_modules(self):
@@ -521,6 +523,7 @@ if "applied" in sc:
 loader = importlib.machinery.SourceFileLoader("agenthub", str(BIN / "agenthub"))
 mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("agenthub", loader))
 loader.exec_module(mod)
+mod.cpu_cores = lambda: sc.get("cpu")   # a moment of busy work on this machine's cores: the scenario's, never run here
 sys.exit(mod.main(sys.argv[2:]))
 '''
 

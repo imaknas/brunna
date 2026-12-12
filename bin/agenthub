@@ -12,7 +12,7 @@ Getting started:
                         templates; left alone when unchanged); applies the config (--verbose prints each change, else
                         they go to a log). With a {settings} already there, leaves it alone
   brunna doctor            everything that is broken, at a glance: the platform's Python, config, logins, scheduler, watchdog,
-                        background services, commit gate, and whether a newer release is out
+                        background services, commit gate, CPU cores, and whether a newer release is out
   brunna upgrade [--to vX.Y.Z | --main] [--check] [--yes]
                         move this checkout to the newest release (or that tag, or the remote's main) and bring the machine
                         in step: Python packages, registry, config apply, scheduler, hooks, CLI, doctor. Shows the
@@ -1792,6 +1792,30 @@ def machine_sleeps(pmset: str | None = None, batteries: list | None = None) -> s
     return _("it has a battery") if batteries else None
 
 
+def cpu_cores() -> dict | None:
+    """bin/cpu_cores.py check(): a moment of one busy process per core, read core by core (macOS; None elsewhere)."""
+    import cpu_cores as cc
+    return cc.check()
+
+
+def doctor_cpu_cores(add, seen: dict | None) -> None:
+    """Every CPU core takes work; on 12-12 a Mac's performance cores took none until a restart (bin/cpu_cores.py)."""
+    if seen is None:
+        return
+    if "held" in seen:
+        add("info", _("CPU cores: not checked, doctor runs at background priority here ({why}), which keeps it off the "
+                      "performance cores", why=seen["held"]))
+    elif "error" in seen:
+        add("info", _("CPU cores: not checked ({error})", error=seen["error"]))
+    elif seen["idle"]:
+        add("warn", _("CPU cores: {idle} of {cores} took no work while every core was offered some, so everything runs "
+                      "on the rest, several times slower (the full tests can run out of time)",
+                      idle=len(seen["idle"]), cores=seen["cores"]),
+            _("restart this machine (that brought them back before)"))
+    else:
+        add("ok", _("CPU cores: all {cores} take work", cores=seen["cores"]))
+
+
 def doctor_user_settings(add, installed) -> None:
     """The platform's own entries in the user's tool settings (installed by the owner) from an earlier version: brunna
     upgrade brings them current, and `user-settings --update` does on its own (a development checkout, which upgrade
@@ -2328,6 +2352,7 @@ def cmd_doctor(argv: list[str]) -> int:
     if (why := machine_sleeps()):
         add("info", _("this machine sleeps ({why}): daily jobs run when it wakes, background services are offline and "
                       "letters wait while it sleeps (README: a machine that sleeps)", why=why))
+    doctor_cpu_cores(add, cpu_cores())
 
     import upgrade
     for level, what, fix in upgrade.doctor_lines():   # the release; network at most once a day (bin/upgrade.py)
