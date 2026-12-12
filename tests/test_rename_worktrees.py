@@ -9,6 +9,8 @@ import subprocess
 import sys
 import unittest
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import test_onboard_push  # noqa: E402
@@ -188,6 +190,82 @@ class Rename(unittest.TestCase):
                            text=True, timeout=60)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("not the platform's memory repo", r.stderr)
+
+    # data outside its folder, its own by a folder named after it (registry data:, project_data.named_folder) ----------
+
+    def with_data(self) -> pathlib.Path:
+        p = self.repo("shop")
+        self.assertEqual(self.onboard("--no-remote", p).returncode, 0)
+        (self.hub / "legacy-paths.tsv").write_text("")
+        entry = self.hub / "projects" / "shop.yaml"
+        entry.write_text(entry.read_text() + "data:\n- path: ~/shop/models\n  what: weights\n"
+                         "- path: ~/shop/bench\n  what: results\n- path: ~/workspace/shop/out\n  what: its output\n"
+                         "secrets:\n- name: shop-key\n  path: ~/shop/keys/k\n")
+        (self.home / "shop" / "models").mkdir(parents=True)
+        (self.home / "shop" / "models" / "w.bin").write_text("w\n")
+        (self.home / "shop" / "bench").mkdir()
+        return p
+
+    def check_registry(self) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "registry.py"), "check"], env=self.env,
+                              capture_output=True, text=True, timeout=120, cwd=self.home)
+
+    def test_a_data_folder_named_after_it_is_planned_and_moved(self):
+        self.with_data()
+        out = self.rename("shop", "store")
+        lines = [x for x in out.splitlines() if "data folder" in x]
+        self.assertEqual(lines, ["  data folder             mv ~/shop → ~/store, and ~/shop left as a link to it; its "
+                                 "data: and secrets: paths follow"], "two paths in one folder move it once")
+        self.assertTrue((self.home / "shop").is_dir() and not (self.home / "shop").is_symlink(), "a dry-run moves nothing")
+        self.rename("shop", "store", "--apply")
+        self.assertEqual((self.home / "store" / "models" / "w.bin").read_text(), "w\n")
+        self.assertTrue((self.home / "shop").is_symlink())
+        self.assertEqual(os.readlink(self.home / "shop"), "store")
+        self.assertEqual((self.home / "shop" / "models" / "w.bin").read_text(), "w\n", "a path handed out still reads")
+        doc = yaml.safe_load((self.hub / "projects" / "store.yaml").read_text())
+        self.assertEqual([d["path"] for d in doc["data"]],
+                         ["~/store/models", "~/store/bench", "~/workspace/store/out"])
+        self.assertEqual(doc["secrets"][0]["path"], "~/store/keys/k")
+        r = self.check_registry()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_data_folder_whose_new_path_exists_is_refused_before_anything_moves(self):
+        p = self.with_data()
+        (self.home / "store").mkdir()
+        for args in ([], ["--apply"]):
+            with self.subTest(args=args):
+                out = self.rename_fails("shop", "store", *args)
+                self.assertIn("on the hub machine, ~/store already exists; nothing was changed", out)
+        self.assertTrue(p.is_dir() and not p.is_symlink(), "the project's folder stayed")
+        self.assertFalse((self.ws / "store").exists())
+        self.assertTrue((self.home / "shop" / "models" / "w.bin").is_file())
+        self.assertTrue((self.home / "git-origin" / "shop-memory.git").is_dir())
+        self.assertTrue((self.hub / "projects" / "shop.yaml").is_file())
+
+    def test_a_refused_registry_commit_is_said_with_the_command_to_finish(self):
+        p = self.repo("shop")
+        self.assertEqual(self.onboard("--no-remote", p).returncode, 0)
+        (self.hub / "legacy-paths.tsv").write_text("")
+        stub = self.hub / "bin" / "commit-hub-files.sh"
+        stub.unlink()
+        stub.symlink_to(ROOT / "bin" / "commit-hub-files.sh")
+        git(self.hub, "init", "-q", env=self.env)
+        git(self.hub, "add", "projects", env=self.env)
+        git(self.hub, "commit", "-q", "-m", "registry", env=self.env)
+        hook = self.hub / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho 'config-check: refused' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        out = self.rename_fails("shop", "store", "--apply")
+        self.assertIn(f"the registry change is staged in {self.hub} but not committed", out)
+        self.assertIn("projects/store.yaml", git(self.hub, "diff", "--cached", "--name-only", env=self.env))
+        self.assertTrue((self.ws / "store").is_dir(), "the rest of the rename is done")
+        # the command it gives finishes it once what refused it is fixed
+        hook.unlink()
+        command = next(x for x in out.splitlines() if "but not committed" in x).split("then: ", 1)[1]
+        r = subprocess.run(command, shell=True, env=self.env, capture_output=True, text=True, timeout=120, cwd=self.home)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(git(self.hub, "diff", "--cached", "--name-only", env=self.env), "")
+        self.assertIn("projects/store.yaml", git(self.hub, "show", "--name-only", "HEAD", env=self.env))
 
     def test_without_other_worktrees(self):
         p = self.repo("shop")

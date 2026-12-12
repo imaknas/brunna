@@ -2431,9 +2431,14 @@ def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str
         sys.exit(_("registry rename: {src} must exist and {dst} must not", src=src, dst=dst))
     text = src.read_text()
     doc = yaml.safe_load(text)
+    # read before the entry changes: its data folders named after it (rename-project.sh moved them), and its workspace
+    moves = project_data.rename_moves(old, new, doc)[0]
+    old_ws = (doc.get("paths") or {}).get("workspace")
+    if old_ws and hubconf.path(old_ws) != hubconf.path(workspace):
+        moves.append((tilde(str(hubconf.path(old_ws))), tilde(workspace)))
     doc["name"] = new
     doc.setdefault("paths", {}).update(workspace=tilde(workspace), origin=origin, memory_bare=tilde(memory_bare))
-    renamed_own(doc, old, new, runtime_moved)
+    renamed_own(doc, old, new, runtime_moved, moves)
     # keep the header comments
     head = "".join(l for l in text.splitlines(keepends=True) if l.startswith("#")) if text.startswith("#") else header()
     hubconf.write_atomic(dst, head + yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=200), keep=True)
@@ -2446,14 +2451,19 @@ def cmd_rename(old: str, new: str, workspace: str, origin: str, memory_bare: str
     return 0
 
 
-def renamed_own(doc: dict, old: str, new: str, runtime_moved: bool) -> None:
+def renamed_own(doc: dict, old: str, new: str, runtime_moved: bool, moves: list[tuple[str, str]] = ()) -> None:
     """The renamed entry's own names that carry the project's name: its services' labels (local.<old>.<x>, so
-    render-services brings the new unit up and takes the old one down) and, when rename-project.sh moved its runtime
-    folder (<services_root>/<old> → <new>), its data and secret paths in it. Paths it can't know (a service's run or env
-    strings) are rename-project.sh's dry-run to list (runtime_literals)."""
+    render-services brings the new unit up and takes the old one down), its data and secret paths in the folders that
+    moved (moves: (old, new) pairs, its workspace and the data folders named after it, project_data.rename_moves) and,
+    when rename-project.sh moved its runtime folder (<services_root>/<old> → <new>), those in it. Paths it can't know (a
+    service's run or env strings) are rename-project.sh's dry-run to list (runtime_literals)."""
     for svc in doc.get("services") or []:
         if isinstance(svc, dict) and isinstance(svc.get("label"), str) and svc["label"].startswith(f"local.{old}."):
             svc["label"] = f"local.{new}." + svc["label"][len(f"local.{old}."):]
+    for key in ("data", "secrets") if moves else ():
+        for entry in doc.get(key) or []:
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry["path"].startswith(("~/", "/")):
+                entry["path"] = project_data.renamed_path(entry["path"], moves)
     root = hubconf.p("services_root")
     if not runtime_moved or root is None:
         return
@@ -2780,6 +2790,14 @@ def main() -> int:
     if args[:1] == ["rename-refs"] and len(args) == 3:   # rename-project.sh's plan: who names <old>, nothing written
         print(" ".join(renamed_refs(args[1], args[2])))
         return 0
+    if args[:1] == ["rename-data"] and len(args) == 3:   # the plan: data folders named after it, moved (TSV old, new)
+        f = hubconf.registry_dir() / f"{args[1]}.yaml"
+        moves, problems = project_data.rename_moves(args[1], args[2], yaml.safe_load(f.read_text()) or {})
+        for src, dst in moves:
+            print(f"{src}\t{dst}")
+        for p in problems:
+            print(p, file=sys.stderr)
+        return 1 if problems else 0
     if args[:1] == ["rename-literals"] and len(args) == 2:   # the plan: run/env strings that spell its runtime folder
         print(" ".join(runtime_literals(args[1])))
         return 0

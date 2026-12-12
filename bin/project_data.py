@@ -83,12 +83,73 @@ def _platform_roots() -> list[pathlib.Path]:
     return [pathlib.Path(os.path.normpath(p)) for p in out if p]
 
 
+def _under(p: pathlib.Path) -> tuple[str, ...]:
+    """The parts of p below home, or below its disk under /Volumes; () when it is under neither."""
+    home = _home()
+    if home in p.parents:
+        return p.relative_to(home).parts
+    if EXTERNAL in p.parents and len(p.relative_to(EXTERNAL).parts) > 1:
+        return p.relative_to(EXTERNAL).parts[1:]
+    return ()
+
+
+def named_folder(name: str, p: pathlib.Path) -> pathlib.Path | None:
+    """The topmost folder of p named after the project (case ignored), below home or its disk; None when there is
+    none. What place_problem's "a folder named after the project" means, and what a rename moves."""
+    under = _under(p)
+    for i, x in enumerate(under):
+        if x.lower() == name.lower():
+            return pathlib.Path(*p.parts[:len(p.parts) - len(under) + i + 1])
+    return None
+
+
+def rename_moves(old: str, new: str, doc: dict) -> tuple[list[tuple[str, str]], list[str]]:
+    """What rename-project.sh moves of the project's data outside its folders (bin/rename-project.sh): for each data
+    path that is the project's only by a folder named <old> (named_folder), that folder → the same place named <new>,
+    spelled as the entry spells it; several paths in one folder move it once. Read from the entry as it is before the
+    rename. Its folders (workspace, runtime folder, <services_root>/<old>) move by their own steps and are left out.
+    Returns (moves, problems): a folder that holds one of the project's own folders can't move this way."""
+    own = _own_folders(old, doc)
+    if root := hubconf.p("services_root"):
+        own.append(pathlib.Path(os.path.normpath(root / old)))
+    moves: dict[str, str] = {}
+    problems: list[str] = []
+    for e in doc.get("data") or []:
+        raw = e.get("path") if isinstance(e, dict) else None
+        p = expand(raw)
+        if p is None or any(_within(p, o) for o in own) or (folder := named_folder(old, p)) is None:
+            continue
+        spell = (lambda q: "~/" + str(q.relative_to(_home()))) if raw.startswith("~/") else str
+        src, dst = spell(folder), spell(folder.parent / new)
+        if src in moves:
+            continue
+        if any(_within(o, folder) for o in own):
+            problems.append(_("{folder} holds the project's own folder: move it by hand and fix data: before the "
+                              "rename", folder=src))
+            continue
+        moves[src] = dst
+    return list(moves.items()), problems
+
+
+def renamed_path(raw: str, moves: list[tuple[str, str]]) -> str:
+    """A path (~/… or absolute) as it reads once those folders moved; unchanged when it is in none of them."""
+    p = expand(raw)
+    if p is None:
+        return raw
+    for src, dst in moves:
+        s = pathlib.Path(os.path.normpath(os.path.expanduser(src)))
+        if _within(p, s):
+            rest = p.relative_to(s)
+            return dst if rest == pathlib.Path(".") else f"{dst}/{rest}"
+    return raw
+
+
 def place_problem(name: str, doc: dict, p: pathlib.Path) -> str | None:
     """Why this path may not be this project's data, or None. The same rules for the text and the resolved path."""
     home = _home()
     if not ((home in p.parents) or (EXTERNAL in p.parents and len(p.relative_to(EXTERNAL).parts) > 1)):
         return _("it must be under the home folder (not the home folder itself) or on an external disk under /Volumes")
-    under = p.relative_to(home).parts if home in p.parents else p.relative_to(EXTERNAL).parts[1:]
+    under = _under(p)
     if home in p.parents and under[0].startswith(".") and not any(_within(p, home / x) and p != home / x
                                                                   for x in HIDDEN_OK):
         return _("a hidden folder at the top of home is a tool's: use ~/.cache/{project} or ~/.local/share/{project}, "
@@ -96,7 +157,7 @@ def place_problem(name: str, doc: dict, p: pathlib.Path) -> str | None:
     own = _own_folders(name, doc)
     if any(p == o for o in own):
         return _("it is the project's whole folder: declare a folder inside it (the backup never takes whole workspaces)")
-    if not (any(o in p.parents for o in own) or name.lower() in (x.lower() for x in under)):
+    if not (any(o in p.parents for o in own) or named_folder(name, p) is not None):
         return _("it must be inside the project's own folder, or have a folder named {project} in it", project=name)
     for root in _platform_roots():
         if _within(p, root) or _within(root, p):

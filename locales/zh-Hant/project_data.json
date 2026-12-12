@@ -23,5 +23,6 @@
  "{where}: unknown field {key}": "{where}:不認得的欄位 {key}",
  "{where}: what is required (one line: what this data is)": "{where}:what 必填(一行說明這是什麼資料)",
  "it is inside {project}'s declared data ({path})": "它在 {project} 宣告的資料裡({path})",
- "a hidden folder at the top of home is a tool's: use ~/.cache/{project} or ~/.local/share/{project}, or a plain folder": "家目錄最上層的隱藏資料夾是工具用的:請用 ~/.cache/{project} 或 ~/.local/share/{project},或一般資料夾"
+ "a hidden folder at the top of home is a tool's: use ~/.cache/{project} or ~/.local/share/{project}, or a plain folder": "家目錄最上層的隱藏資料夾是工具用的:請用 ~/.cache/{project} 或 ~/.local/share/{project},或一般資料夾",
+ "{folder} holds the project's own folder: move it by hand and fix data: before the rename": "{folder} 裡面有這個專案自己的資料夾：請先手動搬，並改好 data:,再改名"
 }

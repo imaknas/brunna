@@ -5,6 +5,11 @@
 # since 2026-10-15), the hub machine's steps are done locally; when run on the laptop, they go over ssh. The memory
 # history is kept in full: it is only moved, not rebuilt.
 #
+# Data outside its folders that is its own by a folder named after it (registry data:, ~/<old>/models): that folder
+# moves to the same place named <new>, its old path left as a link, its data: and secrets: paths following; a new path
+# that exists is refused before anything moves. A registry commit the config repo refuses (its pre-commit runs config
+# check) is said, left staged with the command to finish, and the rename exits 1.
+#
 # Not done here: renaming the GitHub repo (do it first on GitHub / in the project's own session); renaming things in
 # the project's code (the project's own business).
 #
@@ -130,6 +135,25 @@ case "$RUNTIME_STATE" in
   taken) fail "$(hub_msg "on the hub machine, {path} already exists" path="$RUNTIMES/$NEW")" ;;
   *) runtime_line="$(hub_msg "(no runtime folder)")" ;;
 esac
+# its data outside its folders that is its own by a folder named after it (registry data:, project_data.named_folder:
+# ~/<old>/models) moves too, that folder (the topmost named <old>) to the same place named <new>, with a link left as
+# the runtime folder's; several paths in one folder move it once. Its data: and secrets: paths follow in the registry.
+# On the hub machine, where the data is
+DATA_PLAN=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-data "$OLD" "$NEW") \
+  || fail "$(hub_msg "the data folders named after {name} can't move this way (see above); nothing was changed" name="$OLD")"
+# a ~/ path quoted for the hub machine's shell, its ~ left to expand there
+hub_q() { case "$1" in "~/"*) echo "~/$(printf %q "${1#"~/"}")" ;; *) printf %q "$1" ;; esac; }
+DATA_SRC=(); DATA_DST=(); DATA_STATE=()
+while IFS=$'\t' read -r src dst; do
+  [ -n "$src" ] || continue
+  o=$(hub_q "$src"); n=$(hub_q "$dst")
+  state=$(mini_sh "if [ -L $o ] && [ \"\$(readlink $o)\" = $(printf %q "$NEW") ] && [ -e $n ]; then echo moved
+elif [ -e $n ] || [ -L $n ]; then echo taken
+elif [ -e $o ] || [ -L $o ]; then echo move
+else echo none; fi") || fail "$(hub_msg "the hub machine can't be asked about {path}; nothing was changed" path="$src")"
+  [ "$state" != taken ] || fail "$(hub_msg "on the hub machine, {path} already exists; nothing was changed" path="$dst")"
+  DATA_SRC+=("$src"); DATA_DST+=("$dst"); DATA_STATE+=("$state")
+done <<<"$DATA_PLAN"
 REFS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-refs "$OLD" "$NEW") || fail "$(hub_msg "the registry can't be read; nothing was changed")"
 LITS=$("$HUB/bin/py" "$HUB/bin/registry.py" rename-literals "$OLD")
 # a venv writes its own absolute path into its scripts: one in a folder that moves keeps working only through the old
@@ -163,6 +187,14 @@ hub_say "rename-project: {old} → {new}
   old="$OLD" new="$NEW" old_path="$OLD_PATH" new_path="$NEW_PATH" old_origin="$OLD_ORIGIN" new_origin="$NEW_ORIGIN" \
   old_mirror="$OLD_MIRROR_NAME" remote="$MEMORY_REMOTE" url="$(mini_memory_url "$NEW")" folder="$folder" \
   runtime="$runtime_line" refs="${REFS:-$(hub_msg "none")}" lits="${LITS:-$(hub_msg "none")}" venvs="${VENVS:-$(hub_msg "none")}"
+for i in ${DATA_SRC[@]+"${!DATA_SRC[@]}"}; do
+  case "${DATA_STATE[$i]}" in
+    move) line="$(hub_msg "mv {old} → {new}, and {old} left as a link to it" old="${DATA_SRC[$i]}" new="${DATA_DST[$i]}")" ;;
+    moved) line="$(hub_msg "already moved to {new} (an earlier run)" new="${DATA_DST[$i]}")" ;;
+    *) line="$(hub_msg "{old} isn't there: only the paths are renamed, to {new}" old="${DATA_SRC[$i]}" new="${DATA_DST[$i]}")" ;;
+  esac
+  hub_say "  data folder             {line}; its data: and secrets: paths follow" line="$line"
+done
 if $REPOINT; then
   hub_say "  origin                  {path}: origin {cur} → {new} (fetch and push)" path="$OLD_PATH" cur="$CUR_PUSH" new="$NEW_ORIGIN"
 elif [ -z "$GIVEN_ORIGIN" ] && { [ "$CUR_ORIGIN" != "$OLD_ORIGIN" ] || [ "$CUR_PUSH" != "$CUR_ORIGIN" ]; }; then
@@ -198,6 +230,32 @@ EOF
   hub_say "[hub machine] runtime folder moved to {new}; {old} links to it until the projects holding its paths have moved (then remove the link)" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW"
 fi
 RUNTIME_MOVED=(); [ "$RUNTIME_STATE" = none ] || RUNTIME_MOVED=(--runtime-moved)
+
+# --- the data folders named after it, next: every new path checked before the first moves ---
+data_check=""; data_move=""; data_moving=""
+for i in ${DATA_SRC[@]+"${!DATA_SRC[@]}"}; do
+  [ "${DATA_STATE[$i]}" = move ] || continue
+  o=$(hub_q "${DATA_SRC[$i]}"); n=$(hub_q "${DATA_DST[$i]}")
+  data_check="$data_check
+[ ! -e $n ] && [ ! -L $n ] || { echo $(printf %q "${DATA_DST[$i]} exists") >&2; exit 1; }"
+  data_move="$data_move
+mv $o $n
+ln -s $(printf %q "$NEW") $o"
+  data_moving="$data_moving ${DATA_SRC[$i]}"
+done
+if [ -n "$data_move" ]; then
+  if [ "$RUNTIME_STATE" = move ]; then
+    data_failed="$(hub_msg "moving the data folders on the hub machine stopped (see above): one already moved is linked from its old path, and nothing else was changed but the runtime folder; fix that and run again, which carries on from there")"
+  else
+    data_failed="$(hub_msg "moving the data folders on the hub machine stopped (see above): one already moved is linked from its old path, and nothing else was changed; fix that and run again, which carries on from there")"
+  fi
+  mini_bash_stdin <<EOF || fail "$data_failed"
+set -euo pipefail
+$data_check
+$data_move
+EOF
+  hub_say "[hub machine] data folders moved:{folders}; each old path links to its new one" folders="$data_moving"
+fi
 
 # --- hub machine ---
 # The librarian's checkpoint (<name>.sha) is in the hub's run state (hubpaths.sh HUB_STATE). From another machine the
@@ -341,9 +399,22 @@ if [ "$OLD_ORIGIN" != "$NEW_ORIGIN" ] && [ "$NEW_ORIGIN" != "(native)" ] && grep
 fi
 "$HUB/bin/gen-index-roster.sh"
 refs_files=(); for r in $REFS; do refs_files+=("projects/$r.yaml"); done
-"$HUB/bin/commit-hub-files.sh" "rename project $OLD → $NEW (rename-project.sh)" \
-    "projects/$OLD.yaml" "projects/$NEW.yaml" "projects/$OLD" "projects/$NEW" ${refs_files[@]+"${refs_files[@]}"} \
-    legacy-paths.tsv mirror-list.txt index.md
+commit=("$HUB/bin/commit-hub-files.sh" "rename project $OLD → $NEW (rename-project.sh)"
+    "projects/$OLD.yaml" "projects/$NEW.yaml" "projects/$OLD" "projects/$NEW" ${refs_files[@]+"${refs_files[@]}"}
+    legacy-paths.tsv mirror-list.txt index.md)
+# a refused commit (the config repo's pre-commit runs config check) leaves the change staged: said, with the command to
+# finish, and the rename exits 1
+COMMIT_FAILED=false
+if ! "${commit[@]}"; then
+  COMMIT_FAILED=true
+  sq="'\\''"
+  if ! git -C "$HUB_CONFIG" diff --cached --quiet -- "${commit[@]:2}" 2>/dev/null; then
+    hub_say "⚠️ the registry change is staged in {dir} but not committed (see above). Fix what refused it, then: {command}" \
+      dir="$HUB_CONFIG" command="$(for a in "${commit[@]}"; do printf "'%s' " "${a//"'"/$sq}"; done)" >&2
+  else
+    hub_say "⚠️ committing the registry change in {dir} failed (see above): check it is committed and pushed" dir="$HUB_CONFIG" >&2
+  fi
+fi
 hub_say "Done: {old} → {new}. Open a new agent session in {path} (the old session's working directory is gone)." old="$OLD" new="$NEW" path="$NEW_PATH"
 # its services come up under the new name at the next render (every 15 minutes); a sandboxed one is denied its moved
 # folder until then
@@ -352,4 +423,4 @@ if [ -n "$VENVS" ]; then
   now=$(echo "$VENVS" | tr ' ' '\n' | sed -e "s|^$OLD_PATH/|$NEW_PATH/|" ${RUNTIMES:+-e "s|^$RUNTIMES/$OLD/|$RUNTIMES/$NEW/|"} | tr '\n' ' ')
   hub_say "Rebuild these venvs at their new paths (their scripts still name the old one): {venvs}" venvs="$now"
 fi
-! $REPOINT_FAILED || exit 1
+! $REPOINT_FAILED && ! $COMMIT_FAILED || exit 1

@@ -54,5 +54,14 @@
  "[local] origin → {url} (fetch and push)": "[本機] origin → {url}(fetch 和 push 都改)",
  "Note: no mirror {old}.git in {dir}, so none was moved aside; if the old one is kept elsewhere, move it out of the mirrors' folder by hand": "注意:{dir} 裡沒有 mirror {old}.git,所以沒有東西移到一旁;如果舊的放在別處,手動把它移出 mirror 資料夾",
  "Note: the old mirror {old}.git couldn't be moved aside (see above): move it out of {dir} by hand before the next mirror backup": "注意:舊的 mirror {old}.git 沒能移到一旁(見上面):在下次 mirror 備份之前,手動把它移出 {dir}",
- "⚠️ {path}: origin couldn't be re-pointed to {url} (see above); the rename goes on. Once it is done, in the new folder: {command}": "⚠️ {path}:origin 改不成 {url}(見上面);改名照樣繼續。做完之後,在新資料夾裡跑:{command}"
+ "⚠️ {path}: origin couldn't be re-pointed to {url} (see above); the rename goes on. Once it is done, in the new folder: {command}": "⚠️ {path}:origin 改不成 {url}(見上面);改名照樣繼續。做完之後,在新資料夾裡跑:{command}",
+ "the data folders named after {name} can't move this way (see above); nothing was changed": "以 {name} 命名的資料夾沒辦法這樣搬(見上面);什麼都還沒動",
+ "on the hub machine, {path} already exists; nothing was changed": "hub 主機上已經有 {path};什麼都還沒動",
+ "{old} isn't there: only the paths are renamed, to {new}": "{old} 不存在，所以只把路徑改成 {new}",
+ "  data folder             {line}; its data: and secrets: paths follow": "  資料夾                  {line};它的 data: 和 secrets: 路徑也跟著改",
+ "moving the data folders on the hub machine stopped (see above): one already moved is linked from its old path, and nothing else was changed but the runtime folder; fix that and run again, which carries on from there": "在 hub 主機上搬資料夾中途停了(見上面):已經搬好的在舊路徑留了連結，而除了執行資料夾之外其他都還沒動;處理好再跑一次，它會從那裡接著做",
+ "moving the data folders on the hub machine stopped (see above): one already moved is linked from its old path, and nothing else was changed; fix that and run again, which carries on from there": "在 hub 主機上搬資料夾中途停了(見上面):已經搬好的在舊路徑留了連結，其他都還沒動;處理好再跑一次，它會從那裡接著做",
+ "[hub machine] data folders moved:{folders}; each old path links to its new one": "[hub 主機] 資料夾搬好了:{folders};每個舊路徑都連到新的",
+ "⚠️ the registry change is staged in {dir} but not committed (see above). Fix what refused it, then: {command}": "⚠️ 登錄的變更已經 stage 在 {dir},但沒有 commit(見上面)。把擋下它的問題處理好，再跑:{command}",
+ "⚠️ committing the registry change in {dir} failed (see above): check it is committed and pushed": "⚠️ 在 {dir} commit 登錄變更失敗(見上面):請確認它有 commit 也有 push"
 }
