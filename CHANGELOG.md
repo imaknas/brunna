@@ -3,6 +3,260 @@
 What changed in each version, generated from the commit messages (git cliff) when it is tagged; only new features,
 fixes, speed-ups and reverts are listed.
 
+## v0.28.0 (2026-12-13)
+
+### Security
+
+- **sandbox:** A sandboxed project can no longer swap one of its writable folders for a link elsewhere
+
+### New
+
+- **services:** A consumes or callers change taken up by the sessions already open
+- **rules:** A session with brunna mcp uses a service's MCP tools
+- **codex:** A Codex session's status and last reply, read from its rollout
+- **codex:** A Codex session is told of letters at its turns too, as measured on 0.172
+- **codex:** A strict schema is sent with --output-schema once the version's check passed
+- **codex:** Render a sandboxed project's Codex session profile, and check what loads before serving one
+- **codex:** Wake a Codex session through its daemon, taking back a message queued as its thread unloaded
+- **mailbox:** A fork runs on its session's own runtime, and only a session its hooks recorded in an unsandboxed recipient project is forked
+- **codex:** Fork a Codex session in the background for a reply, bound to the folder it began in, with no shell
+- **git-broker:** Composed operations' protocol, with switch, checkout, reset and restore
+- **git-broker:** Merge, rebase, cherry-pick and revert composed, with git's own stop state
+- **git-broker:** Stash, apply, am, rm and mv composed
+- **git-broker:** Pull, fetch and clone from a path, init, worktrees, and the by-name ref and index writers
+- **git-broker:** The composed operations' messages in zh-Hant, and their goldens
+- **git-broker:** Slice c, the rebuild of a switched-on project's repos and its restore
+- **tests:** Retry a failed test once alone, count the flaky ones, and run whole-repo rules at commit
+- **rename:** A service project's runtime folder, labels and references move with it
+- **backup:** A project's declared secrets in its own folders are backed up
+- **mcp:** Brunna mcp and its relay serve both protocol eras
+- **worktrees:** A sandboxed project's worktree outside its folder is said, not silent
+- **services:** Service check names a server silent to server/discover
+- **git-broker:** Slice d, the network reads through the owned repo and the fetch profile
+- **mcp:** Long service calls as MCP tasks, at both sides of brunna mcp
+- **test-runner:** Export into the run's own object folder, and take the staged index on stdin
+- **test-runner:** Its own git past the platform's wrapper, and the project its caller means
+- **git-broker:** Step 3 slice 1, the platform's commit checks through a compiled hook forwarder
+- **commits:** A title in the platform's repo says what the change does, not the work's bookkeeping
+- **git-broker:** A project's own commit hooks run in its sandbox, after which the platform's checks read the result
+- **session-hosts:** The port for apps that run the agents' terminals
+- **session-hosts:** Herdr's panes counted per project on the status page, glance and surface
+- **session-hosts:** Agent panes matched to the sessions the platform recorded, checked from the process table
+- **git-broker:** Hook tools stage their fixes into the commit's in-flight index while its pre-commit hook runs
+- **git-broker:** A hook tool's revert puts the in-flight index and the worktree back, and its unsaved hide is refused
+- **session-hosts:** Each project's open letters in herdr's sidebar, and herdr's own notice for what newly needs you
+- **session-hosts:** A session's pane shows when the platform answers its mail in the background
+- **git-broker:** A switched-on project whose attributes select a driver of the owner's git is refused and named in doctor
+- **git-broker:** A switched-on project's platform locks, markers and excludes stay out of its git dir
+- **git-broker:** A switched-on project's memory notes are committed and synced through the broker
+- **git-broker:** A switched-on project's session worktrees are made through the broker
+- **git-broker:** A ref guard keeps a switched-on project's default branch and memory branch to the platform
+- **git-broker:** Land fast-forwards a switched-on project's default branch once the broker's own checks and the merge tiers pass
+- **cap-runner:** Capability jobs run under Landlock on Linux, and capabilities carry a neutral definition
+- **runtime-claude:** A switched-on project's sessions are rendered the git fence, with a canary that measures it
+- **runtime-claude:** A switched-on project's sessions deny every case spelling of .git and HEAD, with no platform-folder exception
+- **policy:** A switched-on project's platform folder is <top>/.brunna/, so none of its sandboxes writes a .git
+- **runtime-ports:** A check can hold only switched-on projects' sessions, and switching on refuses while the platform's copy failed one
+- **policy:** A switched-on project's uv caches in a root of its own, where its sessions may write .git names
+- **policy:** A switched-on project's sessions run uv through the platform's runner, and never write its uv root
+- **cap-runner:** The uv capability reaches the network only through the allowlisting proxy, with the session's domains
+- **cap-runner:** The uv capability has a neutral definition, and a switched-on project's sessions get no uv wrapper where the runner can't run it
+- **git-broker:** Serve the pre-commit framework's clone of a hook repo for a switched-on project
+- **codex:** Fence a switched-on project's sessions off every git dir and give them the platform's git and uv
+- **conformance:** Check Codex's session git fence per version
+- **registry:** A project's switch record overrides its registry entry
+- **git-broker:** The rebuild writes the switch record and git-broker off removes it
+- Keep a switched-on project's record out of renames, uninstall, new projects and backups
+- **landlock:** Bind what a sandboxed project's sessions load read-only in a user and mount namespace on Linux
+- **conformance:** Name what the transcript reader skipped when sessions-read fails
+- **modules:** Container-vm starts Colima on demand and stops it when idle
+- **seatbelt:** Deny every sandboxed project the git broker's sockets, switched on or not
+- **git-broker:** Run the broker as a service that follows the registry
+- **git-broker:** Switching on needs the broker answering and a recorded pass of every fence check
+- **git-broker:** The rebuild moves the old outbox letters and who requests into the platform folder
+- **git-broker:** Require a fence pass for every Codex binary on the machine, keyed by its digest
+- **git-broker:** Refuse a rebuild while any process may be Codex, after rendering the fenced settings
+- **git-broker:** Refuse a rebuild while a user's Codex config could let a session write the project's git dir
+- **conformance:** Check that a Codex thread resumed in a new process takes the project's current profile
+- **conformance:** Check Codex's patch tool against the git fence in a turn driven by a stand-in model endpoint
+- **runtime-codex:** Count a switched-on project's Codex sessions as confined only when rebuilt, fenced and checked by digest
+- **runtime-claude:** Install the platform's Claude Code from the vendor's native builds, with no node
+- **git-broker:** Mark a switched-on project whose git dir may have been written, and hold its Codex sessions and land until a clean scan
+- **git-broker:** Judge Codex turns for switched-on projects at the hook and by a rollout scan, and record what a checked turn is offered
+- **git-broker:** Mark switched-on projects for Codex installs and running binaries without a fence pass, and refuse MCP servers a session could call unasked
+- **git-broker:** Let the rebuild switch a project onto the git broker, and say in doctor whether a switched-on project is rebuilt
+- **runtime-codex:** Install the platform's Codex from the vendor's release package, with no node
+- **watchdog:** Stay quiet during a name migration and tell of one left half-done
+- **runtimes:** Move a folder's entries in the user-level settings on request
+- **units:** A write-only mode for the renderers
+- **project-git:** Move a repo's platform folders and refs to the other spelling
+- **names:** An inventory of what an instance still finds by the old names, and the migrated stamp
+- **project-git:** Let a new-spelling folder that holds only caches give way to the old one
+- **names:** Brunna migrate-names moves an instance from before the rename to the new names
+- **names:** Migrate-names registers the MCP server again and checks the AppArmor profile
+- **hooks:** Refuse pushing the memory branch anywhere but the memory repo
+- **doctor:** Report CPU cores that take no work
+
+### Fixed
+
+- **status:** Show the MCP service a project provides; brunna run's note fits every-N jobs
+- **services:** The review's points on taking a consumes change up
+- **runtime:** A run on the headless token gets it on a pipe, so a project's hook can't read it from the process table
+- **runtime:** A lease resumed in a terminal gets the token on a pipe too, and the token check proves ps can see its parent
+- **runtime:** A session inside Codex's own sandbox is found when the process table can't be read
+- **codex:** The login refresh interval is Codex's own, and what the guard can't see is said
+- **codex:** The fork's ports get conformance checks, and doctor, the registry and model pins read them right
+- **git-broker:** A failed check puts the worktree back with read-tree --reset -u, and the slice's refusals are tested with their controls
+- **git-broker:** A timeout while P2 writes puts back what it wrote before the lock is dropped
+- **git-broker:** The owner's opens of a repo's common dir are checked against its record, and the review's other findings
+- **git-broker:** The slice's test modules import on their own, and the temp-area refusal says where without naming TMPDIR
+- **git-broker:** The rebuild keeps every repo's old git dir, and the review's other findings
+- **mcp:** A method brunna mcp doesn't serve is refused, not answered empty
+- **tests:** Retry nothing when the tests changed their own folder, and count flaky runs per week
+- **merge:** Merge the commit the tests ran on, not the branch's name
+- **rename:** The review's findings on moving a service project's runtime
+- **tests:** The en golden pass stands aside under bin/run-tests again
+- **config:** A removed file's deletion goes into its commit on a retry
+- **rename:** Sessions kept at the old path find their folder and their records
+- **rename:** The review's findings on moving the agents' records
+- **push:** The owned config read with its includes, and a config git can't read fails as such
+- **mcp:** The era review's findings, and step 13a recorded as built
+- **git-broker:** The review's findings on slice d's network reads
+- **mcp:** A cancel before the answer reaches the task, and a cancelled held call frees its slots
+- **git-broker:** The code review's findings on step 3 slice 1
+- **hubbus:** A notice wakes its session only once it is idle
+- **test-runner:** A sandboxed project can no longer record its own test pass
+- **test-runner:** A tier can no longer write the relay a sandboxed run reports on
+- **git-broker:** A call accepted before a commit began can't run inside it, and a stopped project hook goes with its launcher
+- **session-hosts:** A broken host adapter can't stop doctor, and an unchecked host stays off
+- **session-hosts:** A slow herdr is checked again instead of switched off, and the socket warning shows while herdr is closed
+- **merge:** A worktree changed while its merge waited for another is named, not called a conflict
+- **session-hosts:** A pane is matched only through a shell the host's own server started, and never two panes to one session
+- **git-broker:** A combined -f no longer gets a forced checkout into a commit's hook, and a call past its window can't install
+- **session-hosts:** A closed herdr workspace or pane no longer stops what is shown in the others
+- **git-broker:** Which drivers a project uses is asked of git in its repo, every config scope and attributes source included
+- **git-broker:** A worktree's platform folder is excluded and rebuildable, and exclude-add loses no update
+- **git-broker:** A memory commit holds its worktree, so no call moves its HEAD to another branch mid-commit
+- **git-broker:** Two lands at once can't move the default branch backwards, and land's checks fail closed
+- **cap-runner:** A Linux capability job refuses a writable folder its sandbox could have swapped for a link
+- **cap-runner:** A capability's declared network on macOS is outbound IP only, and rules that can't be computed are a refusal
+- **cap-runner:** Linux jobs that declare network connect out over TCP only, and a write root swapped for a link is refused
+- **cap-runner:** Capability folders are reached without following a link the project could have made, and stay clear of its policy's denies
+- **cap-runner:** The platform's own runs get a private temp folder of their own
+- **cap-runner:** A platform run's temp folder is kept in the runner's state beside its request
+- **policy:** A switched-on project's platform folder has one spelling, and the owner's lock there follows no link
+- **conformance:** A check that holds switched-on projects only is not run, and holds no install back, while none is
+- **runtime-claude:** A canary the tool guards by running nothing counts as held, its sibling measuring the rules
+- **runtime-claude:** A switched-on project's sessions are denied its uv root whole, so their file tools plant no git dir there
+- **hubbus:** Dispatch reads the old outbox only for a project whose git goes through the platform
+- **runtime-claude:** A missing uv wrapper is said by the settings report, and the canary writes into the uv root under other spellings
+- **scheduler:** The projects' nightly test runs go one after another instead of all at 04:00
+- **git-broker:** Scratch-remove follows no link at PRE_COMMIT_HOME and keeps any repo or worktree inside a hook repo
+- **git-network:** The broker's https fetch follows no redirect
+- **backup:** A repository restic can't read is said as it is, never taken for a missing one
+- **runtime-claude:** A switched-on project's sessions get the platform's git first on PATH and reach the broker's session socket
+- **git-allow:** The exact git variables a session's own sandbox sets are dropped, not refused
+- **registry:** Refresh runs one at a time and returns only the published index
+- **hubconf:** The registry fallback keeps enforce whole and builds no sandbox
+- **hubconf:** A process listing that fails is unknown, not empty
+- **git-rebuild:** Services start again only from their sandboxed units
+- **sandboxed-run:** Build the registry index before refusing a project it hasn't
+- **git-rebuild:** A rebuild that leaves services stopped still says what it rebuilt
+- **registry:** An index newer code published is not used, and a held lock names its holder
+- **hubconf:** A registry folder that can't be listed raises instead of reading as empty
+- **git-broker:** Making a repo for an entry read line by line answers with the refusal
+- **rename:** A process listing that fails refuses the rename
+- **registry:** Check --rebuild knows whether it published, not by a timestamp a second wide
+- **codex:** Fence a write place inside the workspace for a worktree's session, and refuse when the registry can't be read
+- **conformance:** Run Codex's git-fence check with the broker's sockets in a short folder
+- **conformance:** Keep the nightly jobs from running and alerting on checks that hold only switched-on projects
+- **codex:** Fail git closed instead of rendering nothing, and refuse switching on while a runtime can't render the fence
+- **git-broker:** Restore, connect and runtime lookups leave a switch record's project alone
+- **backup:** A restore with --include works again and leaves out switch records
+- **registry:** Keep a plain index in format 2 and tighten how switch records are read
+- **conformance:** The Codex fence check records its repo through the broker, and doctor's tests keep their own index
+- **landlock:** Hold the protected binds wherever the workspace is mounted, pin checkouts, retry a failed probe
+- **landlock:** Run a project's processes without binds when its workspace isn't on this machine
+- **landlock:** Observe mounts by effect, skip unreachable mount routes, tell init without launchd
+- **landlock:** Probe the namespace on a tmpfs of its own and try a nested one from inside for real
+- **landlock:** Pin checkouts on any bind, read-only checkouts for services and jobs, restart services whose protected files moved
+- **landlock:** Hand on descriptors named with --keep-fd past exec_service's close
+- **landlock:** Pin the workspace, inherit binds in nested runs, alert on planted links, steadier service records
+- **sessions:** Pass over Claude Code's request route lines
+- **git-broker:** Count each runtime by the copy its sessions run and require a pass on the current code
+- **codex:** Accept Codex's own read of its arg0 folder in a session turn's settings
+- **git-broker:** Find every Codex install a session could run, and keep a fail from being hidden
+- **git-broker:** Let the newest result on the current code count, and list Codex installs without walking whole trees
+- **conformance:** Stamp each check with the time it ran so a merged old pass never looks newer
+- **git-broker:** Render a switched-on project's Codex file whatever is found, and never take a failed lookup as a process gone
+- **git-broker:** Judge every definition of a Codex permission profile, globs and case-differing paths as reaching the project
+- **git-broker:** Refuse when a folder inside the project can't be looked into for nested repos
+- **conformance-claude:** Session-write reports a run that never reached the push request folder as an error, not a fail
+- **conformance:** Test Codex's patch tool through links, require a write that lands under the fence, and refuse a bundled tool shape left undriven
+- **conformance:** Close the patch check's stand-in endpoint whatever fails after it starts
+- **runtime-codex:** Read a project's switch state once per session check and judge doctor's row per installed binary
+- **git-broker:** Charge a project's own Codex installs to that project alone and never run them as the owner
+- **git-broker:** Never run a binary inside a sandboxed project's folders as the owner and judge doctor's row by the project's own installs
+- **git-broker:** Fault exact and pattern writes on a git dir, accept rendered fences below a fenced folder, and clear marks the rebuild's baseline holds
+- **codex:** Resolve only absolute entries when judging a turn's settings
+- **tests:** Take the folder to return to before os.getcwd is patched in the Codex installs test
+- **codex:** Keep a turn's verdict for every project, close marks under the key they were opened with, and hold the projects on rollout content the scan can't judge
+- **codex:** Keep a running Codex's mark open while it is seen only as an unresolvable hit, read the shell's Codex home for the config, and tell the platform's MCP server by where it runs
+- **codex:** Hold a running Codex's mark by the pids that produced it, check every runtime sessions may use after installing, and give the hourly job three hours before doctor calls it stale
+- **codex:** Keep an ended turn's verdict from reopening its marks, close a failed first read's marks under its session key, and trust the platform's MCP server only by an absolute path
+- **runtime-codex:** Refuse a Codex package naming the store's files however it spells them, and one listed with no sha256
+- **backup:** Group retention by host and tags, and hold it while a name migration is unfinished
+- **names:** Migrate-names removes only the other spelling's units and recovers from a stop that can't finish
+- **names:** The mod blanks the migration's variables
+- **names:** Migrate-names closes or hands on only an fd that is the scheduler's lock
+- **units:** A system without loginctl can't tell linger instead of failing init
+- **names:** Migrate-names verifies only after the start and runs one at a time
+- **names:** The migration journal is written through a temporary file of its own
+- **names:** Migrate-names rolls back what its render changed, and refuses agent settings it can't read
+- **names:** Migrate-names leaves the units the owner had stopped, and verifies every unit and the watchdog
+- **watchdog:** The half-done migration alert names the resume command by its full path
+- **names:** Migrate-names --rollback undoes exactly what the forward run journalled
+- **names:** The names inventory reads what it used to pass over, and keeps a declined move declined
+- **names:** Migrate-names journals each act before it is done, and starts the units the render wrote
+- **names:** A fenced project's live folder is never replaced, and unread hooks are named
+- **migrate-names:** Roll back only the MCP registrations and user-settings lines the migration changed
+- **migrate-names:** Keep the platform stopped when a refused rollback finds a half-undone layout
+- **migrate-names:** Make the new settings file from the old one as it is when the step runs
+- **migrate-names:** Put the config repo's hooks path back as it was on a rollback
+- **migrate-names:** Say on a rollback that records made under the new checkout stay there
+- **migrate-names:** Take the config repo's hooks path before the render's init sets it
+- **migrate-names:** Leave ambiguous user-settings lines, a global hooks path and --resume alone on a rollback
+- **migrate-names:** Undo user-level settings by path with hashes in the journal, and never call a partial rollback done
+- **migrate-names:** Finish an interrupted user-settings update, and look again at what a rollback left
+- **migrate-names:** Check every runtime's user-level hooks and look at a rollback the way --verify looks at the migration
+- **migrate-names:** Judge owner's files against what the owner had, ask about projects' own tool files, and let the preflight pass the platform's running units
+- **migrate-names:** Refuse a project's tool file that already names a new path or a file it can't read, and turn back only what the migration rewrote
+- **migrate-names:** Put owners' lines back by position, never read a silent service manager as stopped, and turn back a tool file a killed run rewrote
+- **claude-code-mod:** Blank migrate-names' crash-test variables like its other test variables
+- **migrate-names:** Find a config file's written lines by the journalled hash, and count each crash point once
+- **migrate-names:** Keep an owner's edit made between a stop and the resume, and restore the owner's own MCP registration
+- **migrate-names:** Bring the files it changes back byte for byte, and keep an MCP registration's environment and secrets out of the journal
+- **migrate-names:** Keep an owner's change through a rollback stopped right after turning it back, and move an MCP registration only in a form matched under either checkout path
+- **migrate-names:** Refuse what an apply would lose, and never take an unknown hash for its own
+- **migrate-names:** Write the old command's wrapper back once its place is empty again
+- **user-settings:** Write CRLF only into a file whose every line ends so
+- **migrate-names:** Refuse every MCP registration it can't read or check, and journal the look's config writes
+- **migrate-names:** Read MCP registrations with a reader of its own that never takes an unreadable file for none
+- **migrate-names:** Say the platform stays stopped and how to go on when a step after the stop is refused
+- **backup:** Group retention by host and tags only on a migrated instance
+- **rename-project:** Re-point origin with --origin and keep the old mirror
+- **rename-project:** Replace every origin URL and re-point it after the hub step
+- **hooks:** Keep a project's own pre-push under its name and catch the notes pushed under another
+- **rename-project:** Move data folders named after the project and say when the registry commit is refused
+- **rename-project:** Move a data folder spelled two ways once and say what stays moved when the hub step fails
+- **render-project-settings:** Remove what was kept for a project no longer registered once its folder is gone
+
+### Faster
+
+- **tests:** Run the commit gate's rule modules side by side
+- **tests:** Test_state_restore builds only its own project
+- **push:** The owned repos' config in one read, the CI entries in one ls-tree per side
+
 ## v0.27.0 (2026-11-30)
 
 ### New
