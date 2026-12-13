@@ -36,6 +36,9 @@ its copy (*.invalid.json) is deleted.
 
 Each project is on its own: whatever goes wrong with one is said (exit 1) and the next goes on.
 
+What is kept here for a project no longer in the registry goes once every workspace it was of is gone (prune_orphans,
+on a full run only); while its folder is there it all stays.
+
 The same file goes into each repo in the project's folder (look, write_nested), since a session opened in one reads that
 folder's files only. What the project's own files add is told, once (tell_once), never taken away. A settings file that
 changes under a live session is taken in only while it is the platform's (config_changed). All three, and what is and
@@ -1188,6 +1191,62 @@ def renamed(old: str, new: str, ws: str) -> None:
             hubconf.write_atomic(to, json.dumps({**got, "workspace": moved}, indent=1), mode=0o600)
 
 
+def kept_of(name: str) -> list[pathlib.Path]:
+    """Everything kept here for one project: its record and what is kept of its settings, its session files'."""
+    sessions = [f for f in (RENDERED / "sessions").glob(f"{glob_escape(name)}.*.json")
+                if f.name[len(name) + 1:-len(".json")] in runtime_ports_names()]
+    return [p for p in (RENDERED / f"{name}.json", known_dir() / f"{name}.json", RENDERED / "renders" / f"{name}.json",
+                        RENDERED / "coming" / f"{name}.json", saved_dir(name), *sessions, *(f.with_suffix("") for f in sessions))
+            if os.path.lexists(p)]
+
+
+def runtime_ports_names() -> set[str]:
+    import runtime_ports
+    return set(runtime_ports.RUNTIMES)
+
+
+def kept_names() -> set[str]:
+    """The projects anything is kept here for."""
+    out = {f.stem for d in (RENDERED, known_dir(), RENDERED / "renders", RENDERED / "coming") if d.is_dir()
+           for f in d.glob("*.json")}
+    if (RENDERED / "saved").is_dir():
+        out |= {d.name for d in (RENDERED / "saved").iterdir() if d.is_dir() and not d.is_symlink()}
+    runtimes = runtime_ports_names()
+    for f in (RENDERED / "sessions").glob("*.json"):
+        name, _sep, rt = f.name[:-len(".json")].rpartition(".")
+        if name and rt in runtimes:
+            out.add(name)
+    return out
+
+
+def recorded_workspaces(paths: list[pathlib.Path]) -> set[str]:
+    """The workspaces its files say they are of (a folder: the files in it, one level down)."""
+    out = set()
+    for p in paths:
+        for f in ([p] if p.is_file() else sorted(x for x in p.iterdir() if x.is_file() and x.suffix == ".json") if p.is_dir() else []):
+            if isinstance(ws := saved_json(f).get("workspace"), str) and ws:
+                out.add(ws)
+    return out
+
+
+def prune_orphans(index: dict) -> None:
+    """What is kept here for a project no longer in the registry, removed once every workspace it was of is gone: nothing
+    renders it again, so it would only keep paths nobody uses (a name migration's verify finds them). A project whose
+    folder is still there keeps everything (the platform's settings may still be in it: unregistering doesn't take them
+    out), and so does one with no workspace on record."""
+    for name in sorted(kept_names() - set(index["projects"])):
+        paths = kept_of(name)
+        wss = recorded_workspaces(paths)
+        if not paths or not wss or any(os.path.lexists(w) for w in wss):
+            continue
+        for p in paths:
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink(missing_ok=True)
+        print(_("{project}: no longer registered and its folder is gone; what was kept of its settings removed", project=name))
+
+
 def written_now(name: str, doc: dict) -> dict:
     """What the platform would write today, for a record that can't be read."""
     try:
@@ -1771,6 +1830,8 @@ def apply(index: dict | None = None) -> list:
                 write_session_files(name, doc, index, report=False)
             else:
                 unapply(name, doc)
+    with alone(_("projects no longer registered"), []):
+        prune_orphans(index)
     return todo
 
 
@@ -1869,6 +1930,11 @@ def main() -> int:
                 print(_("⚠️ {project}'s settings drifted (report mode: not written back): {drift}", project=name,
                         drift="; ".join(drift)) if report else
                       _("⚠️ {project}'s settings drifted (written back): {drift}", project=name, drift="; ".join(drift)))
+    if not report and not only:
+        failed = []
+        with alone(_("projects no longer registered"), failed):
+            prune_orphans(index)
+        bad += bool(failed)
     return 1 if bad else 0
 
 
