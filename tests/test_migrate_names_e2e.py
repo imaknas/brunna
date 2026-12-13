@@ -164,7 +164,9 @@ class Base(unittest.TestCase):
                      h / OLD / ".worktrees" / "side" / ".agent-memory",
                      h / OLD / ".worktrees" / "side" / "CLAUDE.local.md"):
             target = os.readlink(link)
-            self.assertNotIn(f"/{NEW}", target.replace(f"/{NEW}-", "/x-").replace(f"/.{NEW}", f"/{NEW}"),
+            # only below the test's home: the folder the test runs in may itself carry the new name
+            below = target.removeprefix(str(h)) if os.path.isabs(target) else target
+            self.assertNotIn(f"/{NEW}", below.replace(f"/{NEW}-", "/x-").replace(f"/.{NEW}", f"/{NEW}"),
                              f"{link} -> {target}")
             self.assertTrue(os.path.exists(os.path.dirname(os.path.join(os.path.dirname(link), target))),
                             f"{link} -> {target}")
