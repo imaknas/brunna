@@ -112,7 +112,7 @@ def rename_moves(old: str, new: str, doc: dict) -> tuple[list[tuple[str, str]], 
     own = _own_folders(old, doc)
     if root := hubconf.p("services_root"):
         own.append(pathlib.Path(os.path.normpath(root / old)))
-    moves: dict[str, str] = {}
+    moves: dict[pathlib.Path, tuple[str, str]] = {}   # by the folder itself: one spelled two ways moves once
     problems: list[str] = []
     for e in doc.get("data") or []:
         raw = e.get("path") if isinstance(e, dict) else None
@@ -121,14 +121,14 @@ def rename_moves(old: str, new: str, doc: dict) -> tuple[list[tuple[str, str]], 
             continue
         spell = (lambda q: "~/" + str(q.relative_to(_home()))) if raw.startswith("~/") else str
         src, dst = spell(folder), spell(folder.parent / new)
-        if src in moves:
+        if folder in moves:
             continue
         if any(_within(o, folder) for o in own):
             problems.append(_("{folder} holds the project's own folder: move it by hand and fix data: before the "
                               "rename", folder=src))
             continue
-        moves[src] = dst
-    return list(moves.items()), problems
+        moves[folder] = (src, dst)
+    return list(moves.values()), problems
 
 
 def renamed_path(raw: str, moves: list[tuple[str, str]]) -> str:

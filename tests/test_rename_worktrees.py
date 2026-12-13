@@ -200,10 +200,12 @@ class Rename(unittest.TestCase):
         entry = self.hub / "projects" / "shop.yaml"
         entry.write_text(entry.read_text() + "data:\n- path: ~/shop/models\n  what: weights\n"
                          "- path: ~/shop/bench\n  what: results\n- path: ~/workspace/shop/out\n  what: its output\n"
+                         "- path: ~/.cache/shop/dl\n  what: downloads\n"
                          "secrets:\n- name: shop-key\n  path: ~/shop/keys/k\n")
         (self.home / "shop" / "models").mkdir(parents=True)
         (self.home / "shop" / "models" / "w.bin").write_text("w\n")
         (self.home / "shop" / "bench").mkdir()
+        (self.home / ".cache" / "shop" / "dl").mkdir(parents=True)
         return p
 
     def check_registry(self) -> subprocess.CompletedProcess:
@@ -215,27 +217,32 @@ class Rename(unittest.TestCase):
         out = self.rename("shop", "store")
         lines = [x for x in out.splitlines() if "data folder" in x]
         self.assertEqual(lines, ["  data folder             mv ~/shop → ~/store, and ~/shop left as a link to it; its "
-                                 "data: and secrets: paths follow"], "two paths in one folder move it once")
+                                 "data: and secrets: paths follow",
+                                 "  data folder             mv ~/.cache/shop → ~/.cache/store, and ~/.cache/shop left as a "
+                                 "link to it; its data: and secrets: paths follow"], "two paths in one folder move it once")
         self.assertTrue((self.home / "shop").is_dir() and not (self.home / "shop").is_symlink(), "a dry-run moves nothing")
         self.rename("shop", "store", "--apply")
         self.assertEqual((self.home / "store" / "models" / "w.bin").read_text(), "w\n")
         self.assertTrue((self.home / "shop").is_symlink())
         self.assertEqual(os.readlink(self.home / "shop"), "store")
+        self.assertTrue((self.home / ".cache" / "store" / "dl").is_dir() and (self.home / ".cache" / "shop").is_symlink())
         self.assertEqual((self.home / "shop" / "models" / "w.bin").read_text(), "w\n", "a path handed out still reads")
         doc = yaml.safe_load((self.hub / "projects" / "store.yaml").read_text())
         self.assertEqual([d["path"] for d in doc["data"]],
-                         ["~/store/models", "~/store/bench", "~/workspace/store/out"])
+                         ["~/store/models", "~/store/bench", "~/workspace/store/out", "~/.cache/store/dl"])
         self.assertEqual(doc["secrets"][0]["path"], "~/store/keys/k")
         r = self.check_registry()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_a_data_folder_whose_new_path_exists_is_refused_before_anything_moves(self):
         p = self.with_data()
-        (self.home / "store").mkdir()
+        (self.home / ".cache" / "store").mkdir()   # the second folder's new path: the first doesn't move either
         for args in ([], ["--apply"]):
             with self.subTest(args=args):
                 out = self.rename_fails("shop", "store", *args)
-                self.assertIn("on the hub machine, ~/store already exists; nothing was changed", out)
+                self.assertIn("on the hub machine, ~/.cache/store already exists; nothing was changed", out)
+        self.assertTrue((self.home / "shop").is_dir() and not (self.home / "shop").is_symlink())
+        self.assertFalse((self.home / "store").exists())
         self.assertTrue(p.is_dir() and not p.is_symlink(), "the project's folder stayed")
         self.assertFalse((self.ws / "store").exists())
         self.assertTrue((self.home / "shop" / "models" / "w.bin").is_file())

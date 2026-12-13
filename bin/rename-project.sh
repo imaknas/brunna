@@ -150,7 +150,7 @@ while IFS=$'\t' read -r src dst; do
   state=$(mini_sh "if [ -L $o ] && [ \"\$(readlink $o)\" = $(printf %q "$NEW") ] && [ -e $n ]; then echo moved
 elif [ -e $n ] || [ -L $n ]; then echo taken
 elif [ -e $o ] || [ -L $o ]; then echo move
-else echo none; fi") || fail "$(hub_msg "the hub machine can't be asked about {path}; nothing was changed" path="$src")"
+else echo none; fi" </dev/null) || fail "$(hub_msg "the hub machine can't be asked about {path}; nothing was changed" path="$src")"
   [ "$state" != taken ] || fail "$(hub_msg "on the hub machine, {path} already exists; nothing was changed" path="$dst")"
   DATA_SRC+=("$src"); DATA_DST+=("$dst"); DATA_STATE+=("$state")
 done <<<"$DATA_PLAN"
@@ -230,6 +230,7 @@ EOF
   hub_say "[hub machine] runtime folder moved to {new}; {old} links to it until the projects holding its paths have moved (then remove the link)" old="$RUNTIMES/$OLD" new="$RUNTIMES/$NEW"
 fi
 RUNTIME_MOVED=(); [ "$RUNTIME_STATE" = none ] || RUNTIME_MOVED=(--runtime-moved)
+FOLDERS_MOVED=false; [ "$RUNTIME_STATE" != move ] || FOLDERS_MOVED=true
 
 # --- the data folders named after it, next: every new path checked before the first moves ---
 data_check=""; data_move=""; data_moving=""
@@ -255,6 +256,7 @@ $data_check
 $data_move
 EOF
   hub_say "[hub machine] data folders moved:{folders}; each old path links to its new one" folders="$data_moving"
+  FOLDERS_MOVED=true
 fi
 
 # --- hub machine ---
@@ -270,7 +272,7 @@ esac
 # named after the old name). The hub's own scripts on the hub machine: the same assumption as the checkpoint's
 unfinished=$(printf %q "$(hub_msg "a restore of {name} didn't finish; run brunna state restore {name} first" name="$OLD")")
 # exit 75 from memlock (busy) or 74 (a restore to finish): nothing was moved; anything else may have moved part of it
-mini_bash_stdin <<EOF || { rc=$?; [ $rc = 75 ] || [ $rc = 74 ] && fail "$(hub_msg "nothing was moved on the hub machine (see above); try again")"; fail "$(hub_msg "moving the memory repo and copy on the hub machine stopped partway (see above): check ~/git-origin and ~/.memory-copies there before trying again")"; }
+mini_bash_stdin <<EOF || { rc=$?; ! $FOLDERS_MOVED || hub_say "Note: the runtime and data folders moved above stay moved, links left; a run again finds them moved" >&2; [ $rc = 75 ] || [ $rc = 74 ] && fail "$(hub_msg "nothing was moved on the hub machine (see above); try again")"; fail "$(hub_msg "moving the memory repo and copy on the hub machine stopped partway (see above): check ~/git-origin and ~/.memory-copies there before trying again")"; }
 set -euo pipefail
 export RENAME_UNFINISHED=$unfinished
 $hubdir/bin/py $hubdir/bin/memlock.py hold ~/.memory-copies/$OLD --who rename -- bash -c '
@@ -407,12 +409,13 @@ commit=("$HUB/bin/commit-hub-files.sh" "rename project $OLD → $NEW (rename-pro
 COMMIT_FAILED=false
 if ! "${commit[@]}"; then
   COMMIT_FAILED=true
-  sq="'\\''"
+  sq="'\\''"; again="$(for a in "${commit[@]}"; do printf "'%s' " "${a//"'"/$sq}"; done)"
   if ! git -C "$HUB_CONFIG" diff --cached --quiet -- "${commit[@]:2}" 2>/dev/null; then
     hub_say "⚠️ the registry change is staged in {dir} but not committed (see above). Fix what refused it, then: {command}" \
-      dir="$HUB_CONFIG" command="$(for a in "${commit[@]}"; do printf "'%s' " "${a//"'"/$sq}"; done)" >&2
+      dir="$HUB_CONFIG" command="$again" >&2
   else
-    hub_say "⚠️ committing the registry change in {dir} failed (see above): check it is committed and pushed" dir="$HUB_CONFIG" >&2
+    hub_say "⚠️ committing the registry change in {dir} failed (see above): check it is committed and pushed, else once fixed: {command}" \
+      dir="$HUB_CONFIG" command="$again" >&2
   fi
 fi
 hub_say "Done: {old} → {new}. Open a new agent session in {path} (the old session's working directory is gone)." old="$OLD" new="$NEW" path="$NEW_PATH"

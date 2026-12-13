@@ -63,5 +63,6 @@
  "moving the data folders on the hub machine stopped (see above): one already moved is linked from its old path, and nothing else was changed; fix that and run again, which carries on from there": "在 hub 主機上搬資料夾中途停了(見上面):已經搬好的在舊路徑留了連結，其他都還沒動;處理好再跑一次，它會從那裡接著做",
  "[hub machine] data folders moved:{folders}; each old path links to its new one": "[hub 主機] 資料夾搬好了:{folders};每個舊路徑都連到新的",
  "⚠️ the registry change is staged in {dir} but not committed (see above). Fix what refused it, then: {command}": "⚠️ 登錄的變更已經 stage 在 {dir},但沒有 commit(見上面)。把擋下它的問題處理好，再跑:{command}",
- "⚠️ committing the registry change in {dir} failed (see above): check it is committed and pushed": "⚠️ 在 {dir} commit 登錄變更失敗(見上面):請確認它有 commit 也有 push"
+ "⚠️ committing the registry change in {dir} failed (see above): check it is committed and pushed, else once fixed: {command}": "⚠️ 在 {dir} commit 登錄變更失敗(見上面):請確認它有 commit 也有 push;沒有的話，處理好再跑:{command}",
+ "Note: the runtime and data folders moved above stay moved, links left; a run again finds them moved": "注意：上面搬好的執行資料夾和資料夾維持搬好的樣子，舊路徑留著連結;再跑一次時會認得它們已經搬過"
 }
