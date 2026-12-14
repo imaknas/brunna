@@ -739,9 +739,9 @@ Claude usage and cost cut, more work done at once, and quality held.
   - **B1:** measured on 0.172 with every driver kind and positive controls. Codex's own git runs nothing in the
     temp folder. A per-version check is proposed.
   - **Still not shown:** "cheaper", which turns on the brief.
-  - **Cold review round 4:** its two blocking findings are taken. The B1 check is redone, and D3 refuses ignored
+  - **Cold review round 4:** its two blocking findings are taken. The B1 check is redone, and D3 drops ignored
     leftovers.
-- **Next:** the two D2 changes wait for the owner. Then the build steps can start. The bounded
+- **Next:** round 5 reviews round 4's answers. Then the two D2 changes, and the baseline run, go to the owner. Then the build steps can start. The bounded
   review can be built on its own. At the top tier, once subscribed, the measurement is repeated.
 - **Waiting on the owner** (the design's "For the owner"):
   - a second mode beside in-place edits (11-09);

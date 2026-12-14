@@ -266,10 +266,12 @@ When the run ends, the platform reads the export as the user, with care:
   - any component starting with a dot (`.gitattributes`, `.github/`, the runtimes' settings folders), as propose_apply
     refuses them;
   - the memory branch's files;
-  - a link;
-  - a path the base's ignore rules ignore (`__pycache__/`, `node_modules/`, build output), checked as the project
-    by a `project_git` op against the base. The agent now runs its tests, and these are what tests leave behind; with
-    no ignore rule, a commit made from a temporary index would take them.
+  - a link.
+- **What it drops, not refusing it:** a new path the base's own `.gitignore` files ignore (`__pycache__/`,
+  `node_modules/`, build output). They are counted in the result's `ignored`. Only the base tree's `.gitignore` files
+  count, checked as the project by a `project_git` op; never the workspace's `.git/info/exclude` or the user's
+  global rules. The agent now runs its tests, and these are what tests leave behind. With no ignore rule, a commit made
+  from a temporary index would take them.
 
   A change to an instruction file under `paths:` (any runtime's rules-file name, `RULES_FILE_NAMES`) is taken, but
   listed in `instructions_changed`: the review and the session read it first.
@@ -287,7 +289,7 @@ The commit:
 stdout is the JSON result:
 
 ```json
-{"branch": "agent/implement/<id>", "commit": "<sha>", "base": "<sha>", "files": [...], "refused": [...],
+{"branch": "agent/implement/<id>", "commit": "<sha>", "base": "<sha>", "files": [...], "refused": [...], "ignored": 0,
  "tests_changed": [...], "harness_changed": [...], "instructions_changed": [...], "summary": "...", "tests": {...}, "review": {...}}
 ```
 
@@ -597,17 +599,21 @@ matched what Codex had reported, e.g. 22 errors in `test_completion`. There were
   files they cover are listed in `.gitattributes`.
 - **The logger.** A `git` first on the run's PATH writes each call it gets to a log outside the sandbox. So only git
   that runs outside the sandbox, Codex's own, can log.
-- **The turn** (`codex exec`, the run's profile and environment). The agent, told to:
-  - wrote a new file and changed a planted one in the temp folder with Codex's edit tool, not the shell;
-  - ran two commands whose working folder was the temp folder;
+- **The turns** (two `codex exec` turns at luna, the run's profile and environment). What each did is read from
+  the run's own event log, not from the agent's answer. The first turn's answer reported a command it never ran.
+  Together, the two turns:
+  - wrote two new files, and changed two planted ones, in the temp folder with Codex's edit tool, not the shell;
+  - ran four commands whose working folder was the temp folder (`ls`, `git status` and two `cat`s);
   - wrote a file in the export.
-- **Result: no driver ran, and Codex's own git made no call at all.**
+- **Result: no driver ran, and Codex's own git made no call at all.** The agent's own `git status` failed in the
+  sandbox (the `lstat` cause).
 - **The controls**, so that the empty log means something:
   - An unsandboxed `git status` in a copy of the plant ran its drivers and was logged.
   - A turn whose working folder was a planted repo logged Codex's own `rev-parse`, `remote`, `config` and `status`
     there, and all four drivers ran: B1 itself, which is why the export may never be a repo.
-- **What this shows.** On 0.172, Codex's own git looks only at the run's working folder, not at other folders the
-  agent writes in. It is a fact about one version, so conformance measures it for each version (below).
+- **What this shows.** On 0.172, with no `.git` at or above the run's working folder, Codex's own git ran nothing,
+  though the agent wrote and ran commands in a planted folder beside it. This is two turns of one version, so
+  conformance measures it for each version (below).
 - The first check made on 12-15 (a `core.fsmonitor` plant, and the agent's own `git status`) tested the agent's
   sandboxed git with a driver Codex already turns off. It showed nothing about B1, and is replaced by this one.
 
@@ -699,6 +705,9 @@ round 4 is below):
    agent's tests can't rename or remove a folder there. On Codex 0.172, its own git runs nothing in that folder
    (measured, with positive controls). A per-version conformance check gives a version that does run something
    there the deny back.
+9. **A baseline run of the base's tests** ("Runnable tests"). The platform itself starts a run of the project's code
+   under the run's profile, before the task, so the agent knows what its sandbox can't run. On a follow-up brief, that
+   code is an unread delegated result. Its reach is the agent's own (item 3).
 
 ## Security
 
@@ -712,10 +721,9 @@ round 4 is below):
 - **Git (B1).** No repo of the project's is in the export; `.git*` can't be written; Codex's git doesn't find a bare
   layout implicitly. Conformance probes plant each of these mid-run (D2.5).
 - **Its code.** The platform grades it only under the test profile (D4), with the base's tiers and harness, until
-  a session has read it and merged it through the gate. Before that, it runs in two other places, both under the
-  run's profile, the agent's own reach (For the owner, 3):
-  - the agent's own test runs, which the preamble asks for;
-  - on a follow-up brief, the baseline run of an agent-written base.
+  a session has read it and merged it through the gate. It also runs under the run's profile, the agent's own reach
+  (For the owner, 3), in the agent's own test runs. If the proposed baseline run is taken (For the owner, 9), it runs
+  there too on a follow-up brief whose base is agent-written.
 - **Its text.** Its summary, test output and the review are data (D5), and only the summary's checked first line goes
   into the commit (D3).
 
@@ -789,10 +797,10 @@ round 4 is below):
 - **Round 4 (12-15), blind, one Claude and one Codex reviewer, on the two D2 changes from "Runnable tests".**
   - **Blocking, both taken:**
     - **Claude: the B1 check didn't test B1.** It used the agent's own sandboxed git and a driver Codex already turns
-      off. Now: measured with every driver kind, Codex's own git logged, a real turn writing in the temp folder, and
-      positive controls. A per-version conformance check is proposed.
-    - **Claude: runnable tests would put their leftovers in the commit.** D3 now refuses what the base's ignore rules
-      ignore, and the baseline runs in a copy of its own.
+      off. Now: measured with every driver kind, Codex's own git logged, two real turns writing in the temp folder
+      (read from the event log), and positive controls. A per-version conformance check is proposed.
+    - **Claude: runnable tests would put their leftovers in the commit.** D3 now drops what the base's `.gitignore`
+      files ignore, and the baseline runs in a copy of its own.
   - **Codex, marked blocking and taken as should-fix:**
     - **The baseline is a new channel for disclosure.** It runs only what the agent's own shell can run, under the
       same profile, and the preamble now carries no test output.
