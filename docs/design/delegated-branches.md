@@ -2,7 +2,9 @@
 
 > **Status**: design (12-14), after three rounds of blind cold review, each by one Claude and one Codex reviewer; no
 > blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
-> The owner decisions it needs are listed in "For the owner".
+> It ran on 12-14 with Codex at luna, on three tasks. At luna the Codex implementation path doesn't pass it, because
+> Codex couldn't run the tests in its export. A bounded review with no tools found as much as a free one (see "Step 1
+> results"). The owner decisions it needs are listed in "For the owner".
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
 project sessions able to give Codex work through the platform. The owner asked how they should work together so that quality
@@ -459,6 +461,112 @@ subscription:
 - if the owner chooses Haiku, the platform builds only the review step (D5) and the rules topic;
 - if the bounded review misses what the free one finds, the review keeps tools, read-only, and its cost counts in
   criterion 1.
+
+## Step 1 results (12-14, Codex at luna)
+
+Run on **three** tasks, not 4 to 6: no other open item in the to-do lists was precise enough to brief without first
+deciding its design. All three are the platform's own, chosen and briefed before any run:
+- **t1:** a project's model call gets a timeout of its own, under a cap (registry, cap-runner, `llm.py`, two schemas,
+  a rules topic);
+- **t2:** a credential split into groups no longer passes as a name (`completion.identifier`);
+- **t3:** a night recheck that raises isn't run again every tick, and `summary()`'s "live" agrees with `in_use()`
+  (`session_versions`).
+
+Codex ran as step 1 says: in an export with no git, under the profile and environment the adapter's own functions
+render, with no instruction file, and with D2's preamble. No run hit a rate limit.
+
+**Results after one fix round.** The pass/fail lines are the full merge tiers (`brunna test`).
+
+| | Opus | Haiku | Codex (luna) |
+|---|---|---|---|
+| t1 | fails the catalog test only | fails the catalog test only | the same, plus its refusal drops the brief's word "minutes" (its own test and both others' catch it) |
+| t2 | passes | passes | passes |
+| t3 | passes | passes | its code passes both others' tests; three of its own new tests fail |
+| time (s) | 237 / 69 / 71 | 185 / 57 / 127 | 92 / 69 / 112, plus 30 a fix round |
+
+- **Three runs at once loaded the machine.** Two failures then were the machine's, not the change's:
+  - Opus's t2 failed a mounts test that the unchanged base also fails here.
+  - Codex's t2 once left a temp folder; its tests make none, and alone it passed.
+- **The catalog failure is the brief's.** It said "add no catalog entries by hand"; new user-visible strings need
+  zh-Hant entries. All three implementers followed it, as E2 predicted.
+- **Codex couldn't run its tests in the export.** All three of its reports say so: no `/bin/ps`, no writable runtime
+  store, no compiler cache. So it wrote its tests blind, and that is where its failures are:
+  - t1 began with a syntax error in a test file. The test output stopped at that error, so the one fix round fixed only
+    it, and the message defect was still there afterwards.
+  - t3's three failures are expectations in its own new tests: the order of the safety checks, and, by its own
+    account, a clock not set to whole seconds.
+- **A second round on t3 is off the protocol**, and it is not counted above. Its prompt said what the platform would
+  not know: that the other results pass, and where the fault likely was. Codex fixed two of the failures. It broke an
+  existing test by un-sorting the list that test compares. That is a `tests_changed` case.
+
+**Cross-grading.** Each result's code was run against each result's tests. On t2, every code passed every set. On t3,
+Opus's and Haiku's code passed each other's tests and failed only Codex's own wrong ones, and Codex's code passed both
+of theirs.
+
+**Claude-side cost** (input tokens at Opus prices, weighted as in E1; Haiku ÷5, Sonnet ÷3):
+
+| | t1 | t2 | t3 |
+|---|---|---|---|
+| Opus implements | 393k | 205k | 242k |
+| Haiku implements | 102k | 45k | 82k |
+| Codex implements | 0 | 0 | 0 |
+| the three briefs, together | 737k | | |
+
+- **The brief dominated.** Writing the three briefs cost 737k. That includes choosing the tasks and reading the code
+  they touch. It was done in this session at 313k of context, so about 85% is cache reads: 21 turns, each carrying
+  the whole context. Output and new context are about 114k of it.
+- **So criterion 1 is not met as measured.** Per task, the brief alone (246k) is close to the Opus stand-in (280k).
+- **What it depends on.** The brief costs a few turns at the session's context; doing the task costs more turns at
+  the same context. The Opus stand-in ran as a subagent with a fresh context, so it understates a real session's cost.
+  Counted in turns, the brief took about 7 a task and the Opus runs 9 to 20. That puts the ratio near one half, not
+  clearly under it.
+
+**Reviews.** Five results that passed their tests got two seeded bugs each, from the fixed list, ten in all. The
+results were Opus's, Haiku's and Codex's t2, and Opus's and Haiku's t3; Codex's t3 and every t1 failed the gate. The
+two `an error swallowed` seeds broke an existing test, so the gate already catches them. That leaves eight seeds that
+only a review can find.
+
+| reviewer | seeds found (of 8) | Claude cost a review |
+|---|---|---|
+| free Opus, may explore and run tests | 7 | 137k to 224k |
+| bounded Sonnet: brief, diff, test tail, no tools | **8** | 44k to 50k |
+| bounded Codex, no tools | 4 | 0 |
+| Codex on Codex's own t2 | 2 of 2 | 0 |
+
+- **The bounded Sonnet review's cost is mostly a subagent's start-up.** About 88k of new context each, the agent's own
+  instructions, is in the figure. As a completion with only the packet (about 4k tokens in, 3k out), it would cost
+  about a tenth of that. That figure is an estimate; the completion path wasn't run.
+- **The free review missed a reversed condition** that the bounded Sonnet review found. The bounded Codex review missed
+  both t3 seeds the tests don't catch, and two of t2's three "a boundary off by one".
+- **Real findings.** Two came up beyond the seeds:
+  - In all three t3 results, the stamp is written before the code that can fail without running the checks: a copy
+    that vanished, a version mismatch. So a night's try is spent without one. Codex's bounded review found it, and
+    Sonnet's marked it low.
+  - Several reviews noted tests that don't exercise upper case or a mixed first part. That is the seeds' blind spot,
+    not a separate bug.
+  - No real finding separated the two families.
+
+**Against the three criteria:**
+1. **Cheaper: not shown.** The brief costs as much as the stand-in, as measured. It depends on the writing session's
+   context and how many turns the brief takes.
+2. **The review still finds bugs: yes, for the bounded Sonnet review**, 8 against the free review's 7, at a third of
+   its cost as a subagent. **Not for the bounded Codex review**, 4.
+3. **No worse: not met for Codex at luna.** After one fix round, t1 (apart from the shared catalog failure) and t3
+   fail tests that Opus's result passes. Haiku met it on all three (t1 apart from the shared catalog failure).
+
+**What this changes:**
+- At luna, the design's Codex implementation path doesn't pass step 1. Steps 2 to 5 wait.
+- Its cause is one we can fix: tests the agent can't run. Three ways forward, which are the owner's to choose:
+  - make a task's tests runnable in the export;
+  - have the platform run a compile-and-import check before the fix round, so a fix round isn't spent on a syntax
+    error;
+  - allow a second round.
+  The measurement is repeated (1b) after whichever is taken, and at the top tier once subscribed.
+- The bounded review (D5) as a no-tools completion at standard tier is worth building on its own. It needs neither
+  Codex nor the export.
+- Haiku implementing in a worktree, the path that exists today, met criteria 2 and 3 on these tasks at a quarter to a
+  third of Opus's cost. Its cost has the same brief in front of it, though, so criterion 1 is as open for it as for
+  Codex.
 
 ## For the owner
 

@@ -725,9 +725,16 @@ Claude usage and cost cut, more work done at once, and quality held.
   project declares and the owner pins to a runtime; the platform tests the result under a test profile of its own and
   runs a bounded review; the session merges through the gate. Three rounds of blind cold review, one Claude and one
   Codex reviewer each; no blocking finding remains.
-- **Next: step 1, a measurement, before any code.** 4 to 6 real tasks, chosen first, run three ways from one brief.
-  It decides whether delegating costs under half the Claude side of doing it, whether a bounded review keeps finding
-  bugs, and whether the result is no worse. A repeat at Codex's top tier follows once the owner subscribes.
+- **Step 1, measured 12-14 at luna on three tasks** (the design's "Step 1 results").
+  - **Codex's results:** at luna, two of three fail tests that Opus's result passes, after one fix round. Codex
+    couldn't run the tests in its export, so it wrote them blind.
+  - **A bounded review** (brief, diff and test output, no tools, standard tier) found 8 of 8 seeded bugs the tests
+    miss. A free Opus review found 7, and a bounded Codex review 4.
+  - **The brief cost as much as the stand-in doing the task.** It was written at a large context, so "cheaper" isn't
+    shown.
+- **Next:** the owner chooses how Codex's tests become runnable (in the export, a platform compile-and-import check
+  before the fix round, or a second round). Then step 1b repeats the measurement, at the top tier once subscribed.
+  The bounded review can be built on its own.
 - **Waiting on the owner** (the design's "For the owner"):
   - a second mode beside in-place edits (11-09);
   - a new kind of Codex run, with a shell in an export;
