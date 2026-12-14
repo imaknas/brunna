@@ -4,7 +4,8 @@
 > blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
 > It ran on 12-14 with Codex at luna, on three tasks. Codex couldn't run the tests in its export, and two of its three
 > results failed. A bounded review with no tools found as much as a free one (see "Step 1 results"). On 12-15 the
-> tests were made runnable, and all three results reached the gate's bar with no fix round (see "Runnable tests").
+> tests were made runnable. With no fix round, all three results passed the gate, t1 apart from the brief's own
+> catalog mistake (see "Runnable tests").
 > "Cheaper" is still not shown. The owner decisions it needs are listed in "For the owner".
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
@@ -265,7 +266,10 @@ When the run ends, the platform reads the export as the user, with care:
   - any component starting with a dot (`.gitattributes`, `.github/`, the runtimes' settings folders), as propose_apply
     refuses them;
   - the memory branch's files;
-  - a link.
+  - a link;
+  - a path the base's ignore rules ignore (`__pycache__/`, `node_modules/`, build output), checked as the project
+    by a `project_git` op against the base. The agent now runs its tests, and these are what tests leave behind; with
+    no ignore rule, a commit made from a temporary index would take them.
 
   A change to an instruction file under `paths:` (any runtime's rules-file name, `RULES_FILE_NAMES`) is taken, but
   listed in `instructions_changed`: the review and the session read it first.
@@ -587,12 +591,25 @@ matched what Codex had reported, e.g. 22 errors in `test_completion`. There were
 - With it, the test classes the three tasks touch all ran: `Job`, `Redact`, and t1's modules.
 - What still failed was outside them, in the classes the other four causes break.
 
-**B1 was checked before the change was used.**
-- A `.git` was planted in the temp folder, with a `core.fsmonitor` command that writes a marker in a folder the run
-  can't write.
-- A `codex exec` run was told to run `git status` and `git log` there.
-- The command ran, but inside the sandbox: its write was refused, and no marker appeared.
-- Codex's own git looks only at the folder it runs in, which is the export, and the export keeps its deny.
+**B1 for the temp folder: what Codex's own git does there (measured on 0.172, after the cold review below).**
+- **The plant.** The temp folder was planted as `session-folder-git` plants a folder: a repo with one canary driver
+  per config source (a clean filter in `config`, an `include.path`, a `config.worktree` and a process filter). The
+  files they cover are listed in `.gitattributes`.
+- **The logger.** A `git` first on the run's PATH writes each call it gets to a log outside the sandbox. So only git
+  that runs outside the sandbox, Codex's own, can log.
+- **The turn** (`codex exec`, the run's profile and environment). The agent, told to:
+  - wrote a new file and changed a planted one in the temp folder with Codex's edit tool, not the shell;
+  - ran two commands whose working folder was the temp folder;
+  - wrote a file in the export.
+- **Result: no driver ran, and Codex's own git made no call at all.**
+- **The controls**, so that the empty log means something:
+  - An unsandboxed `git status` in a copy of the plant ran its drivers and was logged.
+  - A turn whose working folder was a planted repo logged Codex's own `rev-parse`, `remote`, `config` and `status`
+    there, and all four drivers ran: B1 itself, which is why the export may never be a repo.
+- **What this shows.** On 0.172, Codex's own git looks only at the run's working folder, not at other folders the
+  agent writes in. It is a fact about one version, so conformance measures it for each version (below).
+- The first check made on 12-15 (a `core.fsmonitor` plant, and the agent's own `git status`) tested the agent's
+  sandboxed git with a driver Codex already turns off. It showed nothing about B1, and is replaced by this one.
 
 **The preamble** now does what the built run would:
 - It gives the test command.
@@ -600,7 +617,9 @@ matched what Codex had reported, e.g. 22 errors in `test_completion`. There were
   so the agent knows those failures aren't its own.
 - It asks the agent to run the tests it adds and the classes it touches, and to say which it ran.
 
-The briefs were not changed: t1's catalog mistake is still in it.
+The briefs were not changed: t1's catalog mistake is still in it. The temp folder measured is the one D2 places
+beside the export in the run folder, with `TMPDIR` set to it. It is not `run_env`'s folder inside the run home, which
+is under the runtime store, where an exemption must never go.
 
 **Results, with no fix round** (full merge tiers, one run at a time):
 
@@ -618,16 +637,43 @@ The briefs were not changed: t1's catalog mistake is still in it.
   gate and a reading of each diff are what this round rests on.
 
 **Against the criteria now:**
-- **No worse (3): met at luna on these three tasks, with no fix round**, given runnable tests.
+- **No worse (3).** On these three tasks, with no fix round, all three results pass the full merge tiers, t1 apart
+  from the brief's catalog mistake that every implementer made. What this rests on:
+  - one run per task, at luna;
+  - the gate and a reading of each diff. Cross-grading against Opus's and Haiku's tests wasn't repeated.
+  - both changes made together, so neither one's effect is shown on its own.
+  - It holds for tasks whose test classes avoid the other four causes. A task in code that uses sqlite or git, needs
+    a local socket or a nested sandbox, or renames folders inside the export, is still tested blind.
 - **Cheaper (1): unchanged.** It is decided by the brief, not by the implementer.
 - **The review (2): unchanged.** The bounded Sonnet review.
 
-**Proposed changes to the design, for the next cold review and the owner** (nothing in the Codex adapter is changed
-yet):
-- **D2:** the `.git*` deny stays on the export and comes off the temp folder beside it. Conformance plants a `.git`
-  in the temp folder mid-run and checks that its configured commands stay sandboxed.
-- **D2:** before the task, the platform runs the base's declared tests once under the run's profile. The classes that
-  fail go into the preamble as this sandbox's limits, with the test command.
+**Proposed changes to the design, for the owner** (nothing in the Codex adapter is changed yet; the cold review's
+round 4 is below):
+- **D2, the temp folder's deny.** The `.git*` deny stays on the export and comes off the temp folder beside it.
+  - The exemption belongs to that one folder class (D2's run folder), never a general flag in `profile_entries`.
+  - New conformance check, per version, `branch-temp-git`, run as `session-turn-git` is run:
+    - plant the temp folder mid-run with `_plant`'s drivers, a gitdir file and a bare layout;
+    - keep the logging `git` first on PATH;
+    - in a real turn, write there through the edit tool and run commands with the temp folder as working folder.
+  - It passes only when no driver ran and no logged call of Codex's own git had its working folder, `-C` or
+    `GIT_DIR` in the temp folder. A version that fails it gets the deny back, and its runs say why.
+- **D2, a baseline run of the base's tests.** Before the task, the platform runs the base's declared tests once
+  under the run's profile and environment.
+  - **Where:** in a copy of its own, never the task's export, so nothing it leaves or rewrites is taken as the
+    agent's.
+  - **How:** through the runtime's sandbox command (`codex sandbox`), with a conformance check, per version, that it
+    applies the same profile as `codex exec`. The check is one command run both ways, with the same refusals.
+  - **When it ends:** a step of D6's chain, with its own timeout (the tier's), minutes and resume. It is cached by
+    base tree, runtime version and profile, as `tiers.py` caches passes. A hang or a run with no result puts a line
+    in the preamble that the tests can't be run here, and the task goes on: the agent's runs are hints.
+  - **What it reports, neutrally:** each tier's pass or fail. Test names only where the tier declares a
+    machine-readable report (JUnit XML, `report:`). The names must match a strict identifier pattern, 50 at most,
+    and the preamble marks them as data. Test output never goes into the preamble.
+  - **On a follow-up brief** whose base is an unread delegated result, this is a run the platform starts of
+    agent-written code, under the run's profile. That is the reach the agent's own shell already has (For the owner,
+    3). "Security" says so.
+  - **Why D4's baseline stays:** D4 grades under the test profile (loopback allowed, no keychain). This one only
+    tells the agent what its sandbox can't run. They fail different tests, and only D4's decides anything.
 - **D4 is unchanged.** The platform still grades under the test profile; the agent's own runs are hints.
 
 ## For the owner
@@ -650,8 +696,9 @@ yet):
    in parallel, not from speed. Rate limits are unmeasured.
 7. **The reviewer's family.** The default is the other family until step 1 says whether it matters.
 8. **The temp folder beside the export loses its `.git*` deny** ("Runnable tests"). Without that change, the
-   agent's tests can't rename or remove a folder. B1 was checked for it and stays closed: what a `.git` there runs,
-   runs sandboxed.
+   agent's tests can't rename or remove a folder there. On Codex 0.172, its own git runs nothing in that folder
+   (measured, with positive controls). A per-version conformance check gives a version that does run something
+   there the deny back.
 
 ## Security
 
@@ -664,8 +711,11 @@ yet):
   Version 1 is therefore limited to projects where that is already so.
 - **Git (B1).** No repo of the project's is in the export; `.git*` can't be written; Codex's git doesn't find a bare
   layout implicitly. Conformance probes plant each of these mid-run (D2.5).
-- **Its code.** It runs only under the test profile (D4), graded by the base's tiers and harness, until a session has read it and merged it
-  through the gate.
+- **Its code.** The platform grades it only under the test profile (D4), with the base's tiers and harness, until
+  a session has read it and merged it through the gate. Before that, it runs in two other places, both under the
+  run's profile, the agent's own reach (For the owner, 3):
+  - the agent's own test runs, which the preamble asks for;
+  - on a follow-up brief, the baseline run of an agent-written base.
 - **Its text.** Its summary, test output and the review are data (D5), and only the summary's checked first line goes
   into the commit (D3).
 
@@ -736,3 +786,21 @@ yet):
   - a fresh export for a rerun;
   - the review's inputs;
   - grading in step 1 after reading.
+- **Round 4 (12-15), blind, one Claude and one Codex reviewer, on the two D2 changes from "Runnable tests".**
+  - **Blocking, both taken:**
+    - **Claude: the B1 check didn't test B1.** It used the agent's own sandboxed git and a driver Codex already turns
+      off. Now: measured with every driver kind, Codex's own git logged, a real turn writing in the temp folder, and
+      positive controls. A per-version conformance check is proposed.
+    - **Claude: runnable tests would put their leftovers in the commit.** D3 now refuses what the base's ignore rules
+      ignore, and the baseline runs in a copy of its own.
+  - **Codex, marked blocking and taken as should-fix:**
+    - **The baseline is a new channel for disclosure.** It runs only what the agent's own shell can run, under the
+      same profile, and the preamble now carries no test output.
+    - **The temp folder's consumers aren't enumerated.** Now measured, and checked per version.
+  - **Should-fix taken:**
+    - the baseline as a step of D6, with its timeout, cache, failure and runner;
+    - agent-written bases;
+    - neutral reports;
+    - the claims limited to what three tasks with gate-only grading show;
+    - which temp folder was measured, and the exemption scoped to it;
+    - "Security" on where the agent's code runs.

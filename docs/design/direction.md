@@ -736,9 +736,12 @@ Claude usage and cost cut, more work done at once, and quality held.
   - **The cause:** D2's `.git*` deny makes Codex refuse every folder rename and removal in that folder. With that
     deny off the temp folder beside the export, and the base's sandbox-only failures listed in the preamble, all
     three Codex results reached the gate's bar with no fix round.
-  - **B1:** checked, and it stays closed.
+  - **B1:** measured on 0.172 with every driver kind and positive controls. Codex's own git runs nothing in the
+    temp folder. A per-version check is proposed.
   - **Still not shown:** "cheaper", which turns on the brief.
-- **Next:** the two D2 changes go through cold review and the owner. Then the build steps can start. The bounded
+  - **Cold review round 4:** its two blocking findings are taken. The B1 check is redone, and D3 refuses ignored
+    leftovers.
+- **Next:** the two D2 changes wait for the owner. Then the build steps can start. The bounded
   review can be built on its own. At the top tier, once subscribed, the measurement is repeated.
 - **Waiting on the owner** (the design's "For the owner"):
   - a second mode beside in-place edits (11-09);
