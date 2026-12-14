@@ -82,7 +82,9 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
 1. **`runtime-versions.md` steps 1–4: built and merged (11-14).** The conformance runner and Claude's checks, the store
    of checked copies and `brunna/update-runtimes`, platform runs on the store's copy (this machine: 2.1.323), the
    tool folder locked for services and sessions with its control checks, and every version a session runs checked
-   when first seen (`brunna/session-versions`) with a narrow gate. Left: the three pty-driven checks (V-M6). Their
+   when first seen (`brunna/session-versions`) with a narrow gate. A change to the code the safety checks rest on
+   runs them again only at night, once a day, for versions in use (12-14, the owner's decision: a day of merges had
+   re-run them for every version seen in a week, once per merge). Left: the three pty-driven checks (V-M6). Their
    original outline:
    1. The distribution port, conformance checks per port, the results store, `brunna runtimes`.
    2. The store and `update-runtimes` (promotion, hold-back, rollback); this retires `update-claude`.

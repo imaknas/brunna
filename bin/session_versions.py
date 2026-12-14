@@ -21,7 +21,9 @@ For each runtime the user opens sessions with (runtime_ports.installed) that has
    session-side checks (Check.side "session") run against it, paired with the platform's current copy, under section
    3a's login rule (the conformance runner's world). Recorded as <version>.session.json as each finishes
    (conformance.record_session). A result paired with another copy than current has its sessions-fork run again; one
-   with an error has those checks run again once a day. A safety check failed: an alert per check and reason, naming
+   with an error has those checks run again once a day; one whose safety checks ran on other platform code
+   (conformance.code_digest) has them run again in the night's window (CODE_RECHECK_FROM), once a day, and only for a
+   version a live session ran in the last IN_USE_DAYS: the old verdict gates until then. A safety check failed: an alert per check and reason, naming
    the versions, which ends once no version seen fails it (alert_failed).
 4. The store's session copies pruned (runtime_store.prune).
 Cheap work first: a run that installs and checks takes long (control alone can take hours), and the scheduler starts no
@@ -51,6 +53,11 @@ SEEN_DAYS = 7
 RETRY_DAYS = 7
 INSTALLS_PER_DAY = 3
 UNUSABLE_ALERT = 3
+# a change to the platform's code the safety checks rest on (conformance.code_digest) runs them again only in this
+# window, after update-runtimes (01:15) has promoted the night's copy, once a day, and only for versions a live session
+# ran in the last IN_USE_DAYS: every merge touching those files used to re-run them for every version seen in a week
+CODE_RECHECK_FROM, CODE_RECHECK_UNTIL = datetime.time(3, 0), datetime.time(7, 0)
+IN_USE_DAYS = 1
 LOG_TAIL = 4 << 20   # how much of hub-event.log is read for unusable payloads
 MAIL_EVENTS = ("session_start", "prompt", "tool_used")   # the events whose handlers deliver letters
 _UNUSABLE = re.compile(r"^(\S+) (\S+) .* unusable=(\S+) runtime=(\S+) version=(\S+)$")
@@ -251,9 +258,22 @@ def _count_install(st: dict) -> None:
     st["installs"] = {"date": _today(), "n": (int(got.get("n") or 0) if got.get("date") == _today() else 0) + 1}
 
 
-def what_to_run(runtime: str, version: str, current: str | None) -> list[str] | None:
+def in_use(st: dict, version: str, now: datetime.datetime) -> bool:
+    """Whether a live session ran this version in the last IN_USE_DAYS (a closed session's file, or a lease, doesn't
+    count: those versions keep their verdict until a live session runs them again)."""
+    return _age_days(((st.get("seen") or {}).get(version) or {}).get("live"), now) <= IN_USE_DAYS
+
+
+def code_window(now: datetime.datetime) -> bool:
+    """Whether now is the night's window for running the safety checks again after the platform's code changed."""
+    return CODE_RECHECK_FROM <= now.time() < CODE_RECHECK_UNTIL
+
+
+def what_to_run(runtime: str, version: str, current: str | None, code_due: bool = True) -> list[str] | None:
     """Which session-side checks this version needs now: all of them with no result; sessions-fork alone when the
-    result was paired with another copy than current; those that ended in an error, once a day; None: nothing."""
+    result was paired with another copy than current; those that ended in an error, once a day; None: nothing.
+    code_due: whether a change to what the safety checks rest on may run them again now (run_runtime: in the night's
+    window, for a version in use); once a day at most either way, so a day of merges costs one run, not one per merge."""
     import conformance
     doc = runtime_ports.session_result(runtime, version)
     every = conformance.session_checks(runtime)
@@ -264,7 +284,8 @@ def what_to_run(runtime: str, version: str, current: str | None) -> list[str] | 
     todo = [n for n in every if not isinstance(have.get(n), dict)]   # a check added since
     if doc.get("current") != current and runtime_ports.FORK_CHECK in every:
         todo.append(runtime_ports.FORK_CHECK)
-    if doc.get("code") != conformance.code_digest(runtime):   # what the safety checks rest on changed: run them again
+    # what the safety checks rest on changed: run them again, at night, once a day (the verdict gates until then)
+    if code_due and doc.get("code") != conformance.code_digest(runtime) and doc.get("code_tried") != _today():
         todo += [n for n in every if by[n].kind == "safety"]
     if doc.get("retried") != _today():   # once a day: an error, and a check that can run now and couldn't then
         todo += [n for n in every if isinstance(have.get(n), dict) and (
@@ -285,14 +306,14 @@ def request_recheck(runtime: str, version: str) -> bool:
     return True
 
 
-def check_version(runtime: str, mod, version: str, st: dict, published: list[str] | None) -> str:
+def check_version(runtime: str, mod, version: str, st: dict, published: list[str] | None, code_due: bool = True) -> str:
     """Install (when needed) and check one version; what happened, in a line ("" when nothing was done). published: the
-    vendor's versions, None when they can't be told now (nothing is installed or marked then). Raises RuntimeError when
-    the checks can't run."""
+    vendor's versions, None when they can't be told now (nothing is installed or marked then). code_due: as
+    what_to_run's. Raises RuntimeError when the checks can't run."""
     import conformance
     import runtime_store
     cur = runtime_store.current(runtime)
-    todo = what_to_run(runtime, version, cur.version if cur else None)
+    todo = what_to_run(runtime, version, cur.version if cur else None, code_due)
     if todo is None:
         return ""
     if not runtime_store.installed(runtime, version):
@@ -336,6 +357,7 @@ def check_version(runtime: str, mod, version: str, st: dict, published: list[str
                "binary": doc["binary"], "digest": doc["digest"]}
     if {c.name for c in conformance.checks(runtime) if c.name in every and c.kind == "safety"} <= set(todo):
         doc["code"] = conformance.code_digest(runtime)   # the safety checks ran on what the platform's code is now
+        doc["code_tried"] = _today()
     if set(todo) == set(every):
         doc.pop("recheck", None)
     doc["retried"] = _today()
@@ -397,9 +419,11 @@ def run_runtime(runtime: str, now: datetime.datetime | None = None) -> list[str]
     save(runtime, st)
     published, asked = None, False
     one = getattr(mod, "publishes", None)   # a vendor with no list is asked per version (Claude Code's and Codex's)
+    night = code_window(now)
     for version in todo:
         cur = runtime_store.current(runtime)
-        if what_to_run(runtime, version, cur.version if cur else None) is None:
+        code_due = night and in_use(st, version, now)
+        if what_to_run(runtime, version, cur.version if cur else None, code_due) is None:
             continue
         if callable(one) and not runtime_store.installed(runtime, version):
             bad = (st.get("not_installable") or {}).get(version)
@@ -419,7 +443,7 @@ def run_runtime(runtime: str, now: datetime.datetime | None = None) -> list[str]
             except (RuntimeError, AttributeError, TypeError) as e:
                 out.append(_("{runtime}: the published versions can't be told: {error}", runtime=runtime, error=e))
         try:
-            line = check_version(runtime, mod, version, st, published)
+            line = check_version(runtime, mod, version, st, published, code_due)
         except RuntimeError as e:   # the checks couldn't run (the login, the world): said, tried at the next run
             line = _("{runtime} {version}: the checks could not run: {error}", runtime=runtime, version=version, error=e)
         save(runtime, st)

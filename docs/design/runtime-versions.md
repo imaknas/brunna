@@ -766,7 +766,15 @@ Raising the user's copy (section 8) still uses nvm's npm, and only for a copy nv
        record and the files disagree and either has a failure on record, the record counts only if its start time
        matches (one process lookup, only then).
      - A result now records `code`, a digest of `conformance_<runtime>.py`, `policy.py`, the runtime adapter and
-       `render-project-settings.py`. When it changes, the version's safety checks run again. A check missing from a
+       `render-project-settings.py`. When it changes, the version's safety checks run again. **Since 12-14 (the
+       owner's decision) only at night, once a day, for a version in use:** in `session_versions.CODE_RECHECK_FROM`'s
+       window (03:00–07:00, after `update-runtimes` has promoted the night's copy), at most once a day per version, and
+       only for a version a live session ran in the last day. The digest covers four whole files (about 9,500 lines),
+       so every merge touching any line of them re-ran the safety checks of every version seen in a week at once
+       (about 380 runs, $0.25–0.90 each time, several times on a day of merges, whatever the change). Until the night
+       the old verdict keeps gating; a fence check whose pass was on older code counts as missing meanwhile
+       (`conformance.fence_gaps`, `runtime_codex`'s confinement), which holds a switched-on project's Codex sessions
+       unconfined, never the other way, and `brunna git-broker checks` runs them at once. A check missing from a
        result runs; one recorded as not-checkable runs once a day once it has a `run` (V-M6's checks, when built). A
        recorded fail is otherwise kept. `brunna runtimes recheck <runtime> <version>` marks the result, which stays and
        gates until the job has run every check again; the alert and doctor's row name it.

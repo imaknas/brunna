@@ -885,10 +885,43 @@ class Job(Instance):
         safety = sorted(c.name for c in conformance.checks("claude")
                         if c.side == "session" and c.kind == "safety")
         self.assertEqual(sorted(session_versions.what_to_run("claude", OLD, NEW)), safety)
+        self.assertIsNone(session_versions.what_to_run("claude", OLD, NEW, code_due=False), "not due: the verdict stays")
         self.live_session("S1", OLD)
         runtime_store.install("claude", OLD, self.dist, kind=runtime_store.SESSION)
-        self.run_job()
-        self.assertEqual(runtime_ports.session_result("claude", OLD)["code"], conformance.code_digest("claude"))
+        today = datetime.date.today()
+        day = datetime.datetime.combine(today, datetime.time(14, 0)).astimezone()
+        night = datetime.datetime.combine(today, datetime.time(3, 30)).astimezone()
+        session_versions.run_runtime("claude", now=day)
+        self.assertEqual(self.runs, [], "a merge in the day runs nothing then")
+        self.assertEqual(runtime_ports.session_result("claude", OLD)["code"], "older")
+        session_versions.run_runtime("claude", now=night)
+        self.assertEqual([sorted(o) for _v, o, _p in self.runs], [safety], "the night's window runs the safety checks alone")
+        doc = runtime_ports.session_result("claude", OLD)
+        self.assertEqual((doc["code"], doc["code_tried"]), (conformance.code_digest("claude"), session_versions._today()))
+        self.full_result(code="newer still", code_tried=session_versions._today())
+        self.runs.clear()
+        session_versions.run_runtime("claude", now=night)
+        self.assertEqual(self.runs, [], "once a day: a second change waits for the next night")
+
+    def test_a_code_change_reruns_only_versions_a_live_session_ran_lately(self):
+        self.full_result(code="older")
+        runtime_store.install("claude", OLD, self.dist, kind=runtime_store.SESSION)
+        self.version_file("S2", version=OLD)   # a closed session's version: seen, never live
+        night = datetime.datetime.combine(datetime.date.today(), datetime.time(3, 30)).astimezone()
+        session_versions.run_runtime("claude", now=night)
+        self.assertEqual(self.runs, [], "a version no live session ran keeps its verdict")
+        st = session_versions.load("claude")
+        st["seen"][OLD]["live"] = session_versions._iso(night - datetime.timedelta(hours=20))
+        session_versions.save("claude", st)
+        self.assertTrue(session_versions.in_use(st, OLD, night))
+        self.assertFalse(session_versions.in_use(st, OLD, night + datetime.timedelta(days=1)))
+        session_versions.run_runtime("claude", now=night)
+        self.assertEqual(len(self.runs), 1, "live within a day: run again")
+
+    def test_the_window_is_the_night(self):
+        at = lambda h, m=0: datetime.datetime.combine(datetime.date.today(), datetime.time(h, m)).astimezone()  # noqa: E731
+        self.assertEqual([session_versions.code_window(at(h)) for h in (1, 2, 3, 6, 7, 12, 23)],
+                         [False, False, True, True, False, False, False])
 
     def test_a_recorded_fail_runs_again_only_when_asked(self):
         doc = self.full_result()
