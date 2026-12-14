@@ -6,7 +6,8 @@ changes or the owner decides a direction, update this file in the same change.**
 conversation is lost when that conversation ends.
 
 Checked against the code on 2026-11-13 (main at `c39867ff`). Several design docs' own status lines were behind the code
-that day; they are listed at the end.
+that day; they are listed at the end. Entries after that carry their own dates; on 2026-12-14 (main at `7767e72b`) the
+places where one section had moved on and another hadn't were brought in line.
 
 ## The direction (decided)
 
@@ -88,8 +89,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
    3. Each session's agent version recorded and gated.
    4. One control rule over the tool's own folder.
 2. **Codex adapter (`runtime-codex.md`):** step 0 (fail closed) and **step 2** (`bin/runtime_codex.py`: user-level hooks,
-   rules by injection, session state; merged 11-14) are built. Order now: Step 2 → Step 4 layer 1 → Step 1 → Step 4
-   layer 2 → Step 3. Step 1 is `runtime-versions.md` step 5.
+   rules by injection, session state; merged 11-14) are built, and so are Step 1 (11-14), Step 3 (12-01) and Step 4
+   layer 1 (12-01); Step 4 layer 2 is the one step not built. Step 1 is `runtime-versions.md` step 5.
    - **Step 1:** planned and revised after a cold review (r2), then **built 11-14 on its branch** through r2's step 5:
      the platform's own runs on a checked Codex copy in the store, a fresh Codex home per run (updater, hooks, plugins
      and the shell snapshot off; the run's own `HOME`), the tool list checked before and after every run; completions
@@ -98,7 +99,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      whose controls tested nothing were fixed. `brunna llm setup` offers Codex's own login for the platform's decisions (a
      provider, on the owner's own yes; `runtime.default` stays as it was). With Codex only in `runtime.installed` nothing
      new happens (tested). Left: what 0.172's git runs after a session's start (B1 may have changed: D9 starts there).
-     D12–D14 are provisional as recommended, the owner's.
+     D12 and D14 are provisional as recommended, the owner's; D11 and D13 the owner decided 12-01 (`runtime-codex.md`'s
+     head).
    - **Step 3:** wake, status, resume and fork. Wake waited on M11 (is a client attached), under D4: measured 11-25 on 0.172, a
      thread unloads 60 s after its last viewer leaves and `SessionEnd` fires then. The owner (12-01): Codex does what Claude
      Code does today, so a Codex session is woken, forked and resumed as a Claude Code session is (D4, D13), its sandboxed
@@ -109,8 +111,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      as `codex exec fork` in a run home of its own, bound to the folder the parent's rollout records, with no shell (a
      shell under the run profile still reaches the keychain), notes and mail only; `llm.py --session` runs the point on
      the session's runtime; on every runtime a fork now needs the session recorded in the recipient project and that
-     project not sandboxed. Left: the ≤ 65 s after the last window closes, in which a wake runs a turn nobody watches
-     (Codex doesn't say whether a window is attached; the owner's call whether to accept it); a Codex-only machine
+     project not sandboxed. The ≤ 65 s after the last window closes, in which a wake runs a turn nobody watches (Codex
+     doesn't say whether a window is attached), the owner accepted 12-01 as Claude Code's (D4). Left: a Codex-only machine
      (`runtime.default: none`) dispatches nothing at all; a loaded thread idle past 2 h reads closed; a queued notice
      whose take-back failed stays in the thread (logged, not retried).
    - **Step 4 layer 1** (Codex's own sandbox, rendered by the platform): planned and revised after a cold review (r2,
@@ -123,18 +125,19 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      fence is in effect** (Codex's own `git status` in the folder runs the project's git config as the user, B1, measured
      again on 0.172; Claude Code switches its own folder git off), so hub-event still serves none and doctor says why.
      Left: worktrees, the daemon (TUI) measurements, a turn field that shows the network (runtime-codex.md, "Step 4 layer
-     1 as built (12-01)"). D9 still decides how B1 itself is closed.
+     1 as built (12-01)"). B1 itself is closed by the git broker's fence (D9's path, below) once a project is switched
+     on.
      **The git fence for a switched-on project's Codex sessions designed 12-04** (git-broker.md, "Step 4, Codex:
      design", r8 after seven blind reviews, on measurements of 0.172 without a model): the top `.git` an exact `read`,
      nested `.git` and `HEAD` names denied by character-class globs (a Codex `deny` also refuses reads, so nested repos
      can't be read in place), the broker's session socket listed under the proxy, the wrappers on PATH, only texts
      rendered with the fence accepted for a turn, the switch rendering the fence first and refusing while any Codex
-     process runs, two canaries. **Built 12-04 except what reads switch state** (git-broker.md, "Step 4, Codex, as built
+     process runs, two canaries. **Built 12-04, switch state the same day (below)** (git-broker.md, "Step 4, Codex, as built
      so far"): the fenced profile (the readable form only where the broker's record covers the repo, the whole deny
      elsewhere, the volume's case per root), the platform's git and uv first on PATH, the broker's socket, ZDOTDIR,
      BASH_ENV and ENV at `bin/session-shell/` (M31: the wrappers first in every zsh, bash and sh form tried), the
      `GIT_SSH_COMMAND` Codex's sandbox sets declared by pattern, the rules text, the proxy named as the reason such a
-     session isn't confined, and the `git-fence` (passes on 0.172) and `git-fence-writes` (registered, not run yet: it needs one dummy-key `codex exec`) canaries, neither run by the nightly jobs while no project is switched on; the readable form only at the session folder, git failing closed where it can't be kept, and a switch refused while a runtime can't render the fenced files.
+     session isn't confined, and the `git-fence` (passes on 0.172) and `git-fence-writes` (both passed 12-07 on 0.172.0, the second after a fix) canaries, neither run by the nightly jobs while no project is switched on; the readable form only at the session folder, git failing closed where it can't be kept, and a switch refused while a runtime can't render the fenced files.
      **12-07, git-broker.md's slices 1–3 of "Step 4, Codex: what is left" built.** Fence results are keyed by the
      native binary's digest, and every Codex install on the machine needs its own pass; all four here pass. The rebuild
      renders fenced first, then refuses while any process may be Codex or a user's Codex config could reach the
@@ -265,12 +268,11 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      and a recorded pass of every check that holds switched-on projects, for each runtime its sessions may use (no
      result, an error or not-checkable refuses), which the owner's `brunna git-broker checks` runs and merges into the
      version's result; the rebuild moves the old outbox letters and who requests into `.brunna/`; the service tested
-     as a process; 5e measured (a deploy pulls its registry URL with tracking, slice d's `PullClone`). **Left before
-     the owner switches a first project on:** the rest of the Codex half (git-broker.md, "Step 4, Codex: what is left, in
-     slices", 12-07): results keyed by the binary's digest over every install, `codex_processes()` and the rebuild's
-     order, `profile-reread` and `git-fence-turn` (both built 12-07, no login), confinement with the B1 checks' holds,
-     the rollout scan and alert; `git-fence` and `git-fence-writes` passed 12-07 on 0.172.0 (the second after a fix). Then
-     `git_broker.FINISHED`, until which the rebuild refuses every project. Before the first
+     as a process; 5e measured (a deploy pulls its registry URL with tracking, slice d's `PullClone`). The rest of the
+     Codex half (git-broker.md, "Step 4, Codex: what is left, in slices": results keyed by the binary's digest over
+     every install, `codex_processes()` and the rebuild's order, `profile-reread` and `git-fence-turn`, confinement with
+     the B1 checks' holds, the rollout scan and alert) was built 12-07 and 12-08, and `git_broker.FINISHED` is `True`
+     since 12-08 (above), so the rebuild no longer refuses every project. Before the first
      rebuild, restart the lease runner, the capability runner, the service proxy and the status page (format 3 of the
      index). Switching on is then the owner's (docs/commands.md): `enforce.git: platform` in the registry entry,
      `brunna git-broker checks`, then `brunna git-broker rebuild <project>` (refused while
@@ -278,10 +280,10 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      after that its Codex sessions count as confined (the owner, 12-01). Still open: B-1's option 4. **Built ahead of the slices (11-15, the
      owner's decision): `brunna push`**, slice d's push half run by the owner (`git_remote.py`): a sandboxed project's branch is bundled as the project and
      pushed from a platform-owned bare repo, fast-forward only, `.github/` changes only with `enforce.git_ci`, for
-     every sandboxed project whether switched on or not ("Owner-run push, built first"). Sessions' own pushes
-     wait for slices b and d.
-     **Platform push (`platform-push.md`, designed 11-15, r1 and r2 after two blind reviews; the core built 11-16,
-     not merged; the owner's principle that no person runs `git push`):** a sandboxed project's session runs `brunna push`, which writes
+     every sandboxed project whether switched on or not ("Owner-run push, built first"). Sessions' own pushes are
+     platform push (below), which replaced slice d's session push.
+     **Platform push (`platform-push.md`, designed 11-15, r1 and r2 after two blind reviews; the core built and
+     merged 11-16; the owner's principle that no person runs `git push`):** a sandboxed project's session runs `brunna push`, which writes
      a request into a folder only that project's session sandboxes can write (sessions only, as r3 decided); `hubbus
      dispatch` starts a detached worker that runs `git_remote.py`'s pipeline with automatic checks in place of the
      owner's look (fast-forward, objects and LFS, sizes, CI files, author and committer emails, a scan of every new blob
@@ -328,7 +330,8 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
    `tool-agnostic.md`'s postponed "leasing over ACP". The lease runner still builds Claude's flags itself and reads
    Claude's folders. The sandbox and credential questions in `runtime-acp.md` §4 come first.
 4. **Leftovers of the runtime abstraction:**
-   - the jobs `claude-login` / `update-claude` renamed (the update half goes with `runtime-versions.md` step 2);
+   - the job `claude-login` renamed (`update-claude` became `brunna/update-runtimes` with `runtime-versions.md` step 2,
+     11-14);
    - judgment points declared neutrally, including `platform_tools: [show_file]` (`lease-show-file.md` "later");
    - `lease-resume` moved onto the login port;
    - the runtime-boundary ratchet brought to zero.
@@ -572,7 +575,8 @@ Built: steps 0–2 and step 4, the waiting report. Left:
   blocking findings, each with how it is taken, in its last section). For now the owner chose that the project that
   asked calls the providers directly with its own pay-per-use keys. Standing alone, parked or not: the advisor off in
   every platform run of Claude Code (a probe with a positive control), the Claude runtime's `complete()` saying it
-  doesn't hold `max_tokens`, and `provider_anthropic`'s forced `tool_choice`, which current models refuse. Resuming it
+  doesn't hold `max_tokens` (the forced `tool_choice` current models refuse was fixed 11-29, `provider-batch.md` step
+  0). Resuming it
   needs the per-project budgets above first.
 
 - **A stranger's fresh install** (11-25, a container walkthrough from the README, no agent and no model): built: the
@@ -593,23 +597,27 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 
 - Codex D3: which runtime is the default.
 - Codex Step 1 (`runtime-codex.md`, the plan and its r2), provisional as recommended until the owner says otherwise:
-  - D11: a Codex copy is installed, and the owner's ChatGPT login used, only once Codex runs platform work;
   - D12: the owner's npm `codex` raised to the promoted version, while Codex runs platform work;
-  - D13: a sessions-only safety fail (B1's probe) doesn't hold back the platform's copy; re-decided before Step 3 or
-    when the git-config fence lands;
   - D14: a login refresh due during an ordinary run is allowed under a grace kill, unless the login measurement says
     otherwise.
+
+  The owner decided D11 (the owner's Codex login used for the measurements left) and D13 (fork and resume under Claude Code's
+  conditions, a sessions-only safety fail not holding back the platform's copy) on 12-01 (`runtime-codex.md`'s head).
 - Codex Step 4 (`runtime-codex.md`, the plan and its r2). D5–D8 were decided by the owner 11-14:
   - D5: trust entries through `brunna user-settings --trust`, and Codex's own prompt checked;
   - D6: an overridden session isn't served;
   - D7: `never`;
   - D8: network on (the project's domains where the proxy can name them, else full and said).
 
-  Still open:
-  - **D9**: the path to a confined Codex session (layer 2 with `--no-daemon`, a fence on git config, or wait for Codex).
-  - **D10**: whether r2's steps 3–5 are built now as hardening. Provisionally: steps 1–2 built 11-14, steps 3–5 wait for
-    D9.
-- test-waiting B8 and A2.
+  D9 was redefined by the owner 11-14 (nothing in a sandboxed project's sandbox writes git config) and its path is the
+  git broker's fence: no Codex session in a sandboxed project is confined until that fence is in effect (the owner,
+  12-01), so what is left is the owner switching a first project on (section 1). D10 the owner decided 12-01: steps 3–5
+  were built that day as hardening.
+- Merge throughput (`merge-throughput.md`, test-waiting B8): the go for step 2, which starts by recording the merge
+  lock's wait. A2 isn't built (settled on the numbers 12-01).
+- The git broker's first switch-on (section 1): a throwaway project end to end, then a first real one; and the
+  question of 12-08 about folders that already hold nested repos or submodules, which stay refused until it is
+  answered.
 - Positioning: no wording decision is recorded since the README was rewritten.
 - Principal Handoff: whether to send the drafted ACP RFD.
 - nono: whether to report its missing port restriction upstream.
@@ -662,7 +670,7 @@ brunna's task and polls it, any other client is answered inline up to 290 s and 
 earlier `brunna mcp` made answers `failed`; SIGTERM, SIGHUP and SIGINT end the process within 0.5 s, records first;
 six defaults the owner accepted the same day, "Built 12-03 (13b)" in the step, the next release's notes to say the 290 s change; not measured on a real client's task path). Decided
 the same day: installed services follow release tags automatically; the public review service is the only public one
-first. Left: steps 1–7 of the doc; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
+first. Left: step 13b on a real client's task path; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
 brunna's reading (m11282143-5394).
 
 ### 9. Taking in what the vendors do well (11-29)
