@@ -732,9 +732,14 @@ Claude usage and cost cut, more work done at once, and quality held.
     miss. A free Opus review found 7, and a bounded Codex review 4.
   - **The brief cost as much as the stand-in doing the task.** It was written at a large context, so "cheaper" isn't
     shown.
-- **Next:** the owner chooses how Codex's tests become runnable (in the export, a platform compile-and-import check
-  before the fix round, or a second round). Then step 1b repeats the measurement, at the top tier once subscribed.
-  The bounded review can be built on its own.
+- **Runnable tests (12-15).** The owner chose to make the tests runnable in the export.
+  - **The cause:** D2's `.git*` deny makes Codex refuse every folder rename and removal in that folder. With that
+    deny off the temp folder beside the export, and the base's sandbox-only failures listed in the preamble, all
+    three Codex results reached the gate's bar with no fix round.
+  - **B1:** checked, and it stays closed.
+  - **Still not shown:** "cheaper", which turns on the brief.
+- **Next:** the two D2 changes go through cold review and the owner. Then the build steps can start. The bounded
+  review can be built on its own. At the top tier, once subscribed, the measurement is repeated.
 - **Waiting on the owner** (the design's "For the owner"):
   - a second mode beside in-place edits (11-09);
   - a new kind of Codex run, with a shell in an export;

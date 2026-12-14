@@ -2,9 +2,10 @@
 
 > **Status**: design (12-14), after three rounds of blind cold review, each by one Claude and one Codex reviewer; no
 > blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
-> It ran on 12-14 with Codex at luna, on three tasks. At luna the Codex implementation path doesn't pass it, because
-> Codex couldn't run the tests in its export. A bounded review with no tools found as much as a free one (see "Step 1
-> results"). The owner decisions it needs are listed in "For the owner".
+> It ran on 12-14 with Codex at luna, on three tasks. Codex couldn't run the tests in its export, and two of its three
+> results failed. A bounded review with no tools found as much as a free one (see "Step 1 results"). On 12-15 the
+> tests were made runnable, and all three results reached the gate's bar with no fix round (see "Runnable tests").
+> "Cheaper" is still not shown. The owner decisions it needs are listed in "For the owner".
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
 project sessions able to give Codex work through the platform. The owner asked how they should work together so that quality
@@ -568,6 +569,67 @@ only a review can find.
   third of Opus's cost. Its cost has the same brief in front of it, though, so criterion 1 is as open for it as for
   Codex.
 
+## Runnable tests (12-15, Codex at luna)
+
+The owner chose the first way: make the tests runnable in the export. Done first without a model. `codex sandbox`
+applies the same permission profile as a run, so brunna's test modules were run under it directly. Its error counts
+matched what Codex had reported, e.g. 22 errors in `test_completion`. There were five causes:
+
+| cause | effect | what it needs |
+|---|---|---|
+| D2's deny of `<root>/**/.git*` on each folder the run writes | Codex then refuses **every** directory rename and directory removal in that folder, not only `.git*` names. `tempfile`'s cleanup, the runtime store's staging and the scheduler's state all fail. | the change below |
+| the deny of `/Users` and the home folder | `lstat` of the folders above the export fails. sqlite and git, which resolve every folder on a path, can't open a file there, and `mkdir -p` with an absolute path fails. | nothing yet: listed |
+| no network | nothing can listen on 127.0.0.1 | nothing: not opened for this |
+| `/bin/ps` is setuid | it can't run in the sandbox | nothing |
+| a sandbox inside the sandbox | `sandbox-exec` exits 65 | nothing |
+
+**The change measured.** The `.git*` deny comes off the temp folder beside the export; the export keeps its own.
+- With it, the test classes the three tasks touch all ran: `Job`, `Redact`, and t1's modules.
+- What still failed was outside them, in the classes the other four causes break.
+
+**B1 was checked before the change was used.**
+- A `.git` was planted in the temp folder, with a `core.fsmonitor` command that writes a marker in a folder the run
+  can't write.
+- A `codex exec` run was told to run `git status` and `git log` there.
+- The command ran, but inside the sandbox: its write was refused, and no marker appeared.
+- Codex's own git looks only at the folder it runs in, which is the export, and the export keeps its deny.
+
+**The preamble** now does what the built run would:
+- It gives the test command.
+- It lists the test classes that failed when the base's tests were run once in the same sandbox before the task,
+  so the agent knows those failures aren't its own.
+- It asks the agent to run the tests it adds and the classes it touches, and to say which it ran.
+
+The briefs were not changed: t1's catalog mistake is still in it.
+
+**Results, with no fix round** (full merge tiers, one run at a time):
+
+| | before (12-14, after one fix round) | now (12-15, no fix round) | Codex time (s) | tokens in / out |
+|---|---|---|---|---|
+| t1 | catalog test; refusal without "minutes" | catalog test only, as Opus and Haiku | 115 | 477k / 5.3k |
+| t2 | passes | passes | 36 | 81k / 1.2k |
+| t3 | three of its own new tests fail | passes | 140 | 468k / 4.4k |
+
+- **Every run ran its tests and said which.** t1 had one wrong class path and corrected it.
+- **Reading the diffs found one deviation.** t3 records the try before the copy is installed, not just before the
+  checks. A copy that can't be installed then also counts as tried for the night. It is the same kind of finding the
+  reviews made in step 1, one step earlier.
+- **Not repeated: cross-grading against Opus's and Haiku's tests.** Those worktrees were removed after step 1. The
+  gate and a reading of each diff are what this round rests on.
+
+**Against the criteria now:**
+- **No worse (3): met at luna on these three tasks, with no fix round**, given runnable tests.
+- **Cheaper (1): unchanged.** It is decided by the brief, not by the implementer.
+- **The review (2): unchanged.** The bounded Sonnet review.
+
+**Proposed changes to the design, for the next cold review and the owner** (nothing in the Codex adapter is changed
+yet):
+- **D2:** the `.git*` deny stays on the export and comes off the temp folder beside it. Conformance plants a `.git`
+  in the temp folder mid-run and checks that its configured commands stay sandboxed.
+- **D2:** before the task, the platform runs the base's declared tests once under the run's profile. The classes that
+  fail go into the preamble as this sandbox's limits, with the test command.
+- **D4 is unchanged.** The platform still grades under the test profile; the agent's own runs are hints.
+
 ## For the owner
 
 1. **A second mode.** You decided on 11-09 that a project's agent edits the workspace in place, with no throwaway
@@ -587,6 +649,9 @@ only a review can find.
 6. **The subscription.** Its tier decides R2. luna was slower than Opus on sv, so getting more done comes from running
    in parallel, not from speed. Rate limits are unmeasured.
 7. **The reviewer's family.** The default is the other family until step 1 says whether it matters.
+8. **The temp folder beside the export loses its `.git*` deny** ("Runnable tests"). Without that change, the
+   agent's tests can't rename or remove a folder. B1 was checked for it and stays closed: what a `.git` there runs,
+   runs sandboxed.
 
 ## Security
 
