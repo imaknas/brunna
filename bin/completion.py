@@ -77,6 +77,9 @@ SECRET = re.compile(r"(?:" + PREFIXED + r"|(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-
 _PREFIXED = re.compile(r"(?:" + PREFIXED + r")")
 _SCAN = re.compile(r"(?:" + PREFIXED + r")|(?P<run>[A-Za-z0-9_\-]{20,})")
 _PREFIX_START = re.compile(r"sk-|AIza|gh[pousr]_|xox[abpr]-|eyJ")
+# the same without eyJ: a JWT's first dot can only be the character just past the run (a dot is no token character), so
+# where that isn't a dot no eyJ inside the run can match, and trying each one would scan the rest of the run every time
+_PREFIX_START_NO_JWT = re.compile(r"sk-|AIza|gh[pousr]_|xox[abpr]-")
 _DIGIT, _LETTER = re.compile(r"\d"), re.compile(r"[A-Za-z]")
 # a part of a name joined by _ or -: a word, a word with a digit or two after it (v2, h264 is not), or a short number
 _NAME_PART = re.compile(r"[A-Za-z]+\d{0,2}|\d{1,4}")
@@ -99,7 +102,8 @@ def redact(text: str) -> str:
     20+ token characters found where no prefix matches is masked whole when it holds a digit and a letter and isn't
     such a name; when it doesn't hold both, no later position in it can match that branch either (a suffix of the run
     lacks what the run lacks), so only a prefix starting inside it can, and only those starts are tried; a name is
-    searched the same way, so a known prefix inside it is still masked."""
+    searched the same way, so a known prefix inside it is still masked. An eyJ inside the run is tried only when a dot
+    follows the run: elsewhere each try would scan to the run's end and fail, quadratic on a run of many eyJ."""
     out, pos, n = [], 0, len(text)
     while pos <= n:
         m = _SCAN.search(text, pos)
@@ -108,7 +112,8 @@ def redact(text: str) -> str:
         if m.group("run") is not None and (not (_DIGIT.search(m.group()) and _LETTER.search(m.group()))
                                            or identifier(m.group())):
             inner, p = None, m.start() + 1
-            while (c := _PREFIX_START.search(text, p, m.end())):
+            starts = _PREFIX_START if text.startswith(".", m.end()) else _PREFIX_START_NO_JWT
+            while (c := starts.search(text, p, m.end())):
                 if (inner := _PREFIXED.match(text, c.start())):
                     break
                 p = c.start() + 1

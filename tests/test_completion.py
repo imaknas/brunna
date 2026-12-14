@@ -389,12 +389,15 @@ class Redact(unittest.TestCase):
             self.assertEqual(completion.redact(text), completion.SECRET.sub("[redacted]", text), text)
         for text in ("key sk-ant-abcdefghijklmnop end", "x" * 30 + "sk-abcdefghijkl", "y" * 30 + "ghp_" + "a1" * 12 + "_tail",
                      "z" * 25 + "eyJ" + "a" * 25 + ".sig.more", "plainwordsonlyhereandnothingelse", "abc123" * 5,
-                     "AIza" + "b" * 25, "xoxb-" + "c" * 12 + "_" + "d1" * 12):
+                     "AIza" + "b" * 25, "xoxb-" + "c" * 12 + "_" + "d1" * 12, "abc_def_eyJ" + "a" * 25 + ".sig",
+                     "abc_def_eyJ" + "a" * 25 + " sig", "eyJ_" * 10 + "eyJ" + "b" * 20 + ".x"):
             self.assertEqual(completion.redact(text), completion.SECRET.sub("[redacted]", text), text)
 
     def test_linear(self):
         import time as _time
-        for text in ("x" * 1_000_000, "ab_-" * 250_000, ("word " * 200_000)):
+        # each eyJ inside a run once scanned the rest of the run for a dot (12-14: 120k characters of eyJ_1_ took a second)
+        for text in ("x" * 1_000_000, "ab_-" * 250_000, ("word " * 200_000), "eyJ_1_" * 100_000, "eyJ_" * 150_000,
+                     "eyJ_1_" * 100_000 + " end"):
             t = _time.monotonic()
             completion.redact(text)
             self.assertLess(_time.monotonic() - t, 0.5, text[:20])
