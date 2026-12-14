@@ -1,6 +1,7 @@
 # Delegated work: a session hands a task to another agent, and gets a branch back
 
-> **Status**: design, third draft (12-14), after two rounds of blind cold review (each one Claude and one Codex). Nothing is built. Step 1 is a measurement, not code (see "Not proven yet").
+> **Status**: design (12-14), after three rounds of blind cold review, each by one Claude and one Codex reviewer; no
+> blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
 > The owner decisions it needs are listed in "For the owner".
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
@@ -227,11 +228,13 @@ models:
      write the project's checkout.
    - **A shell.** It has one: it needs it to build and to run tests as hints (E4).
    - **Toolchains.** The profile denies the home folder, so the toolchains a hint needs (the platform's Python, the
-     project's dependency caches) are read-only entries of the profile. Which ones is settled in step 1.
+     project's dependency caches) are read-only entries of the profile. The run's environment names them too:
+     `run_env` sets the run's own HOME and a bare PATH, so `bin/py` would look for its Python under the wrong home.
+     The run gets `BRUNNA_PYTHON` and a PATH holding the toolchains. Which ones is settled in step 1.
    - **No system temp.** Codex's plain `workspace-write` also writes the system temp folder. A probe measured on 12-14
-     wrote, reset and deleted in a repo under `/tmp`, while a repo under the home folder was refused. The run's
-     profile gives the run a temp folder inside its own folder, and a conformance check holds that nothing else is
-     writable.
+     wrote, reset and deleted in a repo under `/tmp`, while a repo under the home folder was refused. One run folder holds the export and, beside it, the run's temp folder, each with a
+     write entry of its own. The temp folder is never inside the export, so D3 never reads it back. A conformance check
+     holds that nothing else is writable.
 5. **The Codex adapter** admits `project-branch` in `point_refusal`, and the export as a folder class in
    `folder_refusal`: a throwaway copy the platform marked, holding none of what step 3 refuses. Conformance checks run
    in the run's real profile. They plant each refused layout mid-run, and check that no git driver of theirs runs and
@@ -294,19 +297,28 @@ reuse an existing profile:
 
 So:
 - **A test profile of its own** (`policy.test_profile`, new, neutral; each isolation adapter renders it). It:
-  - writes only the test export and a temp folder of its own;
+  - lives, with its test export, in the private temp area, never the system's, which every sandboxed project can write;
+  - writes only the test export and a temp folder of its own, beside it;
+  - never writes the harness files: they are read-only entries, so a test can't rewrite one before a later tier runs;
+  - carries `isolation.REQUIRED`'s isolated reads: no secrets, no credentials in the home folder, no platform state.
+    A failing test's output goes on to the fix brief, the review and the session;
   - reads the toolchains the tiers need (the platform's Python, the project's dependency caches), read-only;
-  - may bind local ports;
-  - has no network;
+  - may bind local ports and connect to them;
+  - has no network beyond them;
   - never touches the bus, the checkout, the runtime folder or any project's folders.
 - **The grading is the base's.** The tier declaration is read from the base commit (brunna's own entry is in its tree)
   or from the registry. The harness files, the files a tier's `run:` executes, are laid over the result from the base
   before the tests run:
   - what they are is declared as `tests[].harness`, by default the command `run:` names and the files the project lists
     as its test config;
-  - an agent's change to a harness file is therefore never what grades it;
+  - so an agent's change to a declared harness file never grades it. What those files import is still the agent's to
+    change (brunna's `bin/run-tests` imports `bin/testguard.py`, inside `paths:`). The default harness is therefore the
+    runner and the platform files it imports, and the review and the session read every change under it;
   - such changes are listed in `harness_changed`, with the test files it changed in `tests_changed`, and the review is
     told to read both first.
+- **Linux.** Landlock always writes the system temp folders (`/tmp`, `/var/tmp`, `/dev/shm`), and Linux's no-network
+  mode refuses loopback connections too. Until the Linux adapter can render both, the test profile is refused there,
+  and tests come back "not tested" with that reason.
 - **The base passes first.** Step 5 runs each tier on the base under the test profile. A tier that fails there isn't
   used to grade results. If no tier passes, or the machine's adapter can't render the profile, the result says
   "not tested" and why, and the session runs `brunna test` itself after reading the diff.
@@ -319,14 +331,15 @@ So:
 ### D5. Review, then the session
 
 - **The review.** With the tests run, the platform calls the declared review model (`brunna complete`'s path).
-  - **Input:** a fixed reviewer prompt, the brief, the diff, `tests_changed` and the test results.
+  - **Input:** a fixed reviewer prompt, the brief, the diff, `tests_changed`, `harness_changed`,
+    `instructions_changed` and the test results.
   - **No tools.** It reads only the diff and the brief, so it stays bounded (E3).
   - **Output:** a fixed shape, `{findings: [{file, line, what, input, severity}]}`.
   - **Model:** whichever one the owner pins. The default is the other family from the implementer.
 
   The E3 reviewer that found the bug could read files, and luna's review read two to four. Step 1 measures whether a
   review without tools still finds it.
-- **The session.** The session reads `summary`, `refused`, `tests_changed`, `tests`, `review` and the diff. It then
+- **The session.** The session reads `summary`, `refused`, the three `_changed` lists, `tests`, `review` and the diff. It then
   does one of three things:
   - merges the branch into its worktree and runs `merge-branch`, as for its own work;
   - sends a follow-up brief on top of it (`--base agent/implement/<id>`);
@@ -345,11 +358,14 @@ So:
 - **Restarts.** render-services restarts cap-runner when its unit changes:
   - it waits while jobs are running, but at most `render-services.wait_limit_s()` (two hours past
     `agent_max_timeout_s`), counted from when the change first waited;
-  - while a restart waits, cap-runner starts no new chain; running ones go on;
+  - while a restart waits, or cap-runner is draining to load new code of its own (`code_watch`), it starts no new
+    chain; running ones go on. Both are new code: today cap-runner keeps taking requests and marks what a restart cut
+    `lost`;
   - each chain records the step it finished last under the runner's own state, and a restarted runner resumes from the
     next step;
-  - export and commit are keyed by the run id, so redoing them changes nothing;
-  - a running implement or review step that a restart cut is run again, and counts toward the minutes once more.
+  - an export and a commit are keyed by the run id, so redoing them changes nothing;
+  - an implement or review step that a restart cut is run again in a fresh export, never in the one the cut run
+    half-wrote, and its minutes count once more.
 - **A pool of its own.** Branch calls have their own pool, so the one-call-at-a-time rule of in-place calls doesn't hold
   them back:
   - `cap_runner.branch_concurrency`: across all projects, default 2;
@@ -383,7 +399,8 @@ Nothing in D1 to D7 is built before this. It runs on 4 to 6 real tasks from the 
 of them is done. The runs use the pilot's harness (manual `codex exec`, subagents, worktrees), with one change: the
 Codex runs work **the way the built run would**:
 - in an export with no git;
-- under the run's real permission profile, rendered by the adapter's own functions;
+- under the run's real permission profile and environment, rendered by the adapter's own functions (`profile_entries`,
+  `run_args`, `run_env`);
 - with no instruction file;
 - with D2's preamble.
 
@@ -399,8 +416,9 @@ toolchains a test hint needs have to be readable, and step 1 finds out which (D2
    - **Codex** at the best tier the login has, as above.
 
    Each run's time is recorded, along with any rate-limit hit (R2).
-3. **Grading.** Each run writes its own tests, which the others don't see. Each result is then run against the others'
-   tests and the project's merge tiers. The session settles a disagreement, and that time counts toward the delegated
+3. **Grading.** Each run writes its own tests, which the others don't see. After the session has read each diff, each
+   result is run against the others' tests and the project's merge tiers. That runs the result's code as the user,
+   which is the same reach the session's own subagents have. The session settles a disagreement, and that time counts toward the delegated
    path's cost.
 4. **Seeded bugs.** Two or three bugs are seeded by script into each passing result, from a fixed list of kinds:
    - a boundary off by one;
@@ -534,3 +552,14 @@ subscription:
   Measured 12-14 with `codex exec -s workspace-write` in an export: `git commit`, `git reset --hard` and `rm` against a
   repo under the home folder each failed with "Operation not permitted", and the repo was unchanged. The same three
   commands against a repo under `/tmp` succeeded, which is why D2 now has the system-temp check.
+- **Round 3 (12-14), blind, the same two reviewers, on round 2's answers.** Neither found a blocking problem in the
+  design. Codex marked the restart behaviour blocking because cap-runner doesn't do it today, which D6 and step 7 now
+  say outright is new code. Should-fix taken:
+  - the run's environment as well as its profile;
+  - the temp folder beside the export;
+  - the test profile's reads, its place, its read-only harness, and Linux;
+  - what the harness covers;
+  - `code_watch`'s drain;
+  - a fresh export for a rerun;
+  - the review's inputs;
+  - grading in step 1 after reading.

@@ -713,6 +713,29 @@ lives in an adapter and only reinforces: without the vendor's feature everything
 5. **The owner's list where the owner already is**: what needs a decision shown in the vendor apps the owner uses (the
    Claude Code mod already shows it in a session), as far as the vendors open their surfaces.
 
+### 10. Delegated work across agents (`delegated-branches.md`, 12-14)
+
+The owner is weighing a Codex subscription to share the work, and asked who should plan, implement and review, with
+Claude usage and cost cut, more work done at once, and quality held.
+- **The pilot (12-14).** Two landed changes were done again from written briefs by Codex luna, Claude Haiku and Claude
+  Opus. All six passed the landed commits' own tests. Every implementer, the landed version included, carried the
+  brief's own mistakes. Fresh reviews of the other family found a quadratic path that every implementer missed (fixed
+  in `perf(completion)`, 12-14).
+- **The design.** The session writes the brief; Codex implements in an export with no git, through a branch call the
+  project declares and the owner pins to a runtime; the platform tests the result under a test profile of its own and
+  runs a bounded review; the session merges through the gate. Three rounds of blind cold review, one Claude and one
+  Codex reviewer each; no blocking finding remains.
+- **Next: step 1, a measurement, before any code.** 4 to 6 real tasks, chosen first, run three ways from one brief.
+  It decides whether delegating costs under half the Claude side of doing it, whether a bounded review keeps finding
+  bugs, and whether the result is no worse. A repeat at Codex's top tier follows once the owner subscribes.
+- **Waiting on the owner** (the design's "For the owner"):
+  - a second mode beside in-place edits (11-09);
+  - a new kind of Codex run, with a shell in an export;
+  - unsandboxed projects only;
+  - the limits;
+  - the subscription;
+  - the reviewer's family.
+
 ## Design docs whose status line was behind the code (11-13)
 
 All twelve were corrected the same day; the list stays as a record of how far behind they had fallen.
