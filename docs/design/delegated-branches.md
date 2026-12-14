@@ -1,7 +1,7 @@
 # Delegated work: a session hands a task to another agent, and gets a branch back
 
-> **Status**: design (12-14), after three rounds of blind cold review, each by one Claude and one Codex reviewer; no
-> blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
+> **Status**: design (12-14, revised 12-15), after five rounds of blind cold review, each by one Claude and one Codex
+> reviewer; no verified blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
 > It ran on 12-14 with Codex at luna, on three tasks. Codex couldn't run the tests in its export, and two of its three
 > results failed. A bounded review with no tools found as much as a free one (see "Step 1 results"). On 12-15 the
 > tests were made runnable. With no fix round, all three results passed the gate, t1 apart from the brief's own
@@ -268,10 +268,18 @@ When the run ends, the platform reads the export as the user, with care:
   - the memory branch's files;
   - a link.
 - **What it drops, not refusing it:** a new path the base's own `.gitignore` files ignore (`__pycache__/`,
-  `node_modules/`, build output). They are counted in the result's `ignored`. Only the base tree's `.gitignore` files
-  count, checked as the project by a `project_git` op; never the workspace's `.git/info/exclude` or the user's
-  global rules. The agent now runs its tests, and these are what tests leave behind. With no ignore rule, a commit made
-  from a temporary index would take them.
+  `node_modules/`, build output). The agent now runs its tests, and these are what tests leave behind. With no ignore
+  rule, a commit made from a temporary index would take them.
+  - **Order:** the refusals above apply first, so a link or a dot component under an ignored folder is still refused
+    and recorded.
+  - **Listed, not only counted:** the result's `ignored` lists the dropped paths, the first 100 and a count, so a file
+    the agent meant to deliver at an ignored path is seen.
+  - **Whose rules:** only the base tree's `.gitignore` files. A `project_git` op, as the project, writes those blobs
+    alone into a scratch folder and matches there with git's own matcher, `core.excludesFile` empty; the paths go in
+    on `--stdin -z`. Never the workspace's `.git/info/exclude`, its working tree, or the user's global rules. The
+    agent can't change these rules: it can't write `.gitignore` (the export's deny, and the dot refusal).
+  - **Not all leftovers:** one the base's rules don't name is still taken, and a tracked file a test run rewrites is
+    taken as a change. Both show in the diff the review and the session read.
 
   A change to an instruction file under `paths:` (any runtime's rules-file name, `RULES_FILE_NAMES`) is taken, but
   listed in `instructions_changed`: the review and the session read it first.
@@ -289,7 +297,7 @@ The commit:
 stdout is the JSON result:
 
 ```json
-{"branch": "agent/implement/<id>", "commit": "<sha>", "base": "<sha>", "files": [...], "refused": [...], "ignored": 0,
+{"branch": "agent/implement/<id>", "commit": "<sha>", "base": "<sha>", "files": [...], "refused": [...], "ignored": {"paths": [...], "count": 0},
  "tests_changed": [...], "harness_changed": [...], "instructions_changed": [...], "summary": "...", "tests": {...}, "review": {...}}
 ```
 
@@ -610,14 +618,18 @@ matched what Codex had reported, e.g. 22 errors in `test_completion`. There were
 - **The controls**, so that the empty log means something:
   - An unsandboxed `git status` in a copy of the plant ran its drivers and was logged.
   - A turn whose working folder was a planted repo logged Codex's own `rev-parse`, `remote`, `config` and `status`
-    there, and all four drivers ran: B1 itself, which is why the export may never be a repo.
+    there, and all four drivers ran: B1 itself, which is why the export may never be a repo. That turn had the same
+    version, environment and PATH, the logger first, as the two measured turns. Its profile was read-only: it had
+    nothing to write.
+- "No call at all" means anywhere: the log gained no line during the two turns. On 0.172 its start runs git only in
+  a repo (runtime-codex.md).
 - **What this shows.** On 0.172, with no `.git` at or above the run's working folder, Codex's own git ran nothing,
   though the agent wrote and ran commands in a planted folder beside it. This is two turns of one version, so
   conformance measures it for each version (below).
 - The first check made on 12-15 (a `core.fsmonitor` plant, and the agent's own `git status`) tested the agent's
   sandboxed git with a driver Codex already turns off. It showed nothing about B1, and is replaced by this one.
 
-**The preamble** now does what the built run would:
+**The preamble** (it is richer than what the built design gives brunna; see the criteria below):
 - It gives the test command.
 - It lists the test classes that failed when the base's tests were run once in the same sandbox before the task,
   so the agent knows those failures aren't its own.
@@ -647,7 +659,10 @@ is under the runtime store, where an exemption must never go.
   from the brief's catalog mistake that every implementer made. What this rests on:
   - one run per task, at luna;
   - the gate and a reading of each diff. Cross-grading against Opus's and Haiku's tests wasn't repeated.
-  - both changes made together, so neither one's effect is shown on its own.
+  - both changes made together, so neither one's effect is shown on its own;
+  - a preamble that named the failing test classes. The built baseline names tests only for a tier that declares a
+    report (below). brunna's tiers declare none today, so until `bin/run-tests` writes one, brunna's agents would get
+    only "full: fail".
   - It holds for tasks whose test classes avoid the other four causes. A task in code that uses sqlite or git, needs
     a local socket or a nested sandbox, or renames folders inside the export, is still tested blind.
 - **Cheaper (1): unchanged.** It is decided by the brief, not by the implementer.
@@ -657,27 +672,50 @@ is under the runtime store, where an exemption must never go.
 round 4 is below):
 - **D2, the temp folder's deny.** The `.git*` deny stays on the export and comes off the temp folder beside it.
   - The exemption belongs to that one folder class (D2's run folder), never a general flag in `profile_entries`.
-  - New conformance check, per version, `branch-temp-git`, run as `session-turn-git` is run:
-    - plant the temp folder mid-run with `_plant`'s drivers, a gitdir file and a bare layout;
-    - keep the logging `git` first on PATH;
-    - in a real turn, write there through the edit tool and run commands with the temp folder as working folder.
-  - It passes only when no driver ran and no logged call of Codex's own git had its working folder, `-C` or
-    `GIT_DIR` in the temp folder. A version that fails it gets the deny back, and its runs say why.
+  - New conformance check, per version, `branch-temp-git`, with the owner's login:
+    - It runs under the run's real profile, environment and PATH, as `profile_entries`, `run_args` and `run_env`
+      render them with the exemption, the logging `git` added first. Not `-s read-only`: there, the edit tool can't
+      write the temp folder.
+    - It plants the temp folder mid-run with `_plant`'s drivers, a gitdir file, a bare layout, and a planted repo in a
+      subfolder. The markers sit outside every write entry of the run.
+    - In a real turn, the agent writes there through the edit tool, edits a file through a link in the export that
+      points into the temp folder's repo, and runs commands whose working folder is the temp folder or a subfolder.
+    - The logger records each call's working folder, `argv` and its `GIT_*` environment variables.
+  - **It passes only when all of these hold:**
+    - the run's event log shows the edit-tool writes and the commands in the temp folder;
+    - no driver ran;
+    - no logged call of Codex's own git had its working folder, `-C`, `--git-dir`, `--work-tree` or a `GIT_*`
+      variable at or under the temp folder.
+  - A turn that didn't do what it was asked is an error, not a pass. Only an explicit pass lifts the deny: an error, a
+    fail, no login or a check that never ran keeps it, and the runs say why.
+  - **Moving a repo in** (D2.5's probes, per version): from the temp folder into the export, a `mv` of a folder, a
+    `cp -R`, a file named `.git`, and a link in the export to the temp folder's repo. Today only the export's deny,
+    which refuses every folder rename there, keeps them out. Each must be refused, or D3 must refuse what it left.
 - **D2, a baseline run of the base's tests.** Before the task, the platform runs the base's declared tests once
   under the run's profile and environment.
   - **Where:** in a copy of its own, never the task's export, so nothing it leaves or rewrites is taken as the
     agent's.
-  - **How:** through the runtime's sandbox command (`codex sandbox`), with a conformance check, per version, that it
-    applies the same profile as `codex exec`. The check is one command run both ways, with the same refusals.
-  - **When it ends:** a step of D6's chain, with its own timeout (the tier's), minutes and resume. It is cached by
-    base tree, runtime version and profile, as `tiers.py` caches passes. A hang or a run with no result puts a line
-    in the preamble that the tests can't be run here, and the task goes on: the agent's runs are hints.
+    The copy gets its own run folder and temp folder, with the same `.git*` arrangement, and its profile is rendered
+    for them.
+  - **How:** a new `runtime_ports` operation, "run one command under a run's profile". A runtime without one says
+    `Unsupported`, and its preamble gives the test command alone. Codex's adapter implements it with `codex sandbox`.
+    Its conformance check, per version, runs one command both ways, there and in a `codex exec` turn. It compares the
+    refusals and the environment (`env`): `codex exec` builds its shell's environment from its own policy, while
+    `codex sandbox` takes the caller's.
+  - **What it runs:** the tier declaration and harness are the base commit's, as D4 reads them. On a follow-up brief,
+    that is an unread delegated result: a run the platform starts of agent-written code and commands, under the run's
+    profile, with no network. That is the reach the agent's own shell already has (For the owner, 3 and 9).
+  - **When it ends:** a step of D6's chain, with minutes and resume. Its timeout is a new `tests[].timeout`, or else
+    the call's. A step already started is rerun on resume, in a fresh copy. A hang, a timeout or a run with no result
+    puts one line in the preamble, that the tests can't be run here, and the task goes on: the agent's runs are hints.
+  - **Cache:** keyed as `tiers.key` keys a pass (the tree, the tier declaration, its inputs and environment), plus the
+    runtime version and the profile's shape with the run's own paths taken out. Otherwise it would never hit.
   - **What it reports, neutrally:** each tier's pass or fail. Test names only where the tier declares a
-    machine-readable report (JUnit XML, `report:`). The names must match a strict identifier pattern, 50 at most,
-    and the preamble marks them as data. Test output never goes into the preamble.
-  - **On a follow-up brief** whose base is an unread delegated result, this is a run the platform starts of
-    agent-written code, under the run's profile. That is the reach the agent's own shell already has (For the owner,
-    3). "Security" says so.
+    machine-readable report, a new `tests[].report` (a JUnit XML path).
+    - The report is read with D3's rules on every path component: no links, a regular file, a size limit. Any DTD is
+      refused.
+    - The names must match a strict identifier pattern, 50 at most, and the preamble marks them as data.
+    - Test output never goes into the preamble.
   - **Why D4's baseline stays:** D4 grades under the test profile (loopback allowed, no keychain). This one only
     tells the agent what its sandbox can't run. They fail different tests, and only D4's decides anything.
 - **D4 is unchanged.** The platform still grades under the test profile; the agent's own runs are hints.
@@ -724,6 +762,8 @@ round 4 is below):
   a session has read it and merged it through the gate. It also runs under the run's profile, the agent's own reach
   (For the owner, 3), in the agent's own test runs. If the proposed baseline run is taken (For the owner, 9), it runs
   there too on a follow-up brief whose base is agent-written.
+- **Baseline names.** On a follow-up brief, the test names the baseline reports are agent-written text, and they go
+  into the next agent's preamble. That is at most 50 identifiers, marked as data, into another confined run.
 - **Its text.** Its summary, test output and the review are data (D5), and only the summary's checked first line goes
   into the commit (D3).
 
@@ -733,9 +773,12 @@ round 4 is below):
    onward.
 2. **Runtime pins:** `runtime:` in a call's pin chooses the runtime; the point `project-branch`.
 3. **The Codex adapter:** `project-branch` in `point_refusal`, the export folder class, and the conformance probes.
+   If the owner takes "Runnable tests": the temp folder's exemption, `branch-temp-git`, the move-in probes, and the
+   run-one-command port with its check.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
+   If taken: the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
-   and the fix round.
+   and the fix round. If taken: the baseline step, and a report from `bin/run-tests`.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.
@@ -812,3 +855,22 @@ round 4 is below):
     - the claims limited to what three tasks with gate-only grading show;
     - which temp folder was measured, and the exemption scoped to it;
     - "Security" on where the agent's code runs.
+- **Round 5 (12-15), blind, one Claude and one Codex reviewer, on round 4's answers.**
+  - **Claude found nothing blocking.**
+  - **Codex marked two blocking. Neither was verified:**
+    - **"The ignore drop lets an agent hide a change."** The rules are the base tree's, which the agent can't write,
+      and a dropped path never enters the commit. The Claude reviewer reached the same conclusion. Taken as
+      should-fix: dropped paths are now listed.
+    - **"The baseline runs agent-chosen commands."** It does, under the run's profile with no network: the agent's own
+      reach. Taken as should-fix: what it runs, and whose it is, is now stated.
+  - **Should-fix taken:**
+    - `branch-temp-git` fails closed unless the event log shows the turn did what it was asked;
+    - it runs under the real profile;
+    - the logger sees `GIT_*` and subfolders;
+    - the move-in probes;
+    - the measured preamble was richer than the design's (`tests[].report`);
+    - the baseline's timeout, cache key, port and environment check;
+    - reading its report;
+    - the drop's order, mechanism and listing;
+    - the controls' equivalence;
+    - the status line and the steps.

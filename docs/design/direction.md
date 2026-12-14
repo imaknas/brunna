@@ -741,7 +741,9 @@ Claude usage and cost cut, more work done at once, and quality held.
   - **Still not shown:** "cheaper", which turns on the brief.
   - **Cold review round 4:** its two blocking findings are taken. The B1 check is redone, and D3 drops ignored
     leftovers.
-- **Next:** round 5 reviews round 4's answers. Then the two D2 changes, and the baseline run, go to the owner. Then the build steps can start. The bounded
+  - **Cold review round 5:** no verified blocking finding. Its should-fix items are taken, among them: the
+    per-version check fails closed, and the baseline needs `tests[].report` to name tests.
+- **Next:** the owner decides on the temp folder's deny and the baseline run (the design's "For the owner", 8 and 9). Then the build steps can start. The bounded
   review can be built on its own. At the top tier, once subscribed, the measurement is repeated.
 - **Waiting on the owner** (the design's "For the owner"):
   - a second mode beside in-place edits (11-09);
