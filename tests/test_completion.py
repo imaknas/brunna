@@ -363,7 +363,23 @@ class Redact(unittest.TestCase):
     """completion.redact masks exactly what SECRET (the pattern) matches, in linear time: SECRET's lookaheads scan a run
     to its end at every position, so a long run without a digit took minutes."""
 
-    def test_same_as_the_pattern(self):
+    def test_names_written_by_people_are_sent_as_they_are(self):
+        for name in ("def test_a_job_command_waits_for_its_slot_2(self):", "parse-http2-response-headers-2026",
+                     "test_jobs_command_retries_v2_then_stops", "fixture_2026_12_14_session_versions"):
+            self.assertEqual(completion.redact(name), name)
+
+    def test_credentials_are_still_masked(self):
+        for key in ("pk_live_51HxQ2bL8kRw0aTq9ZyVnP3", "550e8400-e29b-41d4-a716-446655440000",
+                    "a1b2c3d4e5f6a7b8c9d0e1f2", "AKIAIOSFODNN7EXAMPLE1", "token_ab12cd34ef56gh78ij90kl12",
+                    "sk-ant-abcdefghijklmnop", "my_token_is_ghp_" + "a1" * 12, "AIza" + "b" * 25):
+            self.assertNotIn(key.rsplit("_", 1)[-1][-8:], completion.redact(f"x = {key} end"), key)
+            self.assertIn("[redacted]", completion.redact(f"x = {key} end"), key)
+
+    def test_a_known_prefix_inside_a_name_is_masked(self):
+        self.assertEqual(completion.redact("config_read_twice_sk-abcdefghijklmnop"), "config_read_twice_[redacted]")
+
+    def test_same_as_the_pattern_apart_from_names(self):
+        self.enterContext(mock.patch.object(completion, "identifier", lambda run: False))   # the pattern knows no names
         import random
         rng = random.Random(1115)
         pieces = ["sk-", "sk-ant-", "AIza", "ghp_", "gho_", "xoxb-", "eyJ", ".", "-", "_", " ", "\n", "é", "a", "Z", "7",

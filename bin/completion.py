@@ -78,19 +78,35 @@ _PREFIXED = re.compile(r"(?:" + PREFIXED + r")")
 _SCAN = re.compile(r"(?:" + PREFIXED + r")|(?P<run>[A-Za-z0-9_\-]{20,})")
 _PREFIX_START = re.compile(r"sk-|AIza|gh[pousr]_|xox[abpr]-|eyJ")
 _DIGIT, _LETTER = re.compile(r"\d"), re.compile(r"[A-Za-z]")
+# a part of a name joined by _ or -: a word, a word with a digit or two after it (v2, h264 is not), or a short number
+_NAME_PART = re.compile(r"[A-Za-z]+\d{0,2}|\d{1,4}")
+_NAME_SEP = re.compile(r"[_\-]")
+
+
+def identifier(run: str) -> bool:
+    """Whether a run reads as a name written by a person (test_jobs_command_2, parse-v2-headers-2026): three or more parts
+    joined by _ or -, each a word, a word ending in one or two digits, or a number of at most four digits, and at least
+    two of them words of three letters or more. A credential's random body has no such shape: its parts mix letters
+    and digits (a UUID's, a key's after its pk_live_), so it is still masked (the owner, 12-14: such names in code
+    were masked as credentials, and a project's review of its own diffs read the masks as findings)."""
+    parts = _NAME_SEP.split(run)
+    return (len(parts) >= 3 and all(_NAME_PART.fullmatch(p) for p in parts)
+            and sum(1 for p in parts if len(p.rstrip("0123456789")) >= 3) >= 2)
 
 
 def redact(text: str) -> str:
-    """SECRET.sub("[redacted]", text), in linear time. A run of 20+ token characters found where no prefix matches is
-    masked whole when it holds a digit and a letter; when it doesn't, no later position in it can match that branch
-    either (a suffix of the run lacks what the run lacks), so only a prefix starting inside it can, and only those
-    starts are tried."""
+    """SECRET.sub("[redacted]", text), in linear time, except a run shaped like a person's name (identifier()). A run of
+    20+ token characters found where no prefix matches is masked whole when it holds a digit and a letter and isn't
+    such a name; when it doesn't hold both, no later position in it can match that branch either (a suffix of the run
+    lacks what the run lacks), so only a prefix starting inside it can, and only those starts are tried; a name is
+    searched the same way, so a known prefix inside it is still masked."""
     out, pos, n = [], 0, len(text)
     while pos <= n:
         m = _SCAN.search(text, pos)
         if not m:
             break
-        if m.group("run") is not None and not (_DIGIT.search(m.group()) and _LETTER.search(m.group())):
+        if m.group("run") is not None and (not (_DIGIT.search(m.group()) and _LETTER.search(m.group()))
+                                           or identifier(m.group())):
             inner, p = None, m.start() + 1
             while (c := _PREFIX_START.search(text, p, m.end())):
                 if (inner := _PREFIXED.match(text, c.start())):
