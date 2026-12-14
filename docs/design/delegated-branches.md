@@ -1,6 +1,6 @@
 # Delegated work: a session hands a task to another agent, and gets a branch back
 
-> **Status**: design, second draft (12-14), after two blind cold reviews (one Claude, one Codex). Nothing is built. Step 1 is a measurement, not code (see "Not proven yet").
+> **Status**: design, third draft (12-14), after two rounds of blind cold review (each one Claude and one Codex). Nothing is built. Step 1 is a measurement, not code (see "Not proven yet").
 > The owner decisions it needs are listed in "For the owner".
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
@@ -181,11 +181,13 @@ agents:
     tier: standard
     paths: [bin/**, tests/**, docs/**]   # what the result may change: the whole boundary of what comes back (D3)
     timeout: 45m                   # one implementing run; the fix round gets the same
-    review: review                 # a models: entry (below); optional
+    review: review                 # a models: entry (below); required for output: branch (R3)
 models:
   review: {tier: standard}         # a completion: brief, diff and test results in, findings out (D5)
 ```
 
+- **A review is required.** A branch call without `review:` is a registry error. R3 asks that someone other than the
+  author reads every delegated change.
 - **No `allow:`.** A branch call has no `allow:`: its boundary is the export it works in (D2) and the `paths:` that
   come back (D3). `llm.py agent`'s check that every call names `allow:` applies to in-place calls only.
 - **A point of its own.** The run is a new judgment point, `project-branch` (`works_in: export`, a shell, writes only
@@ -205,10 +207,12 @@ models:
 
 `brunna agent implement --base <ref> [--schema F] < brief`:
 
-1. **The base.** `<ref>` resolves, as the project (`project_git`), to a commit reachable from one of the project's
+1. **The base.** `<ref>` resolves, as the project (a new `project_git` op, `resolve-base`, run through
+   `project-git-job.py` like every op), to a commit reachable from one of the project's
    branches, never from the memory branch. The default is the session's current HEAD.
-2. **The export.** The platform writes that commit's tracked tree into a throwaway folder of its own
-   (`hubconf.throwaway_copy`), as the project. Then it records a manifest of what it wrote: path, mode and hash of every
+2. **The export.** The platform writes that commit's tracked tree, as the project, into a throwaway folder of its own.
+   The folder is in the private temp area, with a prefix and mark of its own (`hubconf.delegate_copy`), so it is never
+   taken for propose's copy. Then it records a manifest of what it wrote: path, mode and hash of every
    file. D3 compares against the manifest, not against the commit, because `git archive` applies `export-ignore`,
    `export-subst` and line-ending attributes (propose_apply learned this: `checkout_sigs`).
 3. **What it refuses before the run starts:**
@@ -222,6 +226,12 @@ models:
      layout made mid-run isn't found implicitly. The agent's own git commands run inside its sandbox, which can't
      write the project's checkout.
    - **A shell.** It has one: it needs it to build and to run tests as hints (E4).
+   - **Toolchains.** The profile denies the home folder, so the toolchains a hint needs (the platform's Python, the
+     project's dependency caches) are read-only entries of the profile. Which ones is settled in step 1.
+   - **No system temp.** Codex's plain `workspace-write` also writes the system temp folder. A probe measured on 12-14
+     wrote, reset and deleted in a repo under `/tmp`, while a repo under the home folder was refused. The run's
+     profile gives the run a temp folder inside its own folder, and a conformance check holds that nothing else is
+     writable.
 5. **The Codex adapter** admits `project-branch` in `point_refusal`, and the export as a folder class in
    `folder_refusal`: a throwaway copy the platform marked, holding none of what step 3 refuses. Conformance checks run
    in the run's real profile. They plant each refused layout mid-run, and check that no git driver of theirs runs and
@@ -251,19 +261,24 @@ When the run ends, the platform reads the export as the user, with care:
   - the memory branch's files;
   - a link.
 
+  A change to an instruction file under `paths:` (any runtime's rules-file name, `RULES_FILE_NAMES`) is taken, but
+  listed in `instructions_changed`: the review and the session read it first.
+
 The commit:
 - **Made by the platform.** The taken changes become one commit on the base, made as the project by a new
-  `project_git` op. The op uses a temporary index and never touches a checkout.
+  `project_git` op, `commit-files`. It is run through `project-git-job.py` as the project, uses a temporary index, and
+  never touches a checkout.
 - **Ref and author.** The ref is `agent/<call>/<run id>`. The author is the call, `<project>/<name>` and its runtime.
-- **The title** is the summary's first line, kept only if it is printable, at most 72 characters and valid under the
-  project's commit rules. Otherwise the title is neutral. The body is the platform's fixed text naming the run. No
+- **The title** is the summary's first line. It is kept only if every character is printable: no control character
+  and no line or paragraph separator (CR, U+0085, U+2028, U+2029). It must also be at most 72 characters and valid
+  under the project's commit rules. Otherwise the title is neutral. The body is the platform's fixed text naming the run. No
   agent text goes into the commit beyond that one line, so the agent can't add trailers.
 
 stdout is the JSON result:
 
 ```json
 {"branch": "agent/implement/<id>", "commit": "<sha>", "base": "<sha>", "files": [...], "refused": [...],
- "tests_changed": [...], "summary": "...", "tests": {...}, "review": {...}}
+ "tests_changed": [...], "harness_changed": [...], "instructions_changed": [...], "summary": "...", "tests": {...}, "review": {...}}
 ```
 
 Nothing reaches the project's checkout until the session merges the branch (D5). This is "the agent proposes, the
@@ -271,20 +286,35 @@ platform checks and acts" (tool-agnostic.md), with a git commit in place of prop
 
 ### D4. Tests, confined, and one fix round
 
-The tests run code the agent wrote that no one has read yet. They never run as the user, unconfined:
-- **Where they run.** In a fresh export of the result commit, under the platform's isolation adapter, with the same
-  profile a sandboxed project's tiers get (`isolation`): writes only its own folder, no network, no keychain. This
-  holds even though version 1's projects are unsandboxed.
-- **What decides them.** The tier definitions and their runner are read from the **base** commit, never from the
-  result. An agent that edits the runner or the registry entry it ships therefore doesn't change how it is graded.
-- **Changed tests are listed.** Files the agent changed or removed among the tests go into `tests_changed`, and the
-  review is told to look at them first.
-- **Where tests can't run confined.** Where the adapter can't run them, or a project's tiers don't pass on the base
-  under that profile, the result says "not tested" and why. Step 5 checks the base first: a tier that fails on the base
-  commit there is not used to grade a result. The session then runs `brunna test` itself after reading the diff.
-- **One fix round.** On a failure, the call runs once more in a fresh export of the result commit. The brief is the
-  same, followed by the failing tail in a fenced block marked as test output. Then the tests run again. The number of
-  rounds is the owner's setting (`agents.fix_rounds`, default 1). A result that still fails comes back as it is.
+The tests run code the agent wrote that no one has read yet. They never run as the user, unconfined, and they don't
+reuse an existing profile:
+- A sandboxed project's profile (`policy.policy`) writes the project's checkout, its runtime folder and, for an
+  unsandboxed project, the bus, and it reaches the network.
+- `isolation.run_as_project` doesn't confine an unsandboxed project at all.
+
+So:
+- **A test profile of its own** (`policy.test_profile`, new, neutral; each isolation adapter renders it). It:
+  - writes only the test export and a temp folder of its own;
+  - reads the toolchains the tiers need (the platform's Python, the project's dependency caches), read-only;
+  - may bind local ports;
+  - has no network;
+  - never touches the bus, the checkout, the runtime folder or any project's folders.
+- **The grading is the base's.** The tier declaration is read from the base commit (brunna's own entry is in its tree)
+  or from the registry. The harness files, the files a tier's `run:` executes, are laid over the result from the base
+  before the tests run:
+  - what they are is declared as `tests[].harness`, by default the command `run:` names and the files the project lists
+    as its test config;
+  - an agent's change to a harness file is therefore never what grades it;
+  - such changes are listed in `harness_changed`, with the test files it changed in `tests_changed`, and the review is
+    told to read both first.
+- **The base passes first.** Step 5 runs each tier on the base under the test profile. A tier that fails there isn't
+  used to grade results. If no tier passes, or the machine's adapter can't render the profile, the result says
+  "not tested" and why, and the session runs `brunna test` itself after reading the diff.
+- **One fix round.** On a failure, the call runs once more, in a fresh export of the result commit:
+  - the brief is the same, followed by the failing tail in a fenced block marked as test output;
+  - then the tests run again;
+  - the number of rounds is the owner's setting (`agents.fix_rounds`, default 1);
+  - a result that still fails comes back as it is.
 
 ### D5. Review, then the session
 
@@ -311,16 +341,22 @@ The tests run code the agent wrote that no one has read yet. They never run as t
 
 - **The chain is one cap-runner job.** A branch call is cap-runner's job kind `branch`. cap-runner runs each step
   itself, in order: export, implement, commit, test, fix, test, review. No step is an agent calling an agent, so the
-  rule against nested calls still holds.
-- **Deadlines.** Each step has its own deadline. A declaration whose steps add up to more than render-services'
-  three-hour wait (`WAIT_LIMIT_S`) is refused when it is declared.
-- **A pool of its own.** Branch calls have their own pool, so the one-call-at-a-time rule of in-place agent calls
-  doesn't hold them back:
+  rule against nested calls holds.
+- **Restarts.** render-services restarts cap-runner when its unit changes:
+  - it waits while jobs are running, but at most `render-services.wait_limit_s()` (two hours past
+    `agent_max_timeout_s`), counted from when the change first waited;
+  - while a restart waits, cap-runner starts no new chain; running ones go on;
+  - each chain records the step it finished last under the runner's own state, and a restarted runner resumes from the
+    next step;
+  - export and commit are keyed by the run id, so redoing them changes nothing;
+  - a running implement or review step that a restart cut is run again, and counts toward the minutes once more.
+- **A pool of its own.** Branch calls have their own pool, so the one-call-at-a-time rule of in-place calls doesn't hold
+  them back:
   - `cap_runner.branch_concurrency`: across all projects, default 2;
   - `agents.branch_per_project`: per project, default 2.
 - **Minutes of their own.** Each step reserves its timeout and is settled with what it ran. A whole call can pass 90
-  minutes (45 implementing, 45 fixing, plus tests and review), so branch calls count toward a daily figure of their
-  own (`cap_runner.branch_minutes_per_day`, `agents.branch_minutes_per_project`), not toward the in-place calls'.
+  minutes, so branch calls count toward daily figures of their own (`cap_runner.branch_minutes_per_day`,
+  `agents.branch_minutes_per_project`).
 - **Usage and billing.** Every run writes its usage row, so the status page shows what Codex and Claude each did per
   project. Billing is A5's gate: a Codex subscription login counts as `subscription`.
 
@@ -343,20 +379,29 @@ The rules file gets a topic, `brunna rules delegate`, read only when a session d
 
 ## Step 1: measure before building
 
-Nothing in D1 to D7 is built before this. It uses the pilot's harness (manual `codex exec`, subagents and worktrees)
-on 4 to 6 real tasks from the projects' to-do lists, chosen before any of them is done.
+Nothing in D1 to D7 is built before this. It runs on 4 to 6 real tasks from the projects' to-do lists, chosen before any
+of them is done. The runs use the pilot's harness (manual `codex exec`, subagents, worktrees), with one change: the
+Codex runs work **the way the built run would**:
+- in an export with no git;
+- under the run's real permission profile, rendered by the adapter's own functions;
+- with no instruction file;
+- with D2's preamble.
+
+The pilot's Codex runs had git, dependencies and the instruction file. The profile denies the home folder, so the
+toolchains a test hint needs have to be readable, and step 1 finds out which (D2).
 
 **For each task**, in order:
 1. **The brief.** The session writes the brief first. Its cost is that turn's usage.
-2. **Three runs from the same brief**, each in its own worktree:
-   - **Opus**, standing in for the session doing the task itself. This is a lower bound on that cost: a real session
-     carries more context;
-   - **Haiku**, the path that exists today;
-   - **Codex** at the best tier the login has.
+2. **Three runs from the same brief:**
+   - **Opus**, in a worktree, standing in for the session doing the task itself. This is a lower bound on that cost: a
+     real session carries more context;
+   - **Haiku**, in a worktree: the path that exists today;
+   - **Codex** at the best tier the login has, as above.
 
-   Each run's time is recorded too, along with any rate-limit hit (R2).
-3. **Grading.** Each run writes its own tests, which the other runs don't see. Each result is then run against the
-   others' tests and the project's merge tiers. A disagreement is read and settled by the session.
+   Each run's time is recorded, along with any rate-limit hit (R2).
+3. **Grading.** Each run writes its own tests, which the others don't see. Each result is then run against the others'
+   tests and the project's merge tiers. The session settles a disagreement, and that time counts toward the delegated
+   path's cost.
 4. **Seeded bugs.** Two or three bugs are seeded by script into each passing result, from a fixed list of kinds:
    - a boundary off by one;
    - a condition reversed;
@@ -365,28 +410,37 @@ on 4 to 6 real tasks from the projects' to-do lists, chosen before any of them i
    - an error swallowed.
 
    What was seeded where is recorded.
-5. **Reviews.** The seeded results go to four reviewers, and each is scored by the seeded bugs it finds and the real
+5. **Reviews.** The seeded results go to four reviewers. Each is scored by the seeded bugs it finds and by the real
    findings that check out:
    - a free Opus review that may explore (E3's form);
    - a bounded Claude review at standard tier, with no tools;
    - a bounded Codex review, with no tools;
    - Codex reviewing Codex's own result.
 
-**What is reported.** Results are counts per task, not rates: 4 to 6 tasks can't support a rate.
+**What can and can't be decided:**
+- **Counts, not rates.** Results are counts per task: 4 to 6 tasks can't support a rate.
+- **Seeded bugs measure detection in general**, not the correlated errors of E6. Those show only in real findings,
+  which will be few. So D5's default (the other family) changes only if the real findings argue for it.
+- **The top tier.** If the owner hasn't subscribed by then, Codex runs at luna, and step 1 says nothing about the top
+  tier or its rate limits. The Codex runs are then repeated once at the top tier after subscribing (step 1b), before
+  R2 is counted as met.
 
 **When to go ahead.** The design goes ahead as written only if all three hold:
 1. **Cheaper.** The delegated path's Claude-side cost is under half of the Opus run's, on most tasks. That cost is the
-   brief, the bounded review and the session reading the result.
+   brief, the bounded review, the session reading the result, and settling disagreements.
 2. **The review still finds bugs.** A bounded reviewer finds, over all tasks, at least what the free review finds.
 3. **No worse.** No task ends with the delegated result failing tests that the Opus result passes, after one fix
    round.
 
-**What else the results decide:**
-- **If Haiku meets the same bars for less**, the platform builds only the review step (D5) and the rules topic: the
-  session's own cheap subagent is the implementer.
-- **If Codex's own review does as well as the other family's**, D5's default changes.
-- **If the bounded review misses what the free one finds**, the review keeps tools, read-only, and its cost is
-  counted in criterion 1.
+**How the two delegated paths are compared.** Haiku and Codex are compared on two numbers, side by side:
+- Claude-side cost: zero for Codex by construction, nonzero for Haiku;
+- wall time per task.
+
+Codex's subscription is a fixed monthly price. So the choice is the owner's, between Haiku's Claude tokens and the
+subscription:
+- if the owner chooses Haiku, the platform builds only the review step (D5) and the rules topic;
+- if the bounded review misses what the free one finds, the review keeps tools, read-only, and its cost counts in
+  criterion 1.
 
 ## For the owner
 
@@ -398,8 +452,8 @@ on 4 to 6 real tasks from the projects' to-do lists, chosen before any of them i
 3. **Unsandboxed projects only.** Codex's shell under the run's profile still reaches the keychain, `launchctl` and
    `osascript` (runtime-codex.md). That is the same reach a person's own sessions have in an unsandboxed project, and it
    is why sandboxed projects are refused.
-4. **Agent code is tested confined, even in unsandboxed projects** (D4). A project whose tiers can't pass that way gets
-   "not tested" back.
+4. **Agent code is tested under a test profile of its own, even in unsandboxed projects** (D4): no network, no bus, no
+   checkout. A project whose tiers can't pass that way gets "not tested" back.
 5. **Limits:**
    - `branch_concurrency` and `branch_per_project`, default 2 each;
    - `fix_rounds`, default 1;
@@ -419,20 +473,23 @@ on 4 to 6 real tasks from the projects' to-do lists, chosen before any of them i
   Version 1 is therefore limited to projects where that is already so.
 - **Git (B1).** No repo of the project's is in the export; `.git*` can't be written; Codex's git doesn't find a bare
   layout implicitly. Conformance probes plant each of these mid-run (D2.5).
-- **Its code.** It runs only confined (D4), graded by the base's tiers, until a session has read it and merged it
+- **Its code.** It runs only under the test profile (D4), graded by the base's tiers and harness, until a session has read it and merged it
   through the gate.
 - **Its text.** Its summary, test output and the review are data (D5), and only the summary's checked first line goes
   into the commit (D3).
 
 ## Steps
 
-1. **Measure** (above). No platform code. The result is written here and decides steps 2 onward.
+1. **Measure** (above), and 1b after a subscription. No platform code. The result is written here and decides steps 2
+   onward.
 2. **Runtime pins:** `runtime:` in a call's pin chooses the runtime; the point `project-branch`.
 3. **The Codex adapter:** `project-branch` in `point_refusal`, the export folder class, and the conformance probes.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
-5. **Confined tests** from the base's tiers, the check on the base, and the fix round.
+5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
+   and the fix round.
 6. **The review call** and its defaults.
-7. **cap-runner:** the `branch` job kind, its pool and minutes, and the deadlines check.
+7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
+   one.
 8. **The rules topic `delegate`, docs and direction.md.**
 
 ## Review history
@@ -459,3 +516,21 @@ on 4 to 6 real tasks from the projects' to-do lists, chosen before any of them i
 - Not taken: **Codex's reviewer's blocking scenario**, that the agent's `git -C <checkout> reset --hard` would change the
   checkout. The agent's own commands run inside its sandbox, which can't write the checkout. B1 is about Codex's own git
   reading a folder's config outside the sandbox, which D2 covers.
+- **Round 2 (12-14), blind, the same two reviewers.** Taken:
+  - **The confined tests reused a profile that confines nothing here.** A sandboxed project's profile writes the
+    checkout, the runtime folder and the bus, and reaches the network; an unsandboxed project isn't confined at all.
+    Now: a test profile of its own (D4).
+  - **The base's tier declaration didn't pin the grading.** The harness files it runs came from the result. Now the
+    base's harness is laid over the result, and its changes are listed (D4).
+  - **Restarts.** The wait limit is counted from when a change first waited, not per job. Now: no new chain while a
+    restart waits, and a chain resumes after one (D6).
+  - **What was measured wasn't what would be built.** The real profile denies the home folder. Step 1's Codex runs
+    now use the export, the real profile, no instruction file and the preamble.
+  - **Step 1:** what seeded bugs can and can't tell about family; the top tier (1b); how Haiku and Codex are compared;
+    settling disagreements counted.
+  - **Also taken:** the review is required (R3); the two `project_git` ops are named; the title's characters; a folder
+    mark of its own; instruction files listed.
+- Not taken, again: **Codex's reviewer repeated that the agent's `git -C <checkout>` would bypass the sandbox.**
+  Measured 12-14 with `codex exec -s workspace-write` in an export: `git commit`, `git reset --hard` and `rm` against a
+  repo under the home folder each failed with "Operation not permitted", and the repo was unchanged. The same three
+  commands against a repo under `/tmp` succeeded, which is why D2 now has the system-temp check.
