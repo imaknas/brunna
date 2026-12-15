@@ -695,6 +695,14 @@ def test_render(spec: dict) -> tuple[str, str]:
     return ".sb", adapter()[1].test_profile(spec)
 
 
+def test_env(spec: dict) -> dict:
+    """The environment the tests run with: the spec's, as this machine's adapter amends it (macOS: git past Apple's
+    shim)."""
+    a = adapter()
+    fn = getattr(a[1], "test_env", None) if a else None
+    return fn(dict(spec["env"])) if fn else dict(spec["env"])
+
+
 def test_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
     """argv under what test_render wrote."""
     return adapter()[1].cap_argv(rendered, argv)

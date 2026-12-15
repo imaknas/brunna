@@ -535,6 +535,27 @@ def test_profile(spec: dict) -> str:
     return "\n".join(lines)
 
 
+def test_env(env: dict) -> dict:
+    """The test profile's environment on macOS: where git is Apple's /usr/bin shim, the folder of the git it stands for
+    (xcrun --find, asked outside the sandbox) goes first on PATH. The shim writes its cache in the user's own temp
+    folder, which the profile refuses (an error line on every git call, and minutes of xcodebuild checks; measured
+    12-15), and which isn't opened: the owner's own git reads that cache unsandboxed."""
+    import shutil
+    import subprocess
+    found = shutil.which("git", path=env.get("PATH", ""))
+    if not found or pathlib.Path(found).resolve() != pathlib.Path("/usr/bin/git"):
+        return env
+    try:
+        r = subprocess.run(["/usr/bin/xcrun", "--find", "git"], capture_output=True, text=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return env
+    real = pathlib.Path(r.stdout.strip()) if r.returncode == 0 else None
+    if not real or not real.is_absolute() or not real.is_file():
+        return env
+    return {**env, "PATH": f"{real.parent}:{env.get('PATH', '')}"}
+
+
 def service_profile(pol: dict, dirs: list[pathlib.Path], port: int | None = None) -> str:
     """A sandboxed project's own service or command job (bin/sandboxed-run): like a session of that project, not like
     cap-run. dirs = its runtime and workspace (read and write); policy.write may be written too. The bus directory
