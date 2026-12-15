@@ -587,6 +587,28 @@ def write_except(deny_write: list, keep: pathlib.Path) -> list[pathlib.Path]:
     return out
 
 
+def toolchain(python: str | None = None) -> dict:
+    """What a confined run needs to run the platform's Python, as neutral reads and environment (a branch call's run,
+    docs/design/delegated-branches.md D2; its test profile, D4): {"reads": [folders, read-only], "env": {the platform's
+    Python variable (names PYTHON), PYTHONPATH, PATH}}. The interpreter is named by its real path, with the venv's packages on PYTHONPATH: a sandbox
+    checks every path a link passes through, and the venv's link chain doesn't pass one that denies the home folder
+    (measured 12-14). Each hop of that chain is read too. PATH is the interpreter's folder and the system's."""
+    import sysconfig
+    exe = pathlib.Path(python or sys.executable)
+    prefix = pathlib.Path(sys.prefix if python is None else exe.parent.parent)
+    reads, p = [prefix], exe
+    for _hop in range(10):   # every hop of the link chain
+        if not p.is_symlink():
+            break
+        p = p.parent / os.readlink(p)
+        reads.append(p.parent.parent if p.parent.name == "bin" else p.parent)
+    real = pathlib.Path(os.path.realpath(exe))
+    reads.append(real.parent.parent)
+    site = sysconfig.get_paths(vars={"base": str(prefix), "platbase": str(prefix)})["purelib"]
+    env = names.env_set({"PYTHONPATH": site, "PATH": f"{real.parent}:/usr/bin:/bin"}, "PYTHON", str(real))
+    return {"reads": [pathlib.Path(r) for r in dict.fromkeys(str(r) for r in reads)], "env": env}
+
+
 def notes_dir(project: str) -> pathlib.Path | None:
     """Where a project's memory notes are, by absolute path: what a mailbox handler or a fork may write, wherever it runs
     (the hub's are in its main checkout, not committed: memory: false). None when it has none, or when the folder is a

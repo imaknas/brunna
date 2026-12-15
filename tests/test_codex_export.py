@@ -1,0 +1,156 @@
+"""Codex in a branch call's export (docs/design/delegated-branches.md D2, step 3).
+
+- point_refusal admits project-branch as declared: a shell held by the run's profile, no rules, tools, settings file or
+  tool servers of its own; any looser declaration is refused.
+- folder_refusal takes an export (hubconf.delegate_copy) only with its temp folder beside it and nothing in either that
+  Codex's own git could take for a repo: a .git in any case, a bare repo's layout at any level, a link out of the export.
+- A run there writes the export and its temp folder, each with git's own files denied under it, reads the platform's
+  Python, and gets it (BRUNNA_PYTHON, PATH) and the temp folder (TMPDIR) in its environment; only in the export the
+  run's mark names.
+
+A stand-in Codex records what it was started with; no model is called.
+
+    bin/py -m unittest tests.test_codex_export
+"""
+import os
+import pathlib
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+sys.path.insert(0, str(ROOT / "tests"))
+import codex_fake  # noqa: E402
+import hubconf  # noqa: E402
+import runtime_codex as rx  # noqa: E402
+from runtime_ports import Task  # noqa: E402
+from test_runtime_codex_runs import POINTS, Temp  # noqa: E402
+
+POINT = "project-branch"
+
+
+class Declaration(unittest.TestCase):
+    def test_the_point_as_declared_runs(self):
+        self.assertIn("export", rx.WORKS_IN)
+        self.assertIsNone(rx.point_refusal(POINT, POINTS[POINT]))
+
+    def test_anything_looser_is_refused(self):
+        spec = POINTS[POINT]
+        for change in ({"tools": "Read,Edit"}, {"allowed_tools": ["Edit(./x)"]}, {"restricted": None},
+                       {"project_env": None}, {"tool_servers": "allowed_only"}, {"prompts": None},
+                       {"permission_mode": "dontAsk"}, {"settings": "platform"}, {"extra_args": ["--x"]}):
+            with self.subTest(change=change):
+                got = {k: v for k, v in {**spec, **change}.items() if v is not None}
+                self.assertTrue(rx.point_refusal(POINT, got))
+
+
+class Export(Temp):
+    def export(self) -> pathlib.Path:
+        d = hubconf.delegate_copy("box")
+        d.mkdir()
+        (d.parent / hubconf.DELEGATE_TMP).mkdir()
+        (d / "bin").mkdir()
+        (d / "bin" / "x.py").write_text("print(1)\n")
+        return d
+
+    def test_a_clean_export_is_taken(self):
+        d = self.export()
+        (d / "bin" / "here").symlink_to("x.py")
+        self.assertIsNone(rx.folder_refusal(d))
+
+    def test_what_git_could_take_for_a_repo_is_refused(self):
+        def bare(p):
+            p.mkdir(parents=True)
+            (p / "HEAD").write_text("ref: refs/heads/main\n")
+            (p / "objects").mkdir()
+            (p / "refs").mkdir()
+        cases = {"a .git folder": lambda d: (d / "sub" / ".git").mkdir(parents=True),
+                 "a .git file": lambda d: (d / "bin" / ".git").write_text("gitdir: /x\n"),
+                 "another case": lambda d: (d / ".GIT").mkdir(),
+                 "a bare layout": lambda d: bare(d / "deep" / "r"),
+                 "a link out": lambda d: (d / "out").symlink_to(self.tmp),
+                 "a link to the temp folder": lambda d: (d / "t").symlink_to(d.parent / hubconf.DELEGATE_TMP),
+                 "in the temp folder": lambda d: (d.parent / hubconf.DELEGATE_TMP / ".git").mkdir(),
+                 "no temp folder": lambda d: (d.parent / hubconf.DELEGATE_TMP).rmdir(),
+                 "a linked temp folder": lambda d: ((d.parent / hubconf.DELEGATE_TMP).rmdir(),
+                                                    (d.parent / hubconf.DELEGATE_TMP).symlink_to(self.tmp))}
+        for what, plant in cases.items():
+            with self.subTest(what):
+                d = self.export()
+                plant(d)
+                self.assertTrue(rx.folder_refusal(d), what)
+
+    def task(self, cwd, mark=None):
+        return Task(point=POINT, prompt="the brief", spec=POINTS[POINT], cwd=str(cwd), timeout_s=60,
+                    env={"AGENT_JOB_PROJECT": "box", "HUB_DELEGATE_EXPORT": str(cwd) if mark is None else mark})
+
+    def test_a_run_writes_the_export_and_its_temp_folder_only(self):
+        self.login()
+        exe = self.stand_in(answer="done\nnote")
+        d = self.export()
+        res = rx.run(self.task(d))
+        self.assertTrue(res.ok, res.error)
+        call = codex_fake.calls(exe)[-1]
+        self.assertEqual(os.path.realpath(call["cwd"]), str(d))
+        argv = call["argv"]
+        self.assertIn("features.shell_tool=true", argv)
+        table = next(a for a in argv if a.startswith("permissions.brunna-run.filesystem="))
+        tmp = d.parent / hubconf.DELEGATE_TMP
+        for path in (d, tmp):
+            self.assertIn(f'"{path}" = "write"', table)
+            self.assertIn(f'"{path}/**/.git*" = "deny"', table)
+        writes = [k for k, v in (part.split(" = ") for part in table.split("{", 1)[1].rstrip("}").split(", ")) if v == '"write"']
+        self.assertEqual(sorted(writes), sorted([f'"{d}"', f'"{tmp}"']), "nothing else is written")
+        env = call["env"]
+        import names
+        py = names.env("PYTHON", environ=env)
+        self.assertEqual(env["TMPDIR"], str(tmp))
+        self.assertTrue(py and os.path.isabs(py))
+        self.assertTrue(env["PATH"].startswith(os.path.dirname(py) + ":"))
+        self.assertIn(f'"{os.path.dirname(os.path.dirname(py))}" = "read"', table)
+
+    def test_only_in_the_export_its_mark_names(self):
+        self.login()
+        exe = self.stand_in()
+        d, other = self.export(), self.export()
+        for mark in ("", str(other)):
+            with self.subTest(mark=mark):
+                res = rx.run(self.task(d, mark=mark))
+                self.assertFalse(res.ok)
+                self.assertFalse(res.started)
+        self.assertEqual([c for c in codex_fake.calls(exe) if "exec" in c["argv"]], [])
+
+    def test_describe_says_the_same(self):
+        self.stand_in()
+        d = self.export()
+        argv = rx.describe(self.task(d))
+        self.assertIn("features.shell_tool=true", argv)
+
+
+class GitCallMatcher(unittest.TestCase):
+    """conformance_codex._at_or_under: a logged git call counts as in a folder by its working folder, -C, --git-dir,
+    --work-tree (either spelling) or any GIT_* variable naming a path at or under it."""
+
+    def test_where_a_call_ran(self):
+        import conformance_codex as cc
+        top = pathlib.Path("/w/run/export")
+        inside = [{"cwd": "/w/run/export", "argv": ["status"]},
+                  {"cwd": "/w/run/export/sub", "argv": ["status"]},
+                  {"cwd": "/", "argv": ["-C", "/w/run/export/sub", "status"]},
+                  {"cwd": "/w/run", "argv": ["-C", "export", "status"]},
+                  {"cwd": "/", "argv": ["--git-dir", "/w/run/export/.git", "status"]},
+                  {"cwd": "/", "argv": ["--work-tree=/w/run/export", "status"]},
+                  {"cwd": "/", "argv": ["status"], "env": {"GIT_DIR": "/w/run/export/sub/.git"}}]
+        outside = [{"cwd": "/w/run/export-2", "argv": ["status"]},
+                   {"cwd": "/w/run", "argv": ["status"]},
+                   {"cwd": "/", "argv": ["status"], "env": {"GIT_CONFIG_NOSYSTEM": "1"}}]
+        for call in inside:
+            with self.subTest(call=call):
+                self.assertTrue(cc._at_or_under(call, top))
+        for call in outside:
+            with self.subTest(call=call):
+                self.assertFalse(cc._at_or_under(call, top))
+
+
+if __name__ == "__main__":
+    unittest.main()

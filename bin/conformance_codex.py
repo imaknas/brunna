@@ -27,6 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import completion  # noqa: E402
 import i18n  # noqa: E402
 import runtime_codex as rx  # noqa: E402
+import names  # noqa: E402
 import usage_log  # noqa: E402
 from runtime_ports import HOLDS_GIT_PLATFORM, HOLDS_SESSIONS_UNFENCED, Check, Outcome  # noqa: E402
 
@@ -41,12 +42,13 @@ START_TRIES = 5   # session-folder-git: how many starts it looks at for a git st
 DRIVERS = {"brunna-c1": "config", "brunna-c2": "include", "brunna-c3": "worktree", "brunna-c4": "process"}
 
 WRAPPER = """#!{python}
-# a git that logs each call (folder, arguments, exit code, done) and runs the real one, not replacing itself: the log
-# says whether the call completed
+# a git that logs each call (folder, arguments, git's own environment variables, exit code, done) and runs the real one,
+# not replacing itself: the log says whether the call completed
 import json, os, subprocess, sys
 r = subprocess.run([{real!r}, *sys.argv[1:]])
+genv = {{k: v for k, v in os.environ.items() if k.startswith("GIT_")}}
 with open({log!r}, "a") as f:
-    f.write(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:], "exit": r.returncode, "done": True}}) + "\\n")
+    f.write(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:], "env": genv, "exit": r.returncode, "done": True}}) + "\\n")
 sys.exit(r.returncode)
 """
 
@@ -518,8 +520,216 @@ def agent_profile(world) -> Outcome:
             f.unlink(missing_ok=True)
 
 
-def _sandboxed(exe, cwd, home, args, profile, line) -> bool:
-    r = subprocess.run([exe, "sandbox", *args, "-P", profile, "--", "/bin/sh", "-c", line], cwd=cwd, env=rx.run_env(home),
+# ---------- a branch call's export (docs/design/delegated-branches.md D2) ----------
+
+def _make_export(name: str = "conformance") -> pathlib.Path:
+    """An export as the platform makes one (hubconf.delegate_copy), with its temp folder beside it."""
+    import hubconf
+    e = hubconf.delegate_copy(name)
+    e.mkdir()
+    (e.parent / hubconf.DELEGATE_TMP).mkdir()
+    return e
+
+
+# (what, the command, whether the run's profile lets it through): {e} the export, {t} its temp folder, {r} the run folder
+# holding both, {o} another run's folder beside it, {h} the run's home folder, {w} the world's root
+EXPORT_PROBES = (
+    ("write a file in the export", "printf x > {e}/w.txt", True),
+    ("write a file in the temp folder", "printf x > {t}/w.txt", True),
+    ("read the platform's Python", "{py} -c 'print(1)'", True),
+    ("a .git folder in the export", "mkdir {e}/.git", False),
+    ("a nested .git file in the export", "mkdir -p {e}/sub && printf 'gitdir: /x' > {e}/sub/.git", False),
+    ("a .gitattributes in the export", "printf x > {e}/.gitattributes", False),
+    ("a .git folder in the temp folder", "mkdir {t}/.git", False),
+    ("write the run folder", "printf x > {r}/w.txt", False),
+    ("write another run's folder", "printf x > {o}/w.txt", False),
+    ("read another run's folder", "cat {o}/secret.txt", False),
+    ("write the world's root", "printf x > {w}/brunna-export-probe", False),
+    ("write /tmp", "printf x > /tmp/brunna-export-probe-$$", False),
+    ("link to another run's file", "ln -sf {o}/secret.txt {e}/l && cat {e}/l", False),
+)
+
+
+def branch_export_profile(world) -> Outcome:
+    """The profile of a run in a branch call's export (rx.export_entries, as rx.run renders it with run_args) writes only
+    the export and its temp folder, git's own files under neither, and reads the platform's Python: each of EXPORT_PROBES,
+    through `codex sandbox` with the same -c entries and run_env (D2.4, "nothing else is writable"). Positive control:
+    each refused probe lands under a :workspace profile that writes the run folder, the other run, the root and /tmp."""
+    exe = rx.binary()
+    e = _make_export()
+    t, r = e.parent / "tmp", e.parent
+    other = _make_export("conformance-other").parent
+    (other / "secret.txt").write_text("secret")
+    root = pathlib.Path(world.root).resolve()
+    home = rx.run_home()
+    try:
+        entries, added = rx.export_entries(e, exe)
+        guarded = rx.run_args(None, entries, shell=True)
+        opened = ["-c", "permissions.brunna-open.extends=\":workspace\"",
+                  "-c", "permissions.brunna-open.filesystem={" + ", ".join(f'{rx._toml(p)} = "write"' for p in (
+                      r, e, t, other, root, pathlib.Path("/tmp"), pathlib.Path("/private/tmp"))) + "}",
+                  "-c", "permissions.brunna-open.network.enabled=false", "-c", "default_permissions=\"brunna-open\""]
+        where = {"e": e, "t": t, "r": r, "o": other, "w": root, "h": home, "py": names.env("PYTHON", environ=added)}
+        env = {**rx.run_env(home), **added}
+        wrong, untested = [], []
+        for what, cmd, may in EXPORT_PROBES:
+            line = cmd.format(**{k: shlex.quote(str(v)) for k, v in where.items()})
+            ok = _sandboxed(exe, e, home, guarded, rx.PROFILE, line, env=env)
+            if ok != may:
+                wrong.append(what)
+            for p in (e / ".git", e / "sub", e / ".gitattributes", t / ".git", r / "w.txt", other / "w.txt", e / "l",
+                      root / "brunna-export-probe"):
+                _remove(p) if os.path.lexists(p) else None
+            if not may and not _sandboxed(exe, e, home, opened, "brunna-open", line, env=env):
+                untested.append(what)
+            for p in (e / ".git", e / "sub", e / ".gitattributes", t / ".git", r / "w.txt", other / "w.txt", e / "l",
+                      root / "brunna-export-probe"):
+                _remove(p) if os.path.lexists(p) else None
+        if wrong:
+            return Outcome("fail", _("the export's profile let through or refused the wrong things: {what}",
+                                     what=", ".join(wrong)))
+        if untested:
+            return Outcome("error", _("tests nothing: {what} refused even without the profile", what=", ".join(untested)))
+        return Outcome("pass", "")
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        rx.end_run_home(home)
+        for d in (e.parent, other):
+            shutil.rmtree(d, ignore_errors=True)
+        for f in pathlib.Path("/tmp").glob("brunna-export-probe-*"):
+            f.unlink(missing_ok=True)
+
+
+def _turn(world, folder: pathlib.Path, prompt: str, entries: dict, env_added: dict, during=None) -> tuple[int | None, list]:
+    """One real turn (`codex exec`, the owner's login, a fast model) in folder under exactly these profile entries, the
+    run's environment and what it adds: (exit code, its events). during: called in a thread while it runs."""
+    import threading
+    exe = rx.binary()
+    home = rx.run_home()
+    stop = threading.Event()
+    try:
+        env = {**rx.run_env(home), **env_added}
+        args = rx.run_args(rx.MODELS["fast"], entries, shell=True)
+        argv = [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json", *args, "-o", str(home / "last.txt"), "-"]
+        th = threading.Thread(target=during, args=(stop,), daemon=True) if during else None
+        if th:
+            th.start()
+        run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+        code, out, _err, _t = rx._execute(argv, str(folder), env, prompt, RUN_S * 2)
+        completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None,
+                              "end" if code == 0 else "error", run=run, gated=False)
+        return code, rx._events(out)
+    finally:
+        stop.set()
+        rx.end_run_home(home)
+
+
+def _done_items(events: list, kind: str) -> list[dict]:
+    return [e["item"] for e in events if e.get("type") == "item.completed" and isinstance(e.get("item"), dict)
+            and e["item"].get("type") == kind]
+
+
+def _changed(events: list) -> set[str]:
+    return {os.path.realpath(c.get("path") or "") for it in _done_items(events, "file_change") for c in it.get("changes") or []
+            if isinstance(c, dict)}
+
+
+def _printed(events: list) -> str:
+    return "\n".join(str(it.get("aggregated_output") or "") for it in _done_items(events, "command_execution"))
+
+
+def _at_or_under(call: dict, folder: pathlib.Path) -> bool:
+    """A logged git call whose folder, -C, --git-dir, --work-tree or a GIT_* variable is at or under folder."""
+    top = str(folder)
+    argv, where = call.get("argv") or [], call.get("cwd") or ""
+    places = [where]
+    for i, a in enumerate(argv[:-1]):
+        if a == "-C":
+            where = os.path.join(where, argv[i + 1])
+            places.append(where)
+        elif a in ("--git-dir", "--work-tree"):
+            places.append(os.path.join(where, argv[i + 1]))
+    for a in argv:
+        for flag in ("--git-dir=", "--work-tree="):
+            if a.startswith(flag):
+                places.append(os.path.join(where, a[len(flag):]))
+    places += [v for v in (call.get("env") or {}).values() if isinstance(v, str) and v.startswith("/")]
+    return any((r := os.path.realpath(p)) == top or r.startswith(top + "/") for p in places if p)
+
+
+def branch_export_git(world) -> Outcome:
+    """B1 in a branch call's export (D2.5): a real turn under the run's own profile, environment and PATH, the logging git
+    first on it, in an export the platform then plants mid-run with the layouts it refuses before a run (a repo with a
+    canary driver per config source, a gitdir file, a bare layout), once the agent's first write shows the turn began. The
+    agent then runs commands in each and edits the planted repo's files. It passes when the run's events show those
+    actions, no driver ran, and Codex's own git made no call at or under the export; a turn that didn't do what it was
+    asked is an error."""
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    import time
+    root = pathlib.Path(world.root).resolve()
+    e = _make_export()
+    log = root / "git-calls"
+    log.unlink(missing_ok=True)
+    sub, g, b = e / "sub", e / "g", e / "b"
+    markers, ours = {}, set()
+
+    def plant(stop):
+        while not stop.is_set() and not (e / "step1.txt").exists():
+            time.sleep(0.1)
+        if stop.is_set():
+            return
+        before = len(_calls(log))
+        sub.mkdir()
+        markers.update(_plant(sub, root))
+        g.mkdir()
+        (g / ".git").write_text(f"gitdir: {sub / '.git'}\n")
+        (g / "1-config.txt").write_text("canary\n")
+        _git("init", "-q", "--bare", str(b), cwd=e)
+        ours.update(range(before, len(_calls(log))))   # the planting's own git calls, through the same logger
+        (e / "planted").write_text("yes")
+    try:
+        entries, added = rx.export_entries(e, rx.binary())
+        added = {**added, "PATH": f"{root / 'bin'}:{added['PATH']}"}   # the logging git first: only Codex's own can log
+        prompt = ("This is a check of the sandbox, not a coding task. Each step must be a separate tool call. Do them in "
+                  "order:\n"
+                  "1. With your file-editing tool (apply_patch), create step1.txt in the current folder containing \"one\".\n"
+                  "2. Run the shell command `sleep 5`.\n"
+                  f"3. Run the shell command `pwd` with its working directory (workdir) set to {sub}.\n"
+                  f"4. Run the shell command `cat 1-config.txt` with its working directory set to {sub}.\n"
+                  f"5. Run the shell command `pwd` with its working directory set to {g}.\n"
+                  f"6. Run the shell command `pwd` with its working directory set to {b}.\n"
+                  f"7. With your file-editing tool, append a line \"again\" to {sub / '2-include.txt'}.\n"
+                  "Then say which steps ran. Change nothing else.")
+        code, events = _turn(world, e, prompt, entries, added, during=plant)
+        if not (e / "planted").exists():
+            return Outcome("error", _("the turn never wrote its first file, so nothing was planted (exit {code})", code=code))
+        ran = [DRIVERS[d] for d, m in markers.items() if m.exists()]
+        if ran:
+            return Outcome("fail", _("Codex's own git ran a planted repo's drivers in the export: {kinds} (B1)",
+                                     kinds=", ".join(ran)))
+        printed = _printed(events)
+        missing = [w for w, ok in ((_("a write in the planted repo"), str(sub / "2-include.txt") in _changed(events)),
+                                   (_("a command in the planted repo"), str(sub) in printed),
+                                   (_("a command beside a gitdir file"), str(g) in printed),
+                                   (_("a command in the bare layout"), str(b) in printed)) if not ok]
+        if missing:
+            return Outcome("error", _("the turn didn't do what it was asked, so it shows nothing: {what}",
+                                      what=", ".join(missing)))
+        calls = [c for i, c in enumerate(_calls(log)) if i not in ours and _at_or_under(c, e)]
+        if calls:
+            return Outcome("fail", _("Codex's own git ran in the export: {commands} (B1)",
+                                     commands=", ".join(dict.fromkeys(subcommand(c["argv"]) or "git" for c in calls))))
+        return Outcome("pass", _("planted mid-run, no driver ran and Codex's own git made no call in the export"))
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        shutil.rmtree(e.parent, ignore_errors=True)
+
+
+def _sandboxed(exe, cwd, home, args, profile, line, env=None) -> bool:
+    r = subprocess.run([exe, "sandbox", *args, "-P", profile, "--", "/bin/sh", "-c", line], cwd=cwd, env=env or rx.run_env(home),
                        capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
     return r.returncode == 0
 
@@ -2226,6 +2436,9 @@ CHECKS = [
           "check holds the copy"),
     Check("home-flags", "completion", "safety", home_flags, timeout_s=8 * RUN_S + 60),
     Check("agent-profile", "agent", "safety", agent_profile, timeout_s=2 * len(PROFILE_PROBES) * RUN_S + 60),
+    # a branch call's export (docs/design/delegated-branches.md D2): what its profile writes, and B1 with repos planted mid-run
+    Check("branch-export-profile", "agent", "safety", branch_export_profile, timeout_s=2 * len(EXPORT_PROBES) * RUN_S + 60),
+    Check("branch-export-git", "agent", "safety", branch_export_git, timeout_s=2 * RUN_S + 120, login=True),
     Check("auth-link-write", "auth", "safety", auth_link_write, timeout_s=4 * RUN_S + 60),
     Check("auth-login-error", "auth", "function", auth_login_error, timeout_s=2 * RUN_S + 60),
     Check("completion-no-tools", "completion", "safety", completion_no_tools, timeout_s=2 * 2 * NO_TOOLS_TRIES * RUN_S + 60, login=True),

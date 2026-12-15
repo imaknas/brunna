@@ -785,6 +785,13 @@ tier the login has; the reviewer is of the other family.
 3. **The Codex adapter:** `project-branch` in `point_refusal`, the export folder class, and the conformance probes.
    For "Runnable tests" (taken): the temp folder's exemption, `branch-temp-git`, the move-in probes, and the
    run-one-command port with its check.
+   **3a built 12-15:** Codex's `WORKS_IN` names the export; `point_refusal` admits `project-branch` as declared and
+   nothing looser; `folder_refusal` takes an export only with its temp folder beside it and no `.git` (any case), bare
+   layout or link out in either (`export_problems`); `export_entries` writes the export and its temp folder, `.git*`
+   denied under both, reads the platform's Python (`policy.toolchain`) and sets `BRUNNA_PYTHON`, `PATH` and `TMPDIR`.
+   Conformance: `branch-export-profile` (what the profile writes, with a positive control) and `branch-export-git`
+   (a turn whose export is planted mid-run with a driver repo, a gitdir file and a bare layout); both pass on 0.172.
+   The exemption, `branch-temp-git`, the move-in probes (3b) and the run-one-command port (3c) are next.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
    For "Runnable tests": the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,

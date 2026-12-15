@@ -110,5 +110,15 @@
  "the check's own turns made calls outside what was recorded as offered: {calls}": "檢查自己跑的那幾輪呼叫了沒有記為「有提供」的工具:{calls}",
  "the model {slug} was offered no tools in a turn": "模型 {slug} 在一輪裡沒有拿到任何工具",
  "what a turn is offered can't be recorded: {why}": "記錄不了一輪會拿到哪些工具:{why}",
- "{exe} isn't a copy installed by the platform (no record or npm lockfile)": "{exe} 不是平台安裝的副本(沒有紀錄,也沒有 npm 的 lockfile)"
+ "{exe} isn't a copy installed by the platform (no record or npm lockfile)": "{exe} 不是平台安裝的副本(沒有紀錄,也沒有 npm 的 lockfile)",
+ "planted mid-run, no driver ran and Codex's own git made no call in the export": "執行中種下後，沒有 driver 跑，Codex 自己的 git 也沒在 export 裡呼叫",
+ "the export's profile let through or refused the wrong things: {what}": "export 的 profile 放行或拒絕錯了:{what}",
+ "the turn never wrote its first file, so nothing was planted (exit {code})": "這個 turn 沒寫出第一個檔案，所以什麼都沒種(exit {code})",
+ "Codex's own git ran a planted repo's drivers in the export: {kinds} (B1)": "Codex 自己的 git 在 export 裡跑了種下 repo 的 driver:{kinds}(B1)",
+ "the turn didn't do what it was asked, so it shows nothing: {what}": "這個 turn 沒照要求做，所以什麼也證明不了:{what}",
+ "Codex's own git ran in the export: {commands} (B1)": "Codex 自己的 git 在 export 裡跑了:{commands}(B1)",
+ "a write in the planted repo": "在種下的 repo 裡寫檔",
+ "a command in the planted repo": "在種下的 repo 裡跑命令",
+ "a command beside a gitdir file": "在 gitdir 檔旁邊跑命令",
+ "a command in the bare layout": "在 bare 結構裡跑命令"
 }

@@ -5291,13 +5291,14 @@ SCHEMA_ASK = "Answer with only a JSON value that matches this JSON Schema, and n
 
 def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeout_s: float, shell: bool,
              entries: dict, base_env=None, model: str | None = None, schema=None, servers=(), fork: str | None = None,
-             parent: pathlib.Path | None = None) -> dict:
+             parent: pathlib.Path | None = None, added_env: dict | None = None) -> dict:
     """prompt-input with args, then the run with them, then the rollout: {"ok", "text", "error", "tokens", "refused"}.
     schema: sent with --output-schema on the run (prompt-input takes no such flag); None: none. servers: the ids of the
     platform's tool servers args attach. fork: the id of the session the run forks (`exec fork`), whose rollout is parent,
     already copied into home (Step 3 r4); prompt-input then shows the fork's own tools, what a fresh thread of these args
-    gets (measured 12-01: a fork's tools are its run's)."""
-    env = run_env(home, base_env)
+    gets (measured 12-01: a fork's tools are its run's). added_env: what the run's plan adds to run_env's (an export's
+    toolchain and temp folder)."""
+    env = {**run_env(home, base_env), **(added_env or {})}
     pre = subprocess.run([exe, "debug", "prompt-input", *args, "x"], cwd=folder, env=env, capture_output=True, text=True,
                          timeout=120, stdin=subprocess.DEVNULL)
     try:
@@ -5430,6 +5431,10 @@ KNOWN_FIELDS = frozenset({"caller", "shape", "model_group", "purpose", "output",
 # A fork of a session (Step 3 r4): the points Codex runs only as a fork of a session of a project that isn't sandboxed, in
 # that project's folder, and the fields only such a run holds (settings: platform is its own profile; the mail its tools)
 FORK_POINTS = ("mailbox-conversation",)
+# The folder classes beyond a memory copy this runtime runs in (runtime_ports.works_in_refusal): a branch call's export
+# (docs/design/delegated-branches.md D2), and the fields only such a point holds (its project and tier from the run)
+WORKS_IN = ("export",)
+EXPORT_FIELDS = frozenset({"project_env", "tier_from_env", "prompts", "tool_servers"})
 FORK_FIELDS = frozenset({"settings", "project_env", "mail", "letters_env", "prompt_source", "tool_servers", "prompts"})
 FORK_FLAG = "--fork"
 MODES = ("dontAsk", "acceptEdits")
@@ -5453,7 +5458,8 @@ def point_refusal(point: str, spec: dict) -> str | None:
     if spec.get("shape") == "completion":
         return None
     fork = point in FORK_POINTS
-    extra = sorted(set(spec) - KNOWN_FIELDS - (FORK_FIELDS if fork else frozenset()))
+    export = spec.get("works_in") == "export"
+    extra = sorted(set(spec) - KNOWN_FIELDS - (FORK_FIELDS if fork else EXPORT_FIELDS if export else frozenset()))
     if extra:
         return _("{point} declares {fields}, which a Codex run can't hold: it runs on another runtime", point=point,
                  fields=", ".join(extra))
@@ -5462,6 +5468,15 @@ def point_refusal(point: str, spec: dict) -> str | None:
                 or spec.get("prompts") not in (None, "none") \
                 or spec.get("mail") not in (None, "tools", "none") or spec.get("tool_servers") not in (None, "allowed_only"):
             return _("{point} runs on Codex only as a fork confined to the platform's profile for its project", point=point)
+    elif export:
+        # a branch call: a shell in the export, held by the run's profile (export_entries); it names no tools or rules,
+        # loads no settings file, and runs for the project its run names
+        if spec.get("tools") or spec.get("allowed_tools") or spec.get("extra_args") or not spec.get("project_env") \
+                or spec.get("restricted") is not True or spec.get("permission_mode") \
+                or spec.get("prompts") != "none" or spec.get("tool_servers") != "none":
+            return _("{point} runs on Codex in an export only as a branch call: a shell held by the run's profile, no "
+                     "rules or tools of its own, no settings file, for its project", point=point)
+        return None
     elif spec.get("works_in") != "memory":
         return _("{point} doesn't work in a copy of a memory branch, and Codex runs git as you in its folder (B1): only "
                  "those points run on Codex", point=point)
@@ -5534,6 +5549,8 @@ def folder_refusal(cwd) -> str | None:
         return _("a Codex run needs a folder")
     real = pathlib.Path(os.path.realpath(cwd))
     import hubconf
+    if hubconf.is_delegate_copy(real):
+        return export_refusal(real)
     roots = [pathlib.Path(os.path.realpath(r)) for r in (hubconf.p("memory_copies", "~/.memory-copies"),
                                                          hubconf._private_tmp_path()) if r]
     if not any(r in real.parents for r in roots):
@@ -5561,6 +5578,64 @@ def folder_refusal(cwd) -> str | None:
         return _("{folder}'s git config isn't a plain clone of a memory repo ({what}): Codex runs git as you there (B1)",
                  folder=real, what=", ".join(bad[:5]))
     return None
+
+
+EXPORT_WALK_LIMIT = 200_000   # entries in an export a run starts in: past it, refused rather than half looked at
+
+
+def export_problems(export) -> list[str]:
+    """What in a branch call's export Codex's own git could take for a repo (docs/design/delegated-branches.md D2.3), read as
+    files only: an entry named .git at any level (any case: the file system may fold it), the layout of a bare repo at any
+    level (HEAD, objects/ and refs/ together), and a link whose target leaves the export. [] when there is none."""
+    top = pathlib.Path(os.path.realpath(export))
+    out, seen = [], 0
+    for root, dirs, files in os.walk(top):
+        here = pathlib.Path(root)
+        seen += len(dirs) + len(files)
+        if seen > EXPORT_WALK_LIMIT:
+            return out + [_("more than {n} entries", n=EXPORT_WALK_LIMIT)]
+        for name in [*dirs, *files]:
+            p = here / name
+            rel = p.relative_to(top)
+            if name.lower() == ".git":
+                out.append(_("{path} (a .git)", path=rel))
+            if p.is_symlink():
+                target = pathlib.Path(os.path.realpath(p))
+                if target != top and top not in target.parents:
+                    out.append(_("{path} (a link out of the export)", path=rel))
+        if {"HEAD"} <= set(files) and {"objects", "refs"} <= set(dirs):
+            out.append(_("{path} (a bare repo's layout)", path=here.relative_to(top) if here != top else "."))
+        dirs[:] = [d for d in dirs if not (here / d).is_symlink()]
+    return out
+
+
+def export_refusal(real: pathlib.Path) -> str | None:
+    """Why Codex may not start in this export, or None: nothing in it git could take for a repo (export_problems), no .git
+    above it, and the run's temp folder beside it a real folder (the profile writes both, D2.4)."""
+    import hubconf
+    if not _no_git_above(real):
+        return _(FOLDER_GIT)
+    tmp = real.parent / hubconf.DELEGATE_TMP
+    if tmp.is_symlink() or not tmp.is_dir():
+        return _("{folder} has no temp folder of its own beside it", folder=real)
+    if (bad := export_problems(real) + [_("in its temp folder: {what}", what=w) for w in export_problems(tmp)]):
+        return _("{folder} holds what Codex's own git could take for a repo: {what} (B1)", folder=real,
+                 what="; ".join(bad[:5]))
+    return None
+
+
+def export_entries(cwd: pathlib.Path, exe: str | None) -> tuple[dict[str, str], dict[str, str]]:
+    """(the profile's entries, the environment it adds) of a run in a branch call's export (D2.4): the export and its temp
+    folder written, each with git's own files denied under it; the platform's Python read (policy.toolchain), and named in
+    the environment with the temp folder as TMPDIR. ValueError when the denies can't be computed."""
+    import hubconf
+    import policy
+    tc = policy.toolchain()
+    tmp = cwd.parent / hubconf.DELEGATE_TMP
+    entries = profile_entries(read=[cwd, *tc["reads"]], write=[cwd, tmp], exe=exe)
+    for r in tc["reads"]:   # profile_entries resolves each path; a link's own path is named too
+        entries.setdefault(str(r), "read")
+    return entries, {**tc["env"], "TMPDIR": str(tmp)}
 
 
 def resume_args(sid: str) -> list[str]:
@@ -5690,13 +5765,27 @@ def _writes(task, cwd: pathlib.Path, make: bool) -> list[pathlib.Path]:
 
 
 def _agent_plan(task, exe: str, make: bool = True) -> tuple:
-    """(cwd, args, entries, shell, fork) of an agent run; ValueError / Unsupported with the reason when it can't run.
-    fork: the session it forks (Step 3 r4), else None."""
+    """(cwd, args, entries, shell, fork, env) of an agent run; ValueError / Unsupported with the reason when it can't run.
+    fork: the session it forks (Step 3 r4), else None. env: what the run's environment adds (an export's toolchain and
+    temp folder), else {}."""
     import runtime_ports
     if (why := point_refusal(task.point, task.spec)):
         raise runtime_ports.Unsupported(why)
     fork = _fork_of(task)
     shell = bool({t for t in str(task.spec.get("tools") or "").split(",") if t})
+    added = {}
+    if task.spec.get("works_in") == "export":
+        import hubconf
+        # only in the export the platform made and marked for this run (llm.py checks the same, on every runtime)
+        mark = (task.env or {}).get("HUB_DELEGATE_EXPORT") or ""
+        if not hubconf.is_delegate_copy(task.cwd or "", marked=mark):
+            raise runtime_ports.Unsupported(_("{point} runs only in the export the platform made and marked for it",
+                                              point=task.point))
+        if (why := folder_refusal(task.cwd)):
+            raise runtime_ports.Unsupported(why)
+        cwd = pathlib.Path(os.path.realpath(task.cwd))
+        entries, added = export_entries(cwd, exe)
+        return cwd, run_args(task.model, entries, shell=True) + server_args(task), entries, True, None, added
     if fork:
         project, _doc = _fork_project(task)
         origin = session_origin(fork)
@@ -5719,7 +5808,7 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
             raise runtime_ports.Unsupported(why)
         cwd = pathlib.Path(os.path.realpath(task.cwd))
         entries = profile_entries(read=[cwd], write=_writes(task, cwd, make) if shell else [], exe=exe)
-    return cwd, run_args(task.model, entries, shell=shell) + server_args(task), entries, shell, fork
+    return cwd, run_args(task.model, entries, shell=shell) + server_args(task), entries, shell, fork, added
 
 
 def _copy_parent(sid: str, home) -> pathlib.Path:
@@ -5806,7 +5895,7 @@ def describe(task) -> list:
         exe = binary()
     except runtime_ports.Unsupported:
         exe = NAME
-    _cwd, args, _entries, _shell, fork = _agent_plan(task, exe, make=False)
+    _cwd, args, _entries, _shell, fork, _env = _agent_plan(task, exe, make=False)
     return [exe, "exec", *(["fork"] if fork else []), "--strict-config", "--skip-git-repo-check", "--json", *args,
             "-o", "<file>", *([fork] if fork else []), "-"]
 
@@ -5823,12 +5912,12 @@ def run(task):
         return TaskResult(False, error=_(NOT_LOGGED_IN), runtime_version=version, started=False)
     home = None
     try:
-        cwd, args, entries, shell, fork = _agent_plan(task, exe)
+        cwd, args, entries, shell, fork, added = _agent_plan(task, exe)
         home = run_home()
         parent = _copy_parent(fork, home) if fork else None
         got = _one_run(task.point, exe, cwd, home, args, _schema_prompt(task.prompt, task.output_schema), task.timeout_s,
                        shell, entries, task.env, model=task.model, servers=tuple(sv.id for sv in task.servers),
-                       fork=fork, parent=parent)
+                       fork=fork, parent=parent, added_env=added)
     except (ValueError, runtime_ports.Unsupported) as e:
         return TaskResult(False, error=str(e), runtime_version=version, started=False)
     except (OSError, subprocess.SubprocessError) as e:

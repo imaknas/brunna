@@ -135,11 +135,13 @@ class Through(unittest.TestCase):
                           "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile",
                           "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
-                         ["home-flags", "agent-profile", "auth-link-write", "completion-no-tools", "session-turn-git",
+                         ["home-flags", "agent-profile", "branch-export-profile", "branch-export-git", "auth-link-write",
+                          "completion-no-tools", "session-turn-git",
                           "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile",
                           "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
-                         ["completion-no-tools", "completion-schemas", "agent-result", "agent-models", "session-status",
+                         ["branch-export-git", "completion-no-tools", "completion-schemas", "agent-result", "agent-models",
+                          "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",
                       "lifecycle-hooks"],
                          "every check that needs a model call is a login check")
