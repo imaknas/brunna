@@ -915,14 +915,29 @@ tier the login has; the reviewer is of the other family.
    `PYTHONPATH`, and `bin/lint` finds ruff beside the interpreter; this profile denies no whole home folder, so the
    venv's link chain resolves.
 
-   **Measured 12-15: brunna's own tiers on main, under the profile.** `lint` passes. `static` fails only on the
-   harness's own leak check (`/bin/ps` is setuid and never runs in a sandbox). `full`: 6652 tests in 753 s, 342
-   failures and 357 errors in 82 modules. Most are brunna's own sandbox tests, which start `sandbox-exec` inside it
-   (`sandbox_apply: Operation not permitted`, 206 times), then `/bin/ps`, and writes outside the two folders. Every
-   git call also went through `/usr/bin/git`, Apple's shim, which ran `xcodebuild -license check` each time and
-   slowed `test_platform_push` to minutes. So with D4's rule as written, a tier that fails on the base isn't used,
-   and every brunna result would come back "not tested". Whether to grade by test instead is the owner's (asked
-   12-15).
+   **Measured 12-15: brunna's own tiers on main, under the profile, in the tier's environment** (the runner's PATH,
+   git past Apple's shim). `lint` passes. `static` fails only on the harness's own leak check (`/bin/ps` is setuid and
+   never runs in a sandbox). `full`: 6652 tests in 326 s, 323 failures and 357 errors in about 77 modules. The causes
+   are what brunna tests: its sandbox tests start `sandbox-exec` or `sandboxed-run` inside it (refused: no nested
+   Seatbelt), its disk and process checks run `/bin/ps` or `hdiutil`, and several write or read where only a project's
+   own sandbox may. A first run with the profile's own PATH took 753 s: Apple's `/usr/bin/git` shim wrote its cache in
+   the user's temp folder, refused, on every call; the Seatbelt adapter now puts the git it stands for first
+   (`seatbelt.test_env`). With D4's rule as written (a tier that fails on the base isn't used), every brunna result
+   would come back "not tested"; grading by test is the owner's (asked 12-15, default: by test).
+
+   **The report** (built 12-15, for grading by test and for the baseline): `bin/run-tests` with `TEST_REPORT` writes
+   a JUnit report naming every test, passes included (each item runs through `bin/unittest_outcomes.py`, whose output
+   is unittest's own), an item that named no test as its own error, and the run's checks (leaks, the real agent) as a
+   suite of their own. `delegate.report` reads one under D3's rules (no link on any component, a regular file within a
+   size limit, a DTD refused, test ids from a strict set), and `delegate.grade` compares base and result: a test
+   counts as passed only where the result's report says so; one bad in the result and not in the base regressed; one
+   that passed in the base and is gone is listed.
+
+   **Open for the grading (found 12-15):** the tests are the agent's code, run in a test export they can write. A test
+   can rewrite another module's test file before it runs, which `tests_changed` (the commit's diff) never shows, and
+   any test can fake its own process's outcomes. Holding the harness read-only doesn't reach either. What the grading
+   step does about it (the test export read-only but for its temp folder, with a tier declaring what it writes; or the
+   tests' files compared after each tier with the commit) is decided with it, before a grade counts.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.
