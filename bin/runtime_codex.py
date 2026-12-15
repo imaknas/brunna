@@ -5892,6 +5892,12 @@ def _export_plan(cwd, env, exe, what: str) -> tuple:
     kept = temp_git_refusal(exe)
     real = pathlib.Path(os.path.realpath(cwd))
     entries, shell_env = export_entries(real, exe, temp_git=kept is None)
+    import names
+    # what the platform marks its runs with (llm.py: a headless call, a confined one) reaches the tool shell too, as
+    # inherit core keeps nothing else: the mail commands' own refusals read them
+    for k in ("HUB_LLM_POINT", *names.env_names("CONFINED")):
+        if (env or {}).get(k):
+            shell_env[k] = env[k]
     return real, entries, shell_env, ((kept,) if kept else ())
 
 
@@ -5935,8 +5941,13 @@ def run_command(cwd, command: str, timeout_s: float, env: dict):
     exe, _copy = _run_copy()
     if (why := run_command_refusal(exe)):
         raise runtime_ports.Unsupported(why)
-    real, entries, shell_env, notes = _export_plan(cwd, env, exe, _("a command"))
-    code, text, timed = _sandbox_command(exe, real, entries, shell_env, command, timeout_s)
+    try:
+        real, entries, shell_env, notes = _export_plan(cwd, env, exe, _("a command"))
+        code, text, timed = _sandbox_command(exe, real, entries, shell_env, command, timeout_s)
+    except ValueError as e:
+        raise runtime_ports.Unsupported(str(e)) from e
+    except OSError as e:
+        raise runtime_ports.Unsupported(_("the command could not start: {error}", error=e.strerror or e)) from e
     return CommandResult(code, text, timed, notes)
 
 
@@ -5961,21 +5972,32 @@ def _sandbox_command(exe, cwd, entries: dict, shell_env: dict, command: str, tim
     try:
         argv = [exe, "sandbox", *run_args(None, entries, shell=True, shell_env=shell), "-P", PROFILE, "--",
                 user_shell(), "-c", command]
-        p = subprocess.Popen(argv, cwd=cwd, env={**run_env(home), **shell}, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-        try:
-            out, _err = p.communicate(timeout=timeout_s)
-            timed = False
-        except subprocess.TimeoutExpired:
+        # the output to a file, never a pipe: a process the command leaves behind (a test's server in a session of its
+        # own) would hold a pipe open past the command's end, and past its kill. Codex itself gets the run's own
+        # environment; the shell's comes through the policy (the temp folder is one the command writes)
+        log = pathlib.Path(home) / "command-output"
+        with open(log, "wb") as out:
+            p = subprocess.Popen(argv, cwd=cwd, env=run_env(home), stdout=out, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
             try:
-                os.killpg(p.pid, signal.SIGKILL)
+                p.wait(timeout=timeout_s)
+                timed = False
+            except subprocess.TimeoutExpired:
+                timed = True
+            try:
+                os.killpg(p.pid, signal.SIGKILL)   # what it left running goes with it, whether it ended or not
             except OSError:
                 pass
-            out, _err = p.communicate()
-            timed = True
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                timed = True
+        with open(log, "rb") as f:
+            f.seek(max(0, log.stat().st_size - COMMAND_TAIL))
+            text = f.read().decode("utf-8", "replace")
     finally:
         end_run_home(home)
-    return (None if timed else p.returncode), out.decode("utf-8", "replace")[-COMMAND_TAIL:], timed
+    return (None if timed else p.returncode), text, timed
 
 
 def _copy_parent(sid: str, home) -> pathlib.Path:

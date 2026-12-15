@@ -277,5 +277,6 @@
  "no checked copy of Codex to run a branch call on": "沒有檢查過的 Codex 可以跑 branch 呼叫",
  "no checked copy of Codex to run a command on": "沒有檢查過的 Codex 可以跑命令",
  "a command": "一個命令",
- "the Codex binary {path} has no pass of {check} recorded on the platform's code as it is now, so it runs no command for a branch call": "Codex binary {path} 在平台目前的程式碼上沒有記錄到 {check} 的 pass,所以不替 branch 呼叫跑命令"
+ "the Codex binary {path} has no pass of {check} recorded on the platform's code as it is now, so it runs no command for a branch call": "Codex binary {path} 在平台目前的程式碼上沒有記錄到 {check} 的 pass,所以不替 branch 呼叫跑命令",
+ "the command could not start: {error}": "命令啟動不了:{error}"
 }

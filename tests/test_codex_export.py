@@ -285,6 +285,53 @@ class RunCommand(Export):
         got = runtime_ports.run_command("codex", d, "sleep 30", 1, {"HUB_DELEGATE_EXPORT": str(d)})
         self.assertEqual((got.code, got.timed_out), (None, True))
 
+    def test_what_it_leaves_running_neither_holds_it_nor_outlives_it(self):
+        import runtime_ports
+        import time
+        self.ready()
+        d = self.export()
+        t0 = time.monotonic()
+        got = runtime_ports.run_command("codex", d, "(sleep 60 &) ; echo done", 20, {"HUB_DELEGATE_EXPORT": str(d)})
+        self.assertLess(time.monotonic() - t0, 15, "the left-behind sleep held nothing open")
+        self.assertEqual((got.code, got.timed_out, got.output.strip()), (0, False, "done"))
+
+    def test_the_platforms_marks_reach_the_shell_and_codex_keeps_its_own_temp(self):
+        import names
+        import runtime_ports
+        exe = self.ready()
+        d = self.export()
+        env = names.env_set({"HUB_DELEGATE_EXPORT": str(d), "HUB_LLM_POINT": "project-branch"}, "CONFINED", "1")
+        runtime_ports.run_command("codex", d, "true", 5, env)
+        call = [c for c in codex_fake.calls(exe) if c["argv"][:1] == ["sandbox"]][-1]
+        policy = next(a for a in call["argv"] if a.startswith("shell_environment_policy.set="))
+        self.assertIn('"HUB_LLM_POINT" = "project-branch"', policy)
+        self.assertTrue(any(f'"{n}" = "1"' in policy for n in names.env_names("CONFINED")))
+        self.assertNotEqual(call["env"].get("TMPDIR"), str(d.parent / hubconf.DELEGATE_TMP))
+
+    def test_an_export_git_could_take_for_a_repo_and_a_broken_profile_are_refused(self):
+        import runtime_ports
+        from unittest import mock
+        self.ready()
+        d = self.export()
+        (d / "sub" / ".git").mkdir(parents=True)
+        with self.assertRaises(runtime_ports.Unsupported):
+            runtime_ports.run_command("codex", d, "true", 5, {"HUB_DELEGATE_EXPORT": str(d)})
+        d = self.export()
+        with mock.patch.object(rx, "export_entries", side_effect=ValueError("no denies")), \
+                self.assertRaises(runtime_ports.Unsupported):
+            runtime_ports.run_command("codex", d, "true", 5, {"HUB_DELEGATE_EXPORT": str(d)})
+
+    def test_the_lifted_deny_reaches_the_port_too(self):
+        import runtime_ports
+        exe = self.ready()
+        record(exe, {rx.TEMP_GIT_CHECK: "pass"})
+        d = self.export()
+        got = runtime_ports.run_command("codex", d, "true", 5, {"HUB_DELEGATE_EXPORT": str(d)})
+        self.assertEqual(got.notes, ())
+        table = next(a for a in [c for c in codex_fake.calls(exe) if c["argv"][:1] == ["sandbox"]][-1]["argv"]
+                     if a.startswith("permissions.brunna-run.filesystem="))
+        self.assertNotIn(f'"{d.parent / hubconf.DELEGATE_TMP}/**/.git*"', table)
+
     def test_only_past_its_checks_and_in_the_marked_export(self):
         import runtime_ports
         self.login()
@@ -299,6 +346,14 @@ class RunCommand(Export):
         self.assertEqual([c for c in codex_fake.calls(exe) if c["argv"][:1] == ["sandbox"]], [])
         with self.assertRaises(runtime_ports.Unsupported):
             runtime_ports.run_command("none", d, "true", 5, {})
+
+
+class ShellSeen(unittest.TestCase):
+    def test_what_a_probe_printed(self):
+        import conformance_codex as cc
+        env, marks, shell = cc._shell_seen("shell:5.9\nenv:A=1\nenv:B=x=y\nnoise\nmark:write-export\nmark:end\n")
+        self.assertEqual((env, marks, shell), ({"A": "1", "B": "x=y"}, {"write-export", "end"}, "5.9"))
+        self.assertEqual(cc._shell_seen(""), ({}, set(), None))
 
 
 class GitCallMatcher(unittest.TestCase):

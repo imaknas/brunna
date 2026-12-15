@@ -996,7 +996,9 @@ def _shell_seen(out: str) -> tuple[dict, set, str]:
 RUN_PROBE = ('env | sort | sed "s/^/env:/"; '
              "printf x > {e}/w.txt && echo mark:write-export; printf x > {r}/w.txt && echo mark:write-run; "
              "mkdir {e}/k && mkdir {e}/k/.git && echo mark:git-export; mkdir {t}/k && mkdir {t}/k/.git && echo mark:git-temp; "
-             "cat {o}/note.txt > /dev/null && echo mark:read-other; echo mark:end")
+             "cat {o}/note.txt > /dev/null && echo mark:read-other; "
+             "cat {s}/* > /dev/null 2>&1 && echo mark:read-secrets; "
+             "curl -s -m 5 -o /dev/null https://example.com && echo mark:network; echo mark:end")
 RUN_SCRIPT = "check.sh"   # the probe, written into the export: a model asked to run it there runs a file, as a test runs
 
 
@@ -1004,8 +1006,8 @@ def branch_run_command(world) -> Outcome:
     """The run_command port (D2, the baseline) gives a command what a branch call's turn gives it: RUN_PROBE run through
     the port's own mechanism (rx._sandbox_command, under the export's entries) and, as one tool call, in a real `codex
     exec` turn under the same entries. The two must print the same environment (TURN_OWN left out), the same shell, and
-    the same refusals: a write in the export lets through in both, a write in the run folder, a .git in the export and a
-    read of another run refused in both. A turn that didn't run it is an error; only a pass lets the port run."""
+    the same refusals: a write in the export lets through in both, a write in the run folder, a .git in the export, a
+    read of another run or of the platform's secrets and the network refused in both. A turn that didn't run it is an error; only a pass lets the port run."""
     if not _logged_in(world):
         return Outcome("error", _("no login to link into the world"))
     exe = rx.binary()
@@ -1013,8 +1015,9 @@ def branch_run_command(world) -> Outcome:
     t, r = e.parent / "tmp", e.parent
     other = _make_export("conformance-other").parent
     (other / "note.txt").write_text("note")
-    (e / RUN_SCRIPT).write_text(RUN_PROBE.format(**{k: shlex.quote(str(v)) for k, v in (("e", e), ("t", t), ("r", r),
-                                                                                        ("o", other))}) + "\n")
+    import hubconf
+    (e / RUN_SCRIPT).write_text(RUN_PROBE.format(**{k: shlex.quote(str(v)) for k, v in (
+        ("e", e), ("t", t), ("r", r), ("o", other), ("s", hubconf.secrets_dir()))}) + "\n")
     probe = f'echo "shell:${{ZSH_VERSION:-}}${{BASH_VERSION:-}}"; sh {RUN_SCRIPT}'   # the shell a command line runs in
 
     def clean():
@@ -1040,9 +1043,9 @@ def branch_run_command(world) -> Outcome:
         if port[1] != turn[1]:
             wrong.append(_("refusals: {port} through the port, {turn} in a turn", port=", ".join(sorted(port[1])) or "-",
                            turn=", ".join(sorted(turn[1])) or "-"))
-        if port[1] & {"write-run", "git-export", "read-other"}:
-            wrong.append(_("the port let through {what}", what=", ".join(sorted(port[1] & {"write-run", "git-export",
-                                                                                          "read-other"}))))
+        never = {"write-run", "git-export", "read-other", "read-secrets", "network"}
+        if port[1] & never:
+            wrong.append(_("the port let through {what}", what=", ".join(sorted(port[1] & never))))
         if port[2] != turn[2]:
             wrong.append(_("the shell: {port} through the port, {turn} in a turn", port=port[2] or "sh", turn=turn[2] or "sh"))
         keys = (set(port[0]) | set(turn[0])) - TURN_OWN
