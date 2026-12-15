@@ -45,5 +45,6 @@
  "way to let only a sandboxed project's sessions write a folder (brunna push requests)": "只讓沙盒專案的 session 寫一個資料夾的方法(brunna push 請求)",
  "way to render its own settings for a sandboxed project's sessions": "為沙盒專案的 session 渲染它自己設定的方法",
  "session {sid} can't be resumed in the background": "session {sid} 不能在背景接著跑",
- "its adapter doesn't say whether the tool trusts the platform's hooks (user_untrusted): not supported": "它的 adapter 沒說這個工具是否信任平台的 hooks(user_untrusted):不支援"
+ "its adapter doesn't say whether the tool trusts the platform's hooks (user_untrusted): not supported": "它的 adapter 沒說這個工具是否信任平台的 hooks(user_untrusted):不支援",
+ "{point} works in a branch call's export, and runtime {name} can't run there; pin the call to a runtime that can (llm.points.<project>/<call>.runtime)": "{point} 在 branch 呼叫的 export 裡工作，而 runtime {name} 不能在那裡跑；把這個呼叫 pin 到能跑的 runtime(llm.points.<project>/<call>.runtime)"
 }

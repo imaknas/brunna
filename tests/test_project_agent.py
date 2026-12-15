@@ -141,7 +141,7 @@ class Call(unittest.TestCase):
         self.fake.set_billing("subscription")
         self.llm = load_llm()
         self.state, self.ws, self.rt = tmpdir(self), tmpdir(self), tmpdir(self)
-        self.failed = []
+        self.failed, self.loaded = [], []
         self.doc = {"name": "p", "paths": {"workspace": str(self.ws)}, "agents": {
             "research": {"tier": "strong", "allow": ["Edit(./data/log.md)"], "timeout": "45m"}}}
         for target, attr, value in ((completion, "USAGE", self.state / "llm-usage.jsonl"),
@@ -158,12 +158,16 @@ class Call(unittest.TestCase):
         out = io.StringIO()
         get = hubconf.get
         with mock.patch.dict(os.environ, {"AGENT_JOB_MAIL": "1", "LLM_AUTH": "subscription", **(env or {})}), \
-                mock.patch.object(runtime_ports, "load", lambda *a, **k: self.fake), \
+                mock.patch.object(runtime_ports, "load", self.load), \
                 mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {"p": self.doc}}), \
                 mock.patch.object(hubconf, "get", lambda k, d=None: (conf or {}).get(k, get(k, d))), \
                 contextlib.redirect_stdout(out):
             rc = self.llm.project_agent("p", name, req, str(cwd or self.ws))
         return rc, json.loads(out.getvalue())
+
+    def load(self, name=None, *a, **k):
+        self.loaded.append(name)
+        return self.fake
 
     def rows(self):
         f = self.completion.USAGE
@@ -239,6 +243,38 @@ class Call(unittest.TestCase):
         self.assertEqual(self.fake._ran[-1].model, "pinned")
         rc, _out = self.call({"prompt": "x"}, conf={"llm": {"points": {"project-agent": {"model": "point"}}}})
         self.assertEqual(self.fake._ran[-1].model, "point")
+
+    def test_the_owners_runtime_pin_is_per_call_else_the_points(self):
+        """llm.points.<project>/<name>.runtime chooses the runtime a call runs on (docs/design/delegated-branches.md
+        D1): the project names the work, the owner who does it"""
+        pins = {"p/research": {"runtime": "fake"}, "project-agent": {"runtime": "claude"}}
+        rc, out = self.call({"prompt": "x"}, conf={"llm": {"points": pins}})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.loaded[-1], "fake")
+        self.assertEqual(self.rows()[-1]["provider"], "fake")
+        rc, out = self.call({"prompt": "x"}, conf={"llm": {"points": {"project-agent": {"runtime": "fake"}}}})
+        self.assertEqual((rc, self.loaded[-1]), (0, "fake"))
+
+    def test_a_provider_pin_naming_the_calls_own_runtime_runs(self):
+        rc, out = self.call({"prompt": "x"}, conf={"llm": {"points": {
+            "p/research": {"runtime": "fake", "provider": "fake", "model": "m"}}}})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.fake._ran[-1].model, "m")
+
+    def test_a_runtime_pin_naming_no_runtime_is_refused_with_why(self):
+        rc, out = self.call({"prompt": "x"}, conf={"llm": {"points": {"p/research": {"runtime": "nosuch"}}}})
+        self.assertEqual(rc, 1)
+        self.assertIn("nosuch", out["llm_error"])
+        self.assertEqual(self.fake._ran, [])
+
+    def test_doctor_sees_the_runtime_a_call_runs_on(self):
+        """project_calls: a provider pin on an agent call is listed as refused unless it names the call's runtime"""
+        get = hubconf.get
+        conf = {"llm": {"points": {"p/research": {"runtime": "fake", "provider": "fake"}}}}
+        with mock.patch.object(hubconf, "projects", lambda: {"p": self.doc}), \
+                mock.patch.object(hubconf, "get", lambda k, d=None: conf.get(k, get(k, d))):
+            _calls, stale, agent_pins = self.llm.project_calls()
+        self.assertEqual((stale, agent_pins), ([], []))
 
     def test_rules_the_runtime_refuses(self):
         self.fake.set_rule_problems(["Edit(~/x) names a path that isn't relative to the run's folder"])

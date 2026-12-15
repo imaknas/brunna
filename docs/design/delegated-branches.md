@@ -776,7 +776,12 @@ tier the login has; the reviewer is of the other family.
 
 1. **Measure** (above), and 1b after a subscription. No platform code. The result is written here and decides steps 2
    onward.
-2. **Runtime pins:** `runtime:` in a call's pin chooses the runtime; the point `project-branch`.
+2. **Runtime pins:** `runtime:` in a call's pin chooses the runtime; the point `project-branch`. **Built 12-15:**
+   `llm.call_runtime` (the call's pin > the point's), used where a call runs and where doctor tells it; an unknown
+   runtime is refused with why. `project-branch` is declared `works_in: export`; `llm.py` runs such a point only on a
+   runtime whose `WORKS_IN` names it (`runtime_ports.works_in_refusal`, said by llm_ready too), only in the export
+   `hubconf.delegate_copy` made and the run's mark names, and only for a registered project that isn't sandboxed. No
+   runtime names it yet, so it runs nowhere until step 3.
 3. **The Codex adapter:** `project-branch` in `point_refusal`, the export folder class, and the conformance probes.
    For "Runnable tests" (taken): the temp folder's exemption, `branch-temp-git`, the move-in probes, and the
    run-one-command port with its check.

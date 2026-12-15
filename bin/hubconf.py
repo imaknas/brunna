@@ -366,6 +366,29 @@ def is_throwaway_copy(cwd, marked: str | None = None) -> bool:
         and real.parent.parent == pathlib.Path(os.path.realpath(_private_tmp_path()))
 
 
+DELEGATE_PREFIX = "hub-delegate-"   # with DELEGATE_LEAF: where a branch call's export is made, and how a runtime knows one
+DELEGATE_LEAF = "export"            # the export; its run's temp folder is DELEGATE_TMP beside it, never inside
+DELEGATE_TMP = "tmp"
+
+
+def delegate_copy(project: str) -> pathlib.Path:
+    """A path for a branch call's export, not made yet, in a run folder of its own in private_tmp
+    (docs/design/delegated-branches.md D2): <run folder>/export, with the run's temp folder at <run folder>/tmp. A prefix
+    of its own, so it is never taken for propose's throwaway copy."""
+    import tempfile
+    return pathlib.Path(tempfile.mkdtemp(prefix=f"{DELEGATE_PREFIX}{project}-", dir=private_tmp())).resolve() / DELEGATE_LEAF
+
+
+def is_delegate_copy(cwd, marked: str | None = None) -> bool:
+    """Whether this folder is where delegate_copy puts an export (by path only). marked: what the run's mark says (the platform
+    sets it when it makes the export), which then has to be this folder too; an empty mark is none."""
+    real = pathlib.Path(os.path.realpath(cwd))
+    if marked is not None and (not marked or os.path.realpath(marked) != str(real)):
+        return False
+    return real.name == DELEGATE_LEAF and real.parent.name.startswith(DELEGATE_PREFIX) \
+        and real.parent.parent == pathlib.Path(os.path.realpath(_private_tmp_path()))
+
+
 def session_address_file(session: str) -> pathlib.Path | None:
     """<session_addresses_dir>/<session>.json, or None when the id isn't a plain file name."""
     return session_file(session, "json")

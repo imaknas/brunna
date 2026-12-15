@@ -95,6 +95,27 @@ def point_runtime(point: str, spec: dict) -> str | None:
     return pin.get("runtime") or spec.get("runtime")
 
 
+def call_runtime(point: str, spec: dict, key: str | None = None) -> str | None:
+    """Which runtime a call runs on: the owner's pin on the call itself (`llm.points.<project>/<name>.runtime`, a
+    project's declared call run under a point that serves many; docs/design/delegated-branches.md D1) > the point's
+    (point_runtime). The project names the work; only the owner chooses who does it. Every place that tells or checks
+    the runtime of a call asks here, so doctor shows the one that runs."""
+    if key and key != point:
+        pins = (hubconf.get("llm") or {}).get("points") or {}
+        pin = pins.get(key) if isinstance(pins, dict) else None
+        if isinstance(pin, dict) and pin.get("runtime"):
+            return pin["runtime"]
+    return point_runtime(point, spec)
+
+
+def unknown_runtime(name: str | None) -> str | None:
+    """Why a runtime name a pin or declaration gives can't run (no such runtime), or None."""
+    import runtime_ports
+    if name and name not in runtime_ports.RUNTIMES:
+        return _("no runtime is called {name} (have: {have})", name=name, have=", ".join(sorted(runtime_ports.RUNTIMES)))
+    return None
+
+
 def model_for(point: str, spec: dict | None = None, cli: str | None = None, runtime: str | None = None,
               session: bool = False) -> str | None:
     """Which model this judgment point uses when handed to a runtime: computed only here for the whole platform
@@ -172,10 +193,11 @@ def project_calls() -> tuple[list[tuple[str, str, dict | None, str | None]], lis
                 calls.append((key, spec["model_group"], None, str(e)))
     pins = (hubconf.get("llm") or {}).get("points") or {}
     stale, agent_pins = [], []
-    rt = point_runtime(AGENT_POINT, points()["points"].get(AGENT_POINT) or {}) or runtime_ports.default_name()
+    agent_spec = points()["points"].get(AGENT_POINT) or {}
     for key in sorted(k for k in pins if isinstance(k, str) and "/" in k):
         proj, _sep, name = key.partition("/")
         doc = projects.get(proj) or {}
+        rt = call_runtime(AGENT_POINT, agent_spec, key) or runtime_ports.default_name()
         if name not in (doc.get("models") or {}) and name not in (doc.get("agents") or {}):
             stale.append(key)
         elif name not in (doc.get("models") or {}) and isinstance(pins[key], dict) \
@@ -293,7 +315,7 @@ def project_agent(project: str, name: str, request: pathlib.Path, cwd: str) -> i
         return fail(key, spec, _("the request needs a prompt, and a schema that is a JSON object if any"))
     import runtime_ports
     pin = ((hubconf.get("llm") or {}).get("points") or {}).get(key) or {}
-    rt_name = point_runtime(AGENT_POINT, spec) or runtime_ports.default_name()
+    rt_name = call_runtime(AGENT_POINT, spec, key) or runtime_ports.default_name()
     if isinstance(pin, dict) and pin.get("provider") not in (None, rt_name):
         # an agent call runs on the runtime: a provider pin (e.g. a local model) can't take it, and running it on the runtime
         # anyway would send the content where the owner pinned it away from
@@ -412,7 +434,14 @@ def run(a) -> int:
                 return 2
             return fail(key, spec, why)
         a.extra = extra
-    name = getattr(a, "runtime", None) or point_runtime(a.point, spec)
+    # the runtime: a session's own (--session) > the owner's pin on the call > the point's; every later step reads a.runtime
+    name = getattr(a, "runtime", None) or call_runtime(a.point, spec, key)
+    if (why := unknown_runtime(name)):
+        if getattr(a, "dry_run", False):
+            print(why, file=sys.stderr)
+            return 2
+        return fail(key, spec, why)
+    a.runtime = name
     # a call's own pin (llm.points.<project>/<name>), else the point's
     pins = ((hubconf.get("llm") or {}) if isinstance(hubconf.get("llm"), dict) else {}).get("points") or {}
     sess = bool(getattr(a, "session", None))
@@ -455,6 +484,27 @@ def run(a) -> int:
             print(why, file=sys.stderr)
             return 2
         return fail(key, spec, why)
+    # works_in: export: a branch call's export (docs/design/delegated-branches.md D2), on a runtime that says it runs there, in
+    # the folder the platform made and marked for this run, for a project that isn't sandboxed. Checked here on every runtime,
+    # never left to an adapter's folder_refusal alone
+    if spec.get("works_in") == "export":
+        why = runtime_ports.works_in_refusal(name, a.point, spec)
+        if not why and not hubconf.is_delegate_copy(a.cwd or os.getcwd(), marked=os.environ.get("HUB_DELEGATE_EXPORT") or ""):
+            why = _("{point} runs only in a branch call's export the platform made and marked, and {cwd} is not one",
+                    point=a.point, cwd=a.cwd or os.getcwd())
+        if not why and spec.get("project_env"):
+            import registry
+            proj = os.environ.get(spec["project_env"]) or ""
+            doc = registry.refresh()["projects"].get(proj)
+            why = (_("{point} runs for a project in the registry, and {project} isn't one", point=a.point, project=proj or "-")
+                   if doc is None else
+                   _("{project} is sandboxed: branch calls run only for projects that aren't", project=proj)
+                   if registry.sandbox_enforced(doc) else None)
+        if why:
+            if getattr(a, "dry_run", False):
+                print(why, file=sys.stderr)
+                return 2
+            return fail(key, spec, why)
     # works_in: memory: the folder is a copy of a project's memory branch, so an agent started there loads what the project wrote. What
     # holds it is this look at the files, on every runtime: only notes, or no run
     in_memory = spec.get("works_in") == "memory"

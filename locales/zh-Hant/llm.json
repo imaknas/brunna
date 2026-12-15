@@ -62,5 +62,9 @@
  "{point} doesn't continue a session: --session is refused": "{point} 不是接著某個 session 跑的判斷點,所以拒絕 --session",
  "the session {session} can't be continued in the background": "session {session} 不能在背景接著跑",
  "--session takes no arguments after --: the session's runtime gives them": "--session 後面不收 -- 之後的參數：那些參數由該 session 的 runtime 給",
- "continue this session in the background (a mailbox fork): the run takes its runtime and that runtime's arguments for it": "在背景接著這個 session 跑(信箱的 fork):這次執行用它的 runtime,以及那個 runtime 給它的參數"
+ "continue this session in the background (a mailbox fork): the run takes its runtime and that runtime's arguments for it": "在背景接著這個 session 跑(信箱的 fork):這次執行用它的 runtime,以及那個 runtime 給它的參數",
+ "no runtime is called {name} (have: {have})": "沒有叫 {name} 的 runtime(有:{have})",
+ "{point} runs only in a branch call's export the platform made and marked, and {cwd} is not one": "{point} 只在平台做好並標記的 branch 呼叫 export 裡跑，而 {cwd} 不是",
+ "{point} runs for a project in the registry, and {project} isn't one": "{point} 只替 registry 裡的專案跑，而 {project} 不在裡面",
+ "{project} is sandboxed: branch calls run only for projects that aren't": "{project} 有沙盒:branch 呼叫只替沒有沙盒的專案跑"
 }

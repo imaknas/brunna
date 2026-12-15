@@ -747,7 +747,9 @@ Claude usage and cost cut, more work done at once, and quality held.
   platform runs the base's tests once before the task. They are built in steps 3 to 5.
 - **The owner took all of "For the owner" (12-15)**: the second mode, the new Codex run, unsandboxed projects
   only, the limits at their defaults, no tier chosen yet, the reviewer of the other family.
-- **Next: the build, steps 2 to 8**, each step reviewed blind and merged on its own. At the top tier, once
+- **Step 2 built (12-15):** a call's own pin chooses its runtime; the point `project-branch` runs only in a marked
+  export, on a runtime that says it runs there (none yet).
+- **Next: the build, steps 3 to 8**, each step reviewed blind and merged on its own. At the top tier, once
   subscribed, the measurement is repeated.
 
 ## Design docs whose status line was behind the code (11-13)

@@ -2433,6 +2433,34 @@
   "exit": 2,
   "token_passed": true
  },
+ "project-branch/default": {
+  "auth": "token",
+  "cmd": null,
+  "env": null,
+  "exit": 2,
+  "token_passed": true
+ },
+ "project-branch/model": {
+  "auth": "token",
+  "cmd": null,
+  "env": null,
+  "exit": 2,
+  "token_passed": true
+ },
+ "project-branch/subscription": {
+  "auth": "subscription",
+  "cmd": null,
+  "env": null,
+  "exit": 2,
+  "token_passed": false
+ },
+ "project-branch/token": {
+  "auth": "token",
+  "cmd": null,
+  "env": null,
+  "exit": 2,
+  "token_passed": true
+ },
  "question-check/default": {
   "auth": "token",
   "cmd": [

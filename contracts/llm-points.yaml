@@ -217,6 +217,23 @@ points:
     timeout_s: 1800        # the declared timeout replaces it (registry agents.<name>.timeout)
     output: {format: text}
     on_failure: say_so      # the call fails with llm_error; its caller decides
+  project-branch:
+    caller: bin/cap-runner.py (brunna agent <name> --base <ref>, a project's declared branch call; docs/design/delegated-branches.md D1)
+    shape: agent
+    model_group: standard
+    purpose: "a project's declared branch call (registry agents: with output: branch): an agent with a shell works in an
+      export of one commit of the project, with no git, and the platform makes a commit of what it changed under the
+      call's paths:"
+    # works_in: export: only in the export the platform made and marked, for a project that isn't sandboxed, on a runtime
+    # whose WORKS_IN names it (llm.py): the owner pins the call to one (llm.points.<project>/<name>.runtime). No
+    # instruction file and no tool servers are loaded; the brief carries what the run needs (D7).
+    works_in: export
+    restricted: true        # no settings or instruction file is loaded: the billing can be told
+    project_env: AGENT_JOB_PROJECT
+    tier_from_env: AGENT_JOB_TIER
+    timeout_s: 2700        # the declared timeout replaces it (registry agents.<name>.timeout)
+    output: {format: text}
+    on_failure: say_so      # the call fails with llm_error; its caller decides
   agent-job-event:
     caller: bin/run-agent-job.sh (event-triggered registry jobs; docs/design/event-jobs.md)
     shape: agent

@@ -591,6 +591,20 @@ def throwaway_only(name: str | None = None) -> bool:
     return bool(getattr(_module(name or default_name()), "THROWAWAY_ONLY", False))
 
 
+def works_in_refusal(name: str | None, point: str, spec: dict) -> str | None:
+    """Why this runtime doesn't run a point that works in a folder class of its own (works_in: export, a branch call's export;
+    docs/design/delegated-branches.md D1), or None. A runtime runs one only where its WORKS_IN names the class: one that
+    says nothing never runs it, rather than in a folder it can't hold (memory is checked by llm.py on every runtime)."""
+    where = spec.get("works_in")
+    if where in (None, "memory"):
+        return None
+    name = name or default_name()
+    if where not in tuple(getattr(_module(name), "WORKS_IN", ()) or ()):
+        return _("{point} works in a branch call's export, and runtime {name} can't run there; pin the call to a runtime "
+                 "that can (llm.points.<project>/<call>.runtime)", point=point, name=name)
+    return None
+
+
 # Owner-facing names of the ports (Unsupported reasons, doctor's capability table). PORT_LABELS / FEATURES are built
 # when read (module __getattr__), so they follow the UI language of the moment.
 def port_labels() -> dict[str, str]:

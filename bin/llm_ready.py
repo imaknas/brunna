@@ -83,6 +83,8 @@ def unsupported(point: str) -> str | None:
     refusal = getattr(mod, "point_refusal", None)
     if callable(refusal) and (why := refusal(point, spec)):
         return why
+    if (why := runtime_ports.works_in_refusal(name, point, spec)):
+        return why
     if runtime_ports.throwaway_only(name) and point not in runtime_ports.THROWAWAY_POINTS:
         # it refuses every other point (runtime_command, runtime_acp): off, so a caller with a fallback takes it (the librarian's
         # completion parts) instead of failing on every item

@@ -90,11 +90,13 @@ class Registry(unittest.TestCase):
         self.assertNotIn("AGENT_JOB_TIER", jobs["p/c"])
 
     def test_only_the_confined_points_take_it(self):
-        taking = ["agent-job-confined", "project-agent", "agent-job-event"]   # project-agent: a declared agent's tier
+        # project-agent and project-branch: a declared call's tier
+        taking = ["agent-job-confined", "project-agent", "project-branch", "agent-job-event"]
         self.assertEqual([p for p, s in points().items() if "tier_from_env" in s], taking)
         for p in taking:
             self.assertEqual(points()[p]["tier_from_env"], "AGENT_JOB_TIER")
-            self.assertEqual(points()[p]["settings"], "platform")   # restricted: the billing can be told
+            # restricted: the billing can be told
+            self.assertTrue(points()[p].get("settings") == "platform" or points()[p].get("restricted") is True, p)
 
     def test_a_secrets_path_never_breaks_a_rule(self):
         import registry
