@@ -228,6 +228,9 @@ The current interfaces (the other layers get added one at a time, following the 
   call's run gets in that export, with the environment its shell would have; never a model:
     run_command(cwd, command, timeout_s, env) -> CommandResult   env carries the export's mark (HUB_DELEGATE_EXPORT);
                                                         Unsupported when the folder, the binary or its checks don't allow it
+    command_key(cwd, env) -> str                        a digest of what run_command runs under there (the profile with
+                                                        the run folder's own path taken out, the binary, the adapter), the
+                                                        same for two exports of one commit: the baseline's cache key
     folder_refusal(cwd) -> str | None (optional)         why a long-running session doesn't start in this folder: it
                                                          would load code the folder holds that runs as the user (Claude
                                                          Code: a plugin in a skills folder); the lease runner asks before
@@ -1092,6 +1095,13 @@ def run_command(name: str, cwd, command: str, timeout_s: float, env: dict | None
         raise Unsupported(_("runtime {name} can't run one command under a run's profile", name=name))
     return fn(cwd, command, timeout_s, env or {})
 
+
+def command_key(name: str, cwd, env: dict | None = None) -> str:
+    """The runtime's command_key port, or Unsupported saying it has none."""
+    fn = getattr(_module(name), "command_key", None)
+    if not callable(fn):
+        raise Unsupported(_("runtime {name} can't run one command under a run's profile", name=name))
+    return fn(cwd, env or {})
 
 class CompletionRequest(NamedTuple):
     """One request to the completion interface (docs/design/llm-providers.md): the model has no tools, touches no files,

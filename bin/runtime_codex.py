@@ -5932,6 +5932,34 @@ def run_command(cwd, command: str, timeout_s: float, env: dict):
     return CommandResult(code, text, timed, notes)
 
 
+def command_key(cwd, env: dict) -> str:
+    """What the run_command port runs a command under in this export, as one digest two exports of one commit share
+    (the baseline's cache, docs/design/delegated-branches.md D2): the profile's entries and the command's environment
+    with the run folder's path taken out (as named and as resolved), the shell, the binary's digest and the adapter's
+    code. Unsupported as run_command is."""
+    import conformance
+    import hashlib
+    import json
+    import runtime_ports
+    exe, _copy = _run_copy()
+    if (why := run_command_refusal(exe)):
+        raise runtime_ports.Unsupported(why)
+    try:
+        real, entries, shell_env, notes = _export_plan(cwd, env, exe, _("a command"))
+    except ValueError as e:
+        raise runtime_ports.Unsupported(str(e)) from e
+    run = real.parent
+    spellings = sorted({str(run), os.path.realpath(run), str(pathlib.Path(cwd).parent)}, key=len, reverse=True)
+
+    def out(text: str) -> str:
+        for sp in spellings:
+            text = text.replace(sp, "<run>")
+        return text
+    shape = [sorted((out(k), v) for k, v in entries.items()),
+             sorted((k, out(v)) for k, v in command_shell_env(exe, shell_env).items()),
+             user_shell(), conformance.binary_digest_cached(exe), conformance.code_digest(NAME), list(notes)]
+    return hashlib.sha256(json.dumps(shape, sort_keys=True).encode()).hexdigest()
+
 def user_shell() -> str:
     """The shell a turn runs a command line in: the user's own, from their account entry, as Codex takes it (measured
     12-15: zsh in a turn where /bin/sh ran bash), not a login shell (run_args). /bin/sh when the entry names none that
