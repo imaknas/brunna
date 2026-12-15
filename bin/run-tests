@@ -37,6 +37,11 @@ the real coding agent are checked once for the whole run and never retried: a le
                            failure's tail), only for the runs that count: the runner's caller (TEST_CALLER, through
                            names) merge-branch or nightly, not a session's own run of work in progress. The tier's run line gives
                            it, as it gives TEST_DURATIONS; the tree id comes from the runner (TIER_TREE)
+    TEST_REPORT=<file>     also write a JUnit XML report there when the run ends (a tier's `report:`): one testsuite per
+                           item, every test of it a testcase, passed ones too (each item then runs through
+                           bin/unittest_outcomes.py, whose output is unittest's own); an item that gave no outcomes is
+                           one errored testcase named for it, and the run's own checks (leaks, the real agent) are
+                           testcases of a suite named "run". Nothing else changes: the output and the exit code stay
 """
 from __future__ import annotations
 
@@ -130,9 +135,20 @@ RUNNING_LOCK = threading.Lock()
 STOPPING = threading.Event()
 
 
+OUTCOMES: list[pathlib.Path] = []   # with TEST_REPORT: the folder each item's outcomes are written into
+
+
+def outcome_file(k: str) -> pathlib.Path:
+    return OUTCOMES[0] / f"{k}.json"
+
+
 def run_one(item: tuple[str, str | None], tests: pathlib.Path) -> tuple[int, str, float]:
     t0 = time.monotonic()
-    with subprocess.Popen([sys.executable, "-m", "unittest", item[0]], env=env_for(tests, item[1]),
+    argv = [sys.executable, "-m", "unittest", item[0]]
+    if OUTCOMES:
+        argv = [sys.executable, str(pathlib.Path(__file__).resolve().parent / "unittest_outcomes.py"), item[0],
+                str(outcome_file(key(item)))]
+    with subprocess.Popen(argv, env=env_for(tests, item[1]),
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
         with RUNNING_LOCK:
             RUNNING[p] = (key(item), t0)
@@ -270,10 +286,59 @@ def record_flaky(flaky: list[tuple[str, str, list[str]]]) -> None:
             print(f"run-tests: the flaky log could not be written ({e})", file=sys.stderr)
 
 
+def read_outcomes(results: dict[str, tuple[int, str, float]]) -> dict[str, dict[str, str]]:
+    """Each item's outcomes, read and their folder removed (before the leak check, which would count it)."""
+    import shutil
+    out = {}
+    for k in results:
+        try:
+            got = json.loads(outcome_file(k).read_text())
+            out[k] = {str(t): str(v) for t, v in got.items()} if isinstance(got, dict) else {}
+        except (OSError, ValueError):
+            out[k] = {}
+    shutil.rmtree(OUTCOMES[0], ignore_errors=True)
+    return out
+
+
+def write_report(path: pathlib.Path, results: dict[str, tuple[int, str, float]], outcomes: dict[str, dict[str, str]],
+                 run_checks: dict[str, list[str]]) -> None:
+    """The JUnit XML report (TEST_REPORT): written beside, then moved in place."""
+    from xml.sax.saxutils import quoteattr
+    kinds = {"fail": "failure", "error": "error", "skip": "skipped", "xpass": "failure"}
+    suites = []
+    for k in sorted(results):
+        code, _out, secs = results[k]
+        got = dict(outcomes.get(k) or {})
+        if code not in (0, 5) and not any(v in ("fail", "error", "xpass") for v in got.values()):
+            got[k] = "error"   # it failed and named no test: a crash, a kill, an import error
+        cases = []
+        for tid in sorted(got):
+            tag = kinds.get(got[tid])
+            body = f"<{tag} message={quoteattr(got[tid])}/>" if tag else ""
+            cases.append(f'  <testcase classname={quoteattr(k)} name={quoteattr(tid)}>{body}</testcase>')
+        n = {t: sum(1 for v in got.values() if kinds.get(v) == t) for t in ("failure", "error", "skipped")}
+        suites.append(f'<testsuite name={quoteattr(k)} tests="{len(got)}" failures="{n["failure"]}" errors="{n["error"]}" '
+                      f'skipped="{n["skipped"]}" time="{secs:.2f}">\n' + "\n".join(cases) + "\n</testsuite>")
+    run = [f'  <testcase classname="run" name={quoteattr(name)}>'
+           + (f"<error message={quoteattr(chr(10).join(lines[:20]))}/>" if lines else "") + "</testcase>"
+           for name, lines in run_checks.items()]
+    suites.append(f'<testsuite name="run" tests="{len(run)}" failures="0" '
+                  f'errors="{sum(1 for v in run_checks.values() if v)}">\n' + "\n".join(run) + "\n</testsuite>")
+    text = '<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n' + "\n".join(suites) + "\n</testsuites>\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text(text)
+    os.replace(part, path)
+
+
 def main(argv: list[str]) -> int:
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
+    report = pathlib.Path(os.environ["TEST_REPORT"]).absolute() if os.environ.get("TEST_REPORT") else None
+    if report:   # in the guard's own folder: neither a place the leak check reads nor the system's temp area
+        OUTCOMES.append(G.dir / "outcomes")
+        OUTCOMES[0].mkdir(mode=0o700)
     tests = pathlib.Path(argv[0] if argv else pathlib.Path(__file__).resolve().parents[1] / "tests").resolve()
     # one worker per core: the tests mostly wait on child processes and files, so more workers than that only stretch
     # the slowest tests (measured 10-31 on 14 cores: 7 → 47 s, 14 → 32 s, 20 → 30 s, 28 → 31 s)
@@ -356,9 +421,16 @@ def main(argv: list[str]) -> int:
             cache.write_text(json.dumps({k: round(v, 2) for k, v in secs.items()}, indent=1, sort_keys=True))
         except OSError:
             pass
+    outcomes = read_outcomes(results) if report else {}
     calls = G.agent_calls()
     leaks = G.leaks()   # what a test left where a real run would write real files: this run's HOME, secrets and temp folder
     G.remove()
+    if report:
+        try:
+            write_report(report, results, outcomes, {"leaks": leaks, "real-agent-guard": calls})
+        except OSError as e:
+            print(f"run-tests: the report could not be written to {report}: {e}", file=sys.stderr)
+            failed.append("report")
     if leaks:
         failed.append("leaks")
         total["errors"] += 1

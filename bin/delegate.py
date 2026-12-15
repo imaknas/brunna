@@ -25,6 +25,7 @@ import fnmatch
 import hashlib
 import os
 import pathlib
+import re
 import shutil
 import stat
 import sys
@@ -446,3 +447,78 @@ def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str
 def shown(paths: list[str]) -> dict:
     """A result's list as {paths: the first SHOWN, count}."""
     return {"paths": paths[:SHOWN], "count": len(paths)}
+
+
+# ---------- a tier's report and grading by test (D4; docs/design/delegated-branches.md "Runnable tests") ----------
+
+REPORT_LIMIT = 16 << 20   # bytes of one JUnit report
+# a test runner's names: dotted ids, an item's @language, a fixture's "setUpClass (module.Class)", a parameter's [x=1]
+TEST_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@:/\[\]()=, -]{0,299}")
+BAD = ("fail", "error", "xpass")
+
+
+def _open_inside(top: pathlib.Path, rel: str) -> int:
+    """A file under top opened for reading, every component entered without following a link (D3's rules): a
+    descriptor, or OSError."""
+    parts = [p for p in pathlib.PurePosixPath(rel).parts]
+    if not parts or any(p in ("..", ".", "/") for p in parts):
+        raise OSError(0, f"{rel} is not a path inside the tree")
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for p in parts[:-1]:
+            nfd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    finally:
+        os.close(fd)
+    st = os.fstat(f)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1 or st.st_size > REPORT_LIMIT:
+        os.close(f)
+        raise OSError(0, f"{rel} is not a regular file of at most {REPORT_LIMIT} bytes")
+    return f
+
+
+def report(top: pathlib.Path, rel: str) -> dict[str, str]:
+    """A tier's JUnit XML report (tests[].report, rel inside the tree at top), read as D3 reads a result: {test id:
+    pass | fail | error | skip}. The id is `<classname>::<name>` (a test runner's item and its test: the same test may
+    run under two items). A report with a DTD, or a test id outside TEST_ID, is refused whole: Refused, with why."""
+    import xml.etree.ElementTree as ET
+    try:
+        f = _open_inside(top, rel)
+    except OSError as e:
+        raise Refused(_("the report {path} can't be read ({error})", path=rel, error=e.strerror or e)) from None
+    with os.fdopen(f, "rb") as fh:
+        data = fh.read(REPORT_LIMIT + 1)
+    if len(data) > REPORT_LIMIT or b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+        raise Refused(_("the report {path} is too large or declares a DTD", path=rel))
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        raise Refused(_("the report {path} isn't XML ({error})", path=rel, error=e)) from None
+    out: dict[str, str] = {}
+    for case in root.iter("testcase"):
+        tid = f"{case.get('classname') or ''}::{case.get('name') or ''}"
+        if not TEST_ID.fullmatch(tid) or len(tid) > 300:
+            raise Refused(_("the report {path} names a test outside the allowed characters", path=rel))
+        tags = {c.tag for c in case}
+        outcome = "error" if "error" in tags else "fail" if "failure" in tags else "skip" if "skipped" in tags \
+            else "pass"
+        if out.get(tid) not in BAD:   # the same id twice: a bad outcome stays
+            out[tid] = outcome
+    return out
+
+
+class Graded(NamedTuple):
+    regressed: list[str]   # bad in the result, not bad in the base (a new test that fails, a crash's own entry)
+    vanished: list[str]    # passed in the base, not in the result's report at all
+    still: list[str]       # bad in both: the base's own failures, which grade nothing
+
+
+def grade(base: dict[str, str], result: dict[str, str]) -> Graded:
+    """Grading by test: a test counts as passed only where the result's report says so. Pure, so the session and the
+    chain read the same verdict."""
+    bad = {t for t, o in result.items() if o in BAD}
+    return Graded(sorted(t for t in bad if base.get(t) not in BAD),
+                  sorted(t for t, o in base.items() if o == "pass" and t not in result),
+                  sorted(t for t in bad if base.get(t) in BAD))

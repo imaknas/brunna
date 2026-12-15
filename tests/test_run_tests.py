@@ -313,3 +313,56 @@ class Stopped(unittest.TestCase):
         self.addCleanup(kill)
         out = self.stopped(lambda p: os.killpg(p.pid, signal.SIGTERM), ["test_hang", "child"])
         self.assertRegex(out, r"(?m)^ +\d+\.\d s  test_hang$")
+
+
+class Report(Suite):
+    """TEST_REPORT: a JUnit report naming every test, read back as a branch call's grading reads it (bin/delegate.py)."""
+
+    def test_every_test_and_every_failure_is_in_it_and_the_output_is_unittests(self):
+        import sys as _sys
+        _sys.path.insert(0, str(RUNNER.parent))
+        import delegate
+        self.module("test_ok", """\
+            class A(unittest.TestCase):
+                def test_1(self): pass
+                @unittest.skip('no')
+                def test_2(self): pass
+                def test_sub(self):
+                    for i in range(2):
+                        with self.subTest(i=i):
+                            self.assertEqual(i, i)
+            """)
+        self.module("test_bad", """\
+            class B(unittest.TestCase):
+                def test_fails(self): self.assertEqual(1, 2)
+                def test_sub(self):
+                    for i in range(2):
+                        with self.subTest(i=i):
+                            self.assertEqual(i, 0)
+                def test_raises(self): raise KeyError('x')
+            """)
+        self.module("test_broken", "import no_such_module_here\n")
+        self.module("test_crash", "class C(unittest.TestCase):\n    def test_1(self): os._exit(3)\n")
+        out = self.tmp / "out"
+        r = self.run_(TEST_REPORT=str(out / "junit.xml"))
+        self.assertEqual(r.returncode, 1)
+        self.assertRegex(r.stdout, r"(?m)^FAILED \(")
+        self.assertIn("FAIL: test_fails", r.stdout)
+        got = delegate.report(self.tmp, "out/junit.xml")
+        self.assertEqual(got["test_ok::test_ok.A.test_1"], "pass")
+        self.assertEqual(got["test_ok::test_ok.A.test_2"], "skip")
+        self.assertEqual(got["test_ok::test_ok.A.test_sub"], "pass")
+        self.assertEqual(got["test_bad::test_bad.B.test_fails"], "fail")
+        self.assertEqual(got["test_bad::test_bad.B.test_sub"], "fail", "a failed subtest fails its test")
+        self.assertEqual(got["test_bad::test_bad.B.test_raises"], "error")
+        self.assertIn(got.get("test_broken::test_broken") or got.get("test_broken::unittest.loader._FailedTest.test_broken"),
+                      ("error", "fail"))
+        self.assertEqual(got["test_crash::test_crash"], "error", "a crash is its item's own error")
+        self.assertEqual(got["run::leaks"], "pass")
+        self.assertFalse(list(out.glob("*.part")))
+
+    def test_without_it_nothing_changes(self):
+        self.module("test_a", "class A(unittest.TestCase):\n    def test_1(self): pass\n")
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse([p for p in self.tmp.rglob("*.xml")])

@@ -275,5 +275,57 @@ class TheScanIsOne(unittest.TestCase):
         self.assertEqual(runtime_codex.export_problems(d), delegate.problems(d))
 
 
+class Report(unittest.TestCase):
+    """A tier's JUnit report read as D3 reads a result, and grading by test."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "out").mkdir()
+
+    def write(self, body, name="out/r.xml"):
+        (self.tmp / name).write_text('<?xml version="1.0"?>\n<testsuites>' + body + "</testsuites>")
+
+    def test_outcomes(self):
+        self.write('<testsuite name="m"><testcase classname="m" name="m.A.t1"/>'
+                   '<testcase classname="m" name="m.A.t2"><failure message="x"/></testcase>'
+                   '<testcase classname="m" name="m.A.t3"><error/></testcase>'
+                   '<testcase classname="m@en" name="m.A.t2"/>'
+                   '<testcase classname="m" name="setUpClass (m.A)"><skipped/></testcase></testsuite>')
+        self.assertEqual(delegate.report(self.tmp, "out/r.xml"),
+                         {"m::m.A.t1": "pass", "m::m.A.t2": "fail", "m::m.A.t3": "error", "m@en::m.A.t2": "pass",
+                          "m::setUpClass (m.A)": "skip"})
+
+    def test_refused_whole(self):
+        cases = {"dtd": lambda: (self.tmp / "out/r.xml").write_text(
+                     '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><testsuites/>'),
+                 "odd name": lambda: self.write('<testsuite><testcase classname="m" name="a;rm -rf"/></testsuite>'),
+                 "not xml": lambda: (self.tmp / "out/r.xml").write_text("<testsuites>"),
+                 "a link": lambda: (self.tmp / "elsewhere.xml").write_text("<testsuites/>")
+                 or os.symlink("../elsewhere.xml", self.tmp / "out/r.xml"),
+                 "a folder link": lambda: os.symlink("out", self.tmp / "via")}
+        for name, make in cases.items():
+            with self.subTest(name):
+                for p in (self.tmp / "out/r.xml", self.tmp / "via"):
+                    if p.is_symlink() or p.exists():
+                        p.unlink()
+                make()
+                rel = "via/r.xml" if name == "a folder link" else "out/r.xml"
+                if name == "a folder link":
+                    self.write("")
+                with self.assertRaises(delegate.Refused):
+                    delegate.report(self.tmp, rel)
+        with self.assertRaises(delegate.Refused):
+            delegate.report(self.tmp, "../r.xml")
+
+    def test_grade(self):
+        base = {"a": "pass", "b": "fail", "c": "pass", "gone": "pass", "run::leaks": "error"}
+        result = {"a": "pass", "b": "fail", "c": "error", "new": "fail", "run::leaks": "error", "crash": "error"}
+        g = delegate.grade(base, result)
+        self.assertEqual(g.regressed, ["c", "crash", "new"])
+        self.assertEqual(g.vanished, ["gone"])
+        self.assertEqual(g.still, ["b", "run::leaks"])
+
+
 if __name__ == "__main__":
     unittest.main()

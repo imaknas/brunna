@@ -31,5 +31,9 @@
  "the export is more than {n} folders deep": "export 的資料夾超過 {n} 層",
  "{path} in the export can't be read ({error})": "export 裡的 {path} 讀不到({error})",
  "the export can't be read ({error})": "export 讀不到({error})",
- "a name no commit can hold": "commit 放不進這種名稱"
+ "a name no commit can hold": "commit 放不進這種名稱",
+ "the report {path} is too large or declares a DTD": "報告 {path} 太大，或宣告了 DTD",
+ "the report {path} isn't XML ({error})": "報告 {path} 不是 XML({error})",
+ "the report {path} names a test outside the allowed characters": "報告 {path} 裡有測試名稱用了不允許的字元",
+ "the report {path} can't be read ({error})": "報告 {path} 讀不了({error})"
 }
