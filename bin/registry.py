@@ -750,10 +750,31 @@ def rules_refused(index: dict) -> dict[str, str]:
         if problems:
             out[f"{name}/{job.get('name')}"] = _("agent job {job} doesn't run until its allow: changes: {problems}",
                                                  job=f"{name}/{job.get('name')}", problems="; ".join(problems))
+    loaded, agent_spec = {}, None
     for name, doc, agent, decl in agents:
+        # a declared agent runs on the runtime the owner pinned it to (runtime_ports.call_runtime), else the default's
+        own = runtime_ports.call_runtime("project-agent", {}, f"{name}/{agent}")
+        art = rt
+        if own and own != runtime_ports.default_name():
+            if own not in loaded:
+                try:
+                    loaded[own] = (runtime_ports.load(own, ports=("rule_check",)), None)
+                except (runtime_ports.Unsupported, runtime_ports.MissingFunctions, LookupError, ImportError) as e:
+                    loaded[own] = (None, str(e))
+                if loaded[own][0] is not None and callable(getattr(loaded[own][0], "point_refusal", None)):
+                    if agent_spec is None:
+                        import yaml
+                        agent_spec = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]["project-agent"]
+                    if (why := loaded[own][0].point_refusal("project-agent", agent_spec)):
+                        loaded[own] = (None, why)
+            art, why = loaded[own]
+            if art is None:
+                out[f"{name}/agents.{agent}"] = _("agent call {agent} doesn't run on {runtime}, the runtime it is pinned to: "
+                                                  "{why}", agent=f"{name}/{agent}", runtime=own, why=why)
+                continue
         # a declared agent runs in the project's folder, loads no tool servers (project-agent), its prompt the project's
-        problems = rt.rules_problems(decl["allow"], sandboxed=sandbox_enforced(doc), network=list(doc.get("network") or []),
-                                     untrusted=False, servers=False)
+        problems = art.rules_problems(decl["allow"], sandboxed=sandbox_enforced(doc), network=list(doc.get("network") or []),
+                                      untrusted=False, servers=False)
         if problems:
             out[f"{name}/agents.{agent}"] = _("agent call {agent} doesn't run until its allow: changes: {problems}",
                                               agent=f"{name}/{agent}", problems="; ".join(problems))

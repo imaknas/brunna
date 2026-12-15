@@ -229,6 +229,8 @@ points:
     # instruction file and no tool servers are loaded; the brief carries what the run needs (D7).
     works_in: export
     restricted: true        # no settings or instruction file is loaded: the billing can be told
+    prompts: none
+    tool_servers: none
     project_env: AGENT_JOB_PROJECT
     tier_from_env: AGENT_JOB_TIER
     timeout_s: 2700        # the declared timeout replaces it (registry agents.<name>.timeout)

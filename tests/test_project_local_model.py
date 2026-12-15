@@ -136,6 +136,16 @@ class NothingElseMoves(Base):
         self.config(pins)
         self.assertEqual(llm.project_calls()[2], ["proj/fixer"])
 
+    def test_a_runtime_pin_on_an_agent_call(self):
+        """llm.points.<project>/<agent>.runtime chooses who runs the call (docs/design/delegated-branches.md D1): fine on an
+        agent call, checked against the call's point; a provider pin naming another runtime is refused; a model call has none"""
+        ok = {"points": {"proj/fixer": {"runtime": "codex", "model": "m"}}}
+        self.assertEqual(completion.config_errors(ok, PROJECTS, "claude"), [])
+        for bad in ({"proj/fixer": {"runtime": "nosuch"}}, {"proj/fixer": {"runtime": "command"}},
+                    {"proj/reviewer": {"runtime": "codex"}}, {"proj/fixer": {"runtime": "codex", "provider": "claude"}}):
+            with self.subTest(bad=bad):
+                self.assertTrue(completion.config_errors({"points": bad}, PROJECTS, "claude"), bad)
+
     def test_the_feature_table_counts_providers_only_with_use(self):
         import runtime_ports
         self.config({"providers": {"local": local()}})

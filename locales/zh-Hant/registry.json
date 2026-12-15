@@ -293,5 +293,6 @@
  "{project}'s registry entry has enforce.git off, but its switch record stands: {still}": "{project} 的登記把 enforce.git 關了,但它的開關紀錄還在:{still}",
  "{project}'s registry entry is gone, but its switch record stands: {still}": "{project} 的登記不見了,但它的開關紀錄還在:{still}",
  "{project}'s registry entry moved its folders, but its switch record stands: {still}": "{project} 的登記換了資料夾,但它的開關紀錄還在:{still}",
- "{root} is a linked worktree of the hub; a switch record changes only from the main checkout ({main})": "{root} 是 hub 的 linked worktree;開關紀錄只能從主 checkout({main})改"
+ "{root} is a linked worktree of the hub; a switch record changes only from the main checkout ({main})": "{root} 是 hub 的 linked worktree;開關紀錄只能從主 checkout({main})改",
+ "agent call {agent} doesn't run on {runtime}, the runtime it is pinned to: {why}": "代理呼叫 {agent} 不能在它指定的 runtime {runtime} 上跑:{why}"
 }

@@ -102,19 +102,23 @@ class Run(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.doc = {"name": "p", "paths": {"workspace": "/nowhere"}}
+        self.loaded = []
         self.export = hubconf.delegate_copy("p")
         self.addCleanup(shutil.rmtree, self.export.parent, True)
         self.export.mkdir()
 
     def run_point(self, cwd, mark=None, project="p", works=("export",), sandboxed=False):
         a = argparse.Namespace(cmd="run", point=POINT, cwd=str(cwd), model=None, prompt_file=None, extra=[],
-                               dry_run=False, key=f"{project}/implement", prompt="brief", schema=None, timeout_s=60,
-                               runtime="fake")
+                               dry_run=False, key=f"{project}/implement", prompt="brief", schema=None, timeout_s=60)
         env = {"AGENT_JOB_PROJECT": project, "HUB_DELEGATE_EXPORT": str(cwd) if mark is None else mark}
         out = io.StringIO()
+        get = hubconf.get
+        # the owner's pin on the call chooses the runtime (runtime_ports.call_runtime), as it would in hub.json
+        conf = {"llm": {"points": {f"{project}/implement": {"runtime": "fake"}}}}
         with mock.patch.dict(os.environ, env), \
+                mock.patch.object(hubconf, "get", lambda k, d=None: conf.get(k, get(k, d))), \
                 mock.patch.object(runtime_fake, "WORKS_IN", works, create=True), \
-                mock.patch.object(runtime_ports, "load", lambda *a, **k: runtime_fake), \
+                mock.patch.object(runtime_ports, "load", self.load), \
                 mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {"p": self.doc}}), \
                 mock.patch.object(registry, "sandbox_enforced", lambda doc: sandboxed), \
                 contextlib.redirect_stdout(out):
@@ -122,9 +126,14 @@ class Run(unittest.TestCase):
         text = out.getvalue().strip()
         return rc, (json.loads(text.splitlines()[-1]) if text else {})
 
+    def load(self, name=None, *a, **k):
+        self.loaded.append(name)
+        return runtime_fake
+
     def test_it_runs_in_its_marked_export(self):
         rc, out = self.run_point(self.export)
         self.assertEqual(len(runtime_fake._ran), 1, out)
+        self.assertEqual(self.loaded, ["fake"], "the call's pin chose the runtime")
         self.assertEqual(runtime_fake._ran[0].cwd, str(self.export))
 
     def test_refused_before_anything_runs(self):
@@ -136,6 +145,7 @@ class Run(unittest.TestCase):
                  "another run's mark": dict(cwd=self.export, mark=str(elsewhere)),
                  "the run's temp folder": dict(cwd=self.export.parent),
                  "not in the registry": dict(cwd=self.export, project="q"),
+                 "no project named": dict(cwd=self.export, project=""),
                  "sandboxed": dict(cwd=self.export, sandboxed=True)}
         for what, kw in cases.items():
             with self.subTest(what):

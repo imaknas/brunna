@@ -591,6 +591,22 @@ def throwaway_only(name: str | None = None) -> bool:
     return bool(getattr(_module(name or default_name()), "THROWAWAY_ONLY", False))
 
 
+def call_runtime(point: str, spec: dict, key: str | None = None) -> str | None:
+    """Which runtime a call runs on: the owner's pin on the call itself (`llm.points.<project>/<name>.runtime`, a project's
+    declared call run under a point that serves many; docs/design/delegated-branches.md D1) > the point's pin > the
+    declaration's `runtime` > None (runtime.default). The project names the work; only the owner chooses who does it.
+    Every place that runs, tells or checks a call's runtime asks here (llm.py, registry's rule check)."""
+    import hubconf
+    llm = hubconf.get("llm") or {}
+    pins = (llm.get("points") if isinstance(llm, dict) else None) or {}
+    pins = pins if isinstance(pins, dict) else {}
+    for k in ((key, point) if key and key != point else (point,)):
+        pin = pins.get(k)
+        if isinstance(pin, dict) and pin.get("runtime"):
+            return pin["runtime"]
+    return (spec or {}).get("runtime")
+
+
 def works_in_refusal(name: str | None, point: str, spec: dict) -> str | None:
     """Why this runtime doesn't run a point that works in a folder class of its own (works_in: export, a branch call's export;
     docs/design/delegated-branches.md D1), or None. A runtime runs one only where its WORKS_IN names the class: one that

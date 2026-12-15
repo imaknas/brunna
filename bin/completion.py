@@ -693,18 +693,23 @@ def config_errors(llm: dict, projects: dict | None = None, runtime: str | None =
         proj, _sep, call = pt.partition("/") if project_call else ("", "", "")
         agent_call = project_call and projects is not None and \
             call in ((projects.get(proj) or {}).get("agents") or {}) and call not in ((projects.get(proj) or {}).get("models") or {})
+        # the point an agent call runs under, for the checks a runtime pin on it gets (docs/design/delegated-branches.md D1)
+        decl = (((projects or {}).get(proj) or {}).get("agents") or {}).get(call) if agent_call else None
+        call_point = ("project-branch" if isinstance(decl, dict) and decl.get("output") == "branch" else "project-agent") \
+            if agent_call else pt
+        call_runtime = (pin.get("runtime") if isinstance(pin, dict) else None) or runtime
         if project_call and not PROJECT_CALL.match(pt):
             errs.append(_("points.{point}: a project's call is pinned as <project>/<name>, the name as its registry "
                           "models: or agents: declares it", point=pt))
         elif not project_call and known is not None and pt not in known:
             errs.append(_("points.{point}: not a declared judgment point", point=pt))
-        if project_call and isinstance(pin, dict) and pin.get("runtime") is not None:
-            errs.append(_("points.{point}.runtime: a project's call runs on its judgment point's runtime; pin a model "
-                          "(and, for a model call, a provider)", point=pt))
-        elif agent_call and isinstance(pin, dict) and pin.get("provider") not in (None, runtime):
+        if project_call and not agent_call and isinstance(pin, dict) and pin.get("runtime") is not None:
+            errs.append(_("points.{point}.runtime: a project's model call goes to llm.providers; only an agent call "
+                          "(registry agents:) is pinned to a runtime", point=pt))
+        elif agent_call and isinstance(pin, dict) and pin.get("provider") not in (None, call_runtime):
             errs.append(_("points.{point}.provider: {point} is an agent call (registry agents:), which runs on the "
                           "runtime {runtime}; a provider pin there would be ignored, so it is refused (pin only a model)",
-                          point=pt, runtime=runtime))
+                          point=pt, runtime=call_runtime))
         elif not isinstance(pin, dict):
             errs.append(_("points.{point} must be an object ({{model}} or {{provider, model?}})", point=pt))
         elif pin.get("provider") is not None and pin["provider"] not in providers:
@@ -712,14 +717,14 @@ def config_errors(llm: dict, projects: dict | None = None, runtime: str | None =
         elif pin.get("runtime") is not None and pin["runtime"] not in runtime_ports.RUNTIMES:
             errs.append(_("points.{point}.runtime must name a registered runtime (have: {have})", point=pt,
                           have=", ".join(runtime_ports.RUNTIMES)))
-        elif pin.get("runtime") is not None and ((declared.get(pt) or {}).get("stream")
-                                                  or pt in runtime_ports.RUNTIME_ARG_POINTS):
+        elif pin.get("runtime") is not None and ((declared.get(call_point) or {}).get("stream")
+                                                  or call_point in runtime_ports.RUNTIME_ARG_POINTS):
             errs.append(_("points.{point}.runtime: {point} is resumed or streamed with the default runtime's own "
                           "arguments, so it cannot run on another one", point=pt))
-        elif pin.get("runtime") is not None and (declared.get(pt) or {}).get("shape") == "completion":
+        elif pin.get("runtime") is not None and (declared.get(call_point) or {}).get("shape") == "completion":
             errs.append(_("points.{point}.runtime: a completion point goes to llm.providers, not to a runtime", point=pt))
         elif pin.get("runtime") is not None and runtime_ports.throwaway_only(pin["runtime"]) \
-                and pt not in runtime_ports.THROWAWAY_POINTS:
+                and call_point not in runtime_ports.THROWAWAY_POINTS:
             errs.append(_("points.{point}.runtime: {runtime} runs only in the platform's throwaway worktree, and {point} "
                           "does not run in one (those that do: {points})", point=pt, runtime=pin["runtime"],
                           points=", ".join(runtime_ports.THROWAWAY_POINTS)))

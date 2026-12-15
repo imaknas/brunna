@@ -103,6 +103,25 @@ class Registry(unittest.TestCase):
         self.assertEqual(sorted(out), ["p/agents.outside", "p/agents.server"])
         self.assertIn("mcp__github__create_issue", out["p/agents.server"])
 
+    def test_a_call_pinned_to_another_runtime_is_checked_by_that_one(self):
+        """the rule check of a declared agent uses the runtime the owner pinned the call to (runtime_ports.call_runtime),
+        as the run does: its refusal of the point, or its rules"""
+        import types
+        import runtime_ports
+        index = {"projects": {"p": {"name": "p", "agents": {
+            "ok": {"tier": "fast", "allow": ["Edit(./data/x.md)"]},
+            "pinned": {"tier": "fast", "allow": ["Edit(./data/x.md)"]}}}}}
+        other = types.SimpleNamespace(point_refusal=lambda point, spec: "it runs no project-agent",
+                                      rules_problems=lambda *a, **k: [])
+        get = hubconf.get
+        conf = {"llm": {"points": {"p/pinned": {"runtime": "codex"}}}}
+        with mock.patch.object(runtime_ports, "load", lambda name=None, **k: other if name == "codex" else runtime_claude), \
+                mock.patch.object(runtime_ports, "default_name", lambda: "claude"), \
+                mock.patch.object(hubconf, "get", lambda k, d=None: conf.get(k, get(k, d))):
+            out = registry.rules_refused(index)
+        self.assertEqual(sorted(out), ["p/agents.pinned"])
+        self.assertIn("codex", out["p/agents.pinned"])
+
     def test_the_secrets_report_names_an_agents_commands(self):
         import runtime_ports
         ws = tmpdir(self)

@@ -96,15 +96,11 @@ def point_runtime(point: str, spec: dict) -> str | None:
 
 
 def call_runtime(point: str, spec: dict, key: str | None = None) -> str | None:
-    """Which runtime a call runs on: the owner's pin on the call itself (`llm.points.<project>/<name>.runtime`, a
-    project's declared call run under a point that serves many; docs/design/delegated-branches.md D1) > the point's
-    (point_runtime). The project names the work; only the owner chooses who does it. Every place that tells or checks
-    the runtime of a call asks here, so doctor shows the one that runs."""
-    if key and key != point:
-        pins = (hubconf.get("llm") or {}).get("points") or {}
-        pin = pins.get(key) if isinstance(pins, dict) else None
-        if isinstance(pin, dict) and pin.get("runtime"):
-            return pin["runtime"]
+    """Which runtime a call runs on (runtime_ports.call_runtime: the owner's pin on the call > the point's > the
+    declaration's)."""
+    import runtime_ports
+    if key and key != point and (own := runtime_ports.call_runtime(key, {})):
+        return own
     return point_runtime(point, spec)
 
 
