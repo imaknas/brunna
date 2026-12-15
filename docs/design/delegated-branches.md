@@ -1008,7 +1008,8 @@ tier the login has; the reviewer is of the other family.
      every descriptor it has and every file it finds, and its neighbour's failure stays a failure.
    - **What brunna declares** (`projects/brunna.yaml`: `harness`, `writes`, `report`) lands in a change after this one,
      since the commit gate reads the entry with main's registry.
-   - **Left for the rest of step 5:** the fix round, the baseline step, and `agents.fix_rounds`.
+   - **Left for the rest of step 5** then: the fix round, the baseline step, and `agents.fix_rounds` (5c and 5d,
+     below).
 
    **5c built 12-15: the fix round** (`bin/delegate_fix.py`; D4, "One fix round").
    - **When.** Only for a result that was tested and failed, at most `agents.fix_rounds` times (brunna.json, the
@@ -1026,6 +1027,35 @@ tier the login has; the reviewer is of the other family.
      as it was, and says why. A commit that can't be graded stands, ungraded.
    - **The run is handed in.** The agent run is a callable (`agent(export, brief, round)`); the chain that calls it,
      with minutes and resume, is step 7's.
+
+   **5d built 12-15: the baseline and the preamble** (`bin/delegate_baseline.py`; D2, "a baseline run of the base's
+   tests").
+   - **The runs.** Each merge tier of the base's declaration (D4's, as the grading reads it) runs in a fresh export of
+     its own, through `runtime_ports.run_command`, as the test runner gives it: `/bin/sh -c` with `{jobs}` filled. Its
+     variables go on the command line, since the port gives the command only its run's environment. The report goes to
+     the copy's temp folder, never the export, and is read with D3's rules. What the command left running is stopped
+     before the copy is read and removed: its process group, what was below it when it ended, and what still works in
+     the copy.
+   - **The names.** Only from a tier that declares `report:`, and only its failures. A name must match a strict
+     identifier pattern (no space, quote, backtick or markup): at most 50 per tier, sorted, and the rest counted, never
+     named. A cached run's names are checked again when read.
+   - **The key.** The tree, the tier as declared, the runtime, the platform's code that reads it, and the runtime's
+     `command_key`: the new port, for Codex a digest of the profile's entries and the command's environment with the
+     run folder taken out (as named and as resolved), the shell, the binary's digest and the adapter's code. Two exports
+     of one commit share it. Only a pass or fail is kept: a timeout, a refusal, a run with no result, and a fail whose
+     declared report is missing (the sandbox may have failed to start) run again. The toolchain's contents (the venv's
+     packages) and the user's shell startup files are not in it.
+   - **Never the task's end.** A runtime without the port, a binary without its `branch-run-command` pass, a timeout,
+     a refused report, a copy that can't be made or a `timeout:` that can't be read each become one line, and the
+     preamble then gives the test commands alone.
+   - **The preamble** (D2.6): the export with no git, the paths that may change, the test commands, that the tests run
+     here are hints, which to run and to say which ran, the one-line summary and note. The base's declaration is
+     agent-written on a follow-up brief, so the commands go in a `<test-commands>` block and the names in a
+     `<test-names>` block, each saying it is data; no `<`, `>` or backtick of the declaration's is carried, and a tier
+     name that isn't a strict name shows as `tier`.
+   - **Not yet run live.** The port runs only past a `branch-run-command` pass recorded on the platform's code as it is
+     now, so this change's edit to the Codex adapter wants that check again; the nightly runtime checks make it once a
+     project declares a branch call. The tests stand in for the port.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.

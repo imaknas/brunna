@@ -773,7 +773,12 @@ Claude usage and cost cut, more work done at once, and quality held.
   commit, with the failing tests in a fenced data block; the platform commits on top of it, moving the branch only from
   that commit, and grades the new commit against the call's base. `agents.fix_rounds` (default 1) is the owner's. The
   agent run is handed in: the chain that calls it is step 7.
-- **Next: the baseline step**, then steps 6 to 8 (the review call, cap-runner's
+- **Step 5d built (12-15): the baseline and the preamble** (`bin/delegate_baseline.py`). Before the task, the base's
+  merge tiers run once, each in a copy of its own, through the runtime's `run_command` port; the preamble names at most
+  50 strict failing test names per tier, as data. Kept by a key two exports of one commit share (Codex's new
+  `command_key` port). Not yet run live: the port runs only past a `branch-run-command` pass on the platform's code as
+  it is now, which the nightly checks make once a project declares a branch call.
+- **Next: steps 6 to 8** (the review call, cap-runner's
   branch job, the rules topic),
   each reviewed blind and merged on its own. At the top tier, once
   subscribed, the measurement is repeated.

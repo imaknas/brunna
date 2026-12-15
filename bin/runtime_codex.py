@@ -5993,10 +5993,17 @@ def _sandbox_command(exe, cwd, entries: dict, shell_env: dict, command: str, tim
                 timed = False
             except subprocess.TimeoutExpired:
                 timed = True
+            import proc_tree
+            below = proc_tree.descendants(p.pid)   # taken before the first signal: an orphan can't be traced after it
             try:
                 os.killpg(p.pid, signal.SIGKILL)   # what it left running goes with it, whether it ended or not
             except OSError:
                 pass
+            for pid in below:   # and what started a group or session of its own below it (a test's server)
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
             try:
                 p.wait(timeout=30)
             except subprocess.TimeoutExpired:
