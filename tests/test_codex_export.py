@@ -72,8 +72,12 @@ class Export(Temp):
         self.addCleanup(p.stop)
 
     def stand_in(self, *a, checked: bool = True, **k):
-        """The stand-in Codex, with a recorded pass of the export's checks unless checked is False."""
+        """The stand-in Codex, with a recorded pass of the export's checks unless checked is False. Skipped where the
+        platform's Python can't be read in a run at all (bin/linux-test: the container's is in /usr/local), which a
+        run refuses whole."""
         exe = super().stand_in(*a, **k)
+        if (why := rx.toolchain_refusal(exe)):
+            self.skipTest(why)
         if checked:
             record(exe, {n: "pass" for n in rx.BRANCH_CHECKS})
         return exe
@@ -196,6 +200,8 @@ class Export(Temp):
         self.assertTrue(rx.temp_git_refusal(str(pathlib.Path(exe).parent / "gone")), "a binary that can't be read")
 
     def test_the_lift_is_the_temp_folders_own(self):
+        if (why := rx.toolchain_refusal(None)):
+            self.skipTest(why)
         d = self.export()
         tmp = d.parent / hubconf.DELEGATE_TMP
         shut, opened = rx.export_entries(d, None)[0], rx.export_entries(d, None, temp_git=True)[0]

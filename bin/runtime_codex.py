@@ -5619,6 +5619,19 @@ def export_refusal(real: pathlib.Path) -> str | None:
     return None
 
 
+def toolchain_refusal(exe: str | None) -> str | None:
+    """Why the platform's Python can't be read in a run here, else None: one of its folders is at or above a place the
+    run's profile denies (a container whose Python is the system's, in /usr/local), so a read entry would open it."""
+    import policy
+    denies = [k for k, v in profile_entries(exe=exe).items() if v == "deny"]
+    for r in policy.toolchain()["reads"]:
+        for real in dict.fromkeys([str(r), os.path.realpath(r)]):
+            if any(d == real or d.startswith(real.rstrip("/") + "/") for d in denies):
+                return _("the platform's Python is read from {path}, which holds a place a Codex run is denied: not run",
+                         path=real)
+    return None
+
+
 def export_entries(cwd: pathlib.Path, exe: str | None, temp_git: bool = False) -> tuple[dict[str, str], dict[str, str]]:
     """(the profile's entries, the tool shell's environment) of a run in a branch call's export (D2.4): the export and its
     temp folder written, each with git's own files denied under it; the platform's Python read (policy.toolchain), and
@@ -5631,12 +5644,8 @@ def export_entries(cwd: pathlib.Path, exe: str | None, temp_git: bool = False) -
     import policy
     tc = policy.toolchain()
     tmp = cwd.parent / hubconf.DELEGATE_TMP
-    denies = [k for k, v in profile_entries(exe=exe).items() if v == "deny"]
-    for r in tc["reads"]:
-        for real in dict.fromkeys([str(r), os.path.realpath(r)]):
-            if any(d == real or d.startswith(real.rstrip("/") + "/") for d in denies):
-                raise ValueError(_("the platform's Python is read from {path}, which holds a place a Codex run is denied: "
-                                   "not run", path=real))
+    if (why := toolchain_refusal(exe)):
+        raise ValueError(why)
     entries = profile_entries(read=[cwd, *tc["reads"]], write=[cwd, tmp], exe=exe)
     for r in tc["reads"]:   # profile_entries resolves each path; a link's own path is named too
         entries.setdefault(str(r), "read")
