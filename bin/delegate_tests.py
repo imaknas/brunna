@@ -396,9 +396,13 @@ def _grade_tier(project, repo, base, result, tier, held, bx, logs, limit, shadow
         again = run_tier(project, repo, result, tier, on_result, bx.path, logs / f"{name}-rerun.log", limit)
         g2 = _judge(b, again)
         if g2 is not None:   # graded the same way as the first (a rerun with no report changes nothing)
-            row["flaky"] = sorted((set(g.regressed) - set(g2.regressed)) | (set(g.vanished) - set(g2.vanished)))
-            g = delegate.Graded(sorted(set(g.regressed) & set(g2.regressed)),
-                                sorted(set(g.vanished) & set(g2.vanished)), g.still)
+            # flaky only what the rerun's report says passed: a test it doesn't name, or names bad, stays as it was
+            # (a sibling that cut its module short in the rerun alone must not clear it); an item the rerun cut short
+            # is kept as its own error
+            passed = {t for t, o in _entries(again).items() if o == "pass"}
+            row["flaky"] = sorted((set(g.regressed) | set(g.vanished)) & passed)
+            cut = {t for t in g2.regressed if t.partition("::")[0] == t.partition("::")[2]}
+            g = delegate.Graded(sorted((set(g.regressed) - passed) | cut), sorted(set(g.vanished) - passed), g.still)
     row.update(regressed=g.regressed, vanished=g.vanished, still=g.still,
                tail=r.tail if g.regressed or g.vanished else "")
     return row

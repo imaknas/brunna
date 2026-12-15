@@ -96,6 +96,13 @@ class Grading(unittest.TestCase):
                                 dt.TierRun("full", "fail", None, ""))
         self.assertEqual((row["regressed"], row["flaky"]), (["m::a"], []))
 
+    def test_a_module_cut_short_in_the_rerun_alone_clears_nothing(self):
+        base = dt.TierRun("full", "fail", {"B::B.t1": "fail", "B::B.t2": "pass"}, "")
+        first = dt.TierRun("full", "fail", {"B::B.t1": "fail", "B::B.t2": "fail"}, "")
+        cut = dt.TierRun("full", "fail", {"B::B.t1": "fail", "B::B": "error"}, "")
+        row, _n = self.run_with(base, base, first, cut)
+        self.assertEqual((row["regressed"], row["flaky"]), (["B::B", "B::B.t2"], []))
+
     def test_a_vanished_test_is_rerun_and_kept(self):
         base = dt.TierRun("full", "pass", {"m::a": "pass", "m::b": "pass"}, "")
         cut = dt.TierRun("full", "fail", {"m::a": "pass"}, "")
