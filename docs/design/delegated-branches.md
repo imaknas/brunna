@@ -6,7 +6,8 @@
 > results failed. A bounded review with no tools found as much as a free one (see "Step 1 results"). On 12-15 the
 > tests were made runnable. With no fix round, all three results passed the gate, t1 apart from the brief's own
 > catalog mistake (see "Runnable tests").
-> "Cheaper" is still not shown. The owner decisions it needs are listed in "For the owner".
+> "Cheaper" is still not shown. On 12-15 the owner took both proposed changes of "Runnable tests" (For the owner,
+> 8 and 9); items 1 to 7 still wait.
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
 project sessions able to give Codex work through the platform. The owner asked how they should work together so that quality
@@ -668,8 +669,8 @@ is under the runtime store, where an exemption must never go.
 - **Cheaper (1): unchanged.** It is decided by the brief, not by the implementer.
 - **The review (2): unchanged.** The bounded Sonnet review.
 
-**Proposed changes to the design, for the owner** (nothing in the Codex adapter is changed yet; the cold review's
-round 4 is below):
+**Changes to the design, both taken by the owner on 12-15** (nothing in the Codex adapter is built yet; the cold
+review's round 4 is below):
 - **D2, the temp folder's deny.** The `.git*` deny stays on the export and comes off the temp folder beside it.
   - The exemption belongs to that one folder class (D2's run folder), never a general flag in `profile_entries`.
   - New conformance check, per version, `branch-temp-git`, with the owner's login:
@@ -742,10 +743,10 @@ round 4 is below):
 8. **The temp folder beside the export loses its `.git*` deny** ("Runnable tests"). Without that change, the
    agent's tests can't rename or remove a folder there. On Codex 0.172, its own git runs nothing in that folder
    (measured, with positive controls). A per-version conformance check gives a version that does run something
-   there the deny back.
+   there the deny back. **Taken, 12-15.**
 9. **A baseline run of the base's tests** ("Runnable tests"). The platform itself starts a run of the project's code
    under the run's profile, before the task, so the agent knows what its sandbox can't run. On a follow-up brief, that
-   code is an unread delegated result. Its reach is the agent's own (item 3).
+   code is an unread delegated result. Its reach is the agent's own (item 3). **Taken, 12-15.**
 
 ## Security
 
@@ -760,7 +761,7 @@ round 4 is below):
   layout implicitly. Conformance probes plant each of these mid-run (D2.5).
 - **Its code.** The platform grades it only under the test profile (D4), with the base's tiers and harness, until
   a session has read it and merged it through the gate. It also runs under the run's profile, the agent's own reach
-  (For the owner, 3), in the agent's own test runs. If the proposed baseline run is taken (For the owner, 9), it runs
+  (For the owner, 3), in the agent's own test runs. The baseline run (For the owner, 9, taken) runs it
   there too on a follow-up brief whose base is agent-written.
 - **Baseline names.** On a follow-up brief, the test names the baseline reports are agent-written text, and they go
   into the next agent's preamble. That is at most 50 identifiers, marked as data, into another confined run.
@@ -773,12 +774,12 @@ round 4 is below):
    onward.
 2. **Runtime pins:** `runtime:` in a call's pin chooses the runtime; the point `project-branch`.
 3. **The Codex adapter:** `project-branch` in `point_refusal`, the export folder class, and the conformance probes.
-   If the owner takes "Runnable tests": the temp folder's exemption, `branch-temp-git`, the move-in probes, and the
+   For "Runnable tests" (taken): the temp folder's exemption, `branch-temp-git`, the move-in probes, and the
    run-one-command port with its check.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
-   If taken: the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
+   For "Runnable tests": the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
-   and the fix round. If taken: the baseline step, and a report from `bin/run-tests`.
+   and the fix round. For "Runnable tests": the baseline step, and a report from `bin/run-tests`.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.

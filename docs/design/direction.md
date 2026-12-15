@@ -743,8 +743,10 @@ Claude usage and cost cut, more work done at once, and quality held.
     leftovers.
   - **Cold review round 5:** no verified blocking finding. Its should-fix items are taken, among them: the
     per-version check fails closed, and the baseline needs `tests[].report` to name tests.
-- **Next:** the owner decides on the temp folder's deny and the baseline run (the design's "For the owner", 8 and 9). Then the build steps can start. The bounded
-  review can be built on its own. At the top tier, once subscribed, the measurement is repeated.
+- **The owner took both (12-15):** the temp folder loses its `.git*` deny behind the per-version check, and the
+  platform runs the base's tests once before the task. They are built in steps 3 to 5.
+- **Next:** the build steps wait on the owner's items below. The bounded review can be built on its own. At the top
+  tier, once subscribed, the measurement is repeated.
 - **Waiting on the owner** (the design's "For the owner"):
   - a second mode beside in-place edits (11-09);
   - a new kind of Codex run, with a shell in an export;
