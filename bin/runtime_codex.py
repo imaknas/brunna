@@ -4964,7 +4964,10 @@ def run_args(model: str | None, entries: dict[str, str], shell: bool = False, sy
     if shell:
         args += ["-c", "features.shell_tool=true", "-c", "features.unified_exec=true"]
     if shell_env:
-        args += ["-c", "shell_environment_policy.set={" + ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in shell_env.items()) + "}"]
+        # a shell of the run's own environment, nothing inherited past core, and no login shell (whose profile, macOS's
+        # path_helper, puts the system's folders before the run's PATH; measured 12-15)
+        args += ["-c", "shell_environment_policy.set={" + ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in shell_env.items()) + "}",
+                 "-c", 'shell_environment_policy.inherit="core"', "-c", "allow_login_shell=false"]
     table = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in entries.items())
     args += ["-c", f"permissions.{PROFILE}.extends=\":read-only\"", "-c", f"permissions.{PROFILE}.filesystem={{{table}}}",
              "-c", f"permissions.{PROFILE}.network.enabled=false", "-c", f"default_permissions={_toml(PROFILE)}"]
@@ -5842,23 +5845,10 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
     fork = _fork_of(task)
     shell = bool({t for t in str(task.spec.get("tools") or "").split(",") if t})
     if task.spec.get("works_in") == "export":
-        import hubconf
-        # only in the export the platform made and marked for this run (llm.py checks the same, on every runtime)
-        mark = (task.env or {}).get("HUB_DELEGATE_EXPORT") or ""
-        if not hubconf.is_delegate_copy(task.cwd or "", marked=mark):
-            raise runtime_ports.Unsupported(_("{point} runs only in the export the platform made and marked for it",
-                                              point=task.point))
         if fork or task.servers:   # a branch call forks no session and gets no tool server
             raise runtime_ports.Unsupported(_("{point} runs in an export as a fresh run with no tool servers", point=task.point))
-        if (why := folder_refusal(task.cwd, works_in="export")):
-            raise runtime_ports.Unsupported(why)
-        if (why := branch_refusal(exe)):
-            raise runtime_ports.Unsupported(why)
-        kept = temp_git_refusal(exe)
-        cwd = pathlib.Path(os.path.realpath(task.cwd))
-        entries, shell_env = export_entries(cwd, exe, temp_git=kept is None)
-        return cwd, run_args(task.model, entries, shell=True, shell_env=shell_env), entries, True, None, \
-            ((kept,) if kept else ())
+        cwd, entries, shell_env, notes = _export_plan(task.cwd, task.env, exe, task.point)
+        return cwd, run_args(task.model, entries, shell=True, shell_env=shell_env), entries, True, None, notes
     if fork:
         project, _doc = _fork_project(task)
         origin = session_origin(fork)
@@ -5882,6 +5872,110 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
         cwd = pathlib.Path(os.path.realpath(task.cwd))
         entries = profile_entries(read=[cwd], write=_writes(task, cwd, make) if shell else [], exe=exe)
     return cwd, run_args(task.model, entries, shell=shell) + server_args(task), entries, shell, fork, ()
+
+
+def _export_plan(cwd, env, exe, what: str) -> tuple:
+    """(cwd, entries, the tool shell's environment, notes) of a run in a branch call's export, for an agent run and the
+    run_command port alike: only in the export the platform made and marked for it (llm.py checks the same, on every
+    runtime), nothing in it git could take for a repo, on a binary past the export's checks; the temp folder's deny
+    lifted only past its own. Unsupported with the reason."""
+    import hubconf
+    import runtime_ports
+    mark = (env or {}).get("HUB_DELEGATE_EXPORT") or ""
+    if not hubconf.is_delegate_copy(cwd or "", marked=mark):
+        raise runtime_ports.Unsupported(_("{point} runs only in the export the platform made and marked for it",
+                                          point=what))
+    if (why := folder_refusal(cwd, works_in="export")):
+        raise runtime_ports.Unsupported(why)
+    if (why := branch_refusal(exe)):
+        raise runtime_ports.Unsupported(why)
+    kept = temp_git_refusal(exe)
+    real = pathlib.Path(os.path.realpath(cwd))
+    entries, shell_env = export_entries(real, exe, temp_git=kept is None)
+    return real, entries, shell_env, ((kept,) if kept else ())
+
+
+# What a `codex exec` turn's shell gets beside the run's own environment (measured on 0.172, 12-15; the turn's own ids,
+# CODEX_THREAD_ID and the like, left out): the run_command port gives its command the same. branch-run-command compares
+# the two each version
+EXEC_SHELL_ENV = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat",
+                  "GIT_PAGER": "cat", "GH_PAGER": "cat", "COLORTERM": "", "CODEX_CI": "1"}
+RUN_COMMAND_CHECK = "branch-run-command"   # the port runs on a binary only past this one
+COMMAND_TAIL = 64 << 10
+
+
+def run_command_refusal(exe) -> str | None:
+    """Why the run_command port doesn't run on this binary: no recorded pass of RUN_COMMAND_CHECK for it, by its digest,
+    on the platform's code as it is now. None: it runs."""
+    import conformance
+    if not os.path.isabs(str(exe)):
+        return _("no checked copy of Codex to run a command on")
+    gaps, why = conformance.passed_by_digest(NAME, exe, (RUN_COMMAND_CHECK,))
+    if why or gaps:
+        return why or _("the Codex binary {path} has no pass of {check} recorded on the platform's code as it is now, so "
+                        "it runs no command for a branch call", path=exe, check=RUN_COMMAND_CHECK)
+    return None
+
+
+def command_shell_env(exe, shell_env: dict) -> dict:
+    """The tool shell's environment of a command the port runs: the run's tool shell's, and what an exec turn adds, Codex's
+    own folder of tools (codex-path) first on PATH as a turn puts it. Set through shell_environment_policy.set, as
+    `codex sandbox` applies the policy (inherit core) to what it is given."""
+    tools = pathlib.Path(os.path.realpath(exe)).parent.parent / "codex-path"
+    path = f"{tools}:{shell_env['PATH']}" if tools.is_dir() else shell_env["PATH"]
+    return {**shell_env, **EXEC_SHELL_ENV, "PATH": path}
+
+
+def run_command(cwd, command: str, timeout_s: float, env: dict):
+    """The run_command port (docs/design/delegated-branches.md D2, the baseline): command, through `<user_shell> -c`, under the
+    profile a branch call's run gets in this export, by `codex sandbox` with the same -c entries, in the environment
+    its shell would have (command_env). The process group is killed at timeout_s."""
+    import runtime_ports
+    from runtime_ports import CommandResult
+    exe, _copy = _run_copy()
+    if (why := run_command_refusal(exe)):
+        raise runtime_ports.Unsupported(why)
+    real, entries, shell_env, notes = _export_plan(cwd, env, exe, _("a command"))
+    code, text, timed = _sandbox_command(exe, real, entries, shell_env, command, timeout_s)
+    return CommandResult(code, text, timed, notes)
+
+
+def user_shell() -> str:
+    """The shell a turn runs a command line in: the user's own, from their account entry, as Codex takes it (measured
+    12-15: zsh in a turn where /bin/sh ran bash), not a login shell (run_args). /bin/sh when the entry names none that
+    runs."""
+    import pwd
+    try:
+        sh = pwd.getpwuid(os.getuid()).pw_shell
+    except (KeyError, OSError):
+        sh = ""
+    return sh if sh and os.path.isabs(sh) and os.access(sh, os.X_OK) else "/bin/sh"
+
+
+def _sandbox_command(exe, cwd, entries: dict, shell_env: dict, command: str, timeout_s: float) -> tuple:
+    """(exit code or None, the output's tail, timed out) of command under these entries by `codex sandbox`, in a run home
+    of its own and command_shell_env; what run_command runs past its checks, and branch-run-command measures."""
+    import signal
+    home = run_home()
+    shell = command_shell_env(exe, shell_env)
+    try:
+        argv = [exe, "sandbox", *run_args(None, entries, shell=True, shell_env=shell), "-P", PROFILE, "--",
+                user_shell(), "-c", command]
+        p = subprocess.Popen(argv, cwd=cwd, env={**run_env(home), **shell}, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            out, _err = p.communicate(timeout=timeout_s)
+            timed = False
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            out, _err = p.communicate()
+            timed = True
+    finally:
+        end_run_home(home)
+    return (None if timed else p.returncode), out.decode("utf-8", "replace")[-COMMAND_TAIL:], timed
 
 
 def _copy_parent(sid: str, home) -> pathlib.Path:

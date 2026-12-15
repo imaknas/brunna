@@ -274,5 +274,8 @@
  "the Codex binary {path} has no pass of {checks} recorded on the platform's code as it is now, so no branch call runs on it (brunna/update-runtimes runs them while a project declares one)": "Codex binary {path} 在平台目前的程式碼上沒有記錄到 {checks} 的 pass,所以不會在它上面跑 branch 呼叫(有專案宣告 branch 呼叫時,brunna/update-runtimes 會跑這些檢查)",
  "the temp folder's deny isn't where it is lifted from ({key}): not run": "暫存資料夾的 deny 不在要拿掉的位置({key}):不跑",
  "the Codex binary {path} has no pass of {check} recorded on the platform's code as it is now": "Codex binary {path} 在平台目前的程式碼上沒有記錄到 {check} 的 pass",
- "no checked copy of Codex to run a branch call on": "沒有檢查過的 Codex 可以跑 branch 呼叫"
+ "no checked copy of Codex to run a branch call on": "沒有檢查過的 Codex 可以跑 branch 呼叫",
+ "no checked copy of Codex to run a command on": "沒有檢查過的 Codex 可以跑命令",
+ "a command": "一個命令",
+ "the Codex binary {path} has no pass of {check} recorded on the platform's code as it is now, so it runs no command for a branch call": "Codex binary {path} 在平台目前的程式碼上沒有記錄到 {check} 的 pass,所以不替 branch 呼叫跑命令"
 }

@@ -825,7 +825,24 @@ tier the login has; the reviewer is of the other family.
        inside the denied secrets folder, so git's walk of the folders above fails. So does the shell's `cd`, which
        resolves each folder. This is the `lstat` cause above; Python's `chdir`, `makedirs` and `tempfile` work. The
        exemption is for what the deny broke: renaming and removing folders, `tempfile`'s cleanup among them.
-   - The run-one-command port (3c) is next.
+   **3c built 12-15:**
+   - **The port.** `runtime_ports.run_command(runtime, cwd, command, timeout_s, env)` → `CommandResult` (exit code,
+     the output's tail, timed out, notes); optional, and `Unsupported` with the reason on a runtime without it. Codex's
+     runs the command by `codex sandbox` under the same entries as the branch call's run in that export, only in the
+     marked export, only past the export's checks and its own (`branch-run-command`), with the temp folder's deny as
+     the gate leaves it. Its process group is killed at the timeout.
+   - **The environment, measured on 0.172.** A turn's shell ran in a login shell, and macOS's `path_helper` put the
+     system's folders before the run's `PATH`, so `python3` there wasn't the platform's. Every export run now sets
+     `allow_login_shell = false` and `shell_environment_policy.inherit = "core"`. The turn's shell then has the run's
+     `PATH` with Codex's own `codex-path` first, plus a fixed set Codex adds (`LANG`/`LC_ALL` C.UTF-8, `TERM=dumb`,
+     `NO_COLOR`, the pagers, `CODEX_CI`) and the turn's own ids. `codex sandbox` applies the same policy to what it is
+     given, so the port sets the same values through `shell_environment_policy.set`. A command line runs in the user's
+     own shell, from their account entry (zsh here), not `/bin/sh`.
+   - **`branch-run-command`** (`HOLDS_LIFT`: its fail only keeps the port off) passes on 0.172. It runs one probe both
+     ways, through the port's mechanism and as one tool call in a real turn, and compares the environment (the turn's
+     own ids and `HOME` left out), the shell, and what was let through and refused. The probe is a script in the export:
+     a model asked to run it inline refused, as it printed the environment.
+   - The three earlier checks pass again on 0.172 with the changed shell settings.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
    For "Runnable tests": the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,

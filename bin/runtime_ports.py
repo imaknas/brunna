@@ -224,6 +224,10 @@ The current interfaces (the other layers get added one at a time, following the 
                                                          people
     relocate(sid, old_cwd, new_cwd) -> bool              the project folder moved (rename, upgrade): make this
                                                          conversation resumable in the new folder too
+  run_command (a branch call's baseline, docs/design/delegated-branches.md D2): one command under the profile a branch
+  call's run gets in that export, with the environment its shell would have; never a model:
+    run_command(cwd, command, timeout_s, env) -> CommandResult   env carries the export's mark (HUB_DELEGATE_EXPORT);
+                                                        Unsupported when the folder, the binary or its checks don't allow it
     folder_refusal(cwd) -> str | None (optional)         why a long-running session doesn't start in this folder: it
                                                          would load code the folder holds that runs as the user (Claude
                                                          Code: a plugin in a skills folder); the lease runner asks before
@@ -636,6 +640,7 @@ def port_labels() -> dict[str, str]:
             "tool_servers": _("way to tell which tool servers a run loads"),
             "rule_check": _("check of what a confined run's own rules may be"),
             "run_server": _("way to give a run the platform's mail tools"),
+            "run_command": _("way to run one command under a branch call's profile"),
             "credential_tools": _("way to tell which of a server's tools a credentials job's rules name"),
             "distribution": _("way to install and pin a checked version"),
             "worktree_maker": _("way to hand its own worktree mode to the platform"),
@@ -757,7 +762,8 @@ def missing_session_ports(name: str | None = None) -> list[str]:
     named = {p for _f, need in features() for p in need}
     have = capabilities(name)
     return [missing_label(name, p) for p in OPTIONAL if p not in have and p not in named
-            and p not in ("distribution", "worktree_maker", "session_write", "session_files")]   # each has its own doctor rows
+            and p not in ("distribution", "worktree_maker", "session_write", "session_files",   # each has its own doctor rows
+                          "run_command")]   # a branch call's run says it when it can't run one
 
 
 def unversioned(name: str | None = None) -> bool:
@@ -806,6 +812,7 @@ PORTS = {
     # rule_check: what the run's boundary rests on, so not OPTIONAL: a runtime without it runs no settings: platform point
     "rule_check": ("rule_problems", "rules_problems", "command_rules"),
     "run_server": ("run_server",),
+    "run_command": ("run_command",),
     # credential_tools (docs/design/platform-credentials.md C6): which tools of a server a credentials job's rules name
     # (the bridge lets only those through), and why its rules don't fit such a run
     "credential_tools": ("tools_named", "rules_tools_named", "credential_rules_problems", "sealed"),
@@ -845,7 +852,8 @@ PORTS = {
 # session's own record named there instead (hub-event passes it when the signature has raw).
 # Ports a runtime may lack without any platform feature switching off (only reinforcement is lost): load() without
 # ports= doesn't ask for them
-OPTIONAL = ("wake", "session_status", "session_summary", "distribution", "worktree_maker", "session_write", "session_files")
+OPTIONAL = ("wake", "session_status", "session_summary", "distribution", "worktree_maker", "session_write", "session_files",
+            "run_command")
 # ---------- conformance (docs/design/runtime-versions.md section 2) ----------
 # A runtime with the distribution port has a conformance adapter, conformance_<runtime>.py, whose CHECKS ([Check], one
 # or more per port it implements) bin/conformance.py runs against a binary in a throwaway world
@@ -907,8 +915,9 @@ class Check(NamedTuple):
 HOLDS_SESSIONS = "sessions"
 HOLDS_GIT_PLATFORM = "git-platform"
 HOLDS_BRANCH = "branch-calls"
-# what it holds only lifts a protection of branch calls (the temp folder's git deny): its pass lifts it, and its fail or
-# error keeps it and holds nothing back (alerted); it costs a run only while a project declares a branch call
+# what it holds only opens something for branch calls (the temp folder's git deny lifted, the run-one-command port): its
+# pass opens it, and its fail or error keeps it shut and holds nothing back (alerted); it costs a run only while a project
+# declares a branch call
 HOLDS_LIFT = "branch-lift"
 # what B1's checks hold (Codex's own git running the folder's git config): the user's sessions, as "sessions", except a
 # project's whose switch record says rebuilt, where a session can't plant what they plant (git-fence measures it;
@@ -1066,6 +1075,22 @@ class TaskResult(NamedTuple):
     cache_read_tokens: int | None = None   # the part of input_tokens read from a cache / written to one, when the tool
     cache_write_tokens: int | None = None  # says (docs/design/provider-batch.md 0b)
     notes: tuple = ()                    # what the run wants said that is no error (a protection it kept, and why)
+
+
+class CommandResult(NamedTuple):
+    """One command run under a run's profile (the run_command port)."""
+    code: int | None                 # its exit code; None when it timed out and was killed
+    output: str = ""                 # its stdout and stderr together, the last part only (for the caller's log)
+    timed_out: bool = False
+    notes: tuple = ()                # as TaskResult.notes
+
+
+def run_command(name: str, cwd, command: str, timeout_s: float, env: dict | None = None) -> CommandResult:
+    """The runtime's run_command port, or Unsupported saying it has none."""
+    fn = getattr(_module(name), "run_command", None)
+    if not callable(fn):
+        raise Unsupported(_("runtime {name} can't run one command under a run's profile", name=name))
+    return fn(cwd, command, timeout_s, env or {})
 
 
 class CompletionRequest(NamedTuple):

@@ -141,7 +141,7 @@ class Through(unittest.TestCase):
                           "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile",
                           "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
-                         ["branch-export-git", "branch-temp-git", "completion-no-tools", "completion-schemas", "agent-result", "agent-models",
+                         ["branch-export-git", "branch-temp-git", "branch-run-command", "completion-no-tools", "completion-schemas", "agent-result", "agent-models",
                           "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",
                       "lifecycle-hooks"],
@@ -168,6 +168,7 @@ class Through(unittest.TestCase):
                          [("branch-export-profile", runtime_ports.HOLDS_BRANCH),
                           ("branch-export-git", runtime_ports.HOLDS_BRANCH),
                           ("branch-temp-git", runtime_ports.HOLDS_LIFT),
+                          ("branch-run-command", runtime_ports.HOLDS_LIFT),
                           ("session-turn-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
                           ("session-folder-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
                           ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),

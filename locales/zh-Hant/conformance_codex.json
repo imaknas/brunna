@@ -135,5 +135,11 @@
  "a command through the link": "透過連結跑命令",
  "a .git folder the agent made and removed in the temp folder": "agent 在暫存資料夾裡建立又刪掉的 .git 資料夾",
  "the export's own deny": "export 自己的 deny",
- "the lifted profile isn't the one measured: {what}": "拿掉 deny 的 profile 不是要量的那一個:{what}"
+ "the lifted profile isn't the one measured: {what}": "拿掉 deny 的 profile 不是要量的那一個:{what}",
+ "the port gave a command the environment, shell and refusals a turn gives it": "這個 port 給命令的環境、shell 和拒絕的東西，跟 turn 給的一樣",
+ "refusals: {port} through the port, {turn} in a turn": "拒絕的東西：透過 port 是 {port},在 turn 裡是 {turn}",
+ "the port let through {what}": "這個 port 放行了 {what}",
+ "the shell: {port} through the port, {turn} in a turn": "shell:透過 port 是 {port},在 turn 裡是 {turn}",
+ "the environment differs in {names}": "環境不同的地方:{names}",
+ "the probe, run whole": "完整跑一次探測"
 }

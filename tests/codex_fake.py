@@ -1,5 +1,5 @@
 """A stand-in `codex` for the tests of the platform's own Codex runs (bin/runtime_codex.py, docs/design/runtime-codex.md
-Step 1): `debug prompt-input` and `exec` as 0.169 answers them (the shapes measured 11-14, no login), `--version`, and
+Step 1): `debug prompt-input` and `exec` as 0.169 answers them, `sandbox` running its command unsandboxed (the shapes measured 11-14, no login), `--version`, and
 `login status`. What it does is set in a JSON file beside it (its runs get a minimal environment, so no variable reaches
 it), and each call is logged there too.
 
@@ -57,6 +57,10 @@ if args[:2] == ["debug", "prompt-input"]:
     items += deferred()
     print(json.dumps(items))
     sys.exit(0)
+if args[:1] == ["sandbox"]:   # no sandbox here: the command after -- runs as given, in the environment given
+    import subprocess
+    rest = args[args.index("--") + 1:]
+    sys.exit(subprocess.run(rest).returncode)
 if args[:1] == ["exec"]:
     home = pathlib.Path(os.environ["CODEX_HOME"])
     fork = args[-2] if args[1:2] == ["fork"] else None

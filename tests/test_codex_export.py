@@ -247,6 +247,60 @@ class Export(Temp):
         self.assertIn("features.shell_tool=true", argv)
 
 
+class RunCommand(Export):
+    """The run_command port (D2, the baseline): one command under the branch call's profile in its export, by `codex
+    sandbox`, the tool shell's environment and an exec turn's additions set through the policy, in the user's shell; only
+    past a pass of the export's checks and of branch-run-command, only in the marked export."""
+
+    def ready(self, **k):
+        self.login()
+        exe = self.stand_in(**k)
+        record(exe, {rx.RUN_COMMAND_CHECK: "pass"})
+        return exe
+
+    def test_a_command_runs_under_the_runs_profile(self):
+        import runtime_ports
+        exe = self.ready()
+        d = self.export()
+        got = runtime_ports.run_command("codex", d, "echo hi; pwd -P; exit 3", 30, {"HUB_DELEGATE_EXPORT": str(d)})
+        self.assertEqual((got.code, got.timed_out), (3, False))
+        self.assertEqual(got.output.split(), ["hi", str(d)])
+        call = [c for c in codex_fake.calls(exe) if c["argv"][:1] == ["sandbox"]][-1]
+        argv = call["argv"]
+        self.assertEqual(argv[argv.index("--") + 1:], [rx.user_shell(), "-c", "echo hi; pwd -P; exit 3"])
+        for want in ('shell_environment_policy.inherit="core"', "allow_login_shell=false", "features.shell_tool=true"):
+            self.assertIn(want, argv)
+        policy = next(a for a in argv if a.startswith("shell_environment_policy.set="))
+        for k, v in rx.EXEC_SHELL_ENV.items():
+            self.assertIn(f'"{k}" = "{v}"', policy)
+        self.assertIn(f'"TMPDIR" = "{d.parent / hubconf.DELEGATE_TMP}"', policy)
+        table = next(a for a in argv if a.startswith("permissions.brunna-run.filesystem="))
+        self.assertIn(f'"{d}/**/.git*" = "deny"', table)
+        self.assertIn(rx.TEMP_GIT_CHECK, " ".join(got.notes))
+
+    def test_a_command_past_its_time_is_killed(self):
+        import runtime_ports
+        self.ready()
+        d = self.export()
+        got = runtime_ports.run_command("codex", d, "sleep 30", 1, {"HUB_DELEGATE_EXPORT": str(d)})
+        self.assertEqual((got.code, got.timed_out), (None, True))
+
+    def test_only_past_its_checks_and_in_the_marked_export(self):
+        import runtime_ports
+        self.login()
+        exe = self.stand_in()
+        d = self.export()
+        with self.assertRaises(runtime_ports.Unsupported):   # no pass of branch-run-command
+            runtime_ports.run_command("codex", d, "true", 5, {"HUB_DELEGATE_EXPORT": str(d)})
+        record(exe, {rx.RUN_COMMAND_CHECK: "pass"})
+        for env in ({}, {"HUB_DELEGATE_EXPORT": str(self.export())}):
+            with self.subTest(env=env), self.assertRaises(runtime_ports.Unsupported):
+                runtime_ports.run_command("codex", d, "true", 5, env)
+        self.assertEqual([c for c in codex_fake.calls(exe) if c["argv"][:1] == ["sandbox"]], [])
+        with self.assertRaises(runtime_ports.Unsupported):
+            runtime_ports.run_command("none", d, "true", 5, {})
+
+
 class GitCallMatcher(unittest.TestCase):
     """conformance_codex._at_or_under: a logged git call counts as in a folder by its working folder, -C, --git-dir,
     --work-tree (either spelling) or any GIT_* variable naming a path at or under it."""

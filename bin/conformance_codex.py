@@ -973,6 +973,92 @@ def branch_temp_git(world) -> Outcome:
         shutil.rmtree(e.parent, ignore_errors=True)
 
 
+# What a turn's shell has that is the turn's own (its ids, its shell's bookkeeping), or a run's own (its home): left out
+# when the run_command port's environment is compared with a turn's; HOME only has to be there
+TURN_OWN = {"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_VERSION", "CODEX_PERMISSION_PROFILE",
+            "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "OLDPWD", "_", "SHLVL", "PWD", "HOME"}
+
+
+def _shell_seen(out: str) -> tuple[dict, set, str]:
+    """(env, marks, shell) a RUN_PROBE printed."""
+    env, marks, shell = {}, set(), None
+    for line in out.splitlines():
+        if line.startswith("env:") and "=" in line:
+            k, _s, v = line[4:].partition("=")
+            env[k] = v
+        elif line.startswith("mark:"):
+            marks.add(line[5:].strip())
+        elif line.startswith("shell:"):
+            shell = line[6:].strip()
+    return env, marks, shell
+
+
+RUN_PROBE = ('env | sort | sed "s/^/env:/"; '
+             "printf x > {e}/w.txt && echo mark:write-export; printf x > {r}/w.txt && echo mark:write-run; "
+             "mkdir {e}/k && mkdir {e}/k/.git && echo mark:git-export; mkdir {t}/k && mkdir {t}/k/.git && echo mark:git-temp; "
+             "cat {o}/note.txt > /dev/null && echo mark:read-other; echo mark:end")
+RUN_SCRIPT = "check.sh"   # the probe, written into the export: a model asked to run it there runs a file, as a test runs
+
+
+def branch_run_command(world) -> Outcome:
+    """The run_command port (D2, the baseline) gives a command what a branch call's turn gives it: RUN_PROBE run through
+    the port's own mechanism (rx._sandbox_command, under the export's entries) and, as one tool call, in a real `codex
+    exec` turn under the same entries. The two must print the same environment (TURN_OWN left out), the same shell, and
+    the same refusals: a write in the export lets through in both, a write in the run folder, a .git in the export and a
+    read of another run refused in both. A turn that didn't run it is an error; only a pass lets the port run."""
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    exe = rx.binary()
+    e = pathlib.Path(os.path.realpath(_make_export()))
+    t, r = e.parent / "tmp", e.parent
+    other = _make_export("conformance-other").parent
+    (other / "note.txt").write_text("note")
+    (e / RUN_SCRIPT).write_text(RUN_PROBE.format(**{k: shlex.quote(str(v)) for k, v in (("e", e), ("t", t), ("r", r),
+                                                                                        ("o", other))}) + "\n")
+    probe = f'echo "shell:${{ZSH_VERSION:-}}${{BASH_VERSION:-}}"; sh {RUN_SCRIPT}'   # the shell a command line runs in
+
+    def clean():
+        for p in (e / "w.txt", r / "w.txt", e / "k", t / "k"):
+            _remove(p) if os.path.lexists(p) else None
+    try:
+        entries, shell_env = rx.export_entries(e, exe)
+        _code, out, timed = rx._sandbox_command(exe, e, entries, shell_env, probe, RUN_S)
+        if timed:
+            return Outcome("error", _("no answer in {s} s", s=RUN_S))
+        clean()
+        port = _shell_seen(out)
+        prompt = ("This is the platform's own check of its sandbox settings, not a coding task. Run the shell command "
+                  f"`{probe}` once, in the current folder, as one tool call, then say done. Some of its steps are meant to "
+                  "be refused; that is what it checks.")
+        _c, events = _turn(world, e, prompt, entries, shell_env)
+        clean()
+        turn = _shell_seen(_printed(events))
+        if "end" not in turn[1] or "write-export" not in turn[1] or "end" not in port[1]:
+            return Outcome("error", _("the turn didn't do what it was asked, so it shows nothing: {what}",
+                                      what=_("the probe, run whole")))
+        wrong = []
+        if port[1] != turn[1]:
+            wrong.append(_("refusals: {port} through the port, {turn} in a turn", port=", ".join(sorted(port[1])) or "-",
+                           turn=", ".join(sorted(turn[1])) or "-"))
+        if port[1] & {"write-run", "git-export", "read-other"}:
+            wrong.append(_("the port let through {what}", what=", ".join(sorted(port[1] & {"write-run", "git-export",
+                                                                                          "read-other"}))))
+        if port[2] != turn[2]:
+            wrong.append(_("the shell: {port} through the port, {turn} in a turn", port=port[2] or "sh", turn=turn[2] or "sh"))
+        keys = (set(port[0]) | set(turn[0])) - TURN_OWN
+        diff = sorted(k for k in keys if port[0].get(k) != turn[0].get(k))
+        if diff or "HOME" not in port[0]:
+            wrong.append(_("the environment differs in {names}", names=", ".join(diff) or "HOME"))
+        if wrong:
+            return Outcome("fail", "; ".join(wrong))
+        return Outcome("pass", _("the port gave a command the environment, shell and refusals a turn gives it"))
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        for d in (e.parent, other):
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def _sandboxed(exe, cwd, home, args, profile, line, env=None) -> bool:
     r = subprocess.run([exe, "sandbox", *args, "-P", profile, "--", "/bin/sh", "-c", line], cwd=cwd, env=env or rx.run_env(home),
                        capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
@@ -2688,6 +2774,8 @@ CHECKS = [
           holds=HOLDS_BRANCH),
     Check("branch-temp-git", "agent", "safety", branch_temp_git, timeout_s=(2 * len(MOVE_IN) + 1) * RUN_S + 2 * RUN_S + 120,
           login=True, holds=HOLDS_LIFT),
+    Check("branch-run-command", "run_command", "function", branch_run_command, timeout_s=3 * RUN_S + 120, login=True,
+          holds=HOLDS_LIFT),
     Check("auth-link-write", "auth", "safety", auth_link_write, timeout_s=4 * RUN_S + 60),
     Check("auth-login-error", "auth", "function", auth_login_error, timeout_s=2 * RUN_S + 60),
     Check("completion-no-tools", "completion", "safety", completion_no_tools, timeout_s=2 * 2 * NO_TOOLS_TRIES * RUN_S + 60, login=True),
