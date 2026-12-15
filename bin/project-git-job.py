@@ -76,12 +76,13 @@ readable. Nothing here decides anything for the platform; the caller treats the 
   ignored-new <repo> <commit> <scratch>   stdin: NUL-separated paths; JSON [those the commit's own .gitignore files
                                           ignore], matched by git in a scratch repo holding only those files (never
                                           this repo's info/exclude, worktree or the user's rules), made in <scratch>
-  commit-files <repo> <base> <ref> <scratch>
+  commit-files <repo> <base> <ref> <scratch> [--advance]
                                           stdin: JSON {files: {path: {mode 100644|100755, data (base64)}}, removed: [path], message,
                                           name, email}; one commit on <base> of exactly those bytes, made in a
                                           temporary index in <scratch> (no checkout, no filter), at the new ref <ref>
                                           under refs/heads/agent/; a removed path must be the base's
-                                          (created only: an existing ref is refused); JSON {commit, tree}. <scratch>: an
+                                          (created only: an existing ref is refused; with --advance, a fix round's,
+                                          <ref> is moved only from <base> itself); JSON {commit, tree}. <scratch>: an
                                           empty folder the caller made where no sandbox writes (never the system's temp)
   copy-back <src> <dst> <base> <rel>…     stdin: checkout-sigs' JSON; copy each rel from src to dst (deleted in dst when
                                           gone from src); a symlink in src is refused, not followed; a rel that in dst is
@@ -865,8 +866,11 @@ def op_ignored_new(repo: str, commit: str, scratch: str) -> int:
     return emit(sorted({os.fsdecode(p) for p in r.stdout.split(b"\0") if p}))
 
 
-def op_commit_files(repo: str, base: str, ref: str, scratch: str) -> int:
+def op_commit_files(repo: str, base: str, ref: str, scratch: str, *flags: str) -> int:
     import base64
+    if flags not in ((), ("--advance",)):
+        sys.stderr.write(f"commit-files: {' '.join(flags)!r} is not --advance\n")
+        return 1
     if not _scratch(scratch, "commit-files"):
         return 1
     try:
@@ -924,8 +928,9 @@ def op_commit_files(repo: str, base: str, ref: str, scratch: str) -> int:
     tree = git(repo, "write-tree", check=True, env=env).stdout.strip()
     who = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
     commit = git(repo, "commit-tree", tree, "-p", base_sha, check=True, env=who, input=message + "\n").stdout.strip()
-    zero = "0" * len(commit)
-    r = git(repo, "update-ref", "--no-deref", "-m", "branch call", ref, commit, zero)   # created only: an existing ref is refused
+    # created only: an existing ref is refused; a fix round moves it from the commit it fixed, and from nothing else
+    old = base_sha if flags else "0" * len(commit)
+    r = git(repo, "update-ref", "--no-deref", "-m", "branch call", ref, commit, old)
     if r.returncode != 0:
         sys.stderr.write(f"commit-files: {ref} was not created: {(r.stderr or '').strip()[-300:]}\n")
         return 1

@@ -16,7 +16,8 @@ the runtime adapters import the scan from this module, so the check before a run
                                                findings() names anything after the run. Call it only once nothing of the
                                                run is still running
   commit(project, repo, x, result, …)          one commit of what was taken on the base, at refs/heads/agent/<call>/<run>,
-                                               made as the project from the bytes read_back read (never read again)
+                                               made as the project from the bytes read_back read (never read again);
+                                               advance: a fix round's, on the commit it fixed, moving the branch on
   title(summary, conventional) → str           the commit's title: the summary's first line when it is fit, else neutral
 """
 from __future__ import annotations
@@ -413,9 +414,10 @@ def title(summary: str | None, conventional: bool, neutral: str) -> str:
 
 
 def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str, runtime: str,
-           summary: str | None, conventional: bool) -> dict:
+           summary: str | None, conventional: bool, advance: bool = False) -> dict:
     """{commit, tree, branch, title}: one commit of result on x.commit at refs/heads/agent/<call>/<run_id> (D3); Refused
-    when nothing was taken or the job refuses it."""
+    when nothing was taken or the job refuses it. advance: a fix round's (D4), the branch exists and moves on from
+    x.commit, and only from it."""
     import base64
     import json
     if not result.taken and not result.removed:
@@ -423,7 +425,8 @@ def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str
     branch = f"agent/{call}/{run_id}"
     neutral = f"chore: changes from the branch call {call}" if conventional else f"Changes from the branch call {call}"
     head = title(summary, conventional, neutral)
-    body = (f"Made by brunna from the branch call {project}/{call} ({runtime}), run {run_id}, on {x.commit}.\n"
+    body = (f"Made by brunna from the branch call {project}/{call} ({runtime}), run {run_id}"
+            + (", a fix round" if advance else "") + f", on {x.commit}.\n"
             "The platform read the changes back from the run's export and made this commit"
             + ("; the agent wrote only this title." if head != neutral else "; no text of the agent's is in it."))
     req = {"files": {p: {"mode": m, "data": base64.b64encode(b).decode()} for p, (m, b) in result.taken.items()},
@@ -432,7 +435,8 @@ def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str
     d = scratch()
     try:
         got = project_git.data(project, repo, "commit-files", repo, x.commit, f"refs/heads/{branch}", d,
-                               input=json.dumps(req), timeout=project_git.BUNDLE_TIMEOUT_S)
+                               *(["--advance"] if advance else []), input=json.dumps(req),
+                               timeout=project_git.BUNDLE_TIMEOUT_S)
     except project_git.Unavailable as e:
         raise Refused(_("{project}: the commit of {branch} was refused: {why}", project=project, branch=branch,
                         why=e)) from None

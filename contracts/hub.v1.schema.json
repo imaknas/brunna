@@ -331,6 +331,14 @@
     "cap_runner": {
       "type": "object"
     },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fix_rounds": {"type": "integer", "minimum": 0, "description": "the fix rounds a branch call's failing result gets (default 1; 0 for none): each runs the call once more on the result, with the failing tests' output, and grades the new commit against the call's base (docs/design/delegated-branches.md D4)"}
+      },
+      "description": "the owner's limits for projects' agent calls (docs/design/delegated-branches.md)"
+    },
     "git_broker": {
       "type": "object",
       "additionalProperties": false,

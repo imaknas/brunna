@@ -287,6 +287,27 @@ class CommitFiles(Repo):
         self.assertEqual(self.git("for-each-ref", "refs/heads/agent"), "")
 
 
+    def test_advance_moves_the_branch_on_only_from_the_commit_it_fixed(self):
+        code, first, err = self.commit({"a.txt": ("100644", b"1\n")})
+        self.assertEqual(code, 0, err)
+        req = {"files": {"a.txt": {"mode": "100644", "data": base64.b64encode(b"2\n").decode()}}, "removed": [],
+               "message": "fix: a", "name": "n", "email": "e"}
+        ref = "refs/heads/agent/implement/r1"
+        # on the base, not the branch's commit: refused, the branch unmoved
+        self.assertEqual(self.op("commit-files", self.repo, self.base, ref, self.scratch(), "--advance",
+                                 input=json.dumps(req))[0], 1)
+        self.assertEqual(self.git("rev-parse", ref).strip(), first["commit"])
+        # a branch that isn't there isn't made by an advance
+        self.assertEqual(self.op("commit-files", self.repo, first["commit"], "refs/heads/agent/implement/r9",
+                                 self.scratch(), "--advance", input=json.dumps(req))[0], 1)
+        self.assertEqual(self.op("commit-files", self.repo, first["commit"], ref, self.scratch(), "--force",
+                                 input=json.dumps(req))[0], 1)
+        code, got, err = self.op("commit-files", self.repo, first["commit"], ref, self.scratch(), "--advance",
+                                 input=json.dumps(req))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.git("rev-parse", ref).strip(), got["commit"])
+        self.assertEqual(self.git("rev-parse", f"{ref}^").strip(), first["commit"])
+
 class Sha256(Repo):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
