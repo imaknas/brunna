@@ -126,7 +126,7 @@ class Profile(unittest.TestCase):
                 isolation.test_render(spec)
 
     def test_the_harness_folders_are_held_not_the_export(self):
-        text = seatbelt.test_profile(self.spec())
+        text = seatbelt.test_profile(self.spec(), listening=())
         bin_ = str((self.export / "bin").resolve())
         self.assertIn(f'(literal "{bin_}")', text)
         self.assertNotIn(f'(literal "{self.export.resolve()}")', text.split("the harness")[1])
