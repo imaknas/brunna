@@ -5994,7 +5994,9 @@ def _sandbox_command(exe, cwd, entries: dict, shell_env: dict, command: str, tim
             except subprocess.TimeoutExpired:
                 timed = True
             import proc_tree
-            below = proc_tree.descendants(p.pid)   # taken before the first signal: an orphan can't be traced after it
+            # on a timeout, what is below it, taken before the first signal (an orphan can't be traced after it); after
+            # a normal end it is reaped, its pid free for another process, and what it left is found by its folder
+            below = proc_tree.descendants(p.pid) if timed else []
             try:
                 os.killpg(p.pid, signal.SIGKILL)   # what it left running goes with it, whether it ended or not
             except OSError:

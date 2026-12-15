@@ -215,9 +215,9 @@ def preamble(project: str, paths: list[str], base: dict) -> str:
         out.extend(f"{_shown_tier(r)}: {_command_text(r['run'])}" for r in rows)
         out.append("</test-commands>")
     if not base.get("ran"):
-        out.append("\nThe platform couldn't run these tests here before the task"
-                   + (f" ({_one_line(base.get('why'))})" if base.get("why") else "")
-                   + ", so it can't say which failures are this sandbox's.")
+        # its reason is the session's (in the owner's language), not the agent's
+        out.append("\nThe platform couldn't run these tests here before the task, so it can't say which failures are "
+                   "this sandbox's.")
         return "\n".join(out) + "\n"
     out.append("\nThe platform ran them once on the commit you start from, in this same sandbox, before the task:")
     for r in rows:

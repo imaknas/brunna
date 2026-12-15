@@ -126,7 +126,9 @@ class Baseline(Base):
             got = self.baseline(**kw)
             self.assertEqual((got["ran"], got["tiers"][0]["status"]), (False, "unrun"))
             self.assertIn("no port here", got["why"])
-            self.assertIn("couldn't run these tests here", db.preamble(PROJECT, ["bin/**"], got))
+            text = db.preamble(PROJECT, ["bin/**"], got)
+            self.assertIn("couldn't run these tests here", text)
+            self.assertNotIn("no port here", text)
 
     def test_a_forged_report_is_no_names(self):
         def forged(runtime, cwd, command, timeout_s, env):

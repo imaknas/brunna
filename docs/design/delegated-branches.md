@@ -1034,8 +1034,9 @@ tier the login has; the reviewer is of the other family.
      its own, through `runtime_ports.run_command`, as the test runner gives it: `/bin/sh -c` with `{jobs}` filled. Its
      variables go on the command line, since the port gives the command only its run's environment. The report goes to
      the copy's temp folder, never the export, and is read with D3's rules. What the command left running is stopped
-     before the copy is read and removed: its process group, what was below it when it ended, and what still works in
-     the copy.
+     before the copy is read and removed: its process group, what was below it when it timed out, and what still
+     works in the copy. A process that detached and left the copy after a normal end outlives it, as D4 says of a test
+     run; it stays confined to the run's profile.
    - **The names.** Only from a tier that declares `report:`, and only its failures. A name must match a strict
      identifier pattern (no space, quote, backtick or markup): at most 50 per tier, sorted, and the rest counted, never
      named. A cached run's names are checked again when read.
