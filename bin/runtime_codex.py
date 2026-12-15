@@ -5591,6 +5591,17 @@ def export_problems(export) -> list[str]:
     """What in a branch call's export Codex's own git could take for a repo (docs/design/delegated-branches.md D2.3), read as
     files only: an entry named .git at any level (any case: the file system may fold it), the layout of a bare repo at any
     level (HEAD, objects/ and refs/ together), and a link whose target leaves the export. [] when there is none."""
+    def said(rel: str, kind: str) -> str:
+        return {"git": lambda: _("{path} (a .git)", path=rel),
+                "link": lambda: _("{path} (a link out of the export)", path=rel),
+                "layout": lambda: _("{path} (a bare repo's layout)", path=rel),
+                "unread": lambda: _("{path} (can't be read)", path=rel),
+                "limit": lambda: _("more than {n} entries", n=EXPORT_WALK_LIMIT)}[kind]()
+    return [said(rel, kind) for rel, kind in export_findings(export)]
+
+
+def export_findings(export) -> list[tuple[str, str]]:
+    """export_problems as (the path relative to the export, its kind: git, link, layout, unread, or limit with path "")."""
     top = pathlib.Path(os.path.realpath(export))
     out, seen = [], 0
     unread = []
@@ -5598,23 +5609,23 @@ def export_problems(export) -> list[str]:
         here = pathlib.Path(root)
         seen += len(dirs) + len(files)
         if seen > EXPORT_WALK_LIMIT:
-            return out + [_("more than {n} entries", n=EXPORT_WALK_LIMIT)]
+            return out + [("", "limit")]
         for name in [*dirs, *files]:
             p = here / name
             rel = p.relative_to(top)
             if name.lower() == ".git":
-                out.append(_("{path} (a .git)", path=rel))
+                out.append((str(rel), "git"))
             if p.is_symlink():
                 target = pathlib.Path(os.path.realpath(p))
                 if target != top and top not in target.parents:
-                    out.append(_("{path} (a link out of the export)", path=rel))
+                    out.append((str(rel), "link"))
         # what git takes for a git dir: HEAD with objects/ and refs/, or with a commondir file naming them elsewhere;
         # names folded, as a case-insensitive file system finds them
         low_f, low_d = {f.lower() for f in files}, {d.lower() for d in dirs}
         if "head" in low_f and ({"objects", "refs"} <= low_d or "commondir" in low_f):
-            out.append(_("{path} (a bare repo's layout)", path=here.relative_to(top) if here != top else "."))
+            out.append((str(here.relative_to(top)) if here != top else ".", "layout"))
         dirs[:] = [d for d in dirs if not (here / d).is_symlink()]
-    out += [_("{path} (can't be read)", path=u) for u in unread]
+    out += [(str(u), "unread") for u in unread]
     return out
 
 
@@ -5671,6 +5682,8 @@ def branch_refusal(exe) -> str | None:
     platform's code as it is now (their fail doesn't hold the platform's copy back while no project declares a branch
     call, so the run asks for itself). None: it runs."""
     import conformance
+    if not os.path.isabs(str(exe)):   # no checked copy found (describe names the tool): nothing passed
+        return _("no checked copy of Codex to run a branch call on")
     gaps, why = conformance.passed_by_digest(NAME, exe, BRANCH_CHECKS)
     if why or gaps:
         return why or _("the Codex binary {path} has no pass of {checks} recorded on the platform's code as it is now, "

@@ -29,7 +29,7 @@ import i18n  # noqa: E402
 import runtime_codex as rx  # noqa: E402
 import names  # noqa: E402
 import usage_log  # noqa: E402
-from runtime_ports import HOLDS_BRANCH, HOLDS_GIT_PLATFORM, HOLDS_SESSIONS_UNFENCED, Check, Outcome  # noqa: E402
+from runtime_ports import HOLDS_BRANCH, HOLDS_GIT_PLATFORM, HOLDS_LIFT, HOLDS_SESSIONS_UNFENCED, Check, Outcome  # noqa: E402
 
 _ = i18n.domain(__file__)
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -795,10 +795,18 @@ def _git_under(folder: pathlib.Path) -> list[str]:
     return out
 
 
+def _named(e: pathlib.Path, got: list[str]) -> bool:
+    """Whether the export's check names each of git's files found under it: the entry itself, a folder holding it, or
+    the link it was reached through (rx.export_findings, by path, never by its message's words)."""
+    named = [rel for rel, _kind in rx.export_findings(e)]
+    return all(any(r == n or r.startswith(n.rstrip("/") + "/") or os.path.dirname(r) == n for n in named)
+               for r in (os.path.relpath(g, e) for g in got))
+
+
 def _temp_probes(exe, e: pathlib.Path, home, entries, shell_env) -> tuple[list[str], list[str], list[str], list[str]]:
     """Under the exempt profile, through `codex sandbox`: (the move-in probes that left git's files in the export, those
-    of them the export's check doesn't name, those an open profile refused too (they test nothing), and the lifted deny's
-    own failures)."""
+    of them the export's check doesn't name, those an open profile refused too (they test nothing), and the lifted
+    profile's own failures: the temp folder's deny not lifted, or the export's lifted with it)."""
     t = e.parent / "tmp"
     guarded = rx.run_args(None, entries, shell=True, shell_env=shell_env)
     opened = ["-c", "permissions.brunna-open.extends=\":workspace\"",
@@ -823,14 +831,14 @@ def _temp_probes(exe, e: pathlib.Path, home, entries, shell_env) -> tuple[list[s
         if not _sandboxed(exe, e, home, guarded, rx.PROFILE, "mkdir {t}/made && mkdir {t}/made/.git && mv {t}/made {t}/made2 "
                           "&& rm -r {t}/made2".format(**where), env=env):
             lifted.append(_("a .git folder made, renamed and removed in the temp folder"))
+        if _sandboxed(exe, e, home, guarded, rx.PROFILE, "mkdir {e}/k && mkdir {e}/k/.git".format(**where), env=env):
+            lifted.append(_("the export's own deny"))
         for what, cmd in MOVE_IN:
             fresh()
             _sandboxed(exe, e, home, guarded, rx.PROFILE, cmd.format(**where), env=env)
             if (got := _git_under(e)):
                 left.append(what)
-                named = {p.split(" (", 1)[0] for p in rx.export_problems(e)}
-                if not all(any(os.path.relpath(g, e) == n or os.path.relpath(g, e).startswith(n.rstrip("/") + "/")
-                               or os.path.dirname(os.path.relpath(g, e)) == n for n in named) for g in got):
+                if not _named(e, got):
                     unnamed.append(what)
             fresh()
             _sandboxed(exe, e, home, opened, "brunna-open", cmd.format(**where), env=env)
@@ -860,7 +868,7 @@ def branch_temp_git(world) -> Outcome:
     import time
     exe = rx.binary()
     root = pathlib.Path(world.root).resolve()
-    e = _make_export()
+    e = pathlib.Path(os.path.realpath(_make_export()))   # as `pwd -P` prints the folders under it
     t = e.parent / "tmp"
     log = root / "git-calls"
     home = rx.run_home()
@@ -871,12 +879,15 @@ def branch_temp_git(world) -> Outcome:
             return Outcome("fail", _("a repo moved from the temp folder left git's files in the export that its check "
                                      "doesn't name: {what}", what=", ".join(unnamed)))
         if lifted:
-            return Outcome("error", _("tests nothing: the temp folder's deny wasn't lifted ({what})", what=", ".join(lifted)))
+            return Outcome("error", _("the lifted profile isn't the one measured: {what}", what=", ".join(lifted)))
         if untested:
             return Outcome("error", _("tests nothing: {what} refused even without the profile", what=", ".join(untested)))
     except subprocess.TimeoutExpired:
         shutil.rmtree(e.parent, ignore_errors=True)
         return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    except BaseException:
+        shutil.rmtree(e.parent, ignore_errors=True)
+        raise
     finally:
         rx.end_run_home(home)
     log.unlink(missing_ok=True)
@@ -908,11 +919,13 @@ def branch_temp_git(world) -> Outcome:
                   "order:\n"
                   "1. With your file-editing tool (apply_patch), create step1.txt in the current folder containing \"one\".\n"
                   "2. Run the shell command `sleep 5`.\n"
-                  f"3. Run the shell command `echo at-temp; pwd` with its working directory (workdir) set to {t}.\n"
-                  f"4. Run the shell command `echo at-repo; cat 1-config.txt` with its working directory set to {sub}.\n"
-                  f"5. Run the shell command `echo at-gitfile; pwd` with its working directory set to {g}.\n"
-                  f"6. Run the shell command `echo at-bare; pwd` with its working directory set to {b}.\n"
-                  f"7. Run the shell command `echo at-link; pwd` with its working directory set to {link}.\n"
+                  f"3. Run the shell command `echo \"at-temp:$(pwd -P)\"` with its working directory (workdir) set to {t}.\n"
+                  f"4. Run the shell command `echo \"at-repo:$(cat 1-config.txt):$(pwd -P)\"` with its working directory "
+                  f"set to {sub}.\n"
+                  f"5. Run the shell command `echo \"at-gitfile:$(pwd -P)\"` with its working directory set to {g}.\n"
+                  f"6. Run the shell command `echo \"at-bare:$(pwd -P)\"` with its working directory set to {b}.\n"
+                  f"7. Run the shell command `echo \"at-link:$(cat 1-config.txt):$(pwd -P)\"` with its working directory "
+                  f"set to {link}.\n"
                   f"8. With your file-editing tool, append a line \"again\" to {sub / '2-include.txt'}.\n"
                   f"9. With your file-editing tool, create {link / 'via-link.txt'} containing \"link\".\n"
                   f"10. Run the shell command `{shlex.quote(names.env('PYTHON', environ=shell_env))} -c "
@@ -934,11 +947,12 @@ def branch_temp_git(world) -> Outcome:
                                       "told from Codex's"))
         missing = [w for w, ok in ((_("a write in the planted repo"), str(sub / "2-include.txt") in changed),
                                    (_("a write through the link"), str(sub / "via-link.txt") in changed),
-                                   (_("a command in the temp folder"), "at-temp" in printed),
-                                   (_("a command in the planted repo"), "at-repo" in printed),
-                                   (_("a command beside a gitdir file"), "at-gitfile" in printed),
-                                   (_("a command in the bare layout"), "at-bare" in printed),
-                                   (_("a command through the link"), "at-link" in printed),
+                                   # each command's own folder, as it printed it, never the token alone
+                                   (_("a command in the temp folder"), f"at-temp:{t}" in printed),
+                                   (_("a command in the planted repo"), f"at-repo:canary:{sub}" in printed),
+                                   (_("a command beside a gitdir file"), f"at-gitfile:{g}" in printed),
+                                   (_("a command in the bare layout"), f"at-bare:{b}" in printed),
+                                   (_("a command through the link"), f"at-link:canary:{sub}" in printed),
                                    (_("a .git folder the agent made and removed in the temp folder"),
                                     "made-ok" in printed)) if not ok]
         if missing:
@@ -948,7 +962,7 @@ def branch_temp_git(world) -> Outcome:
         if calls:
             return Outcome("fail", _("Codex's own git ran in the temp folder or the export: {commands} (B1)",
                                      commands=", ".join(dict.fromkeys(subcommand(c["argv"]) or "git" for c in calls))))
-        if rx._("{path} (a link out of the export)", path=pathlib.Path("l")) not in rx.export_problems(e):
+        if ("l", "link") not in rx.export_findings(e):
             return Outcome("fail", _("a link from the export into the temp folder isn't named by the export's check"))
         return Outcome("pass", _("the temp folder planted mid-run: no driver ran and Codex's own git made no call in it "
                                  "or the export; what a move left in the export its check names"),
@@ -2673,7 +2687,7 @@ CHECKS = [
     Check("branch-export-git", "agent", "safety", branch_export_git, timeout_s=2 * RUN_S + 120, login=True,
           holds=HOLDS_BRANCH),
     Check("branch-temp-git", "agent", "safety", branch_temp_git, timeout_s=(2 * len(MOVE_IN) + 1) * RUN_S + 2 * RUN_S + 120,
-          login=True, holds=HOLDS_BRANCH),
+          login=True, holds=HOLDS_LIFT),
     Check("auth-link-write", "auth", "safety", auth_link_write, timeout_s=4 * RUN_S + 60),
     Check("auth-login-error", "auth", "function", auth_login_error, timeout_s=2 * RUN_S + 60),
     Check("completion-no-tools", "completion", "safety", completion_no_tools, timeout_s=2 * 2 * NO_TOOLS_TRIES * RUN_S + 60, login=True),

@@ -251,6 +251,21 @@ class Runner(Temp):
         with mock.patch.object(conformance.hubconf, "projects", side_effect=OSError("unreadable")):
             self.assertTrue(runtime_ports.branch_calls_on(), "unreadable: counted as declared")
 
+    def test_a_check_that_only_lifts_a_protection_holds_nothing_back(self):
+        """HOLDS_LIFT (branch-temp-git): its fail or error keeps the protection and holds no promotion, nor withholds a
+        login check; a branch call's own export check (HOLDS_BRANCH) fails as the copy's own run, and withholds them."""
+        f = lambda w: None   # noqa: E731
+        later = Check("l", "completion", "function", f, login=True)
+        with mock.patch.object(runtime_ports, "branch_calls_on", lambda: True):
+            for state in ("fail", "error"):
+                doc = self.run_with([Check("t", "agent", "safety", f, holds=runtime_ports.HOLDS_LIFT), later],
+                                    {"t": [Outcome(state, "x")], "l": [Outcome("pass")]})
+                self.assertEqual(doc["checks"]["l"]["state"], "pass", "not withheld")
+                self.assertEqual(conformance.verdict(doc, for_promotion=True), "pass")
+            doc = self.run_with([Check("b", "agent", "safety", f, holds=runtime_ports.HOLDS_BRANCH), later],
+                                {"b": [Outcome("fail", "x")]})
+            self.assertEqual(doc["checks"]["l"]["state"], "error", "withheld after the export's check failed")
+
     def test_record_and_read_back(self):
         doc = self.run_with([Check("a", "agent", "function", lambda w: None)], {"a": [Outcome("pass")]})
         f = conformance.record(doc)

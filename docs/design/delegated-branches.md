@@ -795,9 +795,11 @@ tier the login has; the reviewer is of the other family.
    Conformance: `branch-export-profile` (what the profile writes, with a positive control) and `branch-export-git`
    (a turn whose export is planted mid-run with a driver repo, a gitdir file and a bare layout); both pass on 0.172.
    **3b built 12-15:**
-   - **What these checks hold.** All three hold branch calls only (`HOLDS_BRANCH`). Their fail or error holds the
-     platform's copy back, and costs a run, only while a project declares a branch call (an agent call with
-     `output: branch`; a registry that can't be read counts as one). So the adapter asks for itself: a branch call runs
+   - **What these checks hold.** The export's two hold branch calls only (`HOLDS_BRANCH`). Their fail or error holds
+     the platform's copy back, and costs a run, only while a project declares a branch call (an agent call with
+     `output: branch`; a registry that can't be read counts as one). Their fail also withholds the later login checks,
+     as a branch call is the copy's own run. `branch-temp-git` only lifts a protection (`HOLDS_LIFT`): its fail or
+     error keeps the deny, is alerted, and holds nothing back. So the adapter asks for itself: a branch call runs
      only on a binary with a recorded pass of `branch-export-profile` and `branch-export-git`, by its digest, on the
      platform's code as it is now (`branch_refusal`).
    - **The exemption.** The temp folder's `.git*` deny comes off only past such a pass of `branch-temp-git`
@@ -811,7 +813,8 @@ tier the login has; the reviewer is of the other family.
      made, renamed and removed in the temp folder, and each move-in probe is refused or leaves only what
      `export_problems` names (positive control: each lands under an open profile). Then a real turn whose temp folder
      is planted mid-run: drivers, a gitdir file, a bare layout and a link from the export into the planted repo. It
-     shows in the event log every write and command asked for, and no driver ran. The logger is proven by a control,
+     shows in the event log every write asked for, and every command with the real folder it printed and the
+     planted file it read; no driver ran, and the export's own deny still holds. The logger is proven by a control,
      and the tool shell's own git is not the logger. Codex's own git made no call in either folder.
    - **Measured on the way (12-15).**
      - **A folder `mv`'d from the temp folder into the export lands whole.** The export's deny matches only the names

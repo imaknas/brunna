@@ -92,7 +92,7 @@ def _problems(doc: dict) -> tuple[list[str], list[str]]:
             on = runtime_ports.git_platform_on() if on is None else on
             if not on:
                 continue   # it holds switched-on projects only, and there is none (switching one on refuses it)
-        if holds == runtime_ports.HOLDS_BRANCH and c.get("state") in ("fail", "error") \
+        if holds in (runtime_ports.HOLDS_BRANCH, runtime_ports.HOLDS_LIFT) and c.get("state") in ("fail", "error") \
                 and not runtime_ports.branch_calls_on():
             continue   # it holds branch calls only, and none is declared (the runtime runs one only past a pass)
         if c.get("state") in ("fail", "error"):
@@ -224,19 +224,24 @@ def branch(runtime: str) -> str:
     cur = runtime_store.current(runtime)
     if not names or cur is None or not runtime_ports.branch_calls_on():
         return ""
+    key, ok = f"runtime-branch-{runtime}", _("{runtime} {version} passes its branch-call checks again", runtime=runtime,
+                                             version=cur.version)
     gaps, why = conformance.passed_by_digest(runtime, cur.exe, names)
     if why:
-        return _("{runtime}: the branch-call checks can't be told: {error}", runtime=runtime, error=why)
+        line = _("{runtime}: the branch-call checks can't be told: {error}", runtime=runtime, error=why)
+        alert.once(key, [line], ok, ids=["unreadable"])
+        return line
     if not gaps:
         return ""
     try:
         doc = conformance.run(runtime, str(cur.exe), only=gaps, named=gaps)
         conformance.record_digest(doc)
-    except (RuntimeError, OSError, runtime_ports.Unsupported) as e:
-        return _("{runtime}: the branch-call checks could not run: {error}", runtime=runtime, error=e)
+    except Exception as e:   # said and alerted: no branch call runs until they pass, and the owner must hear why
+        line = _("{runtime}: the branch-call checks could not run: {error}", runtime=runtime, error=e)
+        alert.once(key, [line], ok, ids=[type(e).__name__])
+        return line
     lines, ids = _problems({**doc, "checks": {n: c for n, c in doc["checks"].items() if n in gaps}})
-    alert.once(f"runtime-branch-{runtime}", lines, _("{runtime} {version} passes its branch-call checks again",
-                                                     runtime=runtime, version=cur.version), ids=ids)
+    alert.once(key, lines, ok, ids=ids)
     return _("{runtime} {version}: branch-call checks {verdict}", runtime=runtime, version=cur.version,
              verdict=conformance.verdict(doc))
 

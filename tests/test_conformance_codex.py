@@ -167,7 +167,7 @@ class Through(unittest.TestCase):
         self.assertEqual([(c.name, c.holds) for c in conformance_codex.CHECKS if c.holds],
                          [("branch-export-profile", runtime_ports.HOLDS_BRANCH),
                           ("branch-export-git", runtime_ports.HOLDS_BRANCH),
-                          ("branch-temp-git", runtime_ports.HOLDS_BRANCH),
+                          ("branch-temp-git", runtime_ports.HOLDS_LIFT),
                           ("session-turn-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
                           ("session-folder-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
                           ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),

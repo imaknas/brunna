@@ -201,6 +201,25 @@ class Export(Temp):
         shut, opened = rx.export_entries(d, None)[0], rx.export_entries(d, None, temp_git=True)[0]
         self.assertEqual({k: v for k, v in shut.items() if k != f"{tmp}/**/.git*"}, opened)
 
+    def test_describe_without_a_pass_says_why(self):
+        import runtime_ports
+        self.stand_in(checked=False)
+        with self.assertRaises(runtime_ports.Unsupported):
+            rx.describe(self.task(self.export()))
+
+    def test_what_the_export_check_finds_is_named_by_path(self):
+        """branch-temp-git asks export_findings, by path (never the message's words), whether it names what a move left."""
+        import conformance_codex as cc
+        from unittest import mock
+        d = self.export()
+        (d / "repo" / ".git").mkdir(parents=True)
+        (d / "l").symlink_to(self.tmp)
+        self.assertEqual(sorted(rx.export_findings(d)), [("l", "link"), ("repo/.git", "git")])
+        self.assertEqual(len(rx.export_problems(d)), 2)
+        self.assertTrue(cc._named(d, cc._git_under(d)))
+        with mock.patch.object(rx, "export_findings", lambda e: []):
+            self.assertFalse(cc._named(d, cc._git_under(d)))
+
     def test_a_toolchain_read_that_would_open_a_deny_is_refused(self):
         import policy
         from unittest import mock

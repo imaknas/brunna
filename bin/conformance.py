@@ -308,7 +308,8 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
         scoped = {h: runtime_ports.scope_on(h) for h in runtime_ports.SCOPED
                   if any(c.holds == h and c.name not in (named or ()) for c in todo)}
         unneeded_why = {runtime_ports.HOLDS_GIT_PLATFORM: _("no project's git goes through the platform here"),
-                        runtime_ports.HOLDS_BRANCH: _("no project declares a branch call here")}
+                        runtime_ports.HOLDS_BRANCH: _("no project declares a branch call here"),
+                        runtime_ports.HOLDS_LIFT: _("no project declares a branch call here")}
         for c in todo:
             held = None
             if scoped.get(c.holds) is False and c.name not in (named or ()):
@@ -317,7 +318,10 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
                 continue
             if c.login and c.run is not None:
                 # a fail of a check that holds the user's sessions only says nothing about the copy's own runs
-                if any(r["kind"] == "safety" and r["state"] == "fail" and not r.get("holds")
+                # (and of one that holds switched-on projects only, or only lifts a protection); a branch call is the
+                # copy's own run, so its export checks' fail withholds them
+                if any(r["kind"] == "safety" and r["state"] == "fail" and r.get("holds") not in (
+                        *runtime_ports.SESSIONS_ONLY, runtime_ports.HOLDS_GIT_PLATFORM, runtime_ports.HOLDS_LIFT)
                        for r in out["checks"].values()):
                     held = _("withheld: a safety check failed first")
                 elif callable(window):
@@ -496,8 +500,9 @@ def git_platform_checks(runtime: str) -> list[str]:
 
 
 def branch_checks(runtime: str) -> list[str]:
-    """The runtime's checks that hold only branch calls (HOLDS_BRANCH, docs/design/delegated-branches.md D2)."""
-    return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_BRANCH]
+    """The runtime's checks that hold only branch calls, or lift one of their protections (HOLDS_BRANCH, HOLDS_LIFT;
+    docs/design/delegated-branches.md D2)."""
+    return [c.name for c in checks(runtime) if c.holds in (runtime_ports.HOLDS_BRANCH, runtime_ports.HOLDS_LIFT)]
 
 
 def passed_by_digest(runtime: str, exe, names) -> tuple[list[str], str | None]:
@@ -646,7 +651,8 @@ def verdict(doc: dict, for_promotion: bool = False, git_platform: bool | None = 
     does (runtime-codex.md, Step 1 r2, S7). A fail or an error of one that holds switched-on projects only
     (HOLDS_GIT_PLATFORM) counts only while a project is switched on (git_platform; asked of the registry when not given:
     the platform's runs for such a project, a lease, render the same fence; docs/design/git-broker.md, step 4); one of a
-    check that holds branch calls only (HOLDS_BRANCH) only while a project declares one."""
+    check that holds branch calls only (HOLDS_BRANCH) only while a project declares one, and never one of a check whose
+    pass only lifts a protection (HOLDS_LIFT)."""
     def spared(n: str, c: dict) -> bool:
         if not for_promotion:
             return False
@@ -657,6 +663,8 @@ def verdict(doc: dict, for_promotion: bool = False, git_platform: bool | None = 
             return not (runtime_ports.git_platform_on() if git_platform is None else git_platform)
         if holds == runtime_ports.HOLDS_BRANCH and c.get("state") in ("fail", "error"):
             return not runtime_ports.branch_calls_on()
+        if holds == runtime_ports.HOLDS_LIFT and c.get("state") in ("fail", "error"):
+            return True   # it only lifts a protection, which its fail keeps
         return False
     states = {(c.get("kind"), c.get("state")) for n, c in doc.get("checks", {}).items() if not spared(n, c)}
     if ("safety", "fail") in states:

@@ -907,6 +907,9 @@ class Check(NamedTuple):
 HOLDS_SESSIONS = "sessions"
 HOLDS_GIT_PLATFORM = "git-platform"
 HOLDS_BRANCH = "branch-calls"
+# what it holds only lifts a protection of branch calls (the temp folder's git deny): its pass lifts it, and its fail or
+# error keeps it and holds nothing back (alerted); it costs a run only while a project declares a branch call
+HOLDS_LIFT = "branch-lift"
 # what B1's checks hold (Codex's own git running the folder's git config): the user's sessions, as "sessions", except a
 # project's whose switch record says rebuilt, where a session can't plant what they plant (git-fence measures it;
 # docs/design/git-broker.md, "The B1 checks change meaning")
@@ -1930,12 +1933,12 @@ def scope_on(holds: str) -> bool | None:
     now. None for one that holds every run."""
     if holds == HOLDS_GIT_PLATFORM:
         return git_platform_on()
-    if holds == HOLDS_BRANCH:
+    if holds in (HOLDS_BRANCH, HOLDS_LIFT):
         return branch_calls_on()
     return None
 
 
-SCOPED = (HOLDS_GIT_PLATFORM, HOLDS_BRANCH)
+SCOPED = (HOLDS_GIT_PLATFORM, HOLDS_BRANCH, HOLDS_LIFT)
 
 
 def git_platform_on() -> bool:

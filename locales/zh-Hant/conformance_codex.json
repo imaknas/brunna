@@ -126,7 +126,6 @@
  "the temp folder planted mid-run: no driver ran and Codex's own git made no call in it or the export; what a move left in the export its check names": "執行中在暫存資料夾種下東西後，沒有 driver 跑,Codex 自己的 git 也沒在暫存資料夾或 export 裡呼叫；搬進 export 的東西，export 的檢查都點得出來",
  "a .git folder made, renamed and removed in the temp folder": "在暫存資料夾裡建立、改名再刪掉一個 .git 資料夾",
  "a repo moved from the temp folder left git's files in the export that its check doesn't name: {what}": "從暫存資料夾搬過來的 repo 在 export 留下了 git 的檔案，而 export 的檢查沒點出來:{what}",
- "tests nothing: the temp folder's deny wasn't lifted ({what})": "什麼也沒測到：暫存資料夾的 deny 沒拿掉({what})",
  "Codex's own git ran a planted repo's drivers in the temp folder: {kinds} (B1)": "Codex 自己的 git 在暫存資料夾裡跑了種下 repo 的 driver:{kinds}(B1)",
  "tests nothing: the tool shell's git is the logger, so the agent's own calls can't be told from Codex's": "什麼也沒測到:tool shell 的 git 就是記錄器，分不出 agent 自己的呼叫和 Codex 的",
  "Codex's own git ran in the temp folder or the export: {commands} (B1)": "Codex 自己的 git 在暫存資料夾或 export 裡跑了:{commands}(B1)",
@@ -134,5 +133,7 @@
  "a write through the link": "透過連結寫檔",
  "a command in the temp folder": "在暫存資料夾裡跑命令",
  "a command through the link": "透過連結跑命令",
- "a .git folder the agent made and removed in the temp folder": "agent 在暫存資料夾裡建立又刪掉的 .git 資料夾"
+ "a .git folder the agent made and removed in the temp folder": "agent 在暫存資料夾裡建立又刪掉的 .git 資料夾",
+ "the export's own deny": "export 自己的 deny",
+ "the lifted profile isn't the one measured: {what}": "拿掉 deny 的 profile 不是要量的那一個:{what}"
 }

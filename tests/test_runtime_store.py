@@ -329,6 +329,30 @@ class UpdateRuntimes(Temp):
                 self.assertTrue(recorded and said)
                 self.assertTrue([a for a in self.alerts if a[0] == "runtime-branch-claude" and a[1]], "a fail is alerted")
 
+    def test_the_branch_checks_say_and_alert_what_keeps_them_from_running(self):
+        with mock.patch.object(self.m.conformance, "run", lambda r, exe, only=None: self.doc()):
+            self.m.first_or_new("claude", self.dist, first=True)
+
+        def broken(*a, **k):
+            raise ValueError("odd")
+        for gaps, run in (((["b1"], "unreadable"), None), ((["b1"], None), broken)):
+            self.alerts.clear()
+            with mock.patch.object(self.m.conformance, "branch_checks", lambda rt: ["b1"]), \
+                    mock.patch.object(self.m.conformance, "passed_by_digest", lambda rt, exe, names, g=gaps: g), \
+                    mock.patch.object(self.m.conformance, "run", run or broken), \
+                    mock.patch.object(self.m.runtime_ports, "branch_calls_on", lambda: True):
+                said = self.m.branch("claude")
+            self.assertTrue(said)
+            self.assertTrue([a for a in self.alerts if a[0] == "runtime-branch-claude" and a[1]])
+
+    def test_a_branch_check_fail_is_alerted_only_while_a_call_is_declared(self):
+        doc = {"runtime": "codex", "version": "1", "checks": {
+            "b": {"kind": "safety", "state": "fail", "reason": "x", "holds": "branch-calls"}}}
+        for on in (False, True):
+            with mock.patch.object(self.m.runtime_ports, "branch_calls_on", lambda o=on: o), \
+                    mock.patch.object(self.m.runtime_ports, "holds_of", lambda rt, n, st: st):
+                self.assertEqual(bool(self.m._problems(doc)[0]), on)
+
     def test_what_is_in_use(self):
         conf = {"runtime.default": "claude", "runtime.installed": ["claude", "acp"], "llm.points": {"x": {"runtime": "fake"}},
                 "llm.providers": {"p": {"impl": "claude"}}}
