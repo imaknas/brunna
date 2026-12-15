@@ -71,6 +71,21 @@ class Make(Base):
         with self.assertRaises(delegate.Refused):
             delegate.base(PROJECT, self.repo, "no-such-ref")
 
+    def test_remove_takes_only_a_run_folder_it_made_never_through_a_link(self):
+        x = delegate.make(PROJECT, self.repo, self.base)
+        victim = self.tmp / "victim"
+        victim.mkdir()
+        (victim / "keep").write_text("k")
+        os.symlink(x.path, victim / "export")
+        (x.path / "bin" / "sealed").mkdir()
+        (x.path / "bin" / "sealed" / "f").write_text("f")
+        (x.path / "bin" / "sealed").chmod(0)
+        delegate.remove(victim / "export")
+        self.assertTrue((victim / "keep").exists())
+        self.assertFalse(x.path.parent.exists())
+        delegate.remove(self.tmp)   # not one of its run folders: left alone
+        self.assertTrue(self.tmp.exists())
+
     def test_a_refused_export_leaves_nothing(self):
         before = set(hubconf.private_tmp().iterdir())
         with self.assertRaises(delegate.Refused):
@@ -129,6 +144,59 @@ class ReadBack(Base):
                 with self.assertRaises(delegate.Refused):
                     self.read(x)
 
+    def test_a_layout_of_files_a_link_out_or_a_deep_tree_refuses_the_whole_result(self):
+        def files_layout(e):
+            (e / "r").mkdir()
+            for n in ("HEAD", "objects", "refs"):
+                (e / "r" / n).write_text("x")
+                (e / "r" / n).chmod(0o755)   # git asks only that it can enter them
+
+        def link_out(e):
+            os.symlink("../../../elsewhere", e / "bin" / "out")
+
+        def deep(e):
+            d = e
+            for _ in range(delegate.DEPTH_LIMIT + 5):
+                d = d / "d"
+            os.makedirs(d)
+        for make in (files_layout, link_out, deep):
+            with self.subTest(make=make.__name__):
+                x = self.export()
+                make(x.path)
+                with self.assertRaises(delegate.Refused):
+                    self.read(x)
+
+    def test_what_cant_be_read_or_named_is_refused_on_its_own(self):
+        x = self.export()
+        (x.path / "bin" / "locked.py").write_text("x")
+        (x.path / "bin" / "locked.py").chmod(0)
+        self.addCleanup(os.chmod, x.path / "bin" / "locked.py", 0o600)
+        (x.path / "bin" / "a\nb.py").write_text("x")
+        (x.path / "bin" / "ok.py").write_text("x")
+        r = self.read(x)
+        self.assertEqual(sorted(r.taken), ["bin/ok.py"])
+        self.assertEqual(sorted(f["path"] for f in r.refused), ["bin/a\nb.py", "bin/locked.py"])
+
+    def test_case_variants_of_memory_and_rules_files(self):
+        x = self.export()
+        (x.path / "state.md").write_text("s")
+        (x.path / "Memory").mkdir()
+        (x.path / "Memory" / "n.md").write_text("n")
+        (x.path / "bin" / "claude.md").write_text("rules")
+        r = self.read(x, paths=("*",))
+        self.assertEqual(sorted(f["path"] for f in r.refused), ["Memory/n.md", "state.md"])
+        self.assertEqual(r.instructions_changed, ["bin/claude.md"])
+
+    def test_a_file_too_many_doesnt_refuse_the_ones_after_it(self):
+        from unittest import mock
+        x = self.export()
+        (x.path / "bin" / "big.py").write_text("x" * 100)
+        (x.path / "bin" / "c.py").write_text("x")
+        with mock.patch.object(delegate, "TOTAL_LIMIT", 50):
+            r = self.read(x)
+        self.assertEqual(sorted(r.taken), ["bin/c.py"])
+        self.assertEqual([f["path"] for f in r.refused], ["bin/big.py"])
+
     def test_unchanged_is_nothing(self):
         r = self.read(self.export())
         self.assertEqual((r.taken, r.removed, r.refused, r.ignored), ({}, [], [], []))
@@ -186,7 +254,9 @@ class Title(unittest.TestCase):
         for summary, conventional, want in (("feat: add x", True, "feat: add x"), ("add x", True, n),
                                             ("add x", False, "add x"), ("x" * 73, False, n), ("a b", False, n),
                                             ("a\x85b", False, n), ("a\x1b[31mb", False, n), ("", False, n),
-                                            (None, False, n), ("fix: y\r\nTrailer: z", True, n)):
+                                            (None, False, n), ("fix: y\r\nTrailer: z", True, n),
+                                            ("a\u202eb", False, n), ("fixup! feat: x", True, n),
+                                            ("chore: changes", True, "chore: changes")):
             with self.subTest(summary=summary):
                 self.assertEqual(delegate.title(summary, conventional, n), want)
 

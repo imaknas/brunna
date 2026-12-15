@@ -868,6 +868,11 @@ tier the login has; the reviewer is of the other family.
      leftovers such as `__pycache__` outside `paths:` don't read as refusals. A rules file taken is listed in
      `instructions_changed`.
    - **After the run** the scan runs on the export and its temp folder: anything it names refuses the whole result.
+     The scan counts `objects` and `refs` as files too (git only asks that it can enter them), judges a link from its
+     text without following it, and stops past 200 folders deep or 200,000 entries.
+   - **Case.** A memory file or rules file is matched case-folded, as a case-insensitive file system finds it; a name
+     with a control character or bytes that aren't UTF-8 is refused on its own, so it never refuses the whole commit.
+   - **Cleanup** removes a run folder only by its real path, opening up what the run made unreadable first.
    - **The title** is the summary's first line only when it is printable throughout (a CR left at its end isn't), at
      most 72 characters and, for a conventional project, a valid title; else a neutral one. The body is the platform's.
    - A Codex run now kills what is left in its process group when it ends, not only at its timeout, so nothing of the

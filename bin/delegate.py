@@ -76,33 +76,54 @@ class Result(NamedTuple):
 
 # ---------- the scan, before and after a run ----------
 
+DEPTH_LIMIT = 200         # folders deep: past it, refused rather than half looked at
+
+
+def _leaves(rel: str, target: str) -> bool:
+    """Whether a link at rel (relative to the folder) pointing at target leaves the folder, judged from the text alone
+    (never followed: a link to a mount could stall the walk; a chain is judged link by link, each one in the walk)."""
+    if os.path.isabs(target):
+        return True
+    joined = os.path.normpath(os.path.join(os.path.dirname(rel), target))
+    return joined == ".." or joined.startswith("../")
+
+
 def findings(folder) -> list[tuple[str, str]]:
     """(the path relative to folder, its kind: git, link, layout, unread, or limit with path "")."""
-    top = pathlib.Path(os.path.realpath(folder))
+    top = os.path.realpath(folder)
     out, seen = [], 0
-    unread = []
-    for root, dirs, files in os.walk(top, onerror=lambda e: unread.append(e.filename)):
-        here = pathlib.Path(root)
-        seen += len(dirs) + len(files)
+    stack = [("", 0)]
+    while stack:
+        rel_dir, depth = stack.pop()
+        if depth > DEPTH_LIMIT:
+            return out + [("", "limit")]
+        here = os.path.join(top, rel_dir) if rel_dir else top
+        try:
+            entries = list(os.scandir(here))
+        except OSError:
+            out.append((rel_dir or ".", "unread"))
+            continue
+        seen += len(entries)
         if seen > WALK_LIMIT:
             return out + [("", "limit")]
-        for name in [*dirs, *files]:
-            p = here / name
-            rel = p.relative_to(top)
-            if name.lower() == ".git":
-                out.append((str(rel), "git"))
-            if p.is_symlink():
-                target = pathlib.Path(os.path.realpath(p))
-                if target != top and top not in target.parents:
-                    out.append((str(rel), "link"))
-        # what git takes for a git dir: HEAD with objects/ and refs/, or with a commondir file naming them elsewhere;
-        # names folded, as a case-insensitive file system finds them
-        low_f, low_d = {f.lower() for f in files}, {d.lower() for d in dirs}
-        if "head" in low_f and ({"objects", "refs"} <= low_d or "commondir" in low_f):
-            out.append((str(here.relative_to(top)) if here != top else ".", "layout"))
-        dirs[:] = [d for d in dirs if not (here / d).is_symlink()]
-    out += [(str(pathlib.Path(u).relative_to(top)) if pathlib.Path(u).is_relative_to(top) else str(u), "unread")
-            for u in unread]
+        names = set()
+        for e in entries:
+            rel = os.path.join(rel_dir, e.name) if rel_dir else e.name
+            names.add(e.name.lower())
+            if e.name.lower() == ".git":
+                out.append((rel, "git"))
+            try:
+                if e.is_symlink():
+                    if _leaves(rel, os.readlink(e.path)):
+                        out.append((rel, "link"))
+                elif e.is_dir(follow_symlinks=False):
+                    stack.append((rel, depth + 1))
+            except OSError:
+                out.append((rel, "unread"))
+        # what git takes for a git dir: HEAD with objects and refs (files or folders: git asks only that it can enter
+        # them), or with a commondir file naming them elsewhere; names folded, as a case-insensitive file system finds them
+        if "head" in names and ({"objects", "refs"} <= names or "commondir" in names):
+            out.append((rel_dir or ".", "layout"))
     return out
 
 
@@ -141,10 +162,10 @@ def scratch() -> pathlib.Path:
 def make(project: str, repo, commit: str) -> Export:
     """The export of commit (D2.2, D2.3); Refused, with nothing left behind, when it can't be used."""
     path = hubconf.delegate_copy(project)
-    path.mkdir(mode=0o700)
     tmp = path.parent / hubconf.DELEGATE_TMP
-    tmp.mkdir(mode=0o700)
     try:
+        path.mkdir(mode=0o700)
+        tmp.mkdir(mode=0o700)
         try:
             got = project_git.data(project, repo, "export", repo, commit, path, timeout=project_git.BUNDLE_TIMEOUT_S,
                                    cap=64 << 20)
@@ -163,10 +184,22 @@ def make(project: str, repo, commit: str) -> Export:
 
 
 def remove(export) -> None:
-    """The export's whole run folder (the export, its temp folder), when it is one delegate_copy made."""
-    run = pathlib.Path(export).parent
-    if hubconf.is_delegate_copy(export):
-        shutil.rmtree(run, ignore_errors=True)
+    """The export's whole run folder (the export, its temp folder), when it is one delegate_copy made; a folder the run
+    left unreadable or unwritable is opened up first."""
+    real = pathlib.Path(os.path.realpath(export))
+    if not hubconf.is_delegate_copy(real):
+        return
+
+    import contextlib
+    with contextlib.suppress(OSError):
+        os.chmod(real.parent, 0o700)
+    for d, dirs, _files in os.walk(real.parent):   # each folder opened up before it is entered (never through a link)
+        for name in dirs:
+            p = os.path.join(d, name)
+            if not os.path.islink(p):
+                with contextlib.suppress(OSError):
+                    os.chmod(p, 0o700)
+    shutil.rmtree(real.parent, ignore_errors=True)
 
 
 # ---------- reading the result back ----------
@@ -193,13 +226,16 @@ def _read(fd: int, name: str, st: os.stat_result, algo: str) -> Entry:
         return Entry("other", None, _("a file with more than one link"))
     if st.st_size > FILE_LIMIT:
         return Entry("other", None, _("over {n} bytes", n=FILE_LIMIT))
-    f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    try:
+        f = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError as e:   # unreadable, or swapped since its stat (a link, gone, a socket)
+        return Entry("other", None, _("can't be read ({error})", error=e.strerror or e))
     try:
         now = os.fstat(f)
         if (now.st_ino, now.st_dev) != (st.st_ino, st.st_dev) or not stat.S_ISREG(now.st_mode) or now.st_nlink > 1:
             return Entry("other", None, _("changed while it was read"))
         chunks, n = [], 0
-        while (chunk := os.read(f, 1 << 20)):
+        while (chunk := _chunk(f)) is not None and chunk:
             n += len(chunk)
             if n > FILE_LIMIT:
                 return Entry("other", None, _("over {n} bytes", n=FILE_LIMIT))
@@ -210,31 +246,56 @@ def _read(fd: int, name: str, st: os.stat_result, algo: str) -> Entry:
     return Entry(f"f:{_blob(algo, data)}:{'x' if now.st_mode & 0o100 else '-'}", data, None)
 
 
+def _chunk(f: int) -> bytes | None:
+    try:
+        return os.read(f, 1 << 20)
+    except OSError:
+        return None
+
+
 def _walk(top: pathlib.Path, algo: str) -> dict[str, Entry]:
     """{path: Entry} of every file, link and other non-folder under top, each folder entered by a descriptor opened
     without following a link (no path is resolved twice)."""
     out: dict[str, Entry] = {}
     seen = 0
 
-    def walk(fd: int, prefix: str) -> None:
+    def walk(fd: int, prefix: str, depth: int) -> None:   # at most DEPTH_LIMIT descriptors open at once
         nonlocal seen
-        for name in sorted(os.listdir(fd)):
+        if depth > DEPTH_LIMIT:
+            raise Refused(_("the export is more than {n} folders deep", n=DEPTH_LIMIT))
+        try:
+            names = sorted(os.listdir(fd))
+        except OSError as e:
+            raise Refused(_("{path} in the export can't be read ({error})", path=prefix or ".",
+                            error=e.strerror or e)) from None
+        for name in names:
             seen += 1
             if seen > WALK_LIMIT:
                 raise Refused(_("the export holds more than {n} entries", n=WALK_LIMIT))
             rel = f"{prefix}{name}"
-            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except OSError as e:
+                out[rel] = Entry("other", None, _("can't be read ({error})", error=e.strerror or e))
+                continue
             if stat.S_ISDIR(st.st_mode):
-                sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                 try:
-                    walk(sub, rel + "/")
+                    sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                except OSError as e:   # swapped since its stat, or unreadable: what it holds is unknown
+                    raise Refused(_("{path} in the export can't be read ({error})", path=rel,
+                                    error=e.strerror or e)) from None
+                try:
+                    walk(sub, rel + "/", depth + 1)
                 finally:
                     os.close(sub)
             else:
                 out[rel] = _read(fd, name, st, algo)
-    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        walk(fd, "")
+        fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Refused(_("the export can't be read ({error})", error=e.strerror or e)) from None
+    try:
+        walk(fd, "", 0)
     finally:
         os.close(fd)
     return out
@@ -246,7 +307,20 @@ def allowed(rel: str, paths: list[str]) -> bool:
 
 
 def _memory_file(rel: str) -> bool:
-    return rel in memory_paths.TOP or rel == memory_paths.TREE or rel.startswith(memory_paths.TREE + "/")
+    """A top-level memory branch file, in any case (a case-insensitive file system takes STATE.MD for STATE.md)."""
+    first = rel.split("/", 1)[0].casefold()
+    return first in {n.casefold() for n in memory_paths.TOP} or first == memory_paths.TREE.casefold()
+
+
+def _odd_name(rel: str) -> bool:
+    """A name no commit takes: a control character a tree path can't hold, or bytes that aren't UTF-8."""
+    if any(c in rel for c in "\0\n\r"):
+        return True
+    try:
+        rel.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 def read_back(x: Export, paths: list[str], ignored) -> Result:
@@ -256,7 +330,7 @@ def read_back(x: Export, paths: list[str], ignored) -> Result:
     if (bad := problems(x.path) + [_("in its temp folder: {what}", what=w) for w in problems(x.tmp)]):
         raise Refused(_("the run left what git could take for a repo: {what}", what="; ".join(bad[:5])))
     import runtime_ports
-    rules = set(runtime_ports.rules_file_names())
+    rules = {n.casefold() for n in runtime_ports.rules_file_names()}
     now = _walk(x.path, _algo(x.tree))
     refused, removed, candidates = [], [], {}
     for rel in sorted(set(now) | set(x.manifest)):
@@ -264,7 +338,8 @@ def read_back(x: Export, paths: list[str], ignored) -> Result:
         if cur is not None and cur.sig == was:
             continue   # as written
         parts = rel.split("/")
-        why = (cur.why if cur is not None else None) \
+        why = (_("a name no commit can hold") if _odd_name(rel) else None) \
+            or (cur.why if cur is not None else None) \
             or (_("a name starting with a dot") if any(p.startswith(".") for p in parts) else None) \
             or (_("one of the memory branch's files") if _memory_file(rel) else None) \
             or (_("the export wrote it with other bytes than the commit's, so a change would commit those")
@@ -286,10 +361,10 @@ def read_back(x: Export, paths: list[str], ignored) -> Result:
         if not allowed(rel, paths):
             refused.append({"path": rel, "why": _("outside the call's paths")})
             continue
-        size += len(cur.data)
-        if size > TOTAL_LIMIT:
+        if size + len(cur.data) > TOTAL_LIMIT:
             refused.append({"path": rel, "why": _("past {n} bytes taken in all", n=TOTAL_LIMIT)})
             continue
+        size += len(cur.data)
         taken[rel] = ("100755" if cur.sig.endswith(":x") else "100644", cur.data)
     for rel in list(removed):
         if not allowed(rel, paths):
@@ -297,7 +372,7 @@ def read_back(x: Export, paths: list[str], ignored) -> Result:
             refused.append({"path": rel, "why": _("outside the call's paths")})
     changed = [*taken, *removed]
     return Result(taken, removed, sorted(refused, key=lambda r: r["path"]), sorted(dropped),
-                  sorted(r for r in changed if r.rsplit("/", 1)[-1] in rules))
+                  sorted(r for r in changed if r.rsplit("/", 1)[-1].casefold() in rules))
 
 
 def ignored_by(project: str, repo, commit: str):
@@ -327,7 +402,7 @@ def title(summary: str | None, conventional: bool, neutral: str) -> str:
         return neutral
     if conventional:
         import commit_title
-        if commit_title.problem(line, public=False) is not None:
+        if commit_title.problem(line, final=True, public=False) is not None:   # no fixup!, as merge-branch asks
             return neutral
     return line
 
@@ -344,8 +419,8 @@ def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str
     neutral = f"chore: changes from the branch call {call}" if conventional else f"Changes from the branch call {call}"
     head = title(summary, conventional, neutral)
     body = (f"Made by brunna from the branch call {project}/{call} ({runtime}), run {run_id}, on {x.commit}.\n"
-            "The platform read the changes back from the run's export and made this commit; the agent wrote only "
-            "this title.")
+            "The platform read the changes back from the run's export and made this commit"
+            + ("; the agent wrote only this title." if head != neutral else "; no text of the agent's is in it."))
     req = {"files": {p: {"mode": m, "data": base64.b64encode(b).decode()} for p, (m, b) in result.taken.items()},
            "removed": result.removed, "message": f"{head}\n\n{body}", "name": f"{project}/{call} ({runtime})",
            "email": f"{call}@{project}.agents.invalid"}

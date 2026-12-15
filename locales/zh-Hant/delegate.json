@@ -26,5 +26,10 @@
  "{project}: the commit of {branch} was refused: {why}": "{project}:{branch} 的 commit 被拒絕了:{why}",
  "{project}: the export of {commit} holds what git could take for a repo: {what}": "{project}:{commit} 的 export 裡有 git 可能當成 repo 的東西:{what}",
  "{project}: the export of {commit} was refused: {why}": "{project}:{commit} 的 export 被拒絕了:{why}",
- "{ref} is not a commit on one of {project}'s branches: {why}": "{ref} 不是 {project} 某個 branch 上的 commit:{why}"
+ "{ref} is not a commit on one of {project}'s branches: {why}": "{ref} 不是 {project} 某個 branch 上的 commit:{why}",
+ "can't be read ({error})": "讀不到({error})",
+ "the export is more than {n} folders deep": "export 的資料夾超過 {n} 層",
+ "{path} in the export can't be read ({error})": "export 裡的 {path} 讀不到({error})",
+ "the export can't be read ({error})": "export 讀不到({error})",
+ "a name no commit can hold": "commit 放不進這種名稱"
 }
