@@ -684,6 +684,7 @@ def test_render(spec: dict) -> tuple[str, str]:
     if (why := test_refusal()):
         raise OSError(0, why)
     folders, globs = _off_limits(None)
+    folders = [*folders, *spec.get("other_projects", []), *spec.get("credentials", []), *spec.get("platform_state", [])]
     for r in spec.get("read") or []:
         real = pathlib.Path(os.path.realpath(r))
         if any(f and (real == pathlib.Path(os.path.realpath(f)) or pathlib.Path(os.path.realpath(f)).is_relative_to(real))
@@ -692,6 +693,7 @@ def test_render(spec: dict) -> tuple[str, str]:
     for w in spec["write"]:
         if in_system_tmp(w):
             raise OSError(0, f"the test folder {w} is in the system's temp area, which every sandboxed project can write")
+    pathlib.Path(spec["env"]["HOME"]).mkdir(mode=0o700, parents=True, exist_ok=True)   # the tests' HOME, in tmp
     return ".sb", adapter()[1].test_profile(spec)
 
 

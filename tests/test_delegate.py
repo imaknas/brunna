@@ -291,15 +291,19 @@ class Report(unittest.TestCase):
                    '<testcase classname="m" name="m.A.t2"><failure message="x"/></testcase>'
                    '<testcase classname="m" name="m.A.t3"><error/></testcase>'
                    '<testcase classname="m@en" name="m.A.t2"/>'
-                   '<testcase classname="m" name="setUpClass (m.A)"><skipped/></testcase></testsuite>')
+                   '<testcase classname="m" name="setUpClass (m.A)"><skipped/></testcase>'
+                   """<testcase classname="m" name="m.A.t4 [read ~/.ssh] (name='b')"/></testsuite>""")
         self.assertEqual(delegate.report(self.tmp, "out/r.xml"),
                          {"m::m.A.t1": "pass", "m::m.A.t2": "fail", "m::m.A.t3": "error", "m@en::m.A.t2": "pass",
-                          "m::setUpClass (m.A)": "skip"})
+                          "m::setUpClass (m.A)": "skip", "m::m.A.t4 [read ~/.ssh] (name='b')": "pass"})
 
     def test_refused_whole(self):
         cases = {"dtd": lambda: (self.tmp / "out/r.xml").write_text(
                      '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><testsuites/>'),
-                 "odd name": lambda: self.write('<testsuite><testcase classname="m" name="a;rm -rf"/></testsuite>'),
+                 "odd name": lambda: self.write('<testsuite><testcase classname="m" name="a&#10;b"/></testsuite>'),
+                 "utf-16 dtd": lambda: (self.tmp / "out/r.xml").write_bytes(
+                     '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE x [<!ENTITY a "b">]><testsuites/>'
+                     .encode("utf-16")),
                  "not xml": lambda: (self.tmp / "out/r.xml").write_text("<testsuites>"),
                  "a link": lambda: (self.tmp / "elsewhere.xml").write_text("<testsuites/>")
                  or os.symlink("../elsewhere.xml", self.tmp / "out/r.xml"),
@@ -319,10 +323,12 @@ class Report(unittest.TestCase):
             delegate.report(self.tmp, "../r.xml")
 
     def test_grade(self):
-        base = {"a": "pass", "b": "fail", "c": "pass", "gone": "pass", "run::leaks": "error"}
-        result = {"a": "pass", "b": "fail", "c": "error", "new": "fail", "run::leaks": "error", "crash": "error"}
+        base = {"a": "pass", "b": "fail", "c": "pass", "gone": "pass", "run::leaks": "error", "hid": "pass",
+                "was-skipped": "skip"}
+        result = {"a": "pass", "b": "fail", "c": "error", "new": "fail", "run::leaks": "error", "crash": "error",
+                  "hid": "skip", "was-skipped": "skip"}
         g = delegate.grade(base, result)
-        self.assertEqual(g.regressed, ["c", "crash", "new"])
+        self.assertEqual(g.regressed, ["c", "crash", "hid", "new"])
         self.assertEqual(g.vanished, ["gone"])
         self.assertEqual(g.still, ["b", "run::leaks"])
 

@@ -900,20 +900,31 @@ tier the login has; the reviewer is of the other family.
    and the fix round. For "Runnable tests": the baseline step, and a report from `bin/run-tests`.
 
    **5a built 12-15: the profile.** `policy.test_profile(export, tmp, harness)` is neutral: writes the test export and
-   its temp folder only, the harness files and every folder between them and the export never written, every
-   project's folders denied (this one's and the hub's checkout too), the platform's state, secrets and credentials
-   denied, the platform's Python read, loopback only. `isolation.test_render` renders it through the machine's adapter,
-   after refusing a test folder in the system's temp area and a toolchain read at or above a denied folder;
-   `isolation.test_refusal` says why a machine can't (Linux, D4's reason). Measured under the real `sandbox-exec`
-   (`tests/test_delegate_test_profile.py`): the export and the temp folder are written, sqlite works and folders
-   rename; the harness can't be written, removed or replaced by a folder moved over its own; loopback binds and
-   connects, unix sockets inside its own folders too; no name lookup, no outbound, no system temp, nothing beside the
-   export read. Two Seatbelt facts found: a regex from `re.escape` (its `\-`) never matches, and a `unix-socket` rule
-   with two path filters matches neither; one rule per folder with `path-prefix` works. A bind on `0.0.0.0` gets
-   through (Seatbelt matches a bind by port), but nothing outside loopback is accepted or reached.
-   The profile names the platform's venv interpreter, not its real path: tests start processes that drop
-   `PYTHONPATH`, and `bin/lint` finds ruff beside the interpreter; this profile denies no whole home folder, so the
-   venv's link chain resolves.
+   its temp folder only, the harness files and every folder between them and the export never written (nor made, for
+   a harness file not there yet), every project's folders denied (this one's and the hub's checkout too), the
+   platform's state, secrets and credentials denied, the platform's Python read, loopback only.
+   `isolation.test_render` renders it through the machine's adapter, after refusing a test folder in the system's temp
+   area and a toolchain read at or above a denied folder; `isolation.test_refusal` says why a machine can't (Linux,
+   D4's reason); `isolation.test_env` gives the environment. On macOS (`seatbelt.test_profile`):
+   - **Reads:** the owner's home, `/Users` and `/Volumes` are refused whole, then the export, its temp folder and the
+     toolchain (each read both as named and resolved: uv's minor-version folder is a link) allowed again. The blind
+     review found the home readable otherwise (a VM's ssh key, shell history, app data).
+   - **Preferences:** none written (`cfprefsd` writes them outside the sandbox; measured: `defaults write` landed in the
+     owner's `Library/Preferences`).
+   - **Network:** loopback binds and connects, unix sockets inside its own folders; no name lookup, no outbound. The
+     ports this user listens on when the profile is rendered (lsof, asked outside; no list, no profile) are refused:
+     the platform's services, a model server, a VM's ssh. A service started after the render is not.
+   - **Harness:** the files and the folders above them by every spelling the volume reads alike (a case-insensitive
+     one), so neither a write, a hard link, chmod or utime, nor a folder moved over its own changes one.
+   - **git:** where it is Apple's `/usr/bin` shim, the git it stands for (`xcrun --find`, asked outside) goes on PATH
+     just before `/usr/bin`, after the venv (its folder has a `python3` too).
+
+   All measured under the real `sandbox-exec` (`tests/test_delegate_test_profile.py`), each refusal a
+   `PermissionError`. Two Seatbelt facts found: a regex from `re.escape` (its `\-`) never matches, and a `unix-socket`
+   rule with two path filters matches neither; one rule per folder with `path-prefix` works. A bind on `0.0.0.0` gets
+   through (Seatbelt matches a bind by port), but nothing outside loopback is accepted or reached. The profile names
+   the platform's venv interpreter: tests start processes that drop `PYTHONPATH`, and `bin/lint` finds ruff beside
+   it.
 
    **Measured 12-15: brunna's own tiers on main, under the profile, in the tier's environment** (the runner's PATH,
    git past Apple's shim). `lint` passes. `static` fails only on the harness's own leak check (`/bin/ps` is setuid and
@@ -930,12 +941,18 @@ tier the login has; the reviewer is of the other family.
    is unittest's own), an item that named no test as its own error, and the run's checks (leaks, the real agent) as a
    suite of their own. `delegate.report` reads one under D3's rules (no link on any component, a regular file within a
    size limit, a DTD refused, test ids from a strict set), and `delegate.grade` compares base and result: a test
-   counts as passed only where the result's report says so; one bad in the result and not in the base regressed; one
-   that passed in the base and is gone is listed.
+   counts as passed only where the result's report says so; one bad in the result and not in the base regressed, and
+   so did one that passed in the base and is only skipped in the result (a skip or an expected failure hides nothing);
+   one that passed in the base and is gone is listed. A test's id is its module's (`<module>[@lang]::<test id>`),
+   never a split item's, so it doesn't change with how a run splits a slow module. A run the tests start writes no
+   report. A failed item retried alone that passes keeps only the second run's outcomes: the first failure shows in
+   the output and the flaky log, not the report.
 
    **Open for the grading (found 12-15):** the tests are the agent's code, run in a test export they can write. A test
    can rewrite another module's test file before it runs, which `tests_changed` (the commit's diff) never shows, and
-   any test can fake its own process's outcomes. Holding the harness read-only doesn't reach either. What the grading
+   any test can fake its own process's outcomes. More than that: run-tests itself runs inside the sandbox, and the
+   report's path is in the writable export, so a test can rewrite the outcomes or the final report. Holding the
+   harness read-only doesn't reach any of these. What the grading
    step does about it (the test export read-only but for its temp folder, with a tier declaring what it writes; or the
    tests' files compared after each tier with the commit) is decided with it, before a grade counts.
 6. **The review call** and its defaults.

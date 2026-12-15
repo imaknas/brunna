@@ -42,6 +42,7 @@ slice a), each applied by the broker from outside:
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 
@@ -493,12 +494,43 @@ def pdf_profile(pol: dict, renderer: pathlib.Path, scratch: pathlib.Path) -> str
     return "\n".join(lines)
 
 
-def test_profile(spec: dict) -> str:
+def listening_ports() -> list[int]:
+    """The local ports this user's processes listen on or have bound (TCP listeners, bound UDP), asked with lsof
+    outside the sandbox. OSError when it can't tell: the test profile isn't rendered without it."""
+    import re
+    import subprocess
+    ports = set()
+    for args in (["-iTCP", "-sTCP:LISTEN"], ["-iUDP"]):
+        try:
+            r = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fn", *args], capture_output=True, text=True, timeout=30,
+                               stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise OSError(0, f"the listening ports can't be listed: {e}") from None
+        if r.returncode not in (0, 1) or (r.returncode == 1 and r.stderr.strip()):   # 1 with no output: none
+            raise OSError(0, f"the listening ports can't be listed: {r.stderr.strip()[-300:]}")
+        for line in r.stdout.splitlines():
+            if line.startswith("n") and (m := re.search(r":(\d+)$", line.split("->")[0])):
+                ports.add(int(m.group(1)))
+    return sorted(ports)
+
+
+def test_profile(spec: dict, listening: list[int] | None = None) -> str:
     """A branch call's tests (policy.test_profile, docs/design/delegated-branches.md D4): writes only the test export and
     its temp folder (temp=False: not the shared temp areas), its harness files never written; the shared isolation's
-    reads (every project's folders denied, this one's too), the toolchain allowed again; network: loopback only, no name
-    lookup, no unix socket outside its own folders."""
+    reads (every project's folders denied, this one's too), and the owner's home folder, /Users and /Volumes as a
+    whole, the export, its temp folder and the toolchain allowed again; no preference written (cfprefsd writes them
+    outside the sandbox); network: loopback only, no name lookup, no unix socket outside its own folders, and none of
+    the ports this user listens on when it is rendered (listening: lsof's, asked here when not given): the owner's
+    services (the platform's, a model server, a VM's ssh) are no test's to reach. One started after it is."""
     write = [pathlib.Path(w) for w in spec["write"]]
+    listening = listening_ports() if listening is None else listening
+    reads = [pathlib.Path(r) for r in spec.get("read") or []]
+    home = pathlib.Path.home()
+    refused = [*spellings(home), "/Users", "/Volumes"]
+    # a read both as named and as resolved: Seatbelt checks each path a link passes through (uv's minor-version folder
+    # is a link to the patch version's)
+    again = [*(pathlib.Path(w).resolve() for w in write),
+             *(p for r in reads for p in dict.fromkeys([pathlib.Path(os.path.abspath(r)), pathlib.Path(os.path.realpath(r))]))]
     pol = {"other_projects": spec["other_projects"], "credentials": spec["credentials"],
            "credential_files": spec["credential_files"], "deny_read": spec["deny_read"],
            "platform_state": spec["platform_state"]}
@@ -524,10 +556,16 @@ def test_profile(spec: dict) -> str:
         '(allow network-bind (local ip "localhost:*"))',
         '(allow network-inbound (local ip "localhost:*"))',
         '(allow network-outbound (remote ip "localhost:*"))',
+        *[f'(deny network-outbound (remote ip "localhost:{int(p)}"))' for p in listening],
         *[f"(allow network* (local unix-socket {x}))" for x in socks],
         *[f"(allow network-outbound (remote unix-socket {x}))" for x in socks],
         "(deny mach-lookup " + " ".join(PDF_MACH_DENIES) + ")",
-        *_isolation(pol, write, readable=[pathlib.Path(r) for r in spec.get("read") or []], temp=False),
+        "(deny user-preference-write)",
+        *_isolation(pol, write, readable=reads, temp=False),
+        "; reads: the owner's home, /Users and /Volumes refused; its folders and the toolchain allowed again after",
+        "(deny file-read* " + " ".join(f"(subpath {q(x)})" for x in dict.fromkeys(map(str, refused))) + ")",
+        "(allow file-read* " + " ".join(f"(subpath {q(x)})" for x in dict.fromkeys(map(str, again))) + ")",
+        "(allow file-read-metadata " + " ".join(ancestors(again)) + ")",
         *(["; the harness and the folders it is in: never written, renamed or replaced",
            "(deny file-write* " + " ".join(harness) + ")"] if harness else []),
         "",
@@ -537,12 +575,13 @@ def test_profile(spec: dict) -> str:
 
 def test_env(env: dict) -> dict:
     """The test profile's environment on macOS: where git is Apple's /usr/bin shim, the folder of the git it stands for
-    (xcrun --find, asked outside the sandbox) goes first on PATH. The shim writes its cache in the user's own temp
+    (xcrun --find, asked outside the sandbox) goes on PATH just before /usr/bin. The shim writes its cache in the user's own temp
     folder, which the profile refuses (an error line on every git call, and minutes of xcodebuild checks; measured
     12-15), and which isn't opened: the owner's own git reads that cache unsandboxed."""
     import shutil
     import subprocess
-    found = shutil.which("git", path=env.get("PATH", ""))
+    path = env.get("PATH", "")
+    found = shutil.which("git", path=path)
     if not found or pathlib.Path(found).resolve() != pathlib.Path("/usr/bin/git"):
         return env
     try:
@@ -553,7 +592,10 @@ def test_env(env: dict) -> dict:
     real = pathlib.Path(r.stdout.strip()) if r.returncode == 0 else None
     if not real or not real.is_absolute() or not real.is_file():
         return env
-    return {**env, "PATH": f"{real.parent}:{env.get('PATH', '')}"}
+    # just before /usr/bin, not first: its folder holds a python3 and pip3 too, which must not come before the venv's
+    parts = path.split(":")
+    at = parts.index("/usr/bin") if "/usr/bin" in parts else len(parts)
+    return {**env, "PATH": ":".join([*parts[:at], str(real.parent), *parts[at:]])}
 
 
 def service_profile(pol: dict, dirs: list[pathlib.Path], port: int | None = None) -> str:

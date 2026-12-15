@@ -4,6 +4,7 @@ sandbox-exec.
 
     bin/py -m unittest tests.test_delegate_test_profile
 """
+import os
 import pathlib
 import shutil
 import subprocess
@@ -21,7 +22,7 @@ import seatbelt  # noqa: E402
 
 PROBE = r'''
 import os, socket, subprocess, sys
-ex, tmp, outside, hub, project, cred = sys.argv[1:7]
+ex, tmp, outside, hub, project, cred, owner_port, domain = sys.argv[1:9]
 def t(name, f):
     try:
         f()
@@ -59,6 +60,20 @@ t("sqlite", lambda: __import__("sqlite3").connect(f"{tmp}/d.db").execute("create
 def rename():
     os.makedirs(f"{tmp}/a/b"); os.rename(f"{tmp}/a", f"{tmp}/c")
 t("rename-folder", rename)
+t("hard-link-harness", lambda: os.link(f"{ex}/bin/h.py", f"{tmp}/hl"))
+t("other-case-harness", lambda: open(f"{ex}/BIN/H.PY", "a").write("#"))
+t("other-case-folder", lambda: os.rename(f"{ex}/BIN", f"{ex}/bin2"))
+t("harness-not-there-yet", lambda: open(f"{ex}/lib/notyet.py", "w").write("x"))
+t("harness-not-there-yet-case", lambda: open(f"{ex}/LIB/NOTYET.PY", "w").write("x"))
+t("chmod-harness", lambda: os.chmod(f"{ex}/bin/h.py", 0o777))
+t("utime-harness", lambda: os.utime(f"{ex}/bin/h.py", (0, 0)))
+t("list-users", lambda: os.listdir("/Users"))
+t("owner-port", lambda: socket.create_connection(("127.0.0.1", int(owner_port)), timeout=2).close())
+def prefs():
+    r = subprocess.run(["/usr/bin/defaults", "write", domain, "k", "v"], capture_output=True)
+    if r.returncode:
+        raise PermissionError(r.returncode)
+t("write-preferences", prefs)
 '''
 
 
@@ -72,12 +87,12 @@ class Profile(unittest.TestCase):
         (self.export / "bin" / "h.py").write_text("print(1)\n")
 
     def spec(self, **index):
-        return policy.test_profile(self.export, self.run_tmp, ["bin/h.py"], index={"projects": index})
+        return policy.test_profile(self.export, self.run_tmp, ["bin/h.py", "lib/notyet.py"], index={"projects": index})
 
     def test_what_it_holds(self):
         spec = self.spec()
         self.assertEqual(spec["write"], [self.export, self.run_tmp])
-        self.assertEqual(spec["harness"], [self.export / "bin" / "h.py"])
+        self.assertEqual(spec["harness"], [self.export / "bin" / "h.py", self.export / "lib" / "notyet.py"])
         self.assertEqual(spec["network"], "loopback")
         self.assertIn(hubconf.ROOT, spec["other_projects"])
         self.assertEqual(spec["env"]["TMPDIR"], str(self.run_tmp))
@@ -124,7 +139,8 @@ class Profile(unittest.TestCase):
         real.write_text("")
         with mock.patch("shutil.which", return_value="/usr/bin/git"), \
                 mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, f"{real}\n", "")):
-            self.assertEqual(seatbelt.test_env({"PATH": "/usr/bin:/bin"})["PATH"], f"{real.parent}:/usr/bin:/bin")
+            self.assertEqual(seatbelt.test_env({"PATH": "/venv/bin:/usr/bin:/bin"})["PATH"],
+                             f"/venv/bin:{real.parent}:/usr/bin:/bin", "after the venv: its folder has a python3 too")
 
     @unittest.skipUnless(sys.platform == "darwin" and seatbelt.can_sandbox() is None and not seatbelt.confined_now(),
                          "needs Seatbelt, outside a profile")
@@ -144,20 +160,31 @@ class Profile(unittest.TestCase):
         for p in (ws, hub):
             self.assertFalse(p.resolve().is_relative_to(hubconf.secrets_dir().resolve()))
         (self.export / "probe.py").write_text(PROBE)
+        (self.export / "lib").mkdir()
+        import socket
+        owner = socket.socket()   # a service of the owner's, listening when the profile is rendered
+        owner.bind(("127.0.0.1", 0))
+        owner.listen()
+        self.addCleanup(owner.close)
+        domain = f"brunna.test-profile.{os.getpid()}"
+        self.addCleanup(lambda: subprocess.run(["/usr/bin/defaults", "delete", domain], capture_output=True))
         suffix, text = isolation.test_render(spec)
         prof = self.tmp / f"p{suffix}"
         prof.write_text(text)
         py = next(v for k, v in spec["env"].items() if k.endswith("PYTHON"))
         argv = isolation.test_argv(prof, [py, "-I", str(self.export / "probe.py"), str(self.export),
                                           str(self.run_tmp), str(outside), str(hub), str(ws / "proj" / "f.txt"),
-                                          str(ws / "cred")])
+                                          str(ws / "cred"), str(owner.getsockname()[1]), domain])
         out = subprocess.run(argv, env=isolation.test_env(spec), capture_output=True, text=True, timeout=60)
         got = dict(line.split() for line in out.stdout.splitlines())
         no = "PermissionError"   # refused by the profile, not missing or timed out
         want = {"write-export": "ok", "write-tmp": "ok", "write-harness": no, "unlink-harness": no,
                 "new-beside-harness": "ok", "folder-over-harness": no, "write-system-tmp": no,
                 "read-outside": no, "read-hub": no, "read-project": no, "list-credentials": no, "loopback": "ok",
-                "name-lookup": "gaierror", "connect-out": no, "unix-own": "ok", "sqlite": "ok", "rename-folder": "ok"}
+                "name-lookup": "gaierror", "connect-out": no, "unix-own": "ok", "sqlite": "ok", "rename-folder": "ok",
+                "hard-link-harness": no, "other-case-harness": no, "other-case-folder": no, "harness-not-there-yet": no,
+                "harness-not-there-yet-case": no, "chmod-harness": no, "utime-harness": no, "list-users": no,
+                "owner-port": no, "write-preferences": no}
         self.assertEqual(got, want, out.stderr[-2000:])
         self.assertEqual((self.export / "bin" / "h.py").read_text(), "print(1)\n")
 

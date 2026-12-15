@@ -361,6 +361,62 @@ class Report(Suite):
         self.assertEqual(got["run::leaks"], "pass")
         self.assertFalse(list(out.glob("*.part")))
 
+    def read(self, rel="out/junit.xml"):
+        sys.path.insert(0, str(RUNNER.parent))
+        import delegate
+        return delegate.report(self.tmp, rel)
+
+    def test_ids_dont_change_with_how_a_module_is_split(self):
+        self.module("test_m", "class A(unittest.TestCase):\n    def test_1(self): pass\n    def test_2(self): pass\n")
+        dur = self.tmp / "d.json"
+        self.run_(TEST_REPORT=str(self.tmp / "out/a.xml"))
+        dur.write_text('{"test_m": 99}')   # slow last time: split into one item per test
+        r = self.run_(TEST_REPORT=str(self.tmp / "out/b.xml"), TEST_DURATIONS=str(dur), TEST_SPLIT_S="1")
+        self.assertIn("2 items", r.stdout)
+        self.assertEqual(self.read("out/a.xml"), self.read("out/b.xml"))
+
+    def test_skips_and_expected_failures_pass_nothing(self):
+        self.module("test_s", """\
+            class A(unittest.TestCase):
+                def test_sub_skip(self):
+                    for p in ("~/.ssh", "b"):
+                        with self.subTest(p=p):
+                            self.skipTest("no")
+                @unittest.expectedFailure
+                def test_xfail(self): self.assertEqual(1, 2)
+            """)
+        self.run_(TEST_REPORT=str(self.tmp / "out/junit.xml"))
+        got = self.read()
+        self.assertEqual(got["test_s::test_s.A.test_sub_skip"], "skip")
+        self.assertEqual(got["test_s::test_s.A.test_xfail"], "skip")
+
+    def test_the_output_is_unittests_own(self):
+        import re as _re
+        body = """\
+            import warnings
+            class A(unittest.TestCase):
+                def test_1(self): warnings.warn("old", DeprecationWarning)
+                def test_2(self): self.assertEqual(1, 2)
+            """
+        self.module("test_w", body)
+        mask = lambda t: _re.sub(r"in [\d.]+s", "in Xs", t)  # noqa: E731
+        own = subprocess.run([sys.executable, "-m", "unittest", "test_w"], cwd=self.tmp, capture_output=True,
+                             text=True, env={**os.environ, "PYTHONPATH": str(self.tmp)})
+        out = self.tmp / "o.json"
+        ours = subprocess.run([sys.executable, str(RUNNER.parent / "unittest_outcomes.py"), "test_w", str(out)],
+                              cwd=self.tmp, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(self.tmp)})
+        self.assertEqual((ours.returncode, mask(ours.stdout), mask(ours.stderr)),
+                         (own.returncode, mask(own.stdout), mask(own.stderr)))
+        self.assertIn("DeprecationWarning", ours.stderr)
+
+    def test_a_run_the_tests_start_writes_no_report_there(self):
+        self.module("test_n", """\
+            class A(unittest.TestCase):
+                def test_1(self): self.assertNotIn("TEST_REPORT", os.environ)
+            """)
+        r = self.run_(TEST_REPORT=str(self.tmp / "out/junit.xml"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_without_it_nothing_changes(self):
         self.module("test_a", "class A(unittest.TestCase):\n    def test_1(self): pass\n")
         r = self.run_()

@@ -103,6 +103,7 @@ def env_for(tests: pathlib.Path, lang: str | None) -> dict[str, str]:
     env = G.env(tree=tests.resolve().parent)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tests), os.environ.get("PYTHONPATH")]))
     names.env_set(env, "TEST_RUNNER", "1")
+    env.pop("TEST_REPORT", None)   # a run the tests start writes no report where this one's goes
     # the gate runs as a zh-Hant instance and CI (bin/linux-test: plain unittest, a bare HOME) as an English one, so a
     # test that assumes either language fails in one of them without running anything twice; a caller's own setting wins
     for var in ("LANG_UI", "LANG_CONTENT"):
@@ -301,21 +302,24 @@ def read_outcomes(results: dict[str, tuple[int, str, float]]) -> dict[str, dict[
 
 
 def write_report(path: pathlib.Path, results: dict[str, tuple[int, str, float]], outcomes: dict[str, dict[str, str]],
-                 run_checks: dict[str, list[str]]) -> None:
-    """The JUnit XML report (TEST_REPORT): written beside, then moved in place."""
+                 run_checks: dict[str, list[str]], parent: dict[str, str]) -> None:
+    """The JUnit XML report (TEST_REPORT): written beside, then moved in place. A testcase's classname is its module's
+    item (the language suffix kept), never a split item's: how a run splits a module changes with its durations, and
+    a test's id must not. An expected failure is written as skipped (it passed no test)."""
     from xml.sax.saxutils import quoteattr
-    kinds = {"fail": "failure", "error": "error", "skip": "skipped", "xpass": "failure"}
+    kinds = {"fail": "failure", "error": "error", "skip": "skipped", "xfail": "skipped", "xpass": "failure"}
     suites = []
     for k in sorted(results):
         code, _out, secs = results[k]
         got = dict(outcomes.get(k) or {})
-        if code not in (0, 5) and not any(v in ("fail", "error", "xpass") for v in got.values()):
-            got[k] = "error"   # it failed and named no test: a crash, a kill, an import error
+        if code != 0 and not any(v in ("fail", "error", "xpass") for v in got.values()):
+            got[k] = "error"   # it failed and named no test: a crash, a kill, an import error, no test at all
+        cls = parent.get(k, k)
         cases = []
         for tid in sorted(got):
             tag = kinds.get(got[tid])
             body = f"<{tag} message={quoteattr(got[tid])}/>" if tag else ""
-            cases.append(f'  <testcase classname={quoteattr(k)} name={quoteattr(tid)}>{body}</testcase>')
+            cases.append(f'  <testcase classname={quoteattr(cls)} name={quoteattr(tid)}>{body}</testcase>')
         n = {t: sum(1 for v in got.values() if kinds.get(v) == t) for t in ("failure", "error", "skipped")}
         suites.append(f'<testsuite name={quoteattr(k)} tests="{len(got)}" failures="{n["failure"]}" errors="{n["error"]}" '
                       f'skipped="{n["skipped"]}" time="{secs:.2f}">\n' + "\n".join(cases) + "\n</testsuite>")
@@ -427,10 +431,9 @@ def main(argv: list[str]) -> int:
     G.remove()
     if report:
         try:
-            write_report(report, results, outcomes, {"leaks": leaks, "real-agent-guard": calls})
-        except OSError as e:
+            write_report(report, results, outcomes, {"leaks": leaks, "real-agent-guard": calls}, parent)
+        except OSError as e:   # said, the exit unchanged: a missing report is no result to whoever reads it
             print(f"run-tests: the report could not be written to {report}: {e}", file=sys.stderr)
-            failed.append("report")
     if leaks:
         failed.append("leaks")
         total["errors"] += 1

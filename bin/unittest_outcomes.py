@@ -26,7 +26,7 @@ class Recording(unittest.TextTestResult):
 
     def addSuccess(self, test):
         super().addSuccess(test)
-        if Recording.outcomes.get(test.id()) not in ("fail", "error"):   # a failed subtest stays failed
+        if Recording.outcomes.get(test.id()) not in ("fail", "error", "skip"):   # a failed or skipped subtest stays
             self._set(test, "pass")
 
     def addFailure(self, test, err):
@@ -40,6 +40,12 @@ class Recording(unittest.TextTestResult):
 
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
+        # a skip inside a subTest is its test's (the subtest's own id carries its parameters, any text)
+        parent = getattr(test, "test_case", None)
+        if parent is not None:
+            if Recording.outcomes.get(parent.id()) is None:
+                Recording.outcomes[parent.id()] = "skip"
+            return
         self._set(test, "skip")
 
     def addExpectedFailure(self, test, err):
@@ -56,10 +62,14 @@ class Recording(unittest.TextTestResult):
             self._set(test, "fail" if issubclass(err[0], test.failureException) else "error")
 
 
+class Runner(unittest.TextTestRunner):
+    resultclass = Recording
+
+
 def main(name: str, out: str) -> int:
     try:
-        prog = unittest.main(module=None, argv=["python -m unittest", name], exit=False,
-                             testRunner=unittest.TextTestRunner(resultclass=Recording))
+        # the runner as a class, as unittest's own: TestProgram then gives it its warnings, tb_locals and durations
+        prog = unittest.main(module=None, argv=["python -m unittest", name], exit=False, testRunner=Runner)
         r = prog.result
         # as unittest's own exit: 5 when nothing ran (no test, none skipped)
         code = 5 if r.testsRun == 0 and not r.skipped else 0 if r.wasSuccessful() else 1
