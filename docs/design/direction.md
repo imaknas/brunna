@@ -757,7 +757,11 @@ Claude usage and cost cut, more work done at once, and quality held.
   (step 4) must refuse what `export_problems` names after the run.
 - **Step 3c built (12-15):** the `run_command` port (Codex by `codex sandbox`, only past `branch-run-command`, which
   compares it with a real turn); export runs no longer use a login shell, whose `PATH` hid the platform's Python.
-- **Next: steps 4 to 8**, each step reviewed blind and merged on its own. At the top tier, once
+- **Step 4a–4b built (12-15):** the project git job's ops for a branch call (resolve the base, export, the base's
+  ignore rules, commit from given bytes), and `bin/delegate.py`, which makes the export and reads the result back by
+  D3's rules; a real Codex run went from export to a commit on `agent/<call>/<run>`.
+- **Next: 4c (the registry fields, and the entry refusing until step 7's chain exists), then steps 5 to 8**, each
+  reviewed blind and merged on its own. At the top tier, once
   subscribed, the measurement is repeated.
 
 ## Design docs whose status line was behind the code (11-13)

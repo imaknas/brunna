@@ -5209,6 +5209,10 @@ def _execute(argv, cwd, env, prompt: str, timeout_s: float) -> tuple[int | None,
                 break
             except subprocess.TimeoutExpired:
                 continue
+    try:   # what the run left in its group (a server a command started) goes with it: nothing writes on after the run
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
     reader.join(timeout=10)
     errs.join(timeout=10)
     return p.returncode, got.get("out") or "", got.get("err") or "", timed_out
@@ -5587,49 +5591,17 @@ def folder_refusal(cwd, works_in: str | None = None) -> str | None:
     return None
 
 
-EXPORT_WALK_LIMIT = 200_000   # entries in an export a run starts in: past it, refused rather than half looked at
-
-
 def export_problems(export) -> list[str]:
-    """What in a branch call's export Codex's own git could take for a repo (docs/design/delegated-branches.md D2.3), read as
-    files only: an entry named .git at any level (any case: the file system may fold it), the layout of a bare repo at any
-    level (HEAD, objects/ and refs/ together), and a link whose target leaves the export. [] when there is none."""
-    def said(rel: str, kind: str) -> str:
-        return {"git": lambda: _("{path} (a .git)", path=rel),
-                "link": lambda: _("{path} (a link out of the export)", path=rel),
-                "layout": lambda: _("{path} (a bare repo's layout)", path=rel),
-                "unread": lambda: _("{path} (can't be read)", path=rel),
-                "limit": lambda: _("more than {n} entries", n=EXPORT_WALK_LIMIT)}[kind]()
-    return [said(rel, kind) for rel, kind in export_findings(export)]
+    """What in a branch call's export Codex's own git could take for a repo (docs/design/delegated-branches.md D2.3):
+    the platform's neutral scan (delegate.problems), the same one it runs on the export after the run."""
+    import delegate
+    return delegate.problems(export)
 
 
 def export_findings(export) -> list[tuple[str, str]]:
-    """export_problems as (the path relative to the export, its kind: git, link, layout, unread, or limit with path "")."""
-    top = pathlib.Path(os.path.realpath(export))
-    out, seen = [], 0
-    unread = []
-    for root, dirs, files in os.walk(top, onerror=lambda e: unread.append(e.filename)):
-        here = pathlib.Path(root)
-        seen += len(dirs) + len(files)
-        if seen > EXPORT_WALK_LIMIT:
-            return out + [("", "limit")]
-        for name in [*dirs, *files]:
-            p = here / name
-            rel = p.relative_to(top)
-            if name.lower() == ".git":
-                out.append((str(rel), "git"))
-            if p.is_symlink():
-                target = pathlib.Path(os.path.realpath(p))
-                if target != top and top not in target.parents:
-                    out.append((str(rel), "link"))
-        # what git takes for a git dir: HEAD with objects/ and refs/, or with a commondir file naming them elsewhere;
-        # names folded, as a case-insensitive file system finds them
-        low_f, low_d = {f.lower() for f in files}, {d.lower() for d in dirs}
-        if "head" in low_f and ({"objects", "refs"} <= low_d or "commondir" in low_f):
-            out.append((str(here.relative_to(top)) if here != top else ".", "layout"))
-        dirs[:] = [d for d in dirs if not (here / d).is_symlink()]
-    out += [(str(u), "unread") for u in unread]
-    return out
+    """export_problems as (the path relative to the export, its kind): delegate.findings."""
+    import delegate
+    return delegate.findings(export)
 
 
 def export_refusal(real: pathlib.Path) -> str | None:

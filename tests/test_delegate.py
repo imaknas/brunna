@@ -1,0 +1,205 @@
+"""A branch call's export and its result (bin/delegate.py; docs/design/delegated-branches.md D2, D3): made from a
+scratch repo through the project's git job, changed as a run would, read back and committed.
+
+    bin/py -m unittest tests.test_delegate
+"""
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import delegate  # noqa: E402
+import hubconf  # noqa: E402
+
+ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_CONFIG_GLOBAL": "/dev/null",
+       "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+       "GIT_COMMITTER_EMAIL": "t@t"}
+PROJECT = "scratch-delegate"   # in no registry: its job runs with the test's authority
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        files = {"bin/a.py": "a = 1\n", "bin/b.py": "b = 1\n", "docs/x.md": "x\n", "top.txt": "t\n",
+                 ".gitignore": "__pycache__/\n", "bin/sub/AGENTS.md": "rules\n"}
+        for rel, text in files.items():
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text(text)
+        self.extra()
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def extra(self):
+        pass
+
+    def git(self, *args, **kw) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), *args], env=ENV, check=True, capture_output=True,
+                              text=True, **kw).stdout
+
+    def export(self) -> delegate.Export:
+        x = delegate.make(PROJECT, self.repo, self.base)
+        self.addCleanup(delegate.remove, x.path)
+        return x
+
+    def read(self, x, paths=("bin/**",)):
+        return delegate.read_back(x, list(paths), delegate.ignored_by(PROJECT, self.repo, self.base))
+
+
+class Make(Base):
+    def test_an_export_and_its_temp_folder_in_a_run_folder_of_their_own(self):
+        x = self.export()
+        self.assertTrue(hubconf.is_delegate_copy(x.path))
+        self.assertEqual(x.tmp, x.path.parent / hubconf.DELEGATE_TMP)
+        self.assertTrue(x.tmp.is_dir())
+        self.assertEqual(x.commit, self.base)
+        self.assertEqual((x.path / "bin" / "a.py").read_text(), "a = 1\n")
+        self.assertIn("bin/a.py", x.manifest)
+        self.assertFalse((x.path / ".git").exists())
+
+    def test_the_base_is_a_commit_on_a_branch(self):
+        self.assertEqual(delegate.base(PROJECT, self.repo, "main")["commit"], self.base)
+        with self.assertRaises(delegate.Refused):
+            delegate.base(PROJECT, self.repo, "no-such-ref")
+
+    def test_a_refused_export_leaves_nothing(self):
+        before = set(hubconf.private_tmp().iterdir())
+        with self.assertRaises(delegate.Refused):
+            delegate.make(PROJECT, self.repo, "0" * 40)
+        self.assertEqual(set(hubconf.private_tmp().iterdir()), before)
+
+
+class ReadBack(Base):
+    def test_d3s_rules(self):
+        x = self.export()
+        e = x.path
+        (e / "bin" / "a.py").write_text("a = 2\n")                       # changed, in paths: taken
+        (e / "bin" / "new.py").write_text("n\n")                         # new, in paths: taken
+        (e / "bin" / "b.py").unlink()                                    # removed, in paths
+        (e / "docs" / "x.md").unlink()                                   # removed, outside paths
+        (e / "top.txt").write_text("t2\n")                               # outside paths
+        (e / "bin" / "__pycache__").mkdir()
+        (e / "bin" / "__pycache__" / "a.pyc").write_bytes(b"\0")         # ignored by the base's rules: dropped
+        (e / "bin" / ".hidden").write_text("h")                          # a dot component
+        os.symlink("a.py", e / "bin" / "l.py")                           # a link
+        os.link(e / "bin" / "new.py", e / "bin" / "hard.py")             # a hard link (new.py too, now)
+        os.mkfifo(e / "bin" / "pipe")                                    # never opened
+        (e / "bin" / "STATE.md").write_text("s")                         # not the memory branch's (not at the top)
+        (e / "STATE.md").write_text("s")                                 # the memory branch's
+        (e / "bin" / "sub" / "AGENTS.md").write_text("new rules\n")      # a rules file: taken, listed
+        (e / "bin" / "x.sh").write_text("#!/bin/sh\n")
+        (e / "bin" / "x.sh").chmod(0o755)
+        r = self.read(x)
+        self.assertEqual(sorted(r.taken), ["bin/STATE.md", "bin/a.py", "bin/sub/AGENTS.md", "bin/x.sh"])
+        self.assertEqual(r.taken["bin/a.py"], ("100644", b"a = 2\n"))
+        self.assertEqual(r.taken["bin/x.sh"][0], "100755")
+        self.assertEqual(r.removed, ["bin/b.py"])
+        self.assertEqual(r.ignored, ["bin/__pycache__/a.pyc"])
+        why = {f["path"]: f["why"] for f in r.refused}
+        self.assertEqual(sorted(why), ["STATE.md", "bin/.hidden", "bin/hard.py", "bin/l.py", "bin/new.py", "bin/pipe",
+                                       "docs/x.md", "top.txt"])
+        self.assertEqual(r.instructions_changed, ["bin/sub/AGENTS.md"])
+
+    def test_a_link_or_dot_under_an_ignored_folder_is_still_refused(self):
+        x = self.export()
+        (x.path / "bin" / "__pycache__").mkdir()
+        os.symlink("../a.py", x.path / "bin" / "__pycache__" / "l")   # inside: one out refuses the whole result
+        (x.path / "bin" / "__pycache__" / ".d").write_text("")
+        r = self.read(x)
+        self.assertEqual(sorted(f["path"] for f in r.refused), ["bin/__pycache__/.d", "bin/__pycache__/l"])
+        self.assertEqual(r.ignored, [])
+
+    def test_a_repo_made_in_the_export_or_its_temp_folder_refuses_the_whole_result(self):
+        for where in ("path", "tmp"):
+            with self.subTest(where=where):
+                x = self.export()
+                d = getattr(x, where) / "r"
+                (d / "objects").mkdir(parents=True)
+                (d / "refs").mkdir()
+                (d / "HEAD").write_text("ref: refs/heads/main\n")
+                with self.assertRaises(delegate.Refused):
+                    self.read(x)
+
+    def test_unchanged_is_nothing(self):
+        r = self.read(self.export())
+        self.assertEqual((r.taken, r.removed, r.refused, r.ignored), ({}, [], [], []))
+
+
+class Attributes(Base):
+    def extra(self):
+        (self.repo / ".gitattributes").write_text("bin/subst.py export-subst\nbin/hidden.py export-ignore\n")
+        (self.repo / "bin" / "subst.py").write_text("v = '$Format:%h$'\n")
+        (self.repo / "bin" / "hidden.py").write_text("h\n")
+
+    def test_a_file_the_export_wrote_otherwise_or_left_out(self):
+        x = self.export()
+        self.assertEqual(x.differs, ("bin/subst.py",))
+        (x.path / "bin" / "subst.py").write_text("v = 2\n")
+        (x.path / "bin" / "hidden.py").write_text("h2\n")
+        r = self.read(x)
+        self.assertEqual(r.taken, {})
+        self.assertEqual(sorted(f["path"] for f in r.refused), ["bin/hidden.py", "bin/subst.py"])
+
+    def test_left_alone_they_are_no_change(self):
+        r = self.read(self.export())
+        self.assertEqual((r.taken, r.removed, r.refused), ({}, [], []))
+
+
+class Commit(Base):
+    def test_one_commit_of_what_was_taken(self):
+        x = self.export()
+        (x.path / "bin" / "a.py").write_text("a = 2\n")
+        (x.path / "bin" / "b.py").unlink()
+        (x.path / "top.txt").write_text("refused\n")
+        got = delegate.commit(PROJECT, self.repo, x, self.read(x), "implement", "r1", "codex", "feat: two\nmore",
+                              conventional=True)
+        self.assertEqual(got["branch"], "agent/implement/r1")
+        self.assertEqual(got["title"], "feat: two")
+        self.assertEqual(self.git("show", "agent/implement/r1:bin/a.py"), "a = 2\n")
+        self.assertEqual(self.git("show", "agent/implement/r1:top.txt"), "t\n")
+        self.assertEqual(self.git("ls-tree", "--name-only", "agent/implement/r1", "bin/b.py"), "")
+        self.assertEqual(self.git("rev-parse", "agent/implement/r1^").strip(), self.base)
+        msg = self.git("log", "-1", "--format=%B", "agent/implement/r1")
+        self.assertNotIn("more", msg)
+        self.assertIn(f"{PROJECT}/implement (codex), run r1", msg)
+
+    def test_nothing_taken_is_no_commit(self):
+        x = self.export()
+        (x.path / "top.txt").write_text("refused\n")
+        with self.assertRaises(delegate.Refused):
+            delegate.commit(PROJECT, self.repo, x, self.read(x), "implement", "r2", "codex", "x", conventional=False)
+        self.assertEqual(self.git("for-each-ref", "refs/heads/agent"), "")
+
+
+class Title(unittest.TestCase):
+    def test_only_a_fit_first_line(self):
+        n = "neutral"
+        for summary, conventional, want in (("feat: add x", True, "feat: add x"), ("add x", True, n),
+                                            ("add x", False, "add x"), ("x" * 73, False, n), ("a b", False, n),
+                                            ("a\x85b", False, n), ("a\x1b[31mb", False, n), ("", False, n),
+                                            (None, False, n), ("fix: y\r\nTrailer: z", True, n)):
+            with self.subTest(summary=summary):
+                self.assertEqual(delegate.title(summary, conventional, n), want)
+
+
+class TheScanIsOne(unittest.TestCase):
+    def test_codex_reads_the_platforms_scan(self):
+        import runtime_codex
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "a" / ".git").mkdir(parents=True)
+        self.assertEqual(runtime_codex.export_findings(d), delegate.findings(d))
+        self.assertEqual(runtime_codex.export_problems(d), delegate.problems(d))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -845,6 +845,37 @@ tier the login has; the reviewer is of the other family.
    - The three earlier checks pass again on 0.172 with the changed shell settings.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
    For "Runnable tests": the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
+   **4a built 12-15:** four ops of the project's git job (`resolve-base`, `export`, `ignored-new`, `commit-files`).
+   - `export` streams `git archive` into the empty export through `tarfile`'s data filter (Python 3.13.4 or later),
+     removes the empty folders it writes for submodules, and refuses and empties the export when a folder there could
+     be taken for a repo. It answers the manifest, the base's tree and the paths written with other bytes than the
+     blob.
+   - `ignored-new` matches in a scratch repo holding only the base's `.gitignore` blobs, with no system, global or
+     XDG rules; a tree path that would leave the scratch folder refuses it (a crafted tree can hold `..`).
+   - `commit-files` checks everything before git writes: files only (no link), a removed path the base must have,
+     bytes hashed with no filter into a temporary index, a ref only under `refs/heads/agent/`, created only.
+   - Their scratch repo and index go in an empty folder the caller makes in the private temp area.
+
+   **4b built 12-15:** `bin/delegate.py`, the neutral module: `base`, `make` (the export and its temp folder, with the
+   manifest; the scan after), `read_back`, `commit`, `title`. Codex's `export_findings` and `export_problems` are now
+   this module's scan, so the check before a run and the one after it are one code.
+   - **The read.** Each folder is entered by a descriptor opened without following a link, and each file is read once,
+     non-blocking, checked again by `fstat`, and committed from those bytes. A link, a hard link, a FIFO or device, a
+     file past 8 MB, or past 64 MB taken in all, is refused.
+   - **The order.** A link or other non-file, a dot component, a top-level memory file, a file the export wrote with
+     other bytes than the blob (`export-subst`, line endings), or one `export-ignore` left out is refused first. Then a
+     new path the base's ignore rules match is dropped, and only then is the rest checked against `paths:`, so test
+     leftovers such as `__pycache__` outside `paths:` don't read as refusals. A rules file taken is listed in
+     `instructions_changed`.
+   - **After the run** the scan runs on the export and its temp folder: anything it names refuses the whole result.
+   - **The title** is the summary's first line only when it is printable throughout (a CR left at its end isn't), at
+     most 72 characters and, for a conventional project, a valid title; else a neutral one. The body is the platform's.
+   - A Codex run now kills what is left in its process group when it ends, not only at its timeout, so nothing of the
+     run writes while the result is read.
+   - **A real run (0.172, a scratch repo):** the model's changes under `bin/**` were taken, the `README.md` it was also
+     told to change was refused as outside `paths:`, the `.pyc` its check left was dropped, and the commit landed on
+     `agent/implement/<run>` with the checkout untouched. Its title claimed the README change too: the title is the
+     agent's, and the session reads `refused`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
    and the fix round. For "Runnable tests": the baseline step, and a report from `bin/run-tests`.
 6. **The review call** and its defaults.
