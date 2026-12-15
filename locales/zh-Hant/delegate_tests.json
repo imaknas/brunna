@@ -8,5 +8,8 @@
  "over {minutes} minutes": "超過 {minutes} 分鐘",
  "its report pipe was still held after it ended": "它結束後，報告的管道仍被占著",
  "the test profile can't be made here: {why}": "這裡做不出測試的 profile:{why}",
- "{tier}'s report": "{tier} 的報告"
+ "{tier}'s report": "{tier} 的報告",
+ "it gave no report on the result, where it gave one on the base": "它在結果上沒有給報告，而在 base 上有給",
+ "its harness or its writes: folders can't be laid out: {why}": "它的 harness 或 writes: 資料夾無法擺好:{why}",
+ "it couldn't be started: {why}": "它無法啟動:{why}"
 }

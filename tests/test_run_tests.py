@@ -475,6 +475,20 @@ class Report(Suite):
         r, got = self.graded()
         self.assertEqual(got["test_victim::test_victim.V.test_1"], "fail", r.stdout)
 
+    def test_a_module_cut_short_is_its_own_error_whatever_it_named(self):
+        """a signal (one another module may send) ends it with tests never run: those aren't in the report, so the
+        item itself errs, even past a failure it named"""
+        self.module("test_cut", """\
+            import signal
+            class A(unittest.TestCase):
+                def test_1(self): self.fail('named')
+                def test_2(self): os.kill(os.getpid(), signal.SIGINT)
+                def test_3(self): pass
+            """)
+        r, got = self.graded()
+        self.assertEqual(got["test_cut::test_cut"], "error", r.stdout)
+        self.assertNotIn("test_cut::test_cut.A.test_3", got)
+
     def test_a_run_the_tests_start_writes_no_report_there(self):
         self.module("test_n", """\
             class A(unittest.TestCase):

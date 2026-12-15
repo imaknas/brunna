@@ -36,6 +36,14 @@ class Harness(unittest.TestCase):
     def test_a_word_that_is_no_file_of_the_tree_is_not_harness(self):
         self.assertEqual(dt.harness({"tier": "t", "run": "make check"}, {"Makefile"}), [])
 
+    def test_new_files_shadowing_a_standard_module_beside_the_harness(self):
+        got = dt.shadows(["bin/run-tests"], {"bin/run-tests"},
+                         {"bin/run-tests", "bin/json.py", "bin/queue/__init__.py", "bin/mine.py", "lib/json.py"})
+        self.assertEqual(got, ["bin/json.py", "bin/queue/__init__.py"])
+
+    def test_writes_under_a_file_of_the_commit_are_refused(self):
+        self.assertIn("a", dt.writes_problem({"tier": "t", "writes": ["a/b"]}, {"a"}, []))
+
     def test_writes_that_hold_a_file_of_the_commit_or_the_harness_are_refused(self):
         files = {"bin/run-tests", "data/x.json"}
         self.assertIsNone(dt.writes_problem({"tier": "t", "writes": [".state"]}, files, ["bin/run-tests"]))
@@ -64,10 +72,35 @@ class Grading(unittest.TestCase):
     def test_a_regression_that_holds_on_the_rerun(self):
         base = dt.TierRun("full", "fail", {"m::a": "pass", "m::b": "fail"}, "")
         res = dt.TierRun("full", "fail", {"m::a": "fail", "m::b": "fail"}, "tail")
-        row, n = self.run_with(base, res, res)
+        row, n = self.run_with(base, base, res, res)
         self.assertEqual((row["how"], row["regressed"], row["still"], row["flaky"]),
                          ("by test", ["m::a"], ["m::b"], []))
-        self.assertEqual(n, 3, "the base, the result, the rerun")
+        self.assertEqual(n, 4, "the base twice (it has a failure), the result, the rerun")
+
+    def test_a_base_failure_by_chance_is_not_kept_as_the_bases(self):
+        row, _n = self.run_with(dt.TierRun("full", "fail", {"m::a": "fail", "m::b": "pass"}, ""),
+                                dt.TierRun("full", "pass", {"m::a": "pass", "m::b": "pass"}, ""),
+                                dt.TierRun("full", "fail", {"m::a": "fail", "m::b": "pass"}, ""),
+                                dt.TierRun("full", "fail", {"m::a": "fail", "m::b": "pass"}, ""))
+        self.assertEqual((row["regressed"], row["still"]), (["m::a"], []))
+
+    def test_a_run_with_no_report_where_the_base_gave_one_regressed(self):
+        """a test that kills the runner takes the report with it: never graded by exit instead"""
+        base = dt.TierRun("full", "pass", {"m::a": "pass"}, "")
+        row, _n = self.run_with(base, dt.TierRun("full", "pass", None, ""))
+        self.assertEqual(row["regressed"], [f"full::{dt.EXIT}"])
+
+    def test_a_rerun_with_no_report_leaves_the_regression(self):
+        base = dt.TierRun("full", "pass", {"m::a": "pass"}, "")
+        row, _n = self.run_with(base, dt.TierRun("full", "fail", {"m::a": "fail"}, ""),
+                                dt.TierRun("full", "fail", None, ""))
+        self.assertEqual((row["regressed"], row["flaky"]), (["m::a"], []))
+
+    def test_a_vanished_test_is_rerun_and_kept(self):
+        base = dt.TierRun("full", "pass", {"m::a": "pass", "m::b": "pass"}, "")
+        cut = dt.TierRun("full", "fail", {"m::a": "pass"}, "")
+        row, _n = self.run_with(base, cut, cut)
+        self.assertEqual((row["vanished"], row["regressed"]), (["m::b"], []))
 
     def test_one_that_passes_on_the_rerun_is_flaky_not_regressed(self):
         base = dt.TierRun("full", "pass", {"m::a": "pass"}, "")
@@ -85,10 +118,11 @@ class Grading(unittest.TestCase):
     def test_a_base_that_fails_with_no_report_grades_nothing(self):
         row, n = self.run_with(dt.TierRun("full", "fail", None, ""))
         self.assertEqual((row["how"], n), ("not used", 1))
-        self.assertIn("no report", row["why"])
+        self.assertTrue(row["why"])
 
     def test_a_base_with_no_passing_test_grades_nothing(self):
-        row, _n = self.run_with(dt.TierRun("full", "fail", {"m::a": "fail"}, ""))
+        row, _n = self.run_with(dt.TierRun("full", "fail", {"m::a": "fail"}, ""),
+                                dt.TierRun("full", "fail", {"m::a": "fail"}, ""))
         self.assertEqual(row["how"], "not used")
 
     def test_without_a_report_by_exit(self):

@@ -343,7 +343,10 @@ So:
   used", under which every brunna result would have come back "not tested"). Step 5 runs each tier on the base and on
   the result under the test profile:
   - a tier that gives a report is graded test by test. A test regressed when it is bad in the result and not in the
-    base, or passed in the base and is only skipped in the result. The base's own failures grade nothing;
+    base, or passed in the base and is only skipped in the result. One the base passed that the result's report
+    doesn't name fails the grade too: a module cut short by a signal leaves only missing names. A result run that
+    gives no report where the base gave one regressed, as the tier's own entry. The base's own failures grade nothing,
+    and a base run with failures runs once more, so a failure by chance isn't kept as the base's;
   - a tier that gives none is graded by its exit, and only when it passes on the base;
   - a tier with no test passing on the base isn't used;
   - a regressed test is run once more, the tier whole in a fresh export, and one that passes then is listed as flaky,
@@ -359,10 +362,22 @@ So:
     (`TEST_REPORT=/dev/fd/<n>`), so it is never a file in their reach;
   - each run gets its own export and temp folder, and what it left running is stopped before the next one.
 
-  Two things stay open. A module can still fake its own outcomes, but its code is in the commit, which the review and
-  the session read. And what the runner imports beyond its declared harness is still the agent's to change: brunna's
-  runner imports `hubconf`, `isolation` and others, and laying those over would leave the agent's changes to them
-  untested. Changes to the declared harness are listed in `harness_changed`.
+  - a module cut short by a signal another sends it errs under its own name in the report, whatever it named;
+  - a file the result adds beside a harness file under a standard module's name (`bin/json.py`) is taken out of the
+    test export, as the runner would import it before it keeps its descriptors, and listed.
+
+  What stays open (the blind review, 12-15):
+  - A module can fake its own outcomes; its code is in the commit, which the review and the session read.
+  - What the runner imports beyond its declared harness is the agent's to change: brunna's runner imports `hubconf`,
+    `isolation` and others, and laying those over would leave the agent's changes to them untested. Changes to the
+    declared harness are listed in `harness_changed`, which the review reads first.
+  - The modules of one run share its temp folder, its HOME and the runner's folder in `writes:`, whose `bin` is first
+    on every module's PATH. One module can leave a command or a file there that another's tests then run or read.
+    Only a module of its own per sandbox would close that.
+  - A process a test detaches (a new session, its working folder elsewhere) can outlive its run: it is stopped only
+    through its group, its parents and its working folder. It stays confined to that run's folders, which are
+    removed, and the ports it listens on are refused to every run rendered after it, but it can still talk to a later
+    run that reaches out to it.
 - **One fix round.** On a failure, the call runs once more, in a fresh export of the result commit:
   - the brief is the same, followed by the failing tail in a fenced block marked as test output;
   - then the tests run again;
@@ -977,7 +992,8 @@ tier the login has; the reviewer is of the other family.
      the tests in its own process (pytest) can't, and such a tier is better graded by its exit. The run's process group,
      what is below it and what still works in its folder are stopped after it.
    - **The base's runs are kept.** They are keyed by the tree, the tier, its harness and the platform's code that
-     confines it, under `.state`.
+     confines it, under `.state`. A base run with failures runs twice, and a test is the base's failure only when it
+     failed in both.
    - **The verdict.** `grade` returns `tested`, `passed`, and per tier how it was graded, its regressed, vanished,
      still-failing and flaky tests, and `harness_changed`.
    - **`bin/run-tests`.** Each module's outcomes now come back on a pipe of its own, and its report goes to

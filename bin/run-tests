@@ -60,8 +60,9 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-# a grader's report pipe (TEST_REPORT=/dev/fd/<n>) is this process's alone: made uninheritable before anything else
-# runs, so neither a test nor what it starts gets it
+# a grader's report pipe (TEST_REPORT=/dev/fd/<n>) is this process's alone: made uninheritable before any test runs,
+# so neither a test nor what it starts gets it (what this script imports from its own folder runs before: a grader
+# holds those files as its harness)
 _REPORT_FD = re.fullmatch(r"/dev/fd/(\d+)", os.environ.get("TEST_REPORT") or "")
 if _REPORT_FD:
     try:
@@ -353,8 +354,11 @@ def write_report(path: pathlib.Path, results: dict[str, tuple[int, str, float]],
     for k in sorted(results):
         code, _out, secs = results[k]
         got = dict(outcomes.get(k) or {})
-        if code != 0 and not any(v in ("fail", "error", "xpass") for v in got.values()):
-            got[k] = "error"   # it failed and named no test: a crash, a kill, an import error, no test at all
+        if code not in (0, 1) or (code != 0 and not any(v in ("fail", "error", "xpass") for v in got.values())):
+            # it failed and named no test (an import error, no test at all), or didn't end as unittest ends (a crash,
+            # a kill, a signal another module sent it): its own error, whatever it named, as the tests it never got to
+            # aren't in the report
+            got[k] = "error"
         cls = parent.get(k, k)
         cases = []
         for tid in sorted(got):
