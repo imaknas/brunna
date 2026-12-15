@@ -660,6 +660,46 @@ def cap_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
     return adapter()[1].cap_argv(rendered, argv)
 
 
+def test_refusal() -> str | None:
+    """Why this machine can't run a branch call's tests under their own profile (docs/design/delegated-branches.md D4),
+    else None: no adapter here, or one that can't render it (Linux: Landlock always writes the system temp folders, and
+    its no-network mode refuses loopback too). The tests then come back "not tested" with this reason, never run
+    otherwise."""
+    if (why := can_sandbox()):
+        return why
+    name, mod = adapter()
+    return None if hasattr(mod, "test_profile") else TEST_WHY_NOT.get(name, f"the {name} adapter can't render the "
+                                                                             "test profile")
+
+
+# why an adapter can't render the test profile yet
+TEST_WHY_NOT = {"landlock": "Landlock always lets a process write the system temp folders (/tmp, /var/tmp, /dev/shm), "
+                            "and Linux's no-network mode refuses loopback connections too, so a branch call's tests "
+                            "can't be confined as they must be here"}
+
+
+def test_render(spec: dict) -> tuple[str, str]:
+    """(file suffix, text) of the test profile (policy.test_profile) as this machine's adapter applies it; the toolchain
+    is checked first to be at or above no folder the profile denies. Raises OSError with the reason when it can't."""
+    if (why := test_refusal()):
+        raise OSError(0, why)
+    folders, globs = _off_limits(None)
+    for r in spec.get("read") or []:
+        real = pathlib.Path(os.path.realpath(r))
+        if any(f and (real == pathlib.Path(os.path.realpath(f)) or pathlib.Path(os.path.realpath(f)).is_relative_to(real))
+               for f in folders):
+            raise OSError(0, f"the test profile would read {r}, at or above a folder no test may reach")
+    for w in spec["write"]:
+        if in_system_tmp(w):
+            raise OSError(0, f"the test folder {w} is in the system's temp area, which every sandboxed project can write")
+    return ".sb", adapter()[1].test_profile(spec)
+
+
+def test_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
+    """argv under what test_render wrote."""
+    return adapter()[1].cap_argv(rendered, argv)
+
+
 def job_tmpdir() -> str:
     """The temp folder for a job the runner starts: one inside the temp area this machine's adapter lets a job write
     (with no adapter no capability job runs; the platform's own calls get its private one)."""

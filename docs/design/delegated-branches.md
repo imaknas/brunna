@@ -897,6 +897,19 @@ tier the login has; the reviewer is of the other family.
    `llm.points`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
    and the fix round. For "Runnable tests": the baseline step, and a report from `bin/run-tests`.
+
+   **5a built 12-15: the profile.** `policy.test_profile(export, tmp, harness)` is neutral: writes the test export and
+   its temp folder only, the harness files and every folder between them and the export never written, every
+   project's folders denied (this one's and the hub's checkout too), the platform's state, secrets and credentials
+   denied, the platform's Python read, loopback only. `isolation.test_render` renders it through the machine's adapter,
+   after refusing a test folder in the system's temp area and a toolchain read at or above a denied folder;
+   `isolation.test_refusal` says why a machine can't (Linux, D4's reason). Measured under the real `sandbox-exec`
+   (`tests/test_delegate_test_profile.py`): the export and the temp folder are written, sqlite works and folders
+   rename; the harness can't be written, removed or replaced by a folder moved over its own; loopback binds and
+   connects, unix sockets inside its own folders too; no name lookup, no outbound, no system temp, nothing beside the
+   export read. Two Seatbelt facts found: a regex from `re.escape` (its `\-`) never matches, and a `unix-socket` rule
+   with two path filters matches neither; one rule per folder with `path-prefix` works. A bind on `0.0.0.0` gets
+   through (Seatbelt matches a bind by port), but nothing outside loopback is accepted or reached.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.

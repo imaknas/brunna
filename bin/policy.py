@@ -609,6 +609,29 @@ def toolchain(python: str | None = None) -> dict:
     return {"reads": [pathlib.Path(r) for r in dict.fromkeys(str(r) for r in reads)], "env": env}
 
 
+def test_profile(export, tmp, harness=(), index: dict | None = None) -> dict:
+    """The profile a branch call's tests run under (docs/design/delegated-branches.md D4), neutral: they run code no one
+    has read yet. Writes only the test export and its temp folder beside it (never the shared temp areas); the harness
+    files (paths inside the export) read-only; reads isolated as a sandboxed project's are, and every project's folders
+    denied too, this project's included (its checkout, its runtime folder, its memory); the platform's Python and
+    packages read-only (toolchain); loopback only: bind and connect on 127.0.0.1, nothing else, no name lookup.
+    {"write", "harness", "read", "other_projects", "credentials", "credential_files", "deny_read", "platform_state",
+    "network": "loopback", "env"}; each adapter renders it (isolation.test_render), or refuses it saying why."""
+    export, tmp = pathlib.Path(export), pathlib.Path(tmp)
+    index = index if index is not None else {"projects": hubconf.projects()}
+    cred_dirs, cred_files = credentials()
+    tools = toolchain()
+    everyone = [p for ps in project_paths(index).values() for p in ps]
+    memory = [hubconf.p("git_origin", "~/git-origin"), hubconf.p("memory_copies", "~/.memory-copies")]
+    env = {**tools["env"], "TMPDIR": str(tmp), "HOME": str(tmp / "home")}
+    return {"write": [export, tmp], "harness": [export / h for h in harness], "read": tools["reads"],
+            # project_paths leaves the hub's own entry out: the running platform's checkout is denied here too
+            "other_projects": _uniq([*everyone, hubconf.ROOT, *[m for m in memory if m]]),
+            "credentials": cred_dirs, "credential_files": cred_files, "deny_read": [*secret_dirs()],
+            "platform_state": [hubconf.STATE, hubconf.config_dir(), hubconf.data_dir(), hubconf.BUS_DIR],
+            "network": "loopback", "env": env}
+
+
 def notes_dir(project: str) -> pathlib.Path | None:
     """Where a project's memory notes are, by absolute path: what a mailbox handler or a fork may write, wherever it runs
     (the hub's are in its main checkout, not committed: memory: false). None when it has none, or when the folder is a
