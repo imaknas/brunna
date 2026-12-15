@@ -693,6 +693,8 @@ review's round 4 is below):
   - **Moving a repo in** (D2.5's probes, per version): from the temp folder into the export, a `mv` of a folder, a
     `cp -R`, a file named `.git`, and a link in the export to the temp folder's repo. Today only the export's deny,
     which refuses every folder rename there, keeps them out. Each must be refused, or D3 must refuse what it left.
+    (Measured at the build, 12-15: the deny doesn't refuse a folder renamed into the export from outside it; that
+    `mv` lands whole, and D3 refuses it. See Steps, item 3b.)
 - **D2, a baseline run of the base's tests.** Before the task, the platform runs the base's declared tests once
   under the run's profile and environment.
   - **Where:** in a copy of its own, never the task's export, so nothing it leaves or rewrites is taken as the
@@ -788,10 +790,39 @@ tier the login has; the reviewer is of the other family.
    **3a built 12-15:** Codex's `WORKS_IN` names the export; `point_refusal` admits `project-branch` as declared and
    nothing looser; `folder_refusal` takes an export only with its temp folder beside it and no `.git` (any case), bare
    layout or link out in either (`export_problems`); `export_entries` writes the export and its temp folder, `.git*`
-   denied under both, reads the platform's Python (`policy.toolchain`) and sets `BRUNNA_PYTHON`, `PATH` and `TMPDIR`.
+   denied under both, reads the platform's Python (`policy.toolchain`) and gives the tool shell alone (never Codex's
+   own process) its variable, `PATH` and `TMPDIR`.
    Conformance: `branch-export-profile` (what the profile writes, with a positive control) and `branch-export-git`
    (a turn whose export is planted mid-run with a driver repo, a gitdir file and a bare layout); both pass on 0.172.
-   The exemption, `branch-temp-git`, the move-in probes (3b) and the run-one-command port (3c) are next.
+   **3b built 12-15:**
+   - **What these checks hold.** All three hold branch calls only (`HOLDS_BRANCH`). Their fail or error holds the
+     platform's copy back, and costs a run, only while a project declares a branch call (an agent call with
+     `output: branch`; a registry that can't be read counts as one). So the adapter asks for itself: a branch call runs
+     only on a binary with a recorded pass of `branch-export-profile` and `branch-export-git`, by its digest, on the
+     platform's code as it is now (`branch_refusal`).
+   - **The exemption.** The temp folder's `.git*` deny comes off only past such a pass of `branch-temp-git`
+     (`temp_git_refusal`). It is dropped in `export_entries` alone, and the export keeps its own. A fail, an error, a
+     check withheld or never run, a pass on other code or by another binary all keep it, and the run says why in its
+     notes (`TaskResult.notes`, `llm_notes` in llm.py's output).
+   - **Who runs them.** While a project declares a branch call, `brunna/update-runtimes` runs whichever of them the
+     checked copy lacks a pass of on the code as it is now, and records them by its digest, so a merge changing that
+     code runs them again the next night.
+   - **`branch-temp-git`** passes on 0.172. First, through `codex sandbox` under the exempt profile: a `.git` folder is
+     made, renamed and removed in the temp folder, and each move-in probe is refused or leaves only what
+     `export_problems` names (positive control: each lands under an open profile). Then a real turn whose temp folder
+     is planted mid-run: drivers, a gitdir file, a bare layout and a link from the export into the planted repo. It
+     shows in the event log every write and command asked for, and no driver ran. The logger is proven by a control,
+     and the tool shell's own git is not the logger. Codex's own git made no call in either folder.
+   - **Measured on the way (12-15).**
+     - **A folder `mv`'d from the temp folder into the export lands whole.** The export's deny matches only the names
+       a write makes, so the `.git` inside comes along. A copy, a `.git` folder or file moved or copied in, are
+       refused. A repo in the export mid-run is what `branch-export-git` plants and measures, and **D3 must run
+       `export_problems` on the export after the run** and refuse what it names (a `.git`, a layout, a link out).
+     - **git can't run in the export or its temp folder at all.** They sit under the platform's private temp folder,
+       inside the denied secrets folder, so git's walk of the folders above fails. So does the shell's `cd`, which
+       resolves each folder. This is the `lstat` cause above; Python's `chdir`, `makedirs` and `tempfile` work. The
+       exemption is for what the deny broke: renaming and removing folders, `tempfile`'s cleanup among them.
+   - The run-one-command port (3c) is next.
 4. **Branch calls:** the export and its manifest, the `project_git` commit op, D3's refusals, and the registry fields.
    For "Runnable tests": the `project_git` ignore op, and `tests[].timeout` and `tests[].report`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,

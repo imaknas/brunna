@@ -751,8 +751,12 @@ Claude usage and cost cut, more work done at once, and quality held.
   export, on a runtime that says it runs there (none yet).
 - **Step 3a built (12-15):** Codex runs `project-branch` in a marked export, `.git*` denied in it and its temp
   folder; two new conformance checks pass on 0.172.
-- **Next: the build, 3b (the temp folder's exemption behind `branch-temp-git`), 3c, then steps 4 to 8**, each step
-  reviewed blind and merged on its own. At the top tier, once
+- **Step 3b built (12-15):** the temp folder loses its `.git*` deny only on a binary with a recorded pass of
+  `branch-temp-git`, and a branch call runs only past the export's two checks. All three hold branch calls only, and
+  update-runtimes runs them while a project declares one. Measured: a folder moved into the export lands whole, so D3
+  (step 4) must refuse what `export_problems` names after the run.
+- **Next: the build, 3c (the run-one-command port), then steps 4 to 8**, each step reviewed blind and merged on its
+  own. At the top tier, once
   subscribed, the measurement is repeated.
 
 ## Design docs whose status line was behind the code (11-13)

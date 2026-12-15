@@ -14,6 +14,8 @@ update-claude.py). Nightly, platform job brunna/update-runtimes.
       otherwise held back: `current` stays, an alert per check and reason (the next version failing the same way doesn't
       alert again), once more after 7 days held back;
     - no new version: the daily checks on `current` (the server side moves without a new version, section 4);
+    - while a project declares a branch call: the checks that hold branch calls only, run on `current` when its binary
+      has no recorded pass of them on the platform's code as it is now, recorded by its digest (branch());
     - then the user's own copy (nvm's) raised to the promoted version when older, never lowered (section 8; DV2 (a));
     - versions other than current and previous that no run holds, 14 days old: removed.
     --first: only the first install, for a runtime with no checked copy (brunna upgrade runs this after its steps; a
@@ -90,6 +92,9 @@ def _problems(doc: dict) -> tuple[list[str], list[str]]:
             on = runtime_ports.git_platform_on() if on is None else on
             if not on:
                 continue   # it holds switched-on projects only, and there is none (switching one on refuses it)
+        if holds == runtime_ports.HOLDS_BRANCH and c.get("state") in ("fail", "error") \
+                and not runtime_ports.branch_calls_on():
+            continue   # it holds branch calls only, and none is declared (the runtime runs one only past a pass)
         if c.get("state") in ("fail", "error"):
             lines.append(_("{runtime} {version}: {check} {state}: {reason}", runtime=doc["runtime"],
                            version=doc["version"], check=name, state=c["state"], reason=c.get("reason") or "-"))
@@ -210,6 +215,32 @@ def daily(runtime: str) -> str:
              verdict=conformance.verdict(doc))
 
 
+def branch(runtime: str) -> str:
+    """While a project declares a branch call: the runtime's checks that hold branch calls only and lack a recorded pass
+    for the checked copy's binary on the platform's code as it is now are run on it and recorded by its digest (the
+    adapter runs a branch call, and opens what such a pass opens, only past one; docs/design/delegated-branches.md D2).
+    A merge changing the code they rest on runs them again the next night."""
+    names = conformance.branch_checks(runtime)
+    cur = runtime_store.current(runtime)
+    if not names or cur is None or not runtime_ports.branch_calls_on():
+        return ""
+    gaps, why = conformance.passed_by_digest(runtime, cur.exe, names)
+    if why:
+        return _("{runtime}: the branch-call checks can't be told: {error}", runtime=runtime, error=why)
+    if not gaps:
+        return ""
+    try:
+        doc = conformance.run(runtime, str(cur.exe), only=gaps, named=gaps)
+        conformance.record_digest(doc)
+    except (RuntimeError, OSError, runtime_ports.Unsupported) as e:
+        return _("{runtime}: the branch-call checks could not run: {error}", runtime=runtime, error=e)
+    lines, ids = _problems({**doc, "checks": {n: c for n, c in doc["checks"].items() if n in gaps}})
+    alert.once(f"runtime-branch-{runtime}", lines, _("{runtime} {version} passes its branch-call checks again",
+                                                     runtime=runtime, version=cur.version), ids=ids)
+    return _("{runtime} {version}: branch-call checks {verdict}", runtime=runtime, version=cur.version,
+             verdict=conformance.verdict(doc))
+
+
 def raise_user_copy(runtime: str, mod) -> str:
     """Section 8: the user's own copy up to the promoted version, never down."""
     cur = runtime_store.current(runtime)
@@ -252,7 +283,7 @@ def main(argv: list[str]) -> int:
     ok, used = True, in_use()
     for runtime in runtime_ports.RUNTIMES:   # one the platform no longer runs work on: what it alerted ends (review 2, 3)
         if runtime not in used and "distribution" in runtime_ports.capabilities(runtime) and (not only or runtime == only):
-            for what in ("held", "daily", "install", "checks", "latest", "job", "user-copy"):
+            for what in ("held", "daily", "install", "checks", "latest", "job", "user-copy", "branch"):
                 alert.once(f"runtime-{what}-{runtime}", [], _("{runtime}: back to normal ({what})", runtime=runtime,
                                                                what=what))
     if only and only not in used:
@@ -266,6 +297,7 @@ def main(argv: list[str]) -> int:
             had, promoted, said = first_or_new(runtime, mod, first)
             ok = ok and had
             for line in (said, "" if first or promoted or not had else daily(runtime),
+                         "" if first or not had else branch(runtime),
                          "" if first else raise_user_copy(runtime, mod)):
                 if line:
                     print(line)

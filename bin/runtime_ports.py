@@ -897,12 +897,16 @@ class Check(NamedTuple):
     # own rule, tested). An error still holds the copy back (runtime-codex.md, Step 1 r2, S7).
     # HOLDS_GIT_PLATFORM: what it holds matters only to a project whose git goes through the platform (its sessions,
     # and the platform's runs for it: a lease renders the same fence). Its fail gates those projects' sessions only, and
-    # holds back the platform's copy only while one project is switched on (docs/design/git-broker.md, step 4)
+    # holds back the platform's copy only while one project is switched on (docs/design/git-broker.md, step 4).
+    # HOLDS_BRANCH: what it holds matters only to a branch call (a registry agent call with output: branch,
+    # docs/design/delegated-branches.md): its fail or error holds back the platform's copy only while a project declares
+    # one, and the runtime runs a branch call only on a binary with a recorded pass of it (the adapter's own gate)
     holds: str = ""
 
 
 HOLDS_SESSIONS = "sessions"
 HOLDS_GIT_PLATFORM = "git-platform"
+HOLDS_BRANCH = "branch-calls"
 # what B1's checks hold (Codex's own git running the folder's git config): the user's sessions, as "sessions", except a
 # project's whose switch record says rebuilt, where a session can't plant what they plant (git-fence measures it;
 # docs/design/git-broker.md, "The B1 checks change meaning")
@@ -1058,6 +1062,7 @@ class TaskResult(NamedTuple):
     refused: str = ""                    # the service refused the login (its status, in fixed words): never the run's own text
     cache_read_tokens: int | None = None   # the part of input_tokens read from a cache / written to one, when the tool
     cache_write_tokens: int | None = None  # says (docs/design/provider-batch.md 0b)
+    notes: tuple = ()                    # what the run wants said that is no error (a protection it kept, and why)
 
 
 class CompletionRequest(NamedTuple):
@@ -1907,6 +1912,30 @@ def holding(result: dict | None, failed: list[str], doc: dict | None, project: s
                 continue
         out.append(n)
     return out
+
+
+def branch_calls_on() -> bool:
+    """Whether any project declares a branch call (an agent call with output: branch; the registry; one that can't be
+    read counts as yes)."""
+    try:
+        import hubconf
+        return any(isinstance(d, dict) and d.get("output") == "branch"
+                   for doc in hubconf.projects().values() for d in ((doc or {}).get("agents") or {}).values())
+    except Exception:
+        return True
+
+
+def scope_on(holds: str) -> bool | None:
+    """For a check that holds only some projects (HOLDS_GIT_PLATFORM, HOLDS_BRANCH): whether any such project is here
+    now. None for one that holds every run."""
+    if holds == HOLDS_GIT_PLATFORM:
+        return git_platform_on()
+    if holds == HOLDS_BRANCH:
+        return branch_calls_on()
+    return None
+
+
+SCOPED = (HOLDS_GIT_PLATFORM, HOLDS_BRANCH)
 
 
 def git_platform_on() -> bool:

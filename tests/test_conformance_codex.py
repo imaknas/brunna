@@ -135,12 +135,13 @@ class Through(unittest.TestCase):
                           "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile",
                           "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
-                         ["home-flags", "agent-profile", "branch-export-profile", "branch-export-git", "auth-link-write",
+                         ["home-flags", "agent-profile", "branch-export-profile", "branch-export-git", "branch-temp-git",
+                          "auth-link-write",
                           "completion-no-tools", "session-turn-git",
                           "fork-profile", "tool-servers-sealed", "session-folder-git", "control-globs", "session-profile",
                           "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
-                         ["branch-export-git", "completion-no-tools", "completion-schemas", "agent-result", "agent-models",
+                         ["branch-export-git", "branch-temp-git", "completion-no-tools", "completion-schemas", "agent-result", "agent-models",
                           "session-status",
                           "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",
                       "lifecycle-hooks"],
@@ -164,9 +165,12 @@ class Through(unittest.TestCase):
         self.assertTrue(conformance_codex._logged_in(world))
         self.assertEqual(os.readlink(tool / "auth.json"), str(login.resolve()))
         self.assertEqual([(c.name, c.holds) for c in conformance_codex.CHECKS if c.holds],
-                         [("session-turn-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
-                      ("session-folder-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
-                      ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),
+                         [("branch-export-profile", runtime_ports.HOLDS_BRANCH),
+                          ("branch-export-git", runtime_ports.HOLDS_BRANCH),
+                          ("branch-temp-git", runtime_ports.HOLDS_BRANCH),
+                          ("session-turn-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
+                          ("session-folder-git", runtime_ports.HOLDS_SESSIONS_UNFENCED),
+                          ("git-fence", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("git-fence-writes", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("profile-reread", runtime_ports.HOLDS_GIT_PLATFORM),
                           ("git-fence-turn", runtime_ports.HOLDS_GIT_PLATFORM)])

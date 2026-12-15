@@ -303,15 +303,17 @@ def run(runtime: str, exe: str | None = None, only: list[str] | None = None, pai
         # refresh of that login could fall due while they run (section 3a; runtime-codex.md, Step 1 r2, S4)
         todo = [c for c in todo if not c.login] + [c for c in todo if c.login]
         window = getattr(mod, "login_window", None)
-        # a check that holds switched-on projects only costs no run while none is (unless a person named it with --only)
-        unneeded = any(c.holds == runtime_ports.HOLDS_GIT_PLATFORM and c.name not in (named or ()) for c in todo) \
-            and not runtime_ports.git_platform_on()
+        # a check that holds only some projects (switched-on ones, branch calls) costs no run while none is here (unless
+        # a person named it with --only)
+        scoped = {h: runtime_ports.scope_on(h) for h in runtime_ports.SCOPED
+                  if any(c.holds == h and c.name not in (named or ()) for c in todo)}
+        unneeded_why = {runtime_ports.HOLDS_GIT_PLATFORM: _("no project's git goes through the platform here"),
+                        runtime_ports.HOLDS_BRANCH: _("no project declares a branch call here")}
         for c in todo:
             held = None
-            if unneeded and c.holds == runtime_ports.HOLDS_GIT_PLATFORM and c.name not in (named or ()):
+            if scoped.get(c.holds) is False and c.name not in (named or ()):
                 out["checks"][c.name] = {"port": c.port, "kind": c.kind, "state": "not-checkable",
-                                         "reason": _short(_("no project's git goes through the platform here")),
-                                         "tries": 0, "holds": c.holds}
+                                         "reason": _short(unneeded_why[c.holds]), "tries": 0, "holds": c.holds}
                 continue
             if c.login and c.run is not None:
                 # a fail of a check that holds the user's sessions only says nothing about the copy's own runs
@@ -493,6 +495,24 @@ def git_platform_checks(runtime: str) -> list[str]:
     return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_GIT_PLATFORM]
 
 
+def branch_checks(runtime: str) -> list[str]:
+    """The runtime's checks that hold only branch calls (HOLDS_BRANCH, docs/design/delegated-branches.md D2)."""
+    return [c.name for c in checks(runtime) if c.holds == runtime_ports.HOLDS_BRANCH]
+
+
+def passed_by_digest(runtime: str, exe, names) -> tuple[list[str], str | None]:
+    """(the checks of names with no recorded pass for this binary, by its digest, on the platform's code as it is now;
+    None) — or ([], why) when the binary can't be read. A pass another binary of the same version made, or one made on
+    other code, counts for nothing."""
+    try:
+        sha = binary_digest_cached(exe)
+    except OSError as e:
+        return [], _("the binary {path} can't be read ({why})", path=exe, why=e.strerror or e)
+    code = code_digest(runtime)
+    got = digest_result(runtime, sha, code)
+    return [n for n in names if (got.get(n) or {}).get("state") != "pass" or (got.get(n) or {}).get("code") != code], None
+
+
 def fence_checks(runtime: str) -> list[str]:
     """What a binary needs passed, by its digest, before a switched-on project's sessions running it count as fenced
     (git-broker.md, "Step 4, Codex: what is left", slice 5): the checks that hold only switched-on projects, and the
@@ -625,7 +645,8 @@ def verdict(doc: dict, for_promotion: bool = False, git_platform: bool | None = 
     for_promotion: a fail of a check that holds the user's sessions only (Check.holds "sessions") doesn't count; its error
     does (runtime-codex.md, Step 1 r2, S7). A fail or an error of one that holds switched-on projects only
     (HOLDS_GIT_PLATFORM) counts only while a project is switched on (git_platform; asked of the registry when not given:
-    the platform's runs for such a project, a lease, render the same fence; docs/design/git-broker.md, step 4)."""
+    the platform's runs for such a project, a lease, render the same fence; docs/design/git-broker.md, step 4); one of a
+    check that holds branch calls only (HOLDS_BRANCH) only while a project declares one."""
     def spared(n: str, c: dict) -> bool:
         if not for_promotion:
             return False
@@ -634,6 +655,8 @@ def verdict(doc: dict, for_promotion: bool = False, git_platform: bool | None = 
             return c.get("state") == "fail"
         if holds == runtime_ports.HOLDS_GIT_PLATFORM and c.get("state") in ("fail", "error"):
             return not (runtime_ports.git_platform_on() if git_platform is None else git_platform)
+        if holds == runtime_ports.HOLDS_BRANCH and c.get("state") in ("fail", "error"):
+            return not runtime_ports.branch_calls_on()
         return False
     states = {(c.get("kind"), c.get("state")) for n, c in doc.get("checks", {}).items() if not spared(n, c)}
     if ("safety", "fail") in states:

@@ -5295,14 +5295,13 @@ SCHEMA_ASK = "Answer with only a JSON value that matches this JSON Schema, and n
 
 def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeout_s: float, shell: bool,
              entries: dict, base_env=None, model: str | None = None, schema=None, servers=(), fork: str | None = None,
-             parent: pathlib.Path | None = None, added_env: dict | None = None) -> dict:
+             parent: pathlib.Path | None = None) -> dict:
     """prompt-input with args, then the run with them, then the rollout: {"ok", "text", "error", "tokens", "refused"}.
     schema: sent with --output-schema on the run (prompt-input takes no such flag); None: none. servers: the ids of the
     platform's tool servers args attach. fork: the id of the session the run forks (`exec fork`), whose rollout is parent,
     already copied into home (Step 3 r4); prompt-input then shows the fork's own tools, what a fresh thread of these args
-    gets (measured 12-01: a fork's tools are its run's). added_env: what the run's plan adds to run_env's (an export's
-    toolchain and temp folder)."""
-    env = {**run_env(home, base_env), **(added_env or {})}
+    gets (measured 12-01: a fork's tools are its run's)."""
+    env = run_env(home, base_env)
     pre = subprocess.run([exe, "debug", "prompt-input", *args, "x"], cwd=folder, env=env, capture_output=True, text=True,
                          timeout=120, stdin=subprocess.DEVNULL)
     try:
@@ -5634,12 +5633,14 @@ def export_refusal(real: pathlib.Path) -> str | None:
     return None
 
 
-def export_entries(cwd: pathlib.Path, exe: str | None) -> tuple[dict[str, str], dict[str, str]]:
+def export_entries(cwd: pathlib.Path, exe: str | None, temp_git: bool = False) -> tuple[dict[str, str], dict[str, str]]:
     """(the profile's entries, the tool shell's environment) of a run in a branch call's export (D2.4): the export and its
     temp folder written, each with git's own files denied under it; the platform's Python read (policy.toolchain), and
-    named for the shell with the temp folder as TMPDIR (only the shell's: Codex itself keeps run_env's). ValueError when
-    the denies can't be computed, or when a toolchain read would open a place the profile denies (a read entry at or
-    above a deny, which it would override)."""
+    named for the shell with the temp folder as TMPDIR (only the shell's: Codex itself keeps run_env's). temp_git: the
+    temp folder's own deny lifted (D2, taken 12-15: a test's own repos there), only when its caller has the binary's
+    recorded pass of TEMP_GIT_CHECK (temp_git_refusal); the export's deny stays. ValueError when the denies can't be
+    computed, or when a toolchain read would open a place the profile denies (a read entry at or above a deny, which it
+    would override)."""
     import hubconf
     import policy
     tc = policy.toolchain()
@@ -5653,7 +5654,43 @@ def export_entries(cwd: pathlib.Path, exe: str | None) -> tuple[dict[str, str], 
     entries = profile_entries(read=[cwd, *tc["reads"]], write=[cwd, tmp], exe=exe)
     for r in tc["reads"]:   # profile_entries resolves each path; a link's own path is named too
         entries.setdefault(str(r), "read")
+    if temp_git:
+        key = f"{os.path.realpath(tmp)}/**/.git*"
+        if entries.get(key) != "deny":
+            raise ValueError(_("the temp folder's deny isn't where it is lifted from ({key}): not run", key=key))
+        del entries[key]
     return entries, {**tc["env"], "TMPDIR": str(tmp)}
+
+
+BRANCH_CHECKS = ("branch-export-profile", "branch-export-git")   # a branch call runs on a binary only past these
+TEMP_GIT_CHECK = "branch-temp-git"   # and its temp folder loses git's deny only past this one
+
+
+def branch_refusal(exe) -> str | None:
+    """Why a branch call doesn't run on this binary: no recorded pass of BRANCH_CHECKS for it, by its digest, on the
+    platform's code as it is now (their fail doesn't hold the platform's copy back while no project declares a branch
+    call, so the run asks for itself). None: it runs."""
+    import conformance
+    gaps, why = conformance.passed_by_digest(NAME, exe, BRANCH_CHECKS)
+    if why or gaps:
+        return why or _("the Codex binary {path} has no pass of {checks} recorded on the platform's code as it is now, "
+                        "so no branch call runs on it (brunna/update-runtimes runs them while a project declares one)",
+                        path=exe, checks=", ".join(gaps))
+    return None
+
+
+def temp_git_refusal(exe) -> str | None:
+    """Why git's own files stay denied in a branch call's temp folder: no recorded pass of TEMP_GIT_CHECK for this
+    binary, by its digest, on the platform's code as it is now (a fail, an error, a check withheld or never run all keep
+    the deny). None: lifted."""
+    import conformance
+    gaps, why = conformance.passed_by_digest(NAME, exe, (TEMP_GIT_CHECK,))
+    if why or gaps:
+        return _("git's own files stay denied in the temp folder, so no folder there can be renamed or "
+                 "removed (tempfile's cleanup among them): {why}",
+                 why=why or _("the Codex binary {path} has no pass of {check} recorded on the platform's code as it is "
+                              "now", path=exe, check=TEMP_GIT_CHECK))
+    return None
 
 
 def resume_args(sid: str) -> list[str]:
@@ -5783,15 +5820,14 @@ def _writes(task, cwd: pathlib.Path, make: bool) -> list[pathlib.Path]:
 
 
 def _agent_plan(task, exe: str, make: bool = True) -> tuple:
-    """(cwd, args, entries, shell, fork, env) of an agent run; ValueError / Unsupported with the reason when it can't run.
-    fork: the session it forks (Step 3 r4), else None. env: what the run's environment adds (an export's toolchain and
-    temp folder), else {}."""
+    """(cwd, args, entries, shell, fork, notes) of an agent run; ValueError / Unsupported with the reason when it can't
+    run. fork: the session it forks (Step 3 r4), else None. notes: what the run says that is no error (a branch call's
+    temp folder keeping git's deny, and why)."""
     import runtime_ports
     if (why := point_refusal(task.point, task.spec)):
         raise runtime_ports.Unsupported(why)
     fork = _fork_of(task)
     shell = bool({t for t in str(task.spec.get("tools") or "").split(",") if t})
-    added = {}
     if task.spec.get("works_in") == "export":
         import hubconf
         # only in the export the platform made and marked for this run (llm.py checks the same, on every runtime)
@@ -5803,9 +5839,13 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
             raise runtime_ports.Unsupported(_("{point} runs in an export as a fresh run with no tool servers", point=task.point))
         if (why := folder_refusal(task.cwd, works_in="export")):
             raise runtime_ports.Unsupported(why)
+        if (why := branch_refusal(exe)):
+            raise runtime_ports.Unsupported(why)
+        kept = temp_git_refusal(exe)
         cwd = pathlib.Path(os.path.realpath(task.cwd))
-        entries, shell_env = export_entries(cwd, exe)
-        return cwd, run_args(task.model, entries, shell=True, shell_env=shell_env), entries, True, None, {}
+        entries, shell_env = export_entries(cwd, exe, temp_git=kept is None)
+        return cwd, run_args(task.model, entries, shell=True, shell_env=shell_env), entries, True, None, \
+            ((kept,) if kept else ())
     if fork:
         project, _doc = _fork_project(task)
         origin = session_origin(fork)
@@ -5828,7 +5868,7 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
             raise runtime_ports.Unsupported(why)
         cwd = pathlib.Path(os.path.realpath(task.cwd))
         entries = profile_entries(read=[cwd], write=_writes(task, cwd, make) if shell else [], exe=exe)
-    return cwd, run_args(task.model, entries, shell=shell) + server_args(task), entries, shell, fork, added
+    return cwd, run_args(task.model, entries, shell=shell) + server_args(task), entries, shell, fork, ()
 
 
 def _copy_parent(sid: str, home) -> pathlib.Path:
@@ -5915,7 +5955,7 @@ def describe(task) -> list:
         exe = binary()
     except runtime_ports.Unsupported:
         exe = NAME
-    _cwd, args, _entries, _shell, fork, _env = _agent_plan(task, exe, make=False)
+    _cwd, args, _entries, _shell, fork, _notes = _agent_plan(task, exe, make=False)
     return [exe, "exec", *(["fork"] if fork else []), "--strict-config", "--skip-git-repo-check", "--json", *args,
             "-o", "<file>", *([fork] if fork else []), "-"]
 
@@ -5932,12 +5972,12 @@ def run(task):
         return TaskResult(False, error=_(NOT_LOGGED_IN), runtime_version=version, started=False)
     home = None
     try:
-        cwd, args, entries, shell, fork, added = _agent_plan(task, exe)
+        cwd, args, entries, shell, fork, notes = _agent_plan(task, exe)
         home = run_home()
         parent = _copy_parent(fork, home) if fork else None
         got = _one_run(task.point, exe, cwd, home, args, _schema_prompt(task.prompt, task.output_schema), task.timeout_s,
                        shell, entries, task.env, model=task.model, servers=tuple(sv.id for sv in task.servers),
-                       fork=fork, parent=parent, added_env=added)
+                       fork=fork, parent=parent)
     except (ValueError, runtime_ports.Unsupported) as e:
         return TaskResult(False, error=str(e), runtime_version=version, started=False)
     except (OSError, subprocess.SubprocessError) as e:
@@ -5948,7 +5988,7 @@ def run(task):
     tin, tout, cached = got.get("tokens") or (None, None, None)
     if not got["ok"]:
         return TaskResult(False, error=got["error"], runtime_version=version, input_tokens=tin, output_tokens=tout,
-                          started=got.get("started", True), cache_read_tokens=cached)
+                          started=got.get("started", True), cache_read_tokens=cached, notes=notes)
     structured = None
     if task.output_schema is not None:
         try:
@@ -5957,7 +5997,7 @@ def run(task):
             structured = None
     return TaskResult(True, text=got["text"], structured_output=structured, session_id=got.get("thread"),
                       stop="end", runtime_version=version, input_tokens=tin, output_tokens=tout,
-                      cache_read_tokens=cached)
+                      cache_read_tokens=cached, notes=notes)
 
 
 # ---------- auth (runtime_ports' auth port) ----------

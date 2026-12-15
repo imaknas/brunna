@@ -303,6 +303,32 @@ class UpdateRuntimes(Temp):
                 self.assertEqual(self.m.main([]), 1 if on else 0)
             self.assertEqual(ran, want)
 
+    def test_the_branch_checks_run_on_the_copy_while_a_branch_call_is_declared(self):
+        """delegated-branches.md D2: the checks that hold branch calls, run on the checked copy when its binary has no
+        pass of them on the platform's code as it is now, recorded by its digest; nothing while no call is declared."""
+        with mock.patch.object(self.m.conformance, "run", lambda r, exe, only=None: self.doc()):
+            self.m.first_or_new("claude", self.dist, first=True)
+        ran, recorded = [], []
+        gaps = {"g": ["b1"]}
+
+        def run(rt, exe, only=None, named=None):
+            ran.append((only, named))
+            return {"runtime": rt, "version": "2.1.400", "checks": {"b1": {"kind": "safety", "state": "fail", "reason": "x"}}}
+        for on, missing, want in ((False, ["b1"], []), (True, [], []), (True, ["b1"], [(["b1"], ["b1"])])):
+            ran.clear()
+            gaps["g"] = missing
+            with self.subTest(on=on, missing=missing), \
+                    mock.patch.object(self.m.conformance, "branch_checks", lambda rt: ["b1", "b2"]), \
+                    mock.patch.object(self.m.conformance, "passed_by_digest", lambda rt, exe, names: (gaps["g"], None)), \
+                    mock.patch.object(self.m.conformance, "run", run), \
+                    mock.patch.object(self.m.conformance, "record_digest", lambda doc: recorded.append(doc)), \
+                    mock.patch.object(self.m.runtime_ports, "branch_calls_on", lambda o=on: o):
+                said = self.m.branch("claude")
+            self.assertEqual(ran, want)
+            if want:
+                self.assertTrue(recorded and said)
+                self.assertTrue([a for a in self.alerts if a[0] == "runtime-branch-claude" and a[1]], "a fail is alerted")
+
     def test_what_is_in_use(self):
         conf = {"runtime.default": "claude", "runtime.installed": ["claude", "acp"], "llm.points": {"x": {"runtime": "fake"}},
                 "llm.providers": {"p": {"impl": "claude"}}}

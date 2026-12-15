@@ -5,8 +5,11 @@
 - folder_refusal takes an export (hubconf.delegate_copy) only with its temp folder beside it and nothing in either that
   Codex's own git could take for a repo: a .git in any case, a bare repo's layout at any level, a link out of the export.
 - A run there writes the export and its temp folder, each with git's own files denied under it, reads the platform's
-  Python, and gets it (BRUNNA_PYTHON, PATH) and the temp folder (TMPDIR) in its environment; only in the export the
-  run's mark names.
+  Python, and gives the tool shell it (its variable, PATH) and the temp folder (TMPDIR); only in the export the
+  run's mark names, and only on a binary with a recorded pass of the export checks (rx.BRANCH_CHECKS) by its digest,
+  on the platform's code as it is now.
+- The temp folder's deny is lifted only past such a pass of branch-temp-git; every other state keeps it, and the run
+  says why in its notes.
 
 A stand-in Codex records what it was started with; no model is called.
 
@@ -44,7 +47,37 @@ class Declaration(unittest.TestCase):
                 self.assertTrue(rx.point_refusal(POINT, got))
 
 
+def record(exe, states: dict, code: str | None = None) -> None:
+    """A recorded result for this binary by its digest (as update-runtimes records one), each check in its state; code:
+    the code it ran on, else the platform's as it is now."""
+    import conformance
+    conformance.record_digest({"runtime": "codex", "version": "0.172.0", "digest": conformance.binary_digest(exe),
+                               "checks": {n: {"port": "agent", "kind": "safety", "state": st} for n, st in states.items()}})
+    if code is not None:
+        import json
+        f = conformance.digest_file("codex", conformance.binary_digest(exe))
+        doc = json.loads(f.read_text())
+        for c in doc["checks"].values():
+            c["code"] = code
+        f.write_text(json.dumps(doc))
+
+
 class Export(Temp):
+    def setUp(self):
+        super().setUp()
+        import conformance
+        from unittest import mock
+        p = mock.patch.object(conformance, "_results", lambda: self.tmp / "results")   # each test's own recorded checks
+        p.start()
+        self.addCleanup(p.stop)
+
+    def stand_in(self, *a, checked: bool = True, **k):
+        """The stand-in Codex, with a recorded pass of the export's checks unless checked is False."""
+        exe = super().stand_in(*a, **k)
+        if checked:
+            record(exe, {n: "pass" for n in rx.BRANCH_CHECKS})
+        return exe
+
     def export(self) -> pathlib.Path:
         d = hubconf.delegate_copy("box")
         d.mkdir()
@@ -108,6 +141,7 @@ class Export(Temp):
         for path in (d, tmp):
             self.assertIn(f'"{path}" = "write"', table)
             self.assertIn(f'"{path}/**/.git*" = "deny"', table)
+        self.assertIn(rx.TEMP_GIT_CHECK, " ".join(res.notes), "the run says why the temp folder keeps its deny")
         writes = [k for k, v in (part.split(" = ") for part in table.split("{", 1)[1].rstrip("}").split(", ")) if v == '"write"']
         self.assertEqual(sorted(writes), sorted([f'"{d}"', f'"{tmp}"']), "nothing else is written")
         import names
@@ -120,6 +154,52 @@ class Export(Temp):
         self.assertTrue(py and os.path.isabs(py))
         self.assertTrue(env["PATH"].startswith(os.path.dirname(py) + ":"))
         self.assertIn(f'"{os.path.dirname(os.path.dirname(py))}" = "read"', table)
+
+    def test_no_branch_call_on_a_binary_without_its_checks(self):
+        self.login()
+        exe = self.stand_in(checked=False)
+        record(exe, {"branch-export-profile": "pass", "branch-export-git": "error"})
+        res = rx.run(self.task(self.export()))
+        self.assertFalse(res.ok)
+        self.assertFalse(res.started)
+        self.assertIn("branch-export-git", res.error)
+        self.assertEqual([c for c in codex_fake.calls(exe) if "exec" in c["argv"]], [])
+
+    def test_the_temp_folders_deny_comes_off_only_past_its_pass(self):
+        self.login()
+        exe = self.stand_in(answer="done")
+        record(exe, {rx.TEMP_GIT_CHECK: "pass"})
+        d = self.export()
+        res = rx.run(self.task(d))
+        self.assertTrue(res.ok, res.error)
+        self.assertEqual(res.notes, ())
+        table = next(a for a in codex_fake.calls(exe)[-1]["argv"] if a.startswith("permissions.brunna-run.filesystem="))
+        tmp = d.parent / hubconf.DELEGATE_TMP
+        self.assertIn(f'"{tmp}" = "write"', table)
+        self.assertNotIn(f'"{tmp}/**/.git*"', table)
+        self.assertIn(f'"{d}/**/.git*" = "deny"', table, "the export keeps its own")
+
+    def test_every_state_but_a_pass_keeps_the_deny(self):
+        exe = self.stand_in()
+        self.assertTrue(rx.temp_git_refusal(exe), "never run")
+        for state in ("fail", "error", "not-checkable"):
+            with self.subTest(state=state):
+                record(exe, {rx.TEMP_GIT_CHECK: state})
+                self.assertTrue(rx.temp_git_refusal(exe))
+        record(exe, {rx.TEMP_GIT_CHECK: "pass"}, code="other code")
+        self.assertTrue(rx.temp_git_refusal(exe), "a pass on other code")
+        record(exe, {rx.TEMP_GIT_CHECK: "pass"})
+        self.assertIsNone(rx.temp_git_refusal(exe))
+        other = self.tmp / "other-codex"
+        other.write_bytes(pathlib.Path(exe).read_bytes() + b"\n# another build\n")
+        self.assertTrue(rx.temp_git_refusal(str(other)), "another binary's pass counts for nothing")
+        self.assertTrue(rx.temp_git_refusal(str(pathlib.Path(exe).parent / "gone")), "a binary that can't be read")
+
+    def test_the_lift_is_the_temp_folders_own(self):
+        d = self.export()
+        tmp = d.parent / hubconf.DELEGATE_TMP
+        shut, opened = rx.export_entries(d, None)[0], rx.export_entries(d, None, temp_git=True)[0]
+        self.assertEqual({k: v for k, v in shut.items() if k != f"{tmp}/**/.git*"}, opened)
 
     def test_a_toolchain_read_that_would_open_a_deny_is_refused(self):
         import policy

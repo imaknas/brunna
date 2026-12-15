@@ -948,6 +948,8 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
            "permission_denials": list(res.denials), "llm_point": key, "llm_model": model}
     if getattr(res, "runtime_version", None):   # the version of the tool's checked copy the run started
         out["llm_runtime_version"] = res.runtime_version
+    if getattr(res, "notes", None):   # what the run said that is no error (a protection it kept, and why)
+        out["llm_notes"] = list(res.notes)
     print(json.dumps(out, ensure_ascii=False))
     return 0
 

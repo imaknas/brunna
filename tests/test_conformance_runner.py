@@ -226,6 +226,31 @@ class Runner(Temp):
         doc = self.run_with(entries, {"g": [Outcome("pass")], "a": [Outcome("pass")]}, on=True)
         self.assertEqual(doc["checks"]["g"]["state"], "pass")
 
+    def test_a_branch_call_check_holds_a_promotion_only_while_one_is_declared(self):
+        """delegated-branches.md D2: a check that holds branch calls only (the export's and its temp folder's) holds the
+        platform's copy back, and costs a run, only while a project declares a branch call (the runtime runs one only past
+        its pass); a registry that can't be read counts as one declared."""
+        f = lambda w: None   # noqa: E731
+        entries = [Check("b", "agent", "safety", f, login=True, holds=runtime_ports.HOLDS_BRANCH),
+                   Check("a", "agent", "function", f)]
+        for on in (False, True):
+            with self.subTest(on=on), mock.patch.object(runtime_ports, "branch_calls_on", lambda o=on: o):
+                doc = self.run_with(entries, {"b": [Outcome("error", "x")], "a": [Outcome("pass")]})
+                self.assertEqual(doc["checks"]["b"]["state"], "error" if on else "not-checkable")
+                self.assertEqual(conformance.verdict(doc, for_promotion=True), "error" if on else "pass")
+        with mock.patch.object(runtime_ports, "branch_calls_on", lambda: False):
+            doc = self.run_with(entries, {"b": [Outcome("fail", "x")]}, only=["b"], named=["b"])
+            self.assertEqual(doc["checks"]["b"]["state"], "fail", "named with --only, it runs")
+            self.assertEqual(conformance.verdict(doc, for_promotion=True), "pass", "and holds nothing back")
+            self.assertEqual(conformance.verdict(doc), "fail")
+        for docs, want in (({"a": {"agents": {"x": {"tier": "fast", "allow": ["Read"]}}}}, False),
+                           ({"a": {"agents": {"x": {"tier": "fast", "allow": ["Read"], "output": "branch"}}}}, True),
+                           ({"a": None}, False)):
+            with self.subTest(docs=docs), mock.patch.object(conformance.hubconf, "projects", lambda d=docs: d):
+                self.assertEqual(runtime_ports.branch_calls_on(), want)
+        with mock.patch.object(conformance.hubconf, "projects", side_effect=OSError("unreadable")):
+            self.assertTrue(runtime_ports.branch_calls_on(), "unreadable: counted as declared")
+
     def test_record_and_read_back(self):
         doc = self.run_with([Check("a", "agent", "function", lambda w: None)], {"a": [Outcome("pass")]})
         f = conformance.record(doc)
