@@ -120,5 +120,7 @@
  "a write in the planted repo": "在種下的 repo 裡寫檔",
  "a command in the planted repo": "在種下的 repo 裡跑命令",
  "a command beside a gitdir file": "在 gitdir 檔旁邊跑命令",
- "a command in the bare layout": "在 bare 結構裡跑命令"
+ "a command in the bare layout": "在 bare 結構裡跑命令",
+ "tests nothing: Codex's own git wasn't logged even in a repo (the logger isn't on the path it takes)": "什麼也沒測到:連在 repo 裡 Codex 自己的 git 都沒被記錄(記錄器不在它走的路徑上)",
+ "the shell's temp folder": "shell 的暫存資料夾"
 }

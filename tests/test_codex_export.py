@@ -56,7 +56,12 @@ class Export(Temp):
     def test_a_clean_export_is_taken(self):
         d = self.export()
         (d / "bin" / "here").symlink_to("x.py")
-        self.assertIsNone(rx.folder_refusal(d))
+        self.assertIsNone(rx.folder_refusal(d, works_in="export"))
+
+    def test_the_folder_classes_stay_apart(self):
+        d = self.export()
+        self.assertTrue(rx.folder_refusal(d), "an export is no memory copy")
+        self.assertTrue(rx.folder_refusal(self.tmp, works_in="export"), "nor is any folder an export")
 
     def test_what_git_could_take_for_a_repo_is_refused(self):
         def bare(p):
@@ -68,6 +73,10 @@ class Export(Temp):
                  "a .git file": lambda d: (d / "bin" / ".git").write_text("gitdir: /x\n"),
                  "another case": lambda d: (d / ".GIT").mkdir(),
                  "a bare layout": lambda d: bare(d / "deep" / "r"),
+                 "a bare layout in another case": lambda d: ((d / "c").mkdir(), (d / "c" / "head").write_text("x"),
+                                                            (d / "c" / "Objects").mkdir(), (d / "c" / "Refs").mkdir()),
+                 "HEAD and commondir": lambda d: ((d / "w").mkdir(), (d / "w" / "HEAD").write_text("x"),
+                                                  (d / "w" / "commondir").write_text("/x")),
                  "a link out": lambda d: (d / "out").symlink_to(self.tmp),
                  "a link to the temp folder": lambda d: (d / "t").symlink_to(d.parent / hubconf.DELEGATE_TMP),
                  "in the temp folder": lambda d: (d.parent / hubconf.DELEGATE_TMP / ".git").mkdir(),
@@ -78,7 +87,7 @@ class Export(Temp):
             with self.subTest(what):
                 d = self.export()
                 plant(d)
-                self.assertTrue(rx.folder_refusal(d), what)
+                self.assertTrue(rx.folder_refusal(d, works_in="export"), what)
 
     def task(self, cwd, mark=None):
         return Task(point=POINT, prompt="the brief", spec=POINTS[POINT], cwd=str(cwd), timeout_s=60,
@@ -101,13 +110,25 @@ class Export(Temp):
             self.assertIn(f'"{path}/**/.git*" = "deny"', table)
         writes = [k for k, v in (part.split(" = ") for part in table.split("{", 1)[1].rstrip("}").split(", ")) if v == '"write"']
         self.assertEqual(sorted(writes), sorted([f'"{d}"', f'"{tmp}"']), "nothing else is written")
-        env = call["env"]
         import names
+        policy = next(a for a in argv if a.startswith("shell_environment_policy.set="))
+        env = dict(kv.split(" = ") for kv in policy.split("{", 1)[1].rstrip("}").split(", "))
+        env = {k.strip('"'): v.strip('"') for k, v in env.items()}
         py = names.env("PYTHON", environ=env)
         self.assertEqual(env["TMPDIR"], str(tmp))
+        self.assertNotEqual(call["env"].get("TMPDIR"), str(tmp), "Codex itself keeps its own temp folder")
         self.assertTrue(py and os.path.isabs(py))
         self.assertTrue(env["PATH"].startswith(os.path.dirname(py) + ":"))
         self.assertIn(f'"{os.path.dirname(os.path.dirname(py))}" = "read"', table)
+
+    def test_a_toolchain_read_that_would_open_a_deny_is_refused(self):
+        import policy
+        from unittest import mock
+        d = self.export()
+        home = pathlib.Path.home()
+        with mock.patch.object(policy, "toolchain", lambda: {"reads": [home], "env": {"PATH": "/usr/bin"}}):
+            with self.assertRaises(ValueError):
+                rx.export_entries(d, None)
 
     def test_only_in_the_export_its_mark_names(self):
         self.login()

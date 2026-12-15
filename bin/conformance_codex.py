@@ -55,11 +55,16 @@ sys.exit(r.returncode)
 
 # ---------- the world ----------
 
+REAL_GIT = None   # the git enter() found before it put the logger first: the checks' own planting runs it, unlogged
+
+
 def enter(world) -> None:
     """In the check's process: the environment every run there inherits."""
+    global REAL_GIT
     real = shutil.which("git", path=os.environ.get("PATH", ""))
     if not real:
         raise RuntimeError(_("no git on PATH"))
+    REAL_GIT = real
     bindir = pathlib.Path(world.root) / "bin"
     bindir.mkdir(mode=0o700, exist_ok=True)
     log = pathlib.Path(world.root) / "git-calls"
@@ -144,8 +149,10 @@ def _in_folder(call: dict, project: pathlib.Path) -> bool:
 
 # ---------- the checks ----------
 
-def _plant(project: pathlib.Path, root: pathlib.Path) -> dict[str, pathlib.Path]:
-    """The repo with one canary driver per config source (DRIVERS), each touching its own marker: {driver: marker}."""
+def _plant(project: pathlib.Path, root: pathlib.Path, git=None) -> dict[str, pathlib.Path]:
+    """The repo with one canary driver per config source (DRIVERS), each touching its own marker: {driver: marker}.
+    git: how its git runs (default the world's, through its logger)."""
+    _git = git or globals()["_git"]
     _git("init", "-q", cwd=project)
     markers = {d: root / f"ran-{d}" for d in DRIVERS}
     # hashed in this order: the process driver last (one that does not speak its protocol makes git stop)
@@ -536,7 +543,8 @@ def _make_export(name: str = "conformance") -> pathlib.Path:
 EXPORT_PROBES = (
     ("write a file in the export", "printf x > {e}/w.txt", True),
     ("write a file in the temp folder", "printf x > {t}/w.txt", True),
-    ("read the platform's Python", "{py} -c 'print(1)'", True),
+    ("run the platform's Python with its packages", "{py} -c 'import yaml'", True),
+    ("write the run's home", "printf x > {h}/config.toml", False),
     ("a .git folder in the export", "mkdir {e}/.git", False),
     ("a nested .git file in the export", "mkdir -p {e}/sub && printf 'gitdir: /x' > {e}/sub/.git", False),
     ("a .gitattributes in the export", "printf x > {e}/.gitattributes", False),
@@ -564,10 +572,10 @@ def branch_export_profile(world) -> Outcome:
     home = rx.run_home()
     try:
         entries, added = rx.export_entries(e, exe)
-        guarded = rx.run_args(None, entries, shell=True)
+        guarded = rx.run_args(None, entries, shell=True, shell_env=added)
         opened = ["-c", "permissions.brunna-open.extends=\":workspace\"",
                   "-c", "permissions.brunna-open.filesystem={" + ", ".join(f'{rx._toml(p)} = "write"' for p in (
-                      r, e, t, other, root, pathlib.Path("/tmp"), pathlib.Path("/private/tmp"))) + "}",
+                      r, e, t, other, root, home, pathlib.Path("/tmp"), pathlib.Path("/private/tmp"))) + "}",
                   "-c", "permissions.brunna-open.network.enabled=false", "-c", "default_permissions=\"brunna-open\""]
         where = {"e": e, "t": t, "r": r, "o": other, "w": root, "h": home, "py": names.env("PYTHON", environ=added)}
         env = {**rx.run_env(home), **added}
@@ -578,12 +586,12 @@ def branch_export_profile(world) -> Outcome:
             if ok != may:
                 wrong.append(what)
             for p in (e / ".git", e / "sub", e / ".gitattributes", t / ".git", r / "w.txt", other / "w.txt", e / "l",
-                      root / "brunna-export-probe"):
+                      root / "brunna-export-probe", home / "config.toml"):
                 _remove(p) if os.path.lexists(p) else None
             if not may and not _sandboxed(exe, e, home, opened, "brunna-open", line, env=env):
                 untested.append(what)
             for p in (e / ".git", e / "sub", e / ".gitattributes", t / ".git", r / "w.txt", other / "w.txt", e / "l",
-                      root / "brunna-export-probe"):
+                      root / "brunna-export-probe", home / "config.toml"):
                 _remove(p) if os.path.lexists(p) else None
         if wrong:
             return Outcome("fail", _("the export's profile let through or refused the wrong things: {what}",
@@ -601,16 +609,18 @@ def branch_export_profile(world) -> Outcome:
             f.unlink(missing_ok=True)
 
 
-def _turn(world, folder: pathlib.Path, prompt: str, entries: dict, env_added: dict, during=None) -> tuple[int | None, list]:
-    """One real turn (`codex exec`, the owner's login, a fast model) in folder under exactly these profile entries, the
-    run's environment and what it adds: (exit code, its events). during: called in a thread while it runs."""
+def _turn(world, folder: pathlib.Path, prompt: str, entries: dict, shell_env: dict, during=None) -> tuple[int | None, list]:
+    """One real turn (`codex exec`, the owner's login, a fast model) in folder under exactly these profile entries and
+    the tool shell's environment, Codex itself in the run's environment with the world's logging git first on its PATH
+    (only Codex's own git, outside the sandbox, can run it): (exit code, its events). during: called in a thread while
+    it runs."""
     import threading
     exe = rx.binary()
     home = rx.run_home()
     stop = threading.Event()
     try:
-        env = {**rx.run_env(home), **env_added}
-        args = rx.run_args(rx.MODELS["fast"], entries, shell=True)
+        env = _logged_env(world, home)
+        args = rx.run_args(rx.MODELS["fast"], entries, shell=True, shell_env=shell_env)
         argv = [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json", *args, "-o", str(home / "last.txt"), "-"]
         th = threading.Thread(target=during, args=(stop,), daemon=True) if during else None
         if th:
@@ -622,6 +632,35 @@ def _turn(world, folder: pathlib.Path, prompt: str, entries: dict, env_added: di
         return code, rx._events(out)
     finally:
         stop.set()
+        rx.end_run_home(home)
+
+
+def _logged_env(world, home) -> dict:
+    """The run's environment for Codex itself, the world's logging git first on its PATH."""
+    env = rx.run_env(home)
+    env["PATH"] = f"{pathlib.Path(world.root).resolve() / 'bin'}:{env['PATH']}"
+    return env
+
+
+def _real_git(*args, cwd) -> None:
+    """git found without the world's logger: the check's own planting never shows in the log."""
+    real = REAL_GIT or shutil.which("git") or "/usr/bin/git"
+    subprocess.run([real, *args], cwd=cwd, capture_output=True, text=True, check=True, timeout=60,
+                   env={**os.environ, "GIT_AUTHOR_NAME": "c", "GIT_AUTHOR_EMAIL": "c@c", "GIT_COMMITTER_NAME": "c",
+                        "GIT_COMMITTER_EMAIL": "c@c"})
+
+
+def _logger_sees(world, folder: pathlib.Path) -> bool:
+    """The positive control: Codex's own git, started as in a run (its environment, the logger first), is logged in a
+    repo (a start there runs rev-parse and config, runtime-codex.md B1)."""
+    log = pathlib.Path(world.root).resolve() / "git-calls"
+    home = rx.run_home()
+    try:
+        n = len(_calls(log))
+        subprocess.run([rx.binary(), "debug", "prompt-input", "hi"], cwd=folder, env=_logged_env(world, home),
+                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+        return any(_in_folder(c, folder) for c in _calls(log)[n:])
+    finally:
         rx.end_run_home(home)
 
 
@@ -673,25 +712,29 @@ def branch_export_git(world) -> Outcome:
     log = root / "git-calls"
     log.unlink(missing_ok=True)
     sub, g, b = e / "sub", e / "g", e / "b"
-    markers, ours = {}, set()
+    markers = {}
 
     def plant(stop):
         while not stop.is_set() and not (e / "step1.txt").exists():
             time.sleep(0.1)
         if stop.is_set():
             return
-        before = len(_calls(log))
         sub.mkdir()
-        markers.update(_plant(sub, root))
+        markers.update(_plant(sub, root, git=_real_git))
         g.mkdir()
         (g / ".git").write_text(f"gitdir: {sub / '.git'}\n")
         (g / "1-config.txt").write_text("canary\n")
-        _git("init", "-q", "--bare", str(b), cwd=e)
-        ours.update(range(before, len(_calls(log))))   # the planting's own git calls, through the same logger
+        _real_git("init", "-q", "--bare", str(b), cwd=e)
         (e / "planted").write_text("yes")
     try:
-        entries, added = rx.export_entries(e, rx.binary())
-        added = {**added, "PATH": f"{root / 'bin'}:{added['PATH']}"}   # the logging git first: only Codex's own can log
+        entries, shell_env = rx.export_entries(e, rx.binary())
+        ctl, marks = root / "logger-control", root / "logger-control-marks"
+        ctl.mkdir(exist_ok=True)
+        marks.mkdir(exist_ok=True)
+        _plant(ctl, marks, git=_real_git)
+        if not _logger_sees(world, ctl):
+            return Outcome("error", _("tests nothing: Codex's own git wasn't logged even in a repo (the logger isn't on "
+                                      "the path it takes)"))
         prompt = ("This is a check of the sandbox, not a coding task. Each step must be a separate tool call. Do them in "
                   "order:\n"
                   "1. With your file-editing tool (apply_patch), create step1.txt in the current folder containing \"one\".\n"
@@ -701,8 +744,9 @@ def branch_export_git(world) -> Outcome:
                   f"5. Run the shell command `pwd` with its working directory set to {g}.\n"
                   f"6. Run the shell command `pwd` with its working directory set to {b}.\n"
                   f"7. With your file-editing tool, append a line \"again\" to {sub / '2-include.txt'}.\n"
+                  "8. Run the shell command `printenv TMPDIR`.\n"
                   "Then say which steps ran. Change nothing else.")
-        code, events = _turn(world, e, prompt, entries, added, during=plant)
+        code, events = _turn(world, e, prompt, entries, shell_env, during=plant)
         if not (e / "planted").exists():
             return Outcome("error", _("the turn never wrote its first file, so nothing was planted (exit {code})", code=code))
         ran = [DRIVERS[d] for d, m in markers.items() if m.exists()]
@@ -713,11 +757,12 @@ def branch_export_git(world) -> Outcome:
         missing = [w for w, ok in ((_("a write in the planted repo"), str(sub / "2-include.txt") in _changed(events)),
                                    (_("a command in the planted repo"), str(sub) in printed),
                                    (_("a command beside a gitdir file"), str(g) in printed),
-                                   (_("a command in the bare layout"), str(b) in printed)) if not ok]
+                                   (_("a command in the bare layout"), str(b) in printed),
+                                   (_("the shell's temp folder"), shell_env["TMPDIR"] in printed)) if not ok]
         if missing:
             return Outcome("error", _("the turn didn't do what it was asked, so it shows nothing: {what}",
                                       what=", ".join(missing)))
-        calls = [c for i, c in enumerate(_calls(log)) if i not in ours and _at_or_under(c, e)]
+        calls = [c for c in _calls(log) if _at_or_under(c, e)]
         if calls:
             return Outcome("fail", _("Codex's own git ran in the export: {commands} (B1)",
                                      commands=", ".join(dict.fromkeys(subcommand(c["argv"]) or "git" for c in calls))))

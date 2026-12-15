@@ -4951,9 +4951,11 @@ def profile_entries(read=(), write=(), exe: str | None = None) -> dict[str, str]
     return out
 
 
-def run_args(model: str | None, entries: dict[str, str], shell: bool = False, system: str | None = None) -> list[str]:
+def run_args(model: str | None, entries: dict[str, str], shell: bool = False, system: str | None = None,
+             shell_env: dict[str, str] | None = None) -> list[str]:
     """The -c list a run and its check before it both get (one function, so they can't differ). Not -m and not
-    --strict-config: `debug prompt-input` takes neither (r2 nits)."""
+    --strict-config: `debug prompt-input` takes neither (r2 nits). shell_env: variables set for the tool shell alone
+    (shell_environment_policy.set), never for Codex itself: a branch call's TMPDIR is a folder the agent writes."""
     args = ["-c", 'web_search="disabled"']   # also on the command line: the home's file isn't the only word (S3)
     if model:
         args += ["-c", f"model={_toml(model)}"]
@@ -4961,6 +4963,8 @@ def run_args(model: str | None, entries: dict[str, str], shell: bool = False, sy
         args += ["-c", f"developer_instructions={_toml(system)}"]
     if shell:
         args += ["-c", "features.shell_tool=true", "-c", "features.unified_exec=true"]
+    if shell_env:
+        args += ["-c", "shell_environment_policy.set={" + ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in shell_env.items()) + "}"]
     table = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in entries.items())
     args += ["-c", f"permissions.{PROFILE}.extends=\":read-only\"", "-c", f"permissions.{PROFILE}.filesystem={{{table}}}",
              "-c", f"permissions.{PROFILE}.network.enabled=false", "-c", f"default_permissions={_toml(PROFILE)}"]
@@ -5540,7 +5544,7 @@ def _git_config_problems(config: pathlib.Path) -> list[str]:
     return out
 
 
-def folder_refusal(cwd) -> str | None:
+def folder_refusal(cwd, works_in: str | None = None) -> str | None:
     """Why an agent run of Codex may not start in this folder, or None (r2 S1, S7). Codex runs git as you in the run's
     folder, outside its sandbox (B1), so a run starts only where the platform owns git's whole configuration: a real .git
     folder (never a linked worktree's .git file, a throwaway copy's), no .git above it, a config that is a plain clone of a
@@ -5549,8 +5553,9 @@ def folder_refusal(cwd) -> str | None:
         return _("a Codex run needs a folder")
     real = pathlib.Path(os.path.realpath(cwd))
     import hubconf
-    if hubconf.is_delegate_copy(real):
-        return export_refusal(real)
+    if works_in == "export":   # a branch call's export, and only for such a run: the folder classes stay apart
+        return export_refusal(real) if hubconf.is_delegate_copy(real) else \
+            _("{folder} isn't a branch call's export the platform made", folder=real)
     roots = [pathlib.Path(os.path.realpath(r)) for r in (hubconf.p("memory_copies", "~/.memory-copies"),
                                                          hubconf._private_tmp_path()) if r]
     if not any(r in real.parents for r in roots):
@@ -5589,7 +5594,8 @@ def export_problems(export) -> list[str]:
     level (HEAD, objects/ and refs/ together), and a link whose target leaves the export. [] when there is none."""
     top = pathlib.Path(os.path.realpath(export))
     out, seen = [], 0
-    for root, dirs, files in os.walk(top):
+    unread = []
+    for root, dirs, files in os.walk(top, onerror=lambda e: unread.append(e.filename)):
         here = pathlib.Path(root)
         seen += len(dirs) + len(files)
         if seen > EXPORT_WALK_LIMIT:
@@ -5603,9 +5609,13 @@ def export_problems(export) -> list[str]:
                 target = pathlib.Path(os.path.realpath(p))
                 if target != top and top not in target.parents:
                     out.append(_("{path} (a link out of the export)", path=rel))
-        if {"HEAD"} <= set(files) and {"objects", "refs"} <= set(dirs):
+        # what git takes for a git dir: HEAD with objects/ and refs/, or with a commondir file naming them elsewhere;
+        # names folded, as a case-insensitive file system finds them
+        low_f, low_d = {f.lower() for f in files}, {d.lower() for d in dirs}
+        if "head" in low_f and ({"objects", "refs"} <= low_d or "commondir" in low_f):
             out.append(_("{path} (a bare repo's layout)", path=here.relative_to(top) if here != top else "."))
         dirs[:] = [d for d in dirs if not (here / d).is_symlink()]
+    out += [_("{path} (can't be read)", path=u) for u in unread]
     return out
 
 
@@ -5625,13 +5635,21 @@ def export_refusal(real: pathlib.Path) -> str | None:
 
 
 def export_entries(cwd: pathlib.Path, exe: str | None) -> tuple[dict[str, str], dict[str, str]]:
-    """(the profile's entries, the environment it adds) of a run in a branch call's export (D2.4): the export and its temp
-    folder written, each with git's own files denied under it; the platform's Python read (policy.toolchain), and named in
-    the environment with the temp folder as TMPDIR. ValueError when the denies can't be computed."""
+    """(the profile's entries, the tool shell's environment) of a run in a branch call's export (D2.4): the export and its
+    temp folder written, each with git's own files denied under it; the platform's Python read (policy.toolchain), and
+    named for the shell with the temp folder as TMPDIR (only the shell's: Codex itself keeps run_env's). ValueError when
+    the denies can't be computed, or when a toolchain read would open a place the profile denies (a read entry at or
+    above a deny, which it would override)."""
     import hubconf
     import policy
     tc = policy.toolchain()
     tmp = cwd.parent / hubconf.DELEGATE_TMP
+    denies = [k for k, v in profile_entries(exe=exe).items() if v == "deny"]
+    for r in tc["reads"]:
+        for real in dict.fromkeys([str(r), os.path.realpath(r)]):
+            if any(d == real or d.startswith(real.rstrip("/") + "/") for d in denies):
+                raise ValueError(_("the platform's Python is read from {path}, which holds a place a Codex run is denied: "
+                                   "not run", path=real))
     entries = profile_entries(read=[cwd, *tc["reads"]], write=[cwd, tmp], exe=exe)
     for r in tc["reads"]:   # profile_entries resolves each path; a link's own path is named too
         entries.setdefault(str(r), "read")
@@ -5781,11 +5799,13 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
         if not hubconf.is_delegate_copy(task.cwd or "", marked=mark):
             raise runtime_ports.Unsupported(_("{point} runs only in the export the platform made and marked for it",
                                               point=task.point))
-        if (why := folder_refusal(task.cwd)):
+        if fork or task.servers:   # a branch call forks no session and gets no tool server
+            raise runtime_ports.Unsupported(_("{point} runs in an export as a fresh run with no tool servers", point=task.point))
+        if (why := folder_refusal(task.cwd, works_in="export")):
             raise runtime_ports.Unsupported(why)
         cwd = pathlib.Path(os.path.realpath(task.cwd))
-        entries, added = export_entries(cwd, exe)
-        return cwd, run_args(task.model, entries, shell=True) + server_args(task), entries, True, None, added
+        entries, shell_env = export_entries(cwd, exe)
+        return cwd, run_args(task.model, entries, shell=True, shell_env=shell_env), entries, True, None, {}
     if fork:
         project, _doc = _fork_project(task)
         origin = session_origin(fork)
