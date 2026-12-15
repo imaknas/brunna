@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
@@ -87,10 +88,18 @@ class Make(Base):
         self.assertTrue(self.tmp.exists())
 
     def test_a_refused_export_leaves_nothing(self):
-        before = set(hubconf.private_tmp().iterdir())
-        with self.assertRaises(delegate.Refused):
-            delegate.make(PROJECT, self.repo, "0" * 40)
-        self.assertEqual(set(hubconf.private_tmp().iterdir()), before)
+        # only the run folder this call made: the private temp area is shared with the modules running beside it
+        made = []
+        real = hubconf.delegate_copy
+
+        def copy(project):
+            made.append(real(project))
+            return made[-1]
+        with mock.patch.object(hubconf, "delegate_copy", copy):
+            with self.assertRaises(delegate.Refused):
+                delegate.make(PROJECT, self.repo, "0" * 40)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(made[0].parent.exists())
 
 
 class ReadBack(Base):
