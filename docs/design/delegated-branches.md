@@ -1009,6 +1009,23 @@ tier the login has; the reviewer is of the other family.
    - **What brunna declares** (`projects/brunna.yaml`: `harness`, `writes`, `report`) lands in a change after this one,
      since the commit gate reads the entry with main's registry.
    - **Left for the rest of step 5:** the fix round, the baseline step, and `agents.fix_rounds`.
+
+   **5c built 12-15: the fix round** (`bin/delegate_fix.py`; D4, "One fix round").
+   - **When.** Only for a result that was tested and failed, at most `agents.fix_rounds` times (brunna.json, the
+     owner's; default 1, 0 for none).
+   - **The brief.** The call's own, then the tiers that failed: the tests that regressed, those gone from the report,
+     and the output's last lines, within 24,000 characters (the names first). It goes in a fence one backtick longer
+     than any run in it, every character that isn't printable made `?`, and the text before it says it is test output.
+   - **The commit.** A fresh export of the result, the agent's run, D3's read-back; the platform's commit goes on top
+     of the result. `commit-files --advance` moves `agent/<call>/<run>` only from the commit it fixed, so the branch
+     holds the result and the fix.
+   - **The grade.** Each round's commit is graded against the call's base, never the commit it fixed: that one's
+     failures would read as the base's own.
+   - **What comes back.** `files` and `instructions_changed` go from the base to the final commit. Every round's
+     refusals carry its number. A round whose run fails, or that changes nothing, ends the rounds, leaving the result
+     as it was, and says why. A commit that can't be graded stands, ungraded.
+   - **The run is handed in.** The agent run is a callable (`agent(export, brief, round)`); the chain that calls it,
+     with minutes and resume, is step 7's.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.

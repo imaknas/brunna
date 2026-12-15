@@ -93,7 +93,7 @@ def block(graded: dict) -> str:
     text = "\n\n".join(heads)[:BLOCK_LIMIT]
     room = BLOCK_LIMIT - len(text)
     for h, tail in zip(heads, tails):
-        if not tail.strip() or room <= 200:
+        if not tail.strip() or room <= 200 + len(h.splitlines()[0]) + 40:
             continue
         label = f"\n\n{h.splitlines()[0]} output, the last lines:\n"
         keep = tail[-(room - len(label)):]
@@ -131,8 +131,9 @@ def fix(call: Call, result: dict, graded: dict, original: str, agent: Callable, 
     graded: its grade (delegate_tests.grade); base_tree: the base commit's tree by path (its export's); ignored: the
     base's ignore rules (delegate.ignored_by). Each round runs while the newest commit is tested and failing, at most
     limit (rounds()) times. {commit, graded, files, refused, ignored, instructions_changed, rounds: [{round, commit,
-    summary, passed, why}]}: files and instructions_changed from the base to the final commit (result's own when no
-    round committed), every round's refusals and drops after the first commit's, a round's refusals with its number."""
+    summary (the agent's text: data), passed, why}]}: files and instructions_changed from the base to the final commit
+    (result's own when no round committed), every round's refusals and drops after the first commit's, a round's
+    refusals with its number. Never raises past a commit: a grade that fails ends the rounds with the commit ungraded."""
     if grade is None:
         import delegate_tests
         grade = delegate_tests.grade
@@ -158,6 +159,9 @@ def fix(call: Call, result: dict, graded: dict, original: str, agent: Callable, 
             except (RunFailed, delegate.Refused) as e:
                 row["why"] = str(e)
                 break
+            except Exception as e:   # the chain's callable failed otherwise: recorded, the result as it was
+                row["why"] = _("the fix round's run failed: {error}", error=e)
+                break
             refused += [{**r, "round": n} for r in got.refused]
             dropped += [p for p in got.ignored if p not in dropped]
             if not got.taken and not got.removed:
@@ -174,7 +178,12 @@ def fix(call: Call, result: dict, graded: dict, original: str, agent: Callable, 
             delegate.remove(x.path)
         commit = row["commit"] = made["commit"]
         # against the call's base, never the commit it fixed: that one's failures would read as the base's own
-        graded = grade(call.project, call.repo, call.base, commit, logs / f"fix-{n}")
+        try:
+            graded = grade(call.project, call.repo, call.base, commit, logs / f"fix-{n}")
+        except Exception as e:   # the branch has moved: the new commit stands, not graded, and the rounds end
+            graded = {"tested": False, "why": _("the fix round's commit couldn't be graded: {error}", error=e),
+                      "passed": False, "tiers": [], "harness_changed": []}
+            row["why"] = graded["why"]
         row["passed"] = bool(graded.get("tested") and graded.get("passed"))
     out = {"commit": commit, "graded": graded, "refused": refused, "ignored": sorted(dropped), "rounds": done,
            "files": list(result.get("files") or []),

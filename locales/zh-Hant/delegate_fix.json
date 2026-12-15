@@ -1,3 +1,5 @@
 {
- "the fix round changed nothing the call may change": "這一輪修正沒有改到這個呼叫可以改的任何檔案"
+ "the fix round changed nothing the call may change": "這一輪修正沒有改到這個呼叫可以改的任何檔案",
+ "the fix round's run failed: {error}": "這一輪修正的執行失敗了:{error}",
+ "the fix round's commit couldn't be graded: {error}": "這一輪修正的 commit 沒辦法評分:{error}"
 }

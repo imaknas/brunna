@@ -769,7 +769,11 @@ Claude usage and cost cut, more work done at once, and quality held.
   the report and each module's outcomes come back on pipes no other module holds. A test regressed on the result is
   rerun once in a fresh export before it counts. What is left open: a module can fake its own outcomes, and changes to
   what the runner imports (outside its declared harness) are only listed for the review.
-- **Next: the rest of step 5** (the fix round and the baseline step), then steps 6 to 8 (the review call, cap-runner's
+- **Step 5c built (12-15): the fix round** (`bin/delegate_fix.py`). A failing result runs once more on the result
+  commit, with the failing tests in a fenced data block; the platform commits on top of it, moving the branch only from
+  that commit, and grades the new commit against the call's base. `agents.fix_rounds` (default 1) is the owner's. The
+  agent run is handed in: the chain that calls it is step 7.
+- **Next: the baseline step**, then steps 6 to 8 (the review call, cap-runner's
   branch job, the rules topic),
   each reviewed blind and merged on its own. At the top tier, once
   subscribed, the measurement is repeated.

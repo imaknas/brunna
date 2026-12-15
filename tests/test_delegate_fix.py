@@ -60,6 +60,11 @@ class Brief(unittest.TestCase):
         self.assertNotIn("lint", delegate_fix.block(g))
 
 
+    def test_a_long_tier_name_still_holds_the_limit(self):
+        g = {**FAILED, "tiers": [{**FAILED["tiers"][0], "tier": "t" * 300,
+                                  "regressed": ["m::" + "x" * 290] * 81, "tail": "y" * 100_000}]}
+        self.assertLessEqual(len(delegate_fix.block(g)), delegate_fix.BLOCK_LIMIT)
+
 class Rounds(unittest.TestCase):
     def test_the_owners_setting_default_one(self):
         for got, want in ((None, 1), (0, 0), (3, 3), (-1, 1), ("2", 1), (True, 1)):
@@ -147,6 +152,21 @@ class Fix(Base):
         got = self.fix(fail, self.grader())
         self.assertEqual((got["commit"], got["rounds"][0]["why"]), (self.result["commit"], "over its minutes"))
         self.assertEqual(self.graded_with, [])
+
+    def test_any_failure_of_the_run_or_the_grade_is_recorded(self):
+        def boom(x, brief, n):
+            raise OSError("disk full")
+        got = self.fix(boom, self.grader())
+        self.assertEqual(got["commit"], self.result["commit"])
+        self.assertIn("disk full", got["rounds"][0]["why"])
+
+        def bad_grade(*a):
+            raise OSError("no room for the log")
+        got = self.fix(self.agent(lambda x: (x.path / "bin" / "b.py").write_text("b = 9\n")), bad_grade)
+        self.assertEqual(self.git("rev-parse", "agent/implement/r1").strip(), got["commit"])
+        self.assertNotEqual(got["commit"], self.result["commit"])
+        self.assertFalse(got["graded"]["tested"])
+        self.assertIn("no room for the log", got["rounds"][0]["why"])
 
     def test_rounds_go_on_while_it_fails_up_to_the_limit(self):
         n = iter(range(10))
