@@ -1,0 +1,12 @@
+{
+ "it couldn't run on the base: {why}": "它在 base 上跑不起來:{why}",
+ "it fails on the base and gives no report to grade by test": "它在 base 上就失敗，也沒有可以逐個測試評分的報告",
+ "no test of it passes on the base": "它在 base 上沒有任何測試通過",
+ "tests.{tier}: writes: {folder} holds {file}, a file of the commit: the tests would rewrite it": "tests.{tier}:writes:{folder} 裡有 commit 的檔案 {file},測試會改寫它",
+ "tests.{tier}: writes: {folder} holds the harness file {file}": "tests.{tier}:writes:{folder} 裡有 harness 檔案 {file}",
+ "no tier runs for this change": "這次變更沒有要跑的 tier",
+ "over {minutes} minutes": "超過 {minutes} 分鐘",
+ "its report pipe was still held after it ended": "它結束後，報告的管道仍被占著",
+ "the test profile can't be made here: {why}": "這裡做不出測試的 profile:{why}",
+ "{tier}'s report": "{tier} 的報告"
+}

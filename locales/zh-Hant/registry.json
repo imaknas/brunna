@@ -304,5 +304,10 @@
  "agents.{name}: paths: {why}": "agents.{name}:paths:{why}",
  "tests.{tier}: report is a path inside the repo (a JUnit XML file the tier writes)": "tests.{tier}:report 是 repo 內的路徑(這個 tier 寫出的 JUnit XML 檔)",
  "agents and models both name {names}: a call's name is one or the other": "agents 和 models 都有 {names}:一個呼叫的名稱只能是其中一種",
- "{pattern!r}: a pattern is a non-empty string on one line, with no space around it and no / at its end (it matches files: bin/** for a folder)": "{pattern!r}:pattern 必須是一行、非空、前後沒有空白、結尾沒有 / 的字串(它比對的是檔案：整個資料夾寫 bin/**)"
+ "{pattern!r}: a pattern is a non-empty string on one line, with no space around it and no / at its end (it matches files: bin/** for a folder)": "{pattern!r}:pattern 必須是一行、非空、前後沒有空白、結尾沒有 / 的字串(它比對的是檔案：整個資料夾寫 bin/**)",
+ "{path!r}: a path is a non-empty string on one line, with no space around it and no pattern": "{path!r}:路徑要是單行、非空的字串，前後不能有空白，也不能是 pattern",
+ "{path!r} is not a path inside the repo": "{path!r} 不是 repo 裡的路徑",
+ "tests.{tier}: {field} must list one or more paths in the repo": "tests.{tier}:{field} 要列出一個以上 repo 裡的路徑",
+ "tests.{tier}: {field}: {why}": "tests.{tier}:{field}:{why}",
+ "tests.{tier}: writes: {folder} holds the harness file {file}": "tests.{tier}:writes:{folder} 裡有 harness 檔案 {file}"
 }

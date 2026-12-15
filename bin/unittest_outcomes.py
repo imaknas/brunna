@@ -1,16 +1,22 @@
-"""`python -m unittest <name>`, with each test's outcome also written to a file: what bin/run-tests runs per item when
+"""`python -m unittest <name>`, with each test's outcome also written to a pipe: what bin/run-tests runs per item when
 it is asked for a report (TEST_REPORT), so the report names every test, the ones that passed too (unittest's own
 output names only the failures; docs/design/delegated-branches.md D4, grading by test). Its output is unittest's own,
 unchanged.
 
-    unittest_outcomes.py <name> <outcomes file>
+    unittest_outcomes.py <name> <descriptor>
 
-The file is JSON, {"<test id>": "pass" | "fail" | "error" | "skip" | "xfail" | "xpass"}, written when the run ends;
-missing (a crash, a kill) means the run gave no outcomes. Standard library only: it runs under the tests' interpreter.
+The descriptor is the write end of a pipe only run-tests holds the other end of, never a file: a file would be in a
+folder the tests write, so one module's test could rewrite another's outcomes. It is made uninheritable before any test
+runs, so nothing the tests start gets it (what this process's own tests do with it is theirs, as their outcomes are).
+JSON, {"<test id>": "pass" | "fail" | "error" | "skip" | "xfail" | "xpass"}, written when the run ends; none (a crash,
+a kill) means the run gave no outcomes. Standard library only: it runs under the tests' interpreter.
 """
 import json
 import os
 import sys
+
+if __name__ == "__main__":
+    os.set_inheritable(int(sys.argv[2]), False)
 
 # as `python -m`: the current folder first on the path, not this script's (bin/ would make the platform's modules
 # importable by a bare name for tests that run without it)
@@ -66,7 +72,7 @@ class Runner(unittest.TextTestRunner):
     resultclass = Recording
 
 
-def main(name: str, out: str) -> int:
+def main(name: str, fd: int) -> int:
     try:
         # the runner as a class, as unittest's own: TestProgram then gives it its warnings, tb_locals and durations
         prog = unittest.main(module=None, argv=["python -m unittest", name], exit=False, testRunner=Runner)
@@ -74,12 +80,10 @@ def main(name: str, out: str) -> int:
         # as unittest's own exit: 5 when nothing ran (no test, none skipped)
         code = 5 if r.testsRun == 0 and not r.skipped else 0 if r.wasSuccessful() else 1
     finally:
-        tmp = out + ".part"
-        with open(tmp, "w") as f:
+        with os.fdopen(fd, "w") as f:
             json.dump(Recording.outcomes, f)
-        os.replace(tmp, out)
     return code
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(sys.argv[1], int(sys.argv[2])))

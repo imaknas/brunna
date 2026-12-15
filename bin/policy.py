@@ -609,10 +609,12 @@ def toolchain(python: str | None = None) -> dict:
     return {"reads": [pathlib.Path(r) for r in dict.fromkeys(str(r) for r in reads)], "env": env}
 
 
-def test_profile(export, tmp, harness=(), index: dict | None = None) -> dict:
+def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) -> dict:
     """The profile a branch call's tests run under (docs/design/delegated-branches.md D4), neutral: they run code no one
-    has read yet. Writes only the test export and its temp folder beside it (never the shared temp areas); the harness
-    files (paths inside the export) read-only; reads isolated as a sandboxed project's are, and every project's folders
+    has read yet. Writes only its temp folder beside the test export (never the shared temp areas) and the folders of the
+    export a tier declares it writes (writes: paths inside it, which hold no file of the commit: the caller checks); the
+    export itself read-only, so no test rewrites another's file or the harness before it runs; the harness files
+    (paths inside the export) never written either; reads isolated as a sandboxed project's are, and every project's folders
     denied too, this project's included (its checkout, its runtime folder, its memory); the platform's Python and
     packages read-only (toolchain); loopback only: bind and connect on 127.0.0.1, nothing else, no name lookup.
     {"write", "harness", "read", "other_projects", "credentials", "credential_files", "deny_read", "platform_state",
@@ -636,7 +638,8 @@ def test_profile(export, tmp, harness=(), index: dict | None = None) -> dict:
                      "/usr/sbin", "/sbin", tools["env"]["PATH"]])
     env = names.env_set({"PATH": path, "TMPDIR": str(tmp), "HOME": str(tmp / "home"),
                          **{k: str(tmp / "cache" / v) for k, v in CACHE_ENV.items()}}, "PYTHON", str(venv))
-    return {"write": [export, tmp], "harness": [export / h for h in harness], "read": tools["reads"],
+    return {"write": [tmp, *(export / w for w in writes)], "harness": [export / h for h in harness],
+            "read": [*tools["reads"], export],
             # project_paths leaves the hub's own entry out: the running platform's checkout is denied here too
             "other_projects": _uniq([*everyone, hubconf.ROOT, *[m for m in memory if m]]),
             "credentials": cred_dirs, "credential_files": cred_files, "deny_read": [*secret_dirs()],

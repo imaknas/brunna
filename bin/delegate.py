@@ -483,13 +483,19 @@ def report(top: pathlib.Path, rel: str) -> dict[str, str]:
     """A tier's JUnit XML report (tests[].report, rel inside the tree at top), read as D3 reads a result: {test id:
     pass | fail | error | skip}. The id is `<classname>::<name>` (a test runner's item and its test: the same test may
     run under two items). A report with a DTD, or a test id outside TEST_ID, is refused whole: Refused, with why."""
-    import xml.etree.ElementTree as ET
     try:
         f = _open_inside(top, rel)
     except OSError as e:
         raise Refused(_("the report {path} can't be read ({error})", path=rel, error=e.strerror or e)) from None
     with os.fdopen(f, "rb") as fh:
-        data = fh.read(REPORT_LIMIT + 1)
+        return parse_report(fh.read(REPORT_LIMIT + 1), rel)
+
+
+def parse_report(data: bytes, where: str) -> dict[str, str]:
+    """A JUnit XML report's bytes (a file report() opened, or what a grader's pipe gave) as {test id: outcome}; where
+    names it in a refusal. Refused as report() says."""
+    import xml.etree.ElementTree as ET
+    rel = where
     if len(data) > REPORT_LIMIT:
         raise Refused(_("the report {path} is too large or declares a DTD", path=rel))
     # a DTD refused by the parser itself, whatever the encoding (a byte search misses UTF-16)

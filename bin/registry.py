@@ -189,13 +189,16 @@ since the runner and the readers switched over (test-waiting step 2.3).
   inputs: [kind:value]      what changes results without being code: file:<path in the repo outside the project's
                             folders> | config:<file name listed in {settings} tests.config_inputs> | env:<NAME> |
                             cmd:<command whose output counts>
-  tests: [{tier, run, when, paths?, jobs?, timeout?, report?}]
+  tests: [{tier, run, when, paths?, jobs?, timeout?, report?, harness?, writes?}]
                             tier: a name, unique; run: the command, run in an exported tree ({jobs} = the worker
                             count); when: any of commit (needs commit_gate) | merge | nightly | deploy; paths: the
                             tier runs only when a change touches one of them; jobs: {max?, env?} (max needs {jobs} in
                             run or env); timeout: 10m / 1h, a branch call's test step (else the call's); report: a
                             JUnit XML file the tier writes, a path inside the repo, read for test names
-                            (docs/design/delegated-branches.md "Runnable tests")
+                            (docs/design/delegated-branches.md "Runnable tests"); a branch call's graded tests (D4):
+                            harness: the files that run and judge the tier, each a path in the repo, laid over a result
+                            from the base (the files run: names are taken without it); writes: the folders of the
+                            repo the tier writes, which hold no file of it (the rest of the tree is read-only there)
   commit_gate: true         the repo opts into the platform's commit gate (a repo-level field)
 Validation: unknown fields, duplicate names, after pointing at a job that doesn't exist, the first word of
 run/deploy/test not found (a file relative to cwd, a command on PATH, or an existing absolute path) all count as
@@ -256,7 +259,7 @@ INDEX_FORMAT = 3   # what this code reads and writes at most: 3 = an index carry
 PLAIN_FORMAT = 2   # an index with no switch record is written as 2, so code from before the overlay (which refuses 3)
 #                    keeps reading every index until a first project is rebuilt (git-broker.md, "Switch state")
 MOMENTS = ("commit", "merge", "nightly", "deploy")
-TIER_KEYS = {"tier", "run", "when", "paths", "jobs", "timeout", "report"}
+TIER_KEYS = {"tier", "run", "when", "paths", "jobs", "timeout", "report", "harness", "writes"}
 ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 # a secret's path goes into confined runs' deny rules (policy.secret_paths): no glob, bracket, brace or control character
 SECRET_PATH = re.compile(r"[^\x00-\x1f\x7f()\[\]{}*?]+")
@@ -645,6 +648,16 @@ def validate_models(doc: dict) -> list[str]:
 
 
 BRANCH_KEYS = {"output", "tier", "paths", "review", "timeout"}
+
+
+def repo_path_problem(path) -> str | None:
+    """Why a tier's harness or writes entry is not a plain path inside the repo (no pattern), or None."""
+    if not isinstance(path, str) or not path.strip() or path != path.strip() or any(c in path for c in "\n\r\0*?[]"):
+        return _("{path!r}: a path is a non-empty string on one line, with no space around it and no pattern", path=path)
+    parts = path.rstrip("/").split("/")
+    if path.startswith(("/", "~")) or ".." in parts or "." in parts or "" in parts:
+        return _("{path!r} is not a path inside the repo", path=path)
+    return None
 
 
 def branch_path_problem(pattern) -> str | None:
@@ -1117,6 +1130,20 @@ def validate_tests(doc: dict, d: dict) -> list[str]:
         if "report" in t and (not isinstance(t["report"], str) or not t["report"].strip()
                               or t["report"].startswith(("/", "~")) or ".." in pathlib.PurePosixPath(t["report"]).parts):
             errs.append(_("tests.{tier}: report is a path inside the repo (a JUnit XML file the tier writes)", tier=where))
+        for field in ("harness", "writes"):
+            if field in t:
+                v = t[field]
+                if not isinstance(v, list) or not v:
+                    errs.append(_("tests.{tier}: {field} must list one or more paths in the repo", tier=where, field=field))
+                else:
+                    errs += [_("tests.{tier}: {field}: {why}", tier=where, field=field, why=why)
+                             for x in v if (why := repo_path_problem(x))]
+        if isinstance(t.get("harness"), list) and isinstance(t.get("writes"), list):
+            for w in t["writes"]:
+                for h in t["harness"]:
+                    if isinstance(w, str) and isinstance(h, str) and (h == w or h.startswith(w.rstrip("/") + "/")):
+                        errs.append(_("tests.{tier}: writes: {folder} holds the harness file {file}", tier=where,
+                                      folder=w, file=h))
         jobs = t.get("jobs")
         if jobs is not None:
             if not isinstance(jobs, dict) or set(jobs) - {"max", "env"}:

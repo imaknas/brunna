@@ -37,11 +37,14 @@ the real coding agent are checked once for the whole run and never retried: a le
                            failure's tail), only for the runs that count: the runner's caller (TEST_CALLER, through
                            names) merge-branch or nightly, not a session's own run of work in progress. The tier's run line gives
                            it, as it gives TEST_DURATIONS; the tree id comes from the runner (TIER_TREE)
-    TEST_REPORT=<file>     also write a JUnit XML report there when the run ends (a tier's `report:`): one testsuite per
+    TEST_REPORT=<file>     also write a JUnit XML report there when the run ends (a tier's `report:`), or to the pipe a
+                           grader holds, as /dev/fd/<n> (a branch call's graded tests, docs/design/delegated-branches.md
+                           D4: a descriptor no test is given, where a file would be in reach of them): one testsuite per
                            item, every test of it a testcase, passed ones too (each item then runs through
                            bin/unittest_outcomes.py, whose output is unittest's own); an item that gave no outcomes is
                            one errored testcase named for it, and the run's own checks (leaks, the real agent) are
-                           testcases of a suite named "run". Nothing else changes: the output and the exit code stay
+                           testcases of a suite named "run". Each item's outcomes come back on a pipe of its own, never
+                           a file the tests could reach. Nothing else changes: the output and the exit code stay
 """
 from __future__ import annotations
 
@@ -57,6 +60,14 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+# a grader's report pipe (TEST_REPORT=/dev/fd/<n>) is this process's alone: made uninheritable before anything else
+# runs, so neither a test nor what it starts gets it
+_REPORT_FD = re.fullmatch(r"/dev/fd/(\d+)", os.environ.get("TEST_REPORT") or "")
+if _REPORT_FD:
+    try:
+        os.set_inheritable(int(_REPORT_FD[1]), False)
+    except OSError as _e:
+        sys.exit(f"run-tests: the report descriptor {_REPORT_FD[1]} can't be used ({_e}); nothing was run")
 import names  # noqa: E402
 import testguard  # noqa: E402
 import tiers  # noqa: E402  (standard library only: the flaky log's lines)
@@ -136,21 +147,47 @@ RUNNING_LOCK = threading.Lock()
 STOPPING = threading.Event()
 
 
-OUTCOMES: list[pathlib.Path] = []   # with TEST_REPORT: the folder each item's outcomes are written into
+REPORTING: list[bool] = []   # with TEST_REPORT: each item runs through unittest_outcomes.py
+OUTCOMES: dict[str, bytes] = {}   # each item's outcomes as its pipe gave them (the last run of it, a retry's)
+OUTCOMES_LIMIT = 16 << 20   # bytes from one item's pipe: past it, it gave none
+LATE: set[str] = set()   # items whose pipe a process forked from them still held after them: they gave none
+DRAIN_WAIT_S = 20
 
 
-def outcome_file(k: str) -> pathlib.Path:
-    return OUTCOMES[0] / f"{k}.json"
+def _drain(fd: int, k: str) -> None:
+    """Read one item's outcomes pipe to its end (in a thread of its own: the item writes it only as it ends, after its
+    output, which communicate() reads at the same time)."""
+    got, n = [], 0
+    with os.fdopen(fd, "rb") as f:
+        while chunk := f.read(1 << 16):
+            n += len(chunk)
+            if n <= OUTCOMES_LIMIT:
+                got.append(chunk)
+    with RUNNING_LOCK:
+        if k not in LATE:
+            OUTCOMES[k] = b"".join(got) if n <= OUTCOMES_LIMIT else b""
 
 
 def run_one(item: tuple[str, str | None], tests: pathlib.Path) -> tuple[int, str, float]:
     t0 = time.monotonic()
-    argv = [sys.executable, "-m", "unittest", item[0]]
-    if OUTCOMES:
-        argv = [sys.executable, str(pathlib.Path(__file__).resolve().parent / "unittest_outcomes.py"), item[0],
-                str(outcome_file(key(item)))]
-    with subprocess.Popen(argv, env=env_for(tests, item[1]),
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
+    argv, fds, reader = [sys.executable, "-m", "unittest", item[0]], (), None
+    if REPORTING:
+        r, w = os.pipe()   # not inheritable: only this item's process gets w (pass_fds), never a sibling started meanwhile
+        argv, fds = [sys.executable, str(pathlib.Path(__file__).resolve().parent / "unittest_outcomes.py"), item[0],
+                     str(w)], (w,)
+        with RUNNING_LOCK:
+            OUTCOMES.pop(key(item), None)   # a retry's outcomes, or none, never the first run's
+            LATE.discard(key(item))
+        reader = threading.Thread(target=_drain, args=(r, key(item)), daemon=True)
+    try:
+        p = subprocess.Popen(argv, env=env_for(tests, item[1]), pass_fds=fds,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    finally:
+        if fds:
+            os.close(fds[0])
+    if reader:
+        reader.start()
+    with p:
         with RUNNING_LOCK:
             RUNNING[p] = (key(item), t0)
             if STOPPING.is_set():
@@ -162,6 +199,12 @@ def run_one(item: tuple[str, str | None], tests: pathlib.Path) -> tuple[int, str
                 RUNNING.pop(p, None)
                 if p.returncode in CUT_CODES:
                     CUT.append((key(item), time.monotonic() - t0))
+    if reader:
+        reader.join(DRAIN_WAIT_S)   # ends when every holder of w is gone: the item, and a fork of it that outlived it
+        if reader.is_alive():
+            with RUNNING_LOCK:
+                LATE.add(key(item))
+                OUTCOMES.pop(key(item), None)
     return p.returncode, out, time.monotonic() - t0
 
 
@@ -288,16 +331,14 @@ def record_flaky(flaky: list[tuple[str, str, list[str]]]) -> None:
 
 
 def read_outcomes(results: dict[str, tuple[int, str, float]]) -> dict[str, dict[str, str]]:
-    """Each item's outcomes, read and their folder removed (before the leak check, which would count it)."""
-    import shutil
+    """Each item's outcomes as its pipe gave them; none (unreadable, cut off) is {}: the item then counts as errored."""
     out = {}
     for k in results:
         try:
-            got = json.loads(outcome_file(k).read_text())
+            got = json.loads(OUTCOMES.get(k) or b"null")
             out[k] = {str(t): str(v) for t, v in got.items()} if isinstance(got, dict) else {}
-        except (OSError, ValueError):
+        except ValueError:
             out[k] = {}
-    shutil.rmtree(OUTCOMES[0], ignore_errors=True)
     return out
 
 
@@ -329,6 +370,10 @@ def write_report(path: pathlib.Path, results: dict[str, tuple[int, str, float]],
     suites.append(f'<testsuite name="run" tests="{len(run)}" failures="0" '
                   f'errors="{sum(1 for v in run_checks.values() if v)}">\n' + "\n".join(run) + "\n</testsuite>")
     text = '<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n' + "\n".join(suites) + "\n</testsuites>\n"
+    if _REPORT_FD and str(path) == _REPORT_FD[0]:
+        with os.fdopen(int(_REPORT_FD[1]), "w", encoding="utf-8") as f:
+            f.write(text)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     part.write_text(text)
@@ -340,9 +385,8 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0
     report = pathlib.Path(os.environ["TEST_REPORT"]).absolute() if os.environ.get("TEST_REPORT") else None
-    if report:   # in the guard's own folder: neither a place the leak check reads nor the system's temp area
-        OUTCOMES.append(G.dir / "outcomes")
-        OUTCOMES[0].mkdir(mode=0o700)
+    if report:
+        REPORTING.append(True)
     tests = pathlib.Path(argv[0] if argv else pathlib.Path(__file__).resolve().parents[1] / "tests").resolve()
     # one worker per core: the tests mostly wait on child processes and files, so more workers than that only stretch
     # the slowest tests (measured 10-31 on 14 cores: 7 → 47 s, 14 → 32 s, 20 → 30 s, 28 → 31 s)

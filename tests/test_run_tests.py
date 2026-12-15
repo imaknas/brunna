@@ -3,6 +3,7 @@ it) and every kind of failure must fail the run.
 
     bin/py -m unittest tests.test_run_tests
 """
+import json
 import os
 import pathlib
 import shutil
@@ -402,9 +403,15 @@ class Report(Suite):
         mask = lambda t: _re.sub(r"in [\d.]+s", "in Xs", t)  # noqa: E731
         own = subprocess.run([sys.executable, "-m", "unittest", "test_w"], cwd=self.tmp, capture_output=True,
                              text=True, env={**os.environ, "PYTHONPATH": str(self.tmp)})
-        out = self.tmp / "o.json"
-        ours = subprocess.run([sys.executable, str(RUNNER.parent / "unittest_outcomes.py"), "test_w", str(out)],
-                              cwd=self.tmp, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(self.tmp)})
+        r, w = os.pipe()
+        try:
+            ours = subprocess.run([sys.executable, str(RUNNER.parent / "unittest_outcomes.py"), "test_w", str(w)],
+                                  cwd=self.tmp, capture_output=True, text=True, pass_fds=(w,),
+                                  env={**os.environ, "PYTHONPATH": str(self.tmp)})
+        finally:
+            os.close(w)
+        with os.fdopen(r) as f:
+            self.assertEqual(json.loads(f.read()), {"test_w.A.test_1": "pass", "test_w.A.test_2": "fail"})
         self.assertEqual((ours.returncode, mask(ours.stdout), mask(ours.stderr)),
                          (own.returncode, mask(own.stdout), mask(own.stderr)))
         self.assertIn("DeprecationWarning", ours.stderr)

@@ -30,6 +30,9 @@ def t(name, f):
     except Exception as e:
         print(name, type(e).__name__)
 t("write-export", lambda: open(f"{ex}/new.txt", "w").write("x"))
+t("read-export", lambda: open(f"{ex}/bin/h.py").read())
+t("write-declared", lambda: open(f"{ex}/.state/x", "w").write("x"))
+t("folder-in-declared", lambda: os.makedirs(f"{ex}/.state/a/b"))
 t("write-tmp", lambda: open(f"{tmp}/x", "w").write("x"))
 t("write-harness", lambda: open(f"{ex}/bin/h.py", "a").write("#"))
 t("unlink-harness", lambda: os.unlink(f"{ex}/bin/h.py"))
@@ -85,13 +88,16 @@ class Profile(unittest.TestCase):
         (self.export / "bin").mkdir(parents=True)
         (self.run_tmp / "home").mkdir(parents=True)
         (self.export / "bin" / "h.py").write_text("print(1)\n")
+        (self.export / ".state").mkdir()
 
     def spec(self, **index):
-        return policy.test_profile(self.export, self.run_tmp, ["bin/h.py", "lib/notyet.py"], index={"projects": index})
+        return policy.test_profile(self.export, self.run_tmp, ["bin/h.py", "lib/notyet.py"], [".state"],
+                                   index={"projects": index})
 
     def test_what_it_holds(self):
         spec = self.spec()
-        self.assertEqual(spec["write"], [self.export, self.run_tmp])
+        self.assertEqual(spec["write"], [self.run_tmp, self.export / ".state"], "the export itself is read-only")
+        self.assertIn(self.export, spec["read"])
         self.assertEqual(spec["harness"], [self.export / "bin" / "h.py", self.export / "lib" / "notyet.py"])
         self.assertEqual(spec["network"], "loopback")
         self.assertIn(hubconf.ROOT, spec["other_projects"])
@@ -125,11 +131,13 @@ class Profile(unittest.TestCase):
             with self.assertRaises(OSError):
                 isolation.test_render(spec)
 
-    def test_the_harness_folders_are_held_not_the_export(self):
+    def test_the_export_is_not_written_its_harness_held(self):
         text = seatbelt.test_profile(self.spec(), listening=())
-        bin_ = str((self.export / "bin").resolve())
-        self.assertIn(f'(literal "{bin_}")', text)
-        self.assertNotIn(f'(literal "{self.export.resolve()}")', text.split("the harness")[1])
+        h = str((self.export / "bin" / "h.py").resolve())
+        self.assertIn(f'(literal "{h}")', text.split("the harness")[1])
+        writes = text.split("(allow file-write*")[1].split("\n")[0]
+        self.assertNotIn(f'(subpath "{self.export.resolve()}")', writes)
+        self.assertIn(f'(subpath "{(self.export / ".state").resolve()}")', writes)
 
     def test_git_past_apples_shim_only_where_it_is_the_shim(self):
         env = {"PATH": "/nowhere"}
@@ -178,8 +186,8 @@ class Profile(unittest.TestCase):
         out = subprocess.run(argv, env=isolation.test_env(spec), capture_output=True, text=True, timeout=60)
         got = dict(line.split() for line in out.stdout.splitlines())
         no = "PermissionError"   # refused by the profile, not missing or timed out
-        want = {"write-export": "ok", "write-tmp": "ok", "write-harness": no, "unlink-harness": no,
-                "new-beside-harness": "ok", "folder-over-harness": no, "write-system-tmp": no,
+        want = {"write-export": no, "read-export": "ok", "write-declared": "ok", "folder-in-declared": "ok",
+                "write-tmp": "ok", "write-harness": no, "unlink-harness": no, "new-beside-harness": no, "folder-over-harness": no, "write-system-tmp": no,
                 "read-outside": no, "read-hub": no, "read-project": no, "list-credentials": no, "loopback": "ok",
                 "name-lookup": "gaierror", "connect-out": no, "unix-own": "ok", "sqlite": "ok", "rename-folder": "ok",
                 "hard-link-harness": no, "other-case-harness": no, "other-case-folder": no, "harness-not-there-yet": no,
