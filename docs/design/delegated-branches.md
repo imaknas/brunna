@@ -6,8 +6,9 @@
 > results failed. A bounded review with no tools found as much as a free one (see "Step 1 results"). On 12-15 the
 > tests were made runnable. With no fix round, all three results passed the gate, t1 apart from the brief's own
 > catalog mistake (see "Runnable tests").
-> "Cheaper" is still not shown. On 12-15 the owner took both proposed changes of "Runnable tests" (For the owner,
-> 8 and 9); items 1 to 7 still wait.
+> "Cheaper" is still not shown. On 12-15 the owner took every item of "For the owner": 1 to 5 and 8 and 9 as
+> written, the limits at their defaults, and for 6 and 7 the defaults (no tier chosen yet; the reviewer of the other
+> family). The build has started, one step at a time (see "Steps").
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
 project sessions able to give Codex work through the platform. The owner asked how they should work together so that quality
@@ -722,6 +723,9 @@ review's round 4 is below):
 - **D4 is unchanged.** The platform still grades under the test profile; the agent's own runs are hints.
 
 ## For the owner
+
+All nine taken on 12-15. The limits are at their defaults; no subscription tier is chosen yet, so runs go at the
+tier the login has; the reviewer is of the other family.
 
 1. **A second mode.** You decided on 11-09 that a project's agent edits the workspace in place, with no throwaway
    copy. This adds `output: branch` beside it, for tracked code. In place stays the default.
