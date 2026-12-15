@@ -73,6 +73,47 @@ class Registry(unittest.TestCase):
             with self.subTest(per_day=per_day):
                 self.assertTrue(self.errs(agents_per_day=per_day))
 
+    BRANCH = {"output": "branch", "tier": "standard", "paths": ["bin/**", "tests/*.py", "docs/**"], "review": "review",
+              "timeout": "45m"}
+
+    def test_a_branch_call(self):
+        """delegated-branches.md D1: output: branch, the paths it may change, a review that is one of its models:"""
+        models = {"review": {"tier": "standard"}}
+        self.assertEqual(self.errs(agents={"implement": self.BRANCH}, models=models), [])
+        self.assertEqual(self.errs(agents={"a": {"tier": "fast", "allow": ["Read"], "output": "in-place"}}), [])
+        b = self.BRANCH
+        bad = {"no review": {k: v for k, v in b.items() if k != "review"},
+               "review isn't a model": {**b, "review": "other"},
+               "allow": {**b, "allow": ["Read"]},
+               "no paths": {**b, "paths": []},
+               "paths not a list": {**b, "paths": "bin/**"},
+               "absolute": {**b, "paths": ["/etc/**"]},
+               "up": {**b, "paths": ["../x/**"]},
+               "a dot folder": {**b, "paths": [".github/**"]},
+               "a dot file": {**b, "paths": ["bin/.env"]},
+               "two lines": {**b, "paths": ["bin/**\nx"]},
+               "tier": {**b, "tier": "opus"},
+               "timeout": {**b, "timeout": "90s"},
+               "output": {**b, "output": "elsewhere"}}
+        for what, decl in bad.items():
+            with self.subTest(what):
+                self.assertTrue(self.errs(agents={"implement": decl}, models=models))
+
+    def test_a_branch_calls_paths_are_no_security_field(self):
+        """only the top level's paths: is the owner's (PLATFORM_OWNED); a call's own paths: are the project's"""
+        self.assertIn("paths", registry.PLATFORM_OWNED)
+        self.assertNotIn("agents", registry.PLATFORM_OWNED)
+
+    def test_a_tiers_timeout_and_report(self):
+        d = {"workspace": pathlib.Path("/nonexistent")}
+        ok = {"tier": "full", "run": "true", "when": ["merge"], "timeout": "20m", "report": "build/junit.xml"}
+        with mock.patch.object(registry, "resolves", lambda *a, **k: None):
+            self.assertEqual(registry.validate_tests({"tests": [ok]}, d), [])
+            for what, bad in {"timeout": {**ok, "timeout": "20s"}, "report up": {**ok, "report": "../x.xml"},
+                              "report absolute": {**ok, "report": "/tmp/x.xml"}, "report empty": {**ok, "report": ""}}.items():
+                with self.subTest(what):
+                    self.assertTrue(registry.validate_tests({"tests": [bad]}, d))
+
     def test_a_valid_entry_with_agents_and_the_timeout(self):
         self.assertIn("agents", registry.TOP)
         self.assertIn("agents_per_day", registry.TOP)
@@ -91,6 +132,11 @@ class Registry(unittest.TestCase):
                 self.assertEqual(minischema.errors(props["agents"], doc["agents"]), [])
                 self.assertEqual(minischema.errors(props["agents_per_day"], 60), [])
                 self.assertTrue(minischema.errors(props["agents"], {"research": {"tier": "strong"}}))
+        props = json.loads((ROOT / "contracts" / "project.v2.schema.json").read_text())["properties"]
+        self.assertEqual(minischema.errors(props["agents"], {"implement": self.BRANCH}), [])
+        self.assertTrue(minischema.errors(props["agents"], {"implement": {**self.BRANCH, "allow": ["Read"]}}))
+        tier = {"tier": "full", "run": "true", "when": ["merge"], "timeout": "20m", "report": "build/junit.xml"}
+        self.assertEqual(minischema.errors(props["tests"], [tier]), [])
 
     def test_the_rules_a_run_would_refuse_are_listed(self):
         import runtime_ports
@@ -244,6 +290,23 @@ class Call(unittest.TestCase):
                 self.assertTrue(out["llm_error"])
         self.assertEqual(self.fake._ran, [])
         self.assertEqual(len(self.failed), len(cases))
+
+    def test_a_branch_call_is_refused_until_its_chain_runs(self):
+        """delegated-branches.md D6: cap-runner runs a branch call's chain; until it does, never a commit with no tests
+        or review. A sandboxed project's is refused for that"""
+        self.doc["agents"]["implement"] = {"output": "branch", "tier": "standard", "paths": ["bin/**"],
+                                           "review": "review"}
+        self.doc["models"] = {"review": {"tier": "standard"}}
+        said = []
+        for sandboxed in (False, True):
+            with self.subTest(sandboxed=sandboxed):
+                self.doc["enforce"] = {"sandbox": sandboxed}
+                rc, out = self.call({"prompt": "do it"}, name="implement")
+                self.assertEqual(rc, 1)
+                self.assertIn("p/implement", out["llm_error"])
+                said.append(out["llm_error"])
+        self.assertNotEqual(*said)   # a sandboxed project is told that, not that the chain isn't built
+        self.assertEqual(self.fake._ran, [])
 
     def test_the_billing_gate(self):
         self.fake.set_billing("unknown")

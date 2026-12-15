@@ -881,6 +881,14 @@ tier the login has; the reviewer is of the other family.
      told to change was refused as outside `paths:`, the `.pyc` its check left was dropped, and the commit landed on
      `agent/implement/<run>` with the checkout untouched. Its title claimed the README change too: the title is the
      agent's, and the session reads `refused`.
+
+   **4c built 12-15:** the registry takes a branch call, `{output: branch, tier, paths, review, timeout?}`, with no
+   `allow:`; `review` must name one of the project's `models:`, and each `paths:` entry must be a pattern inside the repo
+   with no dot component (a dot path never comes back). `output: in-place` is the default and may be written. A tier
+   takes `timeout` and `report` (a JUnit XML path inside the repo). The project contract (v2) says the same. Until
+   step 7's chain runs, `llm.py agent` refuses a branch call with the reason, and a sandboxed project's with that
+   reason, so no branch call commits anything without its tests and review. Declaring one now turns
+   `branch_calls_on()` on, so the `branch-calls` checks hold back a Codex upgrade that fails them.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
    and the fix round. For "Runnable tests": the baseline step, and a report from `bin/run-tests`.
 6. **The review call** and its defaults.

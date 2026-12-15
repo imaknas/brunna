@@ -66,5 +66,7 @@
  "no runtime is called {name} (have: {have})": "沒有叫 {name} 的 runtime(有:{have})",
  "{point} runs only in a branch call's export the platform made and marked, and {cwd} is not one": "{point} 只在平台做好並標記的 branch 呼叫 export 裡跑，而 {cwd} 不是",
  "{point} runs for a project in the registry, and {project} isn't one": "{point} 只替 registry 裡的專案跑，而 {project} 不在裡面",
- "{project} is sandboxed: branch calls run only for projects that aren't": "{project} 有沙盒:branch 呼叫只替沒有沙盒的專案跑"
+ "{project} is sandboxed: branch calls run only for projects that aren't": "{project} 有沙盒:branch 呼叫只替沒有沙盒的專案跑",
+ "{key} is a branch call; cap-runner doesn't run a branch call's chain (export, implement, tests, review) yet, so it is refused rather than run without its tests and review": "{key} 是 branch 呼叫;cap-runner 還不會跑 branch 呼叫的整條流程(export、實作、測試、審查),所以先拒絕，不會在沒有測試和審查的情況下跑",
+ "{key} is a branch call, and {project} is sandboxed: branch calls run only for a project that isn't": "{key} 是 branch 呼叫，而 {project} 有沙盒:branch 呼叫只給沒有沙盒的專案跑"
 }

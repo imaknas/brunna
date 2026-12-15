@@ -293,6 +293,17 @@ def project_agent(project: str, name: str, request: pathlib.Path, cwd: str) -> i
     if not doc:
         return fail(key, spec, _("{project} is not in the registry", project=project))
     decl = (doc.get("agents") or {}).get(name)
+    if isinstance(decl, dict) and decl.get("output") == "branch":
+        # a branch call is a chain (export, implement, commit, tests, review) cap-runner runs step by step
+        # (docs/design/delegated-branches.md D6); until it does, the call is refused whole, never run without its tests
+        # and review
+        import registry as _registry
+        if _registry.sandbox_enforced(doc):
+            return fail(key, spec, _("{key} is a branch call, and {project} is sandboxed: branch calls run only for a "
+                                     "project that isn't", key=key, project=project))
+        return fail(key, spec, _("{key} is a branch call; cap-runner doesn't run a branch call's chain (export, "
+                                 "implement, tests, review) yet, so it is refused rather than run without its tests "
+                                 "and review", key=key))
     if not isinstance(decl, dict) or not decl.get("allow"):
         return fail(key, spec, _("{project} has not declared the agent call {name} (registry agents:)", project=project,
                                  name=name))

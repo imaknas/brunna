@@ -75,6 +75,13 @@ schema v1 (contracts/project.v1.md has the full description):
                                   (the same rule strings as a job's; what a run may have is checked when it runs, A2),
                                   timeout 45m / 1h (default 30m, at most {settings} cap_runner.agent_max_timeout_s).
                                   docs/design/project-agent-calls.md A
+  agents: {<name>: {output: branch, tier, paths, review, timeout?}}
+                                  a branch call (docs/design/delegated-branches.md D1): an agent with a shell works in an
+                                  export of one commit and the platform commits what it changed under paths: (patterns
+                                  inside the repo, the whole boundary of what comes back) on a new branch; review: a
+                                  models: entry, required (someone other than the author reads every change); no allow:
+                                  (its boundary is the export). Not for a sandboxed project, and refused until
+                                  cap-runner runs its whole chain (delegated-branches.md step 7)
   agents_per_day: <minutes>       lowers this project's daily minutes of agent calls (cap_runner
                                   .agent_minutes_per_project), never raises them
   network: [domains]              what the sandbox needs to reach beyond the platform defaults
@@ -182,11 +189,13 @@ since the runner and the readers switched over (test-waiting step 2.3).
   inputs: [kind:value]      what changes results without being code: file:<path in the repo outside the project's
                             folders> | config:<file name listed in {settings} tests.config_inputs> | env:<NAME> |
                             cmd:<command whose output counts>
-  tests: [{tier, run, when, paths?, jobs?}]
+  tests: [{tier, run, when, paths?, jobs?, timeout?, report?}]
                             tier: a name, unique; run: the command, run in an exported tree ({jobs} = the worker
                             count); when: any of commit (needs commit_gate) | merge | nightly | deploy; paths: the
                             tier runs only when a change touches one of them; jobs: {max?, env?} (max needs {jobs} in
-                            run or env)
+                            run or env); timeout: 10m / 1h, a branch call's test step (else the call's); report: a
+                            JUnit XML file the tier writes, a path inside the repo, read for test names
+                            (docs/design/delegated-branches.md "Runnable tests")
   commit_gate: true         the repo opts into the platform's commit gate (a repo-level field)
 Validation: unknown fields, duplicate names, after pointing at a job that doesn't exist, the first word of
 run/deploy/test not found (a file relative to cwd, a command on PATH, or an existing absolute path) all count as
@@ -247,7 +256,7 @@ INDEX_FORMAT = 3   # what this code reads and writes at most: 3 = an index carry
 PLAIN_FORMAT = 2   # an index with no switch record is written as 2, so code from before the overlay (which refuses 3)
 #                    keeps reading every index until a first project is rebuilt (git-broker.md, "Switch state")
 MOMENTS = ("commit", "merge", "nightly", "deploy")
-TIER_KEYS = {"tier", "run", "when", "paths", "jobs"}
+TIER_KEYS = {"tier", "run", "when", "paths", "jobs", "timeout", "report"}
 ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 # a secret's path goes into confined runs' deny rules (policy.secret_paths): no glob, bracket, brace or control character
 SECRET_PATH = re.compile(r"[^\x00-\x1f\x7f()\[\]{}*?]+")
@@ -635,10 +644,43 @@ def validate_models(doc: dict) -> list[str]:
     return errs
 
 
+BRANCH_KEYS = {"output", "tier", "paths", "review", "timeout"}
+
+
+def branch_path_problem(pattern) -> str | None:
+    """Why a branch call's paths: entry is not a pattern inside the repo, or None."""
+    if not isinstance(pattern, str) or not pattern.strip() or any(c in pattern for c in "\n\r\0"):
+        return _("a pattern is a non-empty string on one line")
+    parts = pattern.split("/")
+    if pattern.startswith(("/", "~")) or ".." in parts or "" in parts[:-1]:
+        return _("{pattern!r} is not a pattern inside the repo", pattern=pattern)
+    if any(p.startswith(".") for p in parts):
+        return _("{pattern!r} names a dot folder or file, which a branch call never brings back", pattern=pattern)
+    return None
+
+
+def _validate_branch(name: str, decl: dict, doc: dict) -> list[str]:
+    errs = []
+    if set(decl) - BRANCH_KEYS:
+        errs.append(_("agents.{name}: a branch call is {{output: branch, tier, paths, review, timeout?}}, with no allow: "
+                      "(its boundary is the export it works in)", name=name))
+    paths = decl.get("paths")
+    if not isinstance(paths, list) or not paths:
+        errs.append(_("agents.{name}: paths must list what the call may change, one or more patterns", name=name))
+    else:
+        errs += [_("agents.{name}: paths: {why}", name=name, why=why) for p in paths if (why := branch_path_problem(p))]
+    review = decl.get("review")
+    if not isinstance(review, str) or review not in (doc.get("models") or {}):
+        errs.append(_("agents.{name}: review must name one of this project's models: entries (a branch call is always "
+                      "reviewed)", name=name))
+    return errs
+
+
 def validate_agents(doc: dict) -> list[str]:
-    """agents: {<name>: {tier, allow, timeout?}} and agents_per_day (docs/design/project-agent-calls.md A1): the shape
-    only. What a run's rules may be is checked when it runs (A2), so an owner who tightens the project is never held
-    back by them."""
+    """agents: {<name>: {tier, allow, timeout?}} or a branch call's {output: branch, tier, paths, review, timeout?}, and
+    agents_per_day (docs/design/project-agent-calls.md A1, delegated-branches.md D1): the shape only. What a run's rules
+    may be is checked when it runs (A2), so an owner who tightens the project is never held back by them; so is a
+    branch call in a project that is sandboxed now."""
     errs = []
     agents = doc.get("agents")
     if agents is not None:
@@ -647,13 +689,19 @@ def validate_agents(doc: dict) -> list[str]:
         for name, decl in agents.items():
             if not isinstance(name, str) or not MODEL_POINT.match(name):
                 errs.append(_("agents: name {name!r} must be lowercase letters, digits and -", name=name))
-            if not isinstance(decl, dict) or set(decl) - {"tier", "allow", "timeout"}:
-                errs.append(_("agents.{name} must be {{tier, allow, timeout?}}", name=name))
+            if isinstance(decl, dict) and decl.get("output") == "branch":
+                errs += _validate_branch(name, decl, doc)
+            elif not isinstance(decl, dict) or set(decl) - {"tier", "allow", "timeout", "output"} \
+                    or decl.get("output", "in-place") != "in-place":
+                errs.append(_("agents.{name} must be {{tier, allow, timeout?}} (output: in-place, the default) or a branch "
+                              "call, {{output: branch, tier, paths, review, timeout?}}", name=name))
                 continue
             if decl.get("tier") not in TIERS:
                 errs.append(_("agents.{name}: tier must be one of {tiers}", name=name, tiers=", ".join(TIERS)))
             allow = decl.get("allow")
-            if not isinstance(allow, list) or not allow or not all(rule_shaped(x) for x in allow):
+            if decl.get("output") == "branch":
+                pass
+            elif not isinstance(allow, list) or not allow or not all(rule_shaped(x) for x in allow):
                 errs.append(_("agents.{name}: allow must be a non-empty list of permission rules, each a name (letters, "
                               "digits, _ or -), optionally its argument in parentheses, on one line", name=name))
             if "timeout" in decl and (not EVERY.match(str(decl["timeout"])) or every_minutes(str(decl["timeout"])) < 1):
@@ -1058,6 +1106,11 @@ def validate_tests(doc: dict, d: dict) -> list[str]:
             errs.append(_("tests.{tier}: when: commit needs commit_gate: true", tier=where))
         if "paths" in t and not _strings(t["paths"]):
             errs.append(_("tests.{tier}: paths must be a list of patterns", tier=where))
+        if "timeout" in t and (not EVERY.match(str(t["timeout"])) or every_minutes(str(t["timeout"])) < 1):
+            errs.append(_("tests.{tier}: timeout must look like 10m / 1h", tier=where))
+        if "report" in t and (not isinstance(t["report"], str) or not t["report"].strip()
+                              or t["report"].startswith(("/", "~")) or ".." in pathlib.PurePosixPath(t["report"]).parts):
+            errs.append(_("tests.{tier}: report is a path inside the repo (a JUnit XML file the tier writes)", tier=where))
         jobs = t.get("jobs")
         if jobs is not None:
             if not isinstance(jobs, dict) or set(jobs) - {"max", "env"}:
