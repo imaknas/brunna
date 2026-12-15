@@ -649,8 +649,10 @@ BRANCH_KEYS = {"output", "tier", "paths", "review", "timeout"}
 
 def branch_path_problem(pattern) -> str | None:
     """Why a branch call's paths: entry is not a pattern inside the repo, or None."""
-    if not isinstance(pattern, str) or not pattern.strip() or any(c in pattern for c in "\n\r\0"):
-        return _("a pattern is a non-empty string on one line")
+    if not isinstance(pattern, str) or not pattern.strip() or any(c in pattern for c in "\n\r\0") \
+            or pattern != pattern.strip() or pattern.endswith("/"):
+        return _("{pattern!r}: a pattern is a non-empty string on one line, with no space around it and no / at its end "
+                 "(it matches files: bin/** for a folder)", pattern=pattern)
     parts = pattern.split("/")
     if pattern.startswith(("/", "~")) or ".." in parts or "" in parts[:-1]:
         return _("{pattern!r} is not a pattern inside the repo", pattern=pattern)
@@ -706,6 +708,10 @@ def validate_agents(doc: dict) -> list[str]:
                               "digits, _ or -), optionally its argument in parentheses, on one line", name=name))
             if "timeout" in decl and (not EVERY.match(str(decl["timeout"])) or every_minutes(str(decl["timeout"])) < 1):
                 errs.append(_("agents.{name}: timeout must look like 45m / 1h", name=name))
+        both = sorted(set(agents) & set(doc.get("models") or {}))
+        if both:   # the owner's pin llm.points.<project>/<name> would read as either
+            errs.append(_("agents and models both name {names}: a call's name is one or the other",
+                          names=", ".join(map(str, both))))
     per_day = doc.get("agents_per_day")
     if per_day is not None and (not isinstance(per_day, int) or isinstance(per_day, bool) or per_day < 1):
         errs.append(_("agents_per_day must be a whole number of minutes, at least 1"))

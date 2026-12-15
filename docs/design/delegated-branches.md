@@ -756,6 +756,9 @@ tier the login has; the reviewer is of the other family.
 
 ## Security
 
+- **Who declares a call.** The project declares a branch call by manifest.update, as any agent call; that turns on the
+  `branch-calls` checks, which then hold back a Codex upgrade that fails them. Which runtime runs the call stays the
+  owner's (`llm.points.<project>/<name>.runtime`).
 - **What the agent can change.** It writes only an export, in a folder no sandboxed project can reach. The project's
   checkout, its `.git` and its memory branch are never in the run's folder. What comes back is a commit the platform
   made from files it read with care and checked against `paths:` and the manifest (D3).
@@ -887,8 +890,11 @@ tier the login has; the reviewer is of the other family.
    with no dot component (a dot path never comes back). `output: in-place` is the default and may be written. A tier
    takes `timeout` and `report` (a JUnit XML path inside the repo). The project contract (v2) says the same. Until
    step 7's chain runs, `llm.py agent` refuses a branch call with the reason, and a sandboxed project's with that
-   reason, so no branch call commits anything without its tests and review. Declaring one now turns
-   `branch_calls_on()` on, so the `branch-calls` checks hold back a Codex upgrade that fails them.
+   reason, so no branch call commits anything without its tests and review; cap-runner refuses it before it reserves
+   minutes or queues it. A name is in `agents:` or `models:`, never both (the owner's pin would read as either).
+   Declaring one turns `branch_calls_on()` on, so the `branch-calls` checks hold back a Codex upgrade that fails them:
+   a project can do that by manifest.update, which D1 intends; it still can't choose the runtime, which is the owner's
+   `llm.points`.
 5. **The test profile** (`policy.test_profile` and each adapter), the base's tiers and harness, the check on the base,
    and the fix round. For "Runnable tests": the baseline step, and a report from `bin/run-tests`.
 6. **The review call** and its defaults.

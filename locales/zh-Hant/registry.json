@@ -298,10 +298,11 @@
  "agents.{name} must be {{tier, allow, timeout?}} (output: in-place, the default) or a branch call, {{output: branch, tier, paths, review, timeout?}}": "agents.{name} 必須是 {{tier, allow, timeout?}}(output: in-place,預設)或 branch 呼叫 {{output: branch, tier, paths, review, timeout?}}",
  "tests.{tier}: timeout must look like 10m / 1h": "tests.{tier}:timeout 要寫成 10m / 1h 這種形式",
  "{pattern!r} names a dot folder or file, which a branch call never brings back": "{pattern!r} 指到以點開頭的資料夾或檔案，branch 呼叫永遠不會把它們帶回來",
- "a pattern is a non-empty string on one line": "pattern 必須是一行、非空的字串",
  "{pattern!r} is not a pattern inside the repo": "{pattern!r} 不是 repo 內的 pattern",
  "agents.{name}: review must name one of this project's models: entries (a branch call is always reviewed)": "agents.{name}:review 必須是這個專案 models: 裡的一項(branch 呼叫一定要審查)",
  "agents.{name}: paths must list what the call may change, one or more patterns": "agents.{name}:paths 要列出這個呼叫可以改的東西，一個以上的 pattern",
  "agents.{name}: paths: {why}": "agents.{name}:paths:{why}",
- "tests.{tier}: report is a path inside the repo (a JUnit XML file the tier writes)": "tests.{tier}:report 是 repo 內的路徑(這個 tier 寫出的 JUnit XML 檔)"
+ "tests.{tier}: report is a path inside the repo (a JUnit XML file the tier writes)": "tests.{tier}:report 是 repo 內的路徑(這個 tier 寫出的 JUnit XML 檔)",
+ "agents and models both name {names}: a call's name is one or the other": "agents 和 models 都有 {names}:一個呼叫的名稱只能是其中一種",
+ "{pattern!r}: a pattern is a non-empty string on one line, with no space around it and no / at its end (it matches files: bin/** for a folder)": "{pattern!r}:pattern 必須是一行、非空、前後沒有空白、結尾沒有 / 的字串(它比對的是檔案：整個資料夾寫 bin/**)"
 }

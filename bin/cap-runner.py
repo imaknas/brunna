@@ -396,6 +396,11 @@ def check_agent(req: dict, agents: dict, ws: pathlib.Path) -> tuple[str, dict]:
     if not isinstance(name, str) or name not in agents:
         return _("This project has not declared the agent call {name!r} (its registry entry's agents: {have})",
                  name=name, have=", ".join(sorted(agents)) or _("none")), {}
+    if isinstance(agents[name], dict) and agents[name].get("output") == "branch":
+        # refused before anything is reserved or queued (llm.py agent refuses it too): its chain isn't run yet
+        # (docs/design/delegated-branches.md D6, step 7)
+        return _("agents.{name} is a branch call; this runner doesn't run a branch call's chain (export, implement, "
+                 "tests, review) yet, so it is refused rather than run without its tests and review", name=name), {}
     if not isinstance(req.get("prompt"), str) or not req["prompt"].strip():
         return _("prompt must be a non-empty string"), {}
     if req.get("schema") is not None and not isinstance(req["schema"], dict):

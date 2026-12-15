@@ -40,5 +40,6 @@
  "args must be at most 64 strings, 64 KB in all": "args 最多 64 個字串，總共 64 KB",
  "{project} isn't served the service {name}": "{project} 沒有被提供服務 {name}",
  "The capability {cap} can't run on this machine: {why}": "能力 {cap} 無法在這台機器上執行:{why}",
- "The capability {cap} runs only {program}": "能力 {cap} 只執行 {program}"
+ "The capability {cap} runs only {program}": "能力 {cap} 只執行 {program}",
+ "agents.{name} is a branch call; this runner doesn't run a branch call's chain (export, implement, tests, review) yet, so it is refused rather than run without its tests and review": "agents.{name} 是 branch 呼叫;這個 runner 還不會跑 branch 呼叫的整條流程(export、實作、測試、審查),所以先拒絕，不會在沒有測試和審查的情況下跑"
 }

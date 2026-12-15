@@ -94,10 +94,19 @@ class Registry(unittest.TestCase):
                "two lines": {**b, "paths": ["bin/**\nx"]},
                "tier": {**b, "tier": "opus"},
                "timeout": {**b, "timeout": "90s"},
-               "output": {**b, "output": "elsewhere"}}
+               "output": {**b, "output": "elsewhere"},
+               "no tier": {k: v for k, v in b.items() if k != "tier"},
+               "a folder's slash": {**b, "paths": ["bin/"]},
+               "a space": {**b, "paths": [" bin/x"]}}
         for what, decl in bad.items():
             with self.subTest(what):
                 self.assertTrue(self.errs(agents={"implement": decl}, models=models))
+
+    def test_in_place_takes_no_branch_keys_and_a_name_is_one_kind(self):
+        models = {"review": {"tier": "standard"}}
+        self.assertTrue(self.errs(agents={"a": {"tier": "fast", "allow": ["Read"], "output": "in-place",
+                                                "paths": ["bin/**"]}}, models=models))
+        self.assertTrue(self.errs(agents={"review": {**self.BRANCH}}, models=models))
 
     def test_a_branch_calls_paths_are_no_security_field(self):
         """only the top level's paths: is the owner's (PLATFORM_OWNED); a call's own paths: are the project's"""
@@ -135,6 +144,14 @@ class Registry(unittest.TestCase):
         props = json.loads((ROOT / "contracts" / "project.v2.schema.json").read_text())["properties"]
         self.assertEqual(minischema.errors(props["agents"], {"implement": self.BRANCH}), [])
         self.assertTrue(minischema.errors(props["agents"], {"implement": {**self.BRANCH, "allow": ["Read"]}}))
+        for bad in ({"implement": {"tier": "fast", "allow": ["Read"], "output": "in-place", "paths": ["x"]}},
+                    {"implement": {k: v for k, v in self.BRANCH.items() if k != "review"}},
+                    {"implement": {**self.BRANCH, "paths": [".github/**"]}},
+                    {"implement": {**self.BRANCH, "paths": ["bin/.env"]}},
+                    {"implement": {**self.BRANCH, "paths": ["../x"]}},
+                    {"implement": {**self.BRANCH, "paths": ["bin/"]}}):
+            with self.subTest(bad=bad):
+                self.assertTrue(minischema.errors(props["agents"], bad))
         tier = {"tier": "full", "run": "true", "when": ["merge"], "timeout": "20m", "report": "build/junit.xml"}
         self.assertEqual(minischema.errors(props["tests"], [tier]), [])
 
@@ -467,8 +484,10 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.ledger()["p/a1"]["reserved"], 45)
 
     def test_refused_by_the_runner(self):
+        self.agents["implement"] = {"output": "branch", "tier": "standard", "paths": ["bin/**"], "review": "m"}
         cases = {"b1": {"name": "other", "prompt": "x"}, "b2": {"name": "research", "prompt": " "},
-                 "b3": {"name": "research", "prompt": "x", "schema": "no"}}
+                 "b3": {"name": "research", "prompt": "x", "schema": "no"},
+                 "b5": {"name": "implement", "prompt": "x"}}   # a branch call: refused before any minute is reserved
         for job_id, req in cases.items():
             self.put(job_id, **req)
         self.conf["agent_max_timeout_s"] = 1800
