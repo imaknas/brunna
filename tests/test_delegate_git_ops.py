@@ -119,10 +119,59 @@ class Export(Repo):
                 os.symlink(target, self.repo / "out")
                 self.git("add", "out")
                 self.git("commit", "-qm", "link")
-                code, _got, err = self.op("export", self.repo, "HEAD", self.dest())
+                d = self.dest()
+                code, _got, err = self.op("export", self.repo, self.git("rev-parse", "HEAD").strip(), d)
                 self.assertEqual(code, 1)
                 self.assertIn("refused", err)
+                self.assertEqual(os.listdir(d), [])
                 (self.repo / "out").unlink()
+
+    def layout(self, objects: str, refs: str) -> str:
+        blob = self.git("hash-object", "-w", "--stdin", input="ref: refs/heads/main\n").strip()
+        inner = self.git("mktree", input=f"100644 blob {blob}\tHEAD\n{objects}\tobjects\n{refs}\tREFS\n").strip()
+        return self.git("commit-tree", self.git("mktree", input=f"040000 tree {inner}\tx\n").strip(), "-m", "l").strip()
+
+    def test_a_repo_layout_refuses_it_whole(self):
+        sub = self.git("mktree", input=f"100644 blob {self.git('rev-parse', self.base + ':a.txt').strip()}\tf\n").strip()
+        d = self.dest()
+        code, _got, err = self.op("export", self.repo, self.layout(f"040000 tree {sub}", f"040000 tree {sub}"), d)
+        self.assertEqual(code, 1)
+        self.assertIn("x", err)
+        self.assertEqual(os.listdir(d), [])
+
+    def test_submodules_make_no_layout(self):   # archive writes each as an empty folder, which goes
+        d = self.dest()
+        code, _got, err = self.op("export", self.repo, self.layout(f"160000 commit {self.base}",
+                                                                   f"160000 commit {self.base}"), d)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.listdir(d / "x"), ["HEAD"])
+
+    def test_a_submodule_leaves_no_folder(self):
+        top = self.git("mktree", input=f"160000 commit {self.base}\tsub\n100644 blob "
+                                       f"{self.git('rev-parse', self.base + ':a.txt').strip()}\ta.txt\n").strip()
+        commit = self.git("commit-tree", top, "-m", "sub").strip()
+        d = self.dest()
+        code, got, err = self.op("export", self.repo, commit, d)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(d)), ["a.txt"])
+        self.assertEqual(got["manifest"], got["tree"])
+
+    def test_a_noisy_filter_doesnt_stall_it(self):
+        (self.repo / ".gitattributes").write_text("*.txt filter=loud\n")
+        self.git("config", "filter.loud.smudge", "head -c 200000 /dev/zero >&2; cat")
+        self.git("config", "filter.loud.clean", "cat")
+        for i in range(3):
+            (self.repo / f"f{i}.txt").write_text(str(i))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "loud")
+        r = subprocess.run([sys.executable, str(JOB), "export", str(self.repo), self.git("rev-parse", "HEAD").strip(),
+                            str(self.dest())], env=ENV, capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+
+    def test_what_isnt_a_commit_id_is_refused(self):
+        for ref in ("HEAD", "--output=/tmp/x", "main"):
+            with self.subTest(ref=ref):
+                self.assertEqual(self.op("export", self.repo, ref, self.dest())[0], 1)
 
     def test_only_into_an_empty_folder(self):
         d = self.dest()
@@ -152,6 +201,22 @@ class IgnoredNew(Repo):
 
     def test_none(self):
         self.assertEqual(self.ask("new.py"), [])
+
+    def test_a_crafted_tree_never_writes_outside_the_scratch_folder(self):
+        blob = self.git("hash-object", "-w", "--stdin", input="PWNED\n").strip()
+        # a tree no git would write, which a fetch with fsck off takes as it is
+        raw = b"100644 ..\0" + bytes.fromhex(self.git("mktree", input=f"100644 blob {blob}\t.gitignore\n").strip())
+        raw = b"40000 ..\0" + bytes.fromhex(
+            subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "-t", "tree", "--literally", "--stdin"],
+                           input=b"100644 .gitignore\0" + bytes.fromhex(blob), env=ENV, check=True,
+                           capture_output=True).stdout.decode().strip())
+        top = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "-t", "tree", "--literally", "--stdin"],
+                             input=raw, env=ENV, check=True, capture_output=True).stdout.decode().strip()
+        commit = self.git("commit-tree", top, "-m", "crafted").strip()
+        d = self.scratch()
+        code, _got, err = self.op("ignored-new", self.repo, commit, d, input="a\0")
+        self.assertEqual(code, 1, err)
+        self.assertFalse((d.parent / ".gitignore").exists())
 
     def test_only_in_an_empty_scratch_folder(self):
         d = self.scratch()
@@ -202,15 +267,49 @@ class CommitFiles(Repo):
         self.assertEqual(self.commit({"a.txt": ("100644", b"2\n")}, ref="refs/heads/main")[0], 1)
 
     def test_what_isnt_a_path_or_a_branch_is_refused(self):
+        one = {"a.txt": ("100644", b"1")}
         for files, removed, ref in (({".git/hooks/x": ("100755", b"")}, [], None), ({"a/.GIT/x": ("100644", b"")}, [], None),
                                     ({"../x": ("100644", b"")}, [], None), ({"/x": ("100644", b"")}, [], None),
                                     ({}, ["a/../b"], None), ({"a.txt": ("160000", b"")}, [], None),
-                                    ({}, [], "refs/tags/x"), ({}, [], "refs/heads/a..b")):
+                                    ({"l": ("120000", b"/etc/passwd")}, [], None), ({"a\0b": ("100644", b"")}, [], None),
+                                    ({}, ["not-there.txt"], None), ({}, ["src"], None), ({}, [], None),
+                                    (one, [], "refs/tags/x"), (one, [], "refs/heads/agent/a..b"),
+                                    (one, [], "refs/heads/main"), (one, [], "refs/heads/HEAD")):
             with self.subTest(files=files, removed=removed, ref=ref):
                 kw = {"ref": ref} if ref else {}
                 self.assertEqual(self.commit(files, removed, **kw)[0], 1)
-        self.assertEqual(self.commit(name="a\nb")[0], 1)
+        self.assertEqual(self.commit({"a.txt": ("100644", b"1")}, name="a\nb")[0], 1)
+        self.assertEqual(self.commit({"a.txt": ("100644", b"1")}, name="..")[0], 1)
+        req = {"files": {"a.txt": {"mode": "100644", "data": "not base64!"}}, "removed": [], "message": "m", "name": "n",
+               "email": "e"}
+        self.assertEqual(self.op("commit-files", self.repo, self.base, "refs/heads/agent/x", self.scratch(),
+                                 input=json.dumps(req))[0], 1)
         self.assertEqual(self.git("for-each-ref", "refs/heads/agent"), "")
+
+
+class Sha256(Repo):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main", "--object-format=sha256")
+        (self.repo / "a.txt").write_text("a\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_export_and_commit(self):
+        d = self.tmp / "e"
+        d.mkdir()
+        code, got, err = self.op("export", self.repo, self.base, d)
+        self.assertEqual((code, got and got["differs"]), (0, []), err)
+        req = {"files": {"a.txt": {"mode": "100644", "data": base64.b64encode(b"b\n").decode()}}, "removed": [],
+               "message": "m", "name": "n", "email": "e"}
+        code, got, err = self.op("commit-files", self.repo, self.base, "refs/heads/agent/x", self.scratch(),
+                                 input=json.dumps(req))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(got["commit"]), 64)
 
 
 if __name__ == "__main__":

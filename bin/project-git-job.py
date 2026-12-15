@@ -70,15 +70,17 @@ readable. Nothing here decides anything for the platform; the caller treats the 
   export <repo> <commit> <dest>           <commit>'s tracked tree written into the empty folder <dest> by `git archive`
                                           (the repo's export attributes applied); JSON {manifest: {path: signature} of
                                           what was written, tree: {path: signature} of the commit, differs: [the paths
-                                          written with other bytes than the blob]}. Refused whole when an entry would
-                                          leave <dest>
+                                          written with other bytes than the blob]}. Refused whole, and <dest> emptied,
+                                          when an entry would leave <dest> or a folder holds what git could take for a
+                                          repo (a submodule's empty folder is removed first)
   ignored-new <repo> <commit> <scratch>   stdin: NUL-separated paths; JSON [those the commit's own .gitignore files
                                           ignore], matched by git in a scratch repo holding only those files (never
                                           this repo's info/exclude, worktree or the user's rules), made in <scratch>
   commit-files <repo> <base> <ref> <scratch>
-                                          stdin: JSON {files: {path: {mode, data (base64)}}, removed: [path], message,
+                                          stdin: JSON {files: {path: {mode 100644|100755, data (base64)}}, removed: [path], message,
                                           name, email}; one commit on <base> of exactly those bytes, made in a
                                           temporary index in <scratch> (no checkout, no filter), at the new ref <ref>
+                                          under refs/heads/agent/; a removed path must be the base's
                                           (created only: an existing ref is refused); JSON {commit, tree}. <scratch>: an
                                           empty folder the caller made where no sandbox writes (never the system's temp)
   copy-back <src> <dst> <base> <rel>…     stdin: checkout-sigs' JSON; copy each rel from src to dst (deleted in dst when
@@ -730,26 +732,66 @@ def _walk_sigs(root: str, algo: str) -> dict[str, str]:
     return sigs
 
 
+OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _layouts(root: str) -> list[str]:
+    """The folders under root (itself included) git could take for a git dir: a .git in any case, or HEAD with objects
+    and refs (or a commondir file), names folded as a case-insensitive file system finds them."""
+    out = []
+    for d, dirs, files in os.walk(root):
+        names = {n.lower() for n in [*dirs, *files]}
+        rel = os.path.relpath(d, root)
+        if ".git" in names or ("head" in names and ({"objects", "refs"} <= names or "commondir" in names)):
+            out.append(rel)
+    return out
+
+
+def _clear(folder: str) -> None:
+    for n in os.listdir(folder):
+        p = os.path.join(folder, n)
+        shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+
+
 def op_export(repo: str, commit: str, dest: str) -> int:
     import tarfile
+    import threading
+    if not OID.fullmatch(commit):
+        sys.stderr.write(f"export: {commit!r} is not a commit id\n")
+        return 1
+    if sys.version_info < (3, 13, 4):   # the data filter's fixes for links out of the folder (CVE-2025-4517, -4330)
+        sys.stderr.write("export: needs Python 3.13.4 or later for a safe extraction\n")
+        return 1
     if os.path.islink(dest) or not os.path.isdir(dest) or os.listdir(dest):
         sys.stderr.write(f"export: {dest} is not an empty folder\n")
         return 1
-    tree = _tree(repo, commit)[0]
+    tree, gitlinks = _tree(repo, commit)
     algo = _algo(tree)
-    p = subprocess.Popen([GIT, "-C", repo, "archive", "--format=tar", commit], stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE)
+    p = subprocess.Popen([GIT, "-C", repo, "archive", "--format=tar", "--end-of-options", commit],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    err: list[bytes] = []
+    drain = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)   # a noisy filter never blocks it
+    drain.start()
+    why = None
     try:
         with tarfile.open(fileobj=p.stdout, mode="r|") as tf:   # streamed: no file of it anywhere
             tf.extractall(dest, filter="data")   # no entry outside dest, no link out of it, no device
-    except (tarfile.FilterError, tarfile.ReadError) as e:
+    except (tarfile.TarError, OSError) as e:
+        why = f"refused, {e}"
         p.kill()
-        p.wait()
-        sys.stderr.write(f"export: refused, {e}\n")
-        return 1
-    err = p.stderr.read()
-    if p.wait() != 0:
-        sys.stderr.write(f"export: git archive: {err.decode(errors='replace').strip()[-300:]}\n")
+    code = p.wait()
+    drain.join()
+    if code != 0:   # git's own reason first: a tree it won't archive leaves an empty stream
+        why = f"git archive: {b''.join(err).decode(errors='replace').strip()[-300:]}"
+    if why is None:
+        for g in sorted(gitlinks, reverse=True):   # archive writes a submodule as an empty folder: none is the tree's
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.join(dest, g))
+        if (bad := _layouts(dest)):
+            why = f"refused, what git could take for a repo: {', '.join(bad[:5])}"
+    if why is not None:
+        _clear(dest)   # nothing of a refused export is left for anyone to start in
+        sys.stderr.write(f"export: {why}\n")
         return 1
     wrote = _walk_sigs(dest, algo)
     return emit({"manifest": wrote, "tree": tree, "differs": sorted(p for p, s in wrote.items() if tree.get(p) != s)})
@@ -768,7 +810,34 @@ def _scratch(path: str, op: str) -> bool:
     return True
 
 
+def _tree_path(rel: str) -> bool:
+    """A path inside a tree: relative, no empty, . or .. component, no .git in any case, no NUL or newline."""
+    parts = rel.split("/")
+    return bool(rel) and not any(c in rel for c in "\0\n\r") and \
+        not any(x in ("", ".", "..") or x.lower() == ".git" for x in parts)
+
+
+def _write_new(root: str, rel: str, data: bytes) -> None:
+    """data as a new file at root/rel, through folders that are none of them links (made as needed); never over one."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in rel.split("/")[:-1]:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=fd)
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        out_fd = os.open(rel.split("/")[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        with os.fdopen(out_fd, "wb") as f:
+            f.write(data)
+    finally:
+        os.close(fd)
+
+
 def op_ignored_new(repo: str, commit: str, scratch: str) -> int:
+    if not OID.fullmatch(commit):
+        sys.stderr.write(f"ignored-new: {commit!r} is not a commit id\n")
+        return 1
     if not _scratch(scratch, "ignored-new"):
         return 1
     paths = [p for p in sys.stdin.buffer.read().split(b"\0") if p]
@@ -777,16 +846,16 @@ def op_ignored_new(repo: str, commit: str, scratch: str) -> int:
         meta, _, path = entry.partition("\t")
         mode, kind, oid = meta.split(" ")
         if kind == "blob" and mode != "120000" and (path == ".gitignore" or path.endswith("/.gitignore")):
+            if not _tree_path(path):   # a crafted tree: its rules would be written outside the scratch repo
+                sys.stderr.write(f"ignored-new: {path!r} is not a path in a tree\n")
+                return 1
             rules.append((path, oid))
     r = _bare_git(scratch, "init", "-q", "--template=", ".")
     if r.returncode != 0:
         sys.stderr.write(f"ignored-new: git init: {r.stderr.decode(errors='replace')[-300:]}\n")
         return 1
     for rel, oid in rules:
-        data = git(repo, "cat-file", "blob", oid, check=True, text=False).stdout
-        target = pathlib.Path(scratch, rel)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        _write_new(scratch, rel, git(repo, "cat-file", "blob", oid, check=True, text=False).stdout)
     if not paths:
         return emit([])
     r = _bare_git(scratch, "check-ignore", "--no-index", "--stdin", "-z", input=b"\0".join(paths) + b"\0")
@@ -806,32 +875,48 @@ def op_commit_files(repo: str, base: str, ref: str, scratch: str) -> int:
         message, name, email = req["message"], req["name"], req["email"]
         assert isinstance(files, dict) and isinstance(removed, list) and all(isinstance(x, str) for x in removed)
         assert isinstance(message, str) and message.strip()
-        assert all(isinstance(x, str) and x and not any(c in x for c in "\n\r<>\0") for x in (name, email))
+        assert all(isinstance(x, str) and x.strip(" .") and not any(c in x for c in "\n\r<>\0") for x in (name, email))
     except (ValueError, KeyError, TypeError, AssertionError):
         sys.stderr.write("commit-files: stdin is not {files, removed, message, name, email}\n")
         return 1
-    if not ref.startswith("refs/heads/") or git(repo, "check-ref-format", ref).returncode != 0:
-        sys.stderr.write(f"commit-files: {ref!r} is not a branch's ref\n")
+    if not ref.startswith("refs/heads/agent/") or git(repo, "check-ref-format", ref).returncode != 0:
+        sys.stderr.write(f"commit-files: {ref!r} is not a branch call's ref (refs/heads/agent/…)\n")
         return 1
-    for rel in [*files, *removed]:
-        parts = pathlib.PurePosixPath(rel).parts
-        if not rel or rel.startswith("/") or any(x in ("", ".", "..") for x in parts) or ".git" in {x.lower() for x in parts}:
+    if not OID.fullmatch(base):
+        sys.stderr.write(f"commit-files: {base!r} is not a commit id\n")
+        return 1
+    # everything checked before git writes anything: links are never committed (D3 refuses them), only these modes
+    blobs = {}
+    for rel, f in [*files.items(), *((r, None) for r in removed)]:
+        if not isinstance(rel, str) or not _tree_path(rel):
             sys.stderr.write(f"commit-files: {rel!r} is not a path in a tree\n")
             return 1
+        if f is None:
+            continue
+        if not isinstance(f, dict) or f.get("mode") not in ("100644", "100755"):
+            sys.stderr.write(f"commit-files: {rel}: a file's mode is 100644 or 100755\n")
+            return 1
+        try:
+            blobs[rel] = (f["mode"], base64.b64decode(f.get("data") or "", validate=True))
+        except (ValueError, TypeError):
+            sys.stderr.write(f"commit-files: {rel}: its data is not base64\n")
+            return 1
+    if not blobs and not removed:
+        sys.stderr.write("commit-files: nothing to commit\n")
+        return 1
     base_sha = out(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}").strip()
-    if not base_sha:
+    if base_sha != base:
         sys.stderr.write(f"commit-files: {base!r} is not a commit here\n")
+        return 1
+    have = {p for p, _s in _tree(repo, base_sha)[0].items()}
+    if (gone := [r for r in removed if r not in have]):
+        sys.stderr.write(f"commit-files: not in the base, so not removed: {', '.join(gone[:5])}\n")
         return 1
     env = {"GIT_INDEX_FILE": os.path.join(scratch, "index")}
     git(repo, "read-tree", base_sha, check=True, env=env)
     for rel in removed:
         git(repo, "update-index", "--force-remove", "--", rel, check=True, env=env)
-    for rel, f in sorted(files.items()):
-        mode = f.get("mode") if isinstance(f, dict) else None
-        if mode not in ("100644", "100755", "120000"):
-            sys.stderr.write(f"commit-files: {rel}: mode {mode!r}\n")
-            return 1
-        data = base64.b64decode(f.get("data") or "", validate=True)
+    for rel, (mode, data) in sorted(blobs.items()):
         # the bytes as given: --no-filters, so no attribute of the repo turns them into other bytes
         oid = git(repo, "hash-object", "-w", "--no-filters", "--stdin", check=True, text=False,
                   input=data).stdout.decode().strip()
@@ -840,7 +925,7 @@ def op_commit_files(repo: str, base: str, ref: str, scratch: str) -> int:
     who = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
     commit = git(repo, "commit-tree", tree, "-p", base_sha, check=True, env=who, input=message + "\n").stdout.strip()
     zero = "0" * len(commit)
-    r = git(repo, "update-ref", "-m", "branch call", ref, commit, zero)   # created only: an existing ref is refused
+    r = git(repo, "update-ref", "--no-deref", "-m", "branch call", ref, commit, zero)   # created only: an existing ref is refused
     if r.returncode != 0:
         sys.stderr.write(f"commit-files: {ref} was not created: {(r.stderr or '').strip()[-300:]}\n")
         return 1
