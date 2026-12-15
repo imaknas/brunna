@@ -123,6 +123,19 @@ class Registry(unittest.TestCase):
                 with self.subTest(what):
                     self.assertTrue(registry.validate_tests({"tests": [bad]}, d))
 
+    def test_a_tiers_harness_and_writes(self):
+        d = {"workspace": pathlib.Path("/nonexistent")}
+        ok = {"tier": "full", "run": "true", "when": ["merge"], "harness": ["bin/run-tests", "ruff.toml"],
+              "writes": [".state", "build/out"]}
+        with mock.patch.object(registry, "resolves", lambda *a, **k: None):
+            self.assertEqual(registry.validate_tests({"tests": [ok]}, d), [])
+            for what, bad in {"empty": {**ok, "harness": []}, "a pattern": {**ok, "harness": ["bin/*"]},
+                              "up": {**ok, "writes": ["../x"]}, "absolute": {**ok, "writes": ["/tmp"]},
+                              "the whole tree": {**ok, "writes": ["."]}, "not a list": {**ok, "writes": ".state"},
+                              "a harness file in it": {**ok, "writes": ["bin"]}}.items():
+                with self.subTest(what):
+                    self.assertTrue(registry.validate_tests({"tests": [bad]}, d))
+
     def test_a_valid_entry_with_agents_and_the_timeout(self):
         self.assertIn("agents", registry.TOP)
         self.assertIn("agents_per_day", registry.TOP)

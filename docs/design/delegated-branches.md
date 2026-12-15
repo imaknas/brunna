@@ -339,9 +339,30 @@ So:
 - **Linux.** Landlock always writes the system temp folders (`/tmp`, `/var/tmp`, `/dev/shm`), and Linux's no-network
   mode refuses loopback connections too. Until the Linux adapter can render both, the test profile is refused there,
   and tests come back "not tested" with that reason.
-- **The base passes first.** Step 5 runs each tier on the base under the test profile. A tier that fails there isn't
-  used to grade results. If no tier passes, or the machine's adapter can't render the profile, the result says
-  "not tested" and why, and the session runs `brunna test` itself after reading the diff.
+- **Graded by test, against the base** (the owner's choice, 12-15; it replaced "a tier that fails on the base isn't
+  used", under which every brunna result would have come back "not tested"). Step 5 runs each tier on the base and on
+  the result under the test profile:
+  - a tier that gives a report is graded test by test. A test regressed when it is bad in the result and not in the
+    base, or passed in the base and is only skipped in the result. The base's own failures grade nothing;
+  - a tier that gives none is graded by its exit, and only when it passes on the base;
+  - a tier with no test passing on the base isn't used;
+  - a regressed test is run once more, the tier whole in a fresh export, and one that passes then is listed as flaky,
+    not regressed.
+
+  If no tier is used, or the machine's adapter can't render the profile, the result says "not tested" and why, and
+  the session runs `brunna test` itself after reading the diff.
+- **No test changes another's outcome.** The tests are the agent's code and run in the same sandbox as their runner,
+  so:
+  - the test export is read-only, but for the folders a tier declares it writes (`tests[].writes`, holding no file of
+    the commit and no harness file);
+  - each test module's outcomes come back on a pipe only it holds, and the report on one only the runner holds
+    (`TEST_REPORT=/dev/fd/<n>`), so it is never a file in their reach;
+  - each run gets its own export and temp folder, and what it left running is stopped before the next one.
+
+  Two things stay open. A module can still fake its own outcomes, but its code is in the commit, which the review and
+  the session read. And what the runner imports beyond its declared harness is still the agent's to change: brunna's
+  runner imports `hubconf`, `isolation` and others, and laying those over would leave the agent's changes to them
+  untested. Changes to the declared harness are listed in `harness_changed`.
 - **One fix round.** On a failure, the call runs once more, in a fresh export of the result commit:
   - the brief is the same, followed by the failing tail in a fenced block marked as test output;
   - then the tests run again;
@@ -948,13 +969,30 @@ tier the login has; the reviewer is of the other family.
    report. A failed item retried alone that passes keeps only the second run's outcomes: the first failure shows in
    the output and the flaky log, not the report.
 
-   **Open for the grading (found 12-15):** the tests are the agent's code, run in a test export they can write. A test
-   can rewrite another module's test file before it runs, which `tests_changed` (the commit's diff) never shows, and
-   any test can fake its own process's outcomes. More than that: run-tests itself runs inside the sandbox, and the
-   report's path is in the writable export, so a test can rewrite the outcomes or the final report. Holding the
-   harness read-only doesn't reach any of these. What the grading
-   step does about it (the test export read-only but for its temp folder, with a tier declaring what it writes; or the
-   tests' files compared after each tier with the commit) is decided with it, before a grade counts.
+   **5b built 12-15: the grading** (`bin/delegate_tests.py`; D4, "Graded by test, against the base").
+   - **A run.** `run_tier` makes a fresh export of the commit and lays the base's harness over it: the tier's
+     `harness:` and every file its `run:` names. It makes the tier's `writes:` folders and renders the profile with the
+     export read-only. The report comes back on a pipe, only for a tier that declares `report:`: its runner must keep the
+     descriptor from the tests, as `bin/run-tests` does, or any test could write the whole report. A runner that runs
+     the tests in its own process (pytest) can't, and such a tier is better graded by its exit. The run's process group,
+     what is below it and what still works in its folder are stopped after it.
+   - **The base's runs are kept.** They are keyed by the tree, the tier, its harness and the platform's code that
+     confines it, under `.state`.
+   - **The verdict.** `grade` returns `tested`, `passed`, and per tier how it was graded, its regressed, vanished,
+     still-failing and flaky tests, and `harness_changed`.
+   - **`bin/run-tests`.** Each module's outcomes now come back on a pipe of its own, and its report goes to
+     `/dev/fd/<n>` when given one. Both descriptors are made uninheritable before anything else runs.
+   - **Measured 12-15.** brunna's `full` on main, under the profile with the export read-only and `.state` written:
+     6037 tests pass and 669 fail or error, against 323 failures and 357 errors with the export writable. brunna's tests
+     also write `.shared` (the registry cache), which its tiers will declare.
+   - **A trial** graded a commit that broke one test of `static` and changed `bin/run-tests`. The broken test came back
+     regressed, and stayed regressed when rerun. The base's own failure (the leak check, which can't run `/bin/ps`
+     there) graded nothing, and the runner's change was listed and not used.
+   - **Proven by a test** (`tests/test_run_tests.py`): a hostile module writes a forged report and forged outcomes into
+     every descriptor it has and every file it finds, and its neighbour's failure stays a failure.
+   - **What brunna declares** (`projects/brunna.yaml`: `harness`, `writes`, `report`) lands in a change after this one,
+     since the commit gate reads the entry with main's registry.
+   - **Left for the rest of step 5:** the fix round, the baseline step, and `agents.fix_rounds`.
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.

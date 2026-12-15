@@ -762,7 +762,15 @@ Claude usage and cost cut, more work done at once, and quality held.
   D3's rules; a real Codex run went from export to a commit on `agent/<call>/<run>`.
 - **Step 4c built (12-15):** the registry and the project contract take a branch call (`output: branch`, `paths:`,
   `review:`) and a tier's `timeout` and `report`; a branch call is refused, saying why, until step 7's chain runs it.
-- **Next: steps 5 to 8** (the test profile and the baseline, the review call, cap-runner's branch job, the rules topic),
+- **Step 5a–5b built (12-15):** the test profile (`policy.test_profile`, macOS's Seatbelt rendering; Linux refuses it,
+  saying why), the JUnit report from `bin/run-tests`, and the grading (`bin/delegate_tests.py`). The owner chose 12-15 to
+  grade by test, not by tier: brunna's own `full` fails some 700 tests under the profile, since brunna tests sandboxes.
+  The test export is read-only but for a tier's declared `writes:`. The base's harness is laid over the result, and
+  the report and each module's outcomes come back on pipes no other module holds. A test regressed on the result is
+  rerun once in a fresh export before it counts. What is left open: a module can fake its own outcomes, and changes to
+  what the runner imports (outside its declared harness) are only listed for the review.
+- **Next: the rest of step 5** (the fix round and the baseline step), then steps 6 to 8 (the review call, cap-runner's
+  branch job, the rules topic),
   each reviewed blind and merged on its own. At the top tier, once
   subscribed, the measurement is repeated.
 

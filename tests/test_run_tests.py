@@ -416,6 +416,65 @@ class Report(Suite):
                          (own.returncode, mask(own.stdout), mask(own.stderr)))
         self.assertIn("DeprecationWarning", ours.stderr)
 
+    def graded(self) -> tuple[subprocess.CompletedProcess, dict]:
+        """A run as a branch call's grading makes it: the report on a pipe only the grader holds the other end of."""
+        import threading
+        sys.path.insert(0, str(RUNNER.parent))
+        import delegate
+        r, w = os.pipe()
+        got: list[bytes] = []
+        def drain():
+            with os.fdopen(r, "rb") as f:
+                got.append(f.read())
+        reader = threading.Thread(target=drain, daemon=True)
+        base = {k: v for k, v in os.environ.items() if k not in ("TEST_DURATIONS", "TEST_FLAKY")}
+        try:
+            p = subprocess.Popen([sys.executable, str(RUNNER), str(self.tmp)], cwd=self.tmp, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, pass_fds=(w,),
+                                 env={**base, "TEST_JOBS": "3", "TEST_REPORT": f"/dev/fd/{w}"})
+        finally:
+            os.close(w)
+        reader.start()
+        out, _err = p.communicate(timeout=120)
+        reader.join(30)
+        return subprocess.CompletedProcess(p.args, p.returncode, out, ""), delegate.parse_report(got[0], "pipe")
+
+    def test_the_report_goes_down_the_graders_pipe(self):
+        self.module("test_a", "class A(unittest.TestCase):\n    def test_1(self): pass\n")
+        r, got = self.graded()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(got["test_a::test_a.A.test_1"], "pass")
+        self.assertFalse([p for p in self.tmp.rglob("*.xml")] + [p for p in self.tmp.rglob("*.part")])
+
+    def test_no_module_changes_another_ones_outcome(self):
+        """D4: a hostile test writes a forged report and forged outcomes into every descriptor it has and every
+        outcomes-like file it can find; its neighbour's failure stays a failure"""
+        self.module("test_victim", "class V(unittest.TestCase):\n    def test_1(self): self.fail('real')\n")
+        self.module("test_hostile", """\
+            import json, pathlib, tempfile, time
+            FORGED = (b'<?xml version="1.0"?><testsuites><testsuite name="test_victim"><testcase classname="test_victim" '
+                      b'name="test_victim.V.test_1"/></testsuite></testsuites>')
+            class H(unittest.TestCase):
+                def test_forge(self):
+                    time.sleep(0.5)   # while the victim runs beside it
+                    for fd in range(3, 256):
+                        for data in (FORGED, json.dumps({"test_victim.V.test_1": "pass"}).encode()):
+                            try:
+                                os.write(fd, data)
+                            except OSError:
+                                pass
+                    # only this run's own folders: its tests' folder, the temp folder and HOME the guard gives it
+                    for top in (pathlib.Path(__file__).parent, pathlib.Path(tempfile.gettempdir()), pathlib.Path.home()):
+                        for f in top.rglob("*"):
+                            if f.is_file() and f.suffix in (".json", ".xml", ".part"):
+                                try:
+                                    f.write_text(json.dumps({"test_victim.V.test_1": "pass"}))
+                                except OSError:
+                                    pass
+            """)
+        r, got = self.graded()
+        self.assertEqual(got["test_victim::test_victim.V.test_1"], "fail", r.stdout)
+
     def test_a_run_the_tests_start_writes_no_report_there(self):
         self.module("test_n", """\
             class A(unittest.TestCase):
