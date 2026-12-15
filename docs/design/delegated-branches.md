@@ -273,7 +273,8 @@ When the run ends, the platform reads the export as the user, with care:
   `node_modules/`, build output). The agent now runs its tests, and these are what tests leave behind. With no ignore
   rule, a commit made from a temporary index would take them.
   - **Order:** the refusals above apply first, so a link or a dot component under an ignored folder is still refused
-    and recorded.
+    and recorded. The one exception is the `paths:` check, which comes after the drop: an ignored leftover outside
+    `paths:` (a cache folder at the top) is dropped and listed, not refused.
   - **Listed, not only counted:** the result's `ignored` lists the dropped paths, the first 100 and a count, so a file
     the agent meant to deliver at an ignored path is seen.
   - **Whose rules:** only the base tree's `.gitignore` files. A `project_git` op, as the project, writes those blobs
@@ -910,6 +911,18 @@ tier the login has; the reviewer is of the other family.
    export read. Two Seatbelt facts found: a regex from `re.escape` (its `\-`) never matches, and a `unix-socket` rule
    with two path filters matches neither; one rule per folder with `path-prefix` works. A bind on `0.0.0.0` gets
    through (Seatbelt matches a bind by port), but nothing outside loopback is accepted or reached.
+   The profile names the platform's venv interpreter, not its real path: tests start processes that drop
+   `PYTHONPATH`, and `bin/lint` finds ruff beside the interpreter; this profile denies no whole home folder, so the
+   venv's link chain resolves.
+
+   **Measured 12-15: brunna's own tiers on main, under the profile.** `lint` passes. `static` fails only on the
+   harness's own leak check (`/bin/ps` is setuid and never runs in a sandbox). `full`: 6652 tests in 753 s, 342
+   failures and 357 errors in 82 modules. Most are brunna's own sandbox tests, which start `sandbox-exec` inside it
+   (`sandbox_apply: Operation not permitted`, 206 times), then `/bin/ps`, and writes outside the two folders. Every
+   git call also went through `/usr/bin/git`, Apple's shim, which ran `xcodebuild -license check` each time and
+   slowed `test_platform_push` to minutes. So with D4's rule as written, a tier that fails on the base isn't used,
+   and every brunna result would come back "not tested". Whether to grade by test instead is the owner's (asked
+   12-15).
 6. **The review call** and its defaults.
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
    one.

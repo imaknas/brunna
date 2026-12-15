@@ -623,7 +623,12 @@ def test_profile(export, tmp, harness=(), index: dict | None = None) -> dict:
     tools = toolchain()
     everyone = [p for ps in project_paths(index).values() for p in ps]
     memory = [hubconf.p("git_origin", "~/git-origin"), hubconf.p("memory_copies", "~/.memory-copies")]
-    env = {**tools["env"], "TMPDIR": str(tmp), "HOME": str(tmp / "home")}
+    # the venv's own interpreter, as the test runner gives a tier (bin/test-runner.py base_env): its tools (ruff) sit beside
+    # it, and the processes tests start, which drop PYTHONPATH, still find its packages. This profile doesn't deny the
+    # home folder as a whole, so its link chain resolves (toolchain's real path is for a run's profile, which does)
+    venv = pathlib.Path(sys.executable)
+    env = names.env_set({"PATH": f"{venv.parent}:{tools['env']['PATH']}", "TMPDIR": str(tmp), "HOME": str(tmp / "home")},
+                        "PYTHON", str(venv))
     return {"write": [export, tmp], "harness": [export / h for h in harness], "read": tools["reads"],
             # project_paths leaves the hub's own entry out: the running platform's checkout is denied here too
             "other_projects": _uniq([*everyone, hubconf.ROOT, *[m for m in memory if m]]),

@@ -154,12 +154,16 @@ class ReadBack(Base):
         def link_out(e):
             os.symlink("../../../elsewhere", e / "bin" / "out")
 
+        def chain_out(e):   # each link reads as inside; through l1 the second one leaves
+            os.symlink("..", e / "bin" / "l1")
+            os.symlink("l1/../../x", e / "bin" / "l2")
+
         def deep(e):
             d = e
             for _ in range(delegate.DEPTH_LIMIT + 5):
                 d = d / "d"
             os.makedirs(d)
-        for make in (files_layout, link_out, deep):
+        for make in (files_layout, link_out, chain_out, deep):
             with self.subTest(make=make.__name__):
                 x = self.export()
                 make(x.path)

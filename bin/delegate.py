@@ -84,6 +84,11 @@ def _leaves(rel: str, target: str) -> bool:
     (never followed: a link to a mount could stall the walk; a chain is judged link by link, each one in the walk)."""
     if os.path.isabs(target):
         return True
+    # a ".." after a name: that name may be a link itself (l2 -> l1/../x with l1 -> ..), so normpath's collapse would
+    # judge a place the link doesn't reach; counted as leaving
+    parts = [p for p in target.split("/") if p not in ("", ".")]
+    if ".." in parts[next((i for i, p in enumerate(parts) if p != ".."), len(parts)):]:
+        return True
     joined = os.path.normpath(os.path.join(os.path.dirname(rel), target))
     return joined == ".." or joined.startswith("../")
 
