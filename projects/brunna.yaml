@@ -24,6 +24,9 @@ tests:
 - tier: lint
   run: bin/lint . && BRUNNA_CONFIG=. BRUNNA_STATE="$TMPDIR/config-check" bin/py bin/config-check --child
   when: [commit, merge, nightly]
+  # a branch call's graded tests (docs/design/delegated-branches.md D4): the files that run and judge it, beside the
+  # ones run: names, are laid over a result from the base
+  harness: [ruff.toml]
   paths: &platform ["bin/**", "tests/**", "contracts/**", "templates/**", "locales/**", "githooks/**", "launchd/**", "capabilities/**", "agent-jobs/**", "modules/**", "integrations/**", ".claude-plugin/**", "projects/**", "oauth/**", "brunna.example.json", "ruff.toml"]
 # the checks that read every tracked file (personal names, CJK, hard-coded hub paths, runtime syntax), and the whole-repo
 # rules a branch breaks in seconds (literal ratchets, the catalogs, services' code, the Python floor, tool neutrality,
@@ -37,6 +40,12 @@ tests:
     tests.test_name_pairs tests.test_i18n_catalog tests.test_service_code tests.test_python_floor tests.test_tool_agnostic
     tests.test_fresh_install_names tests.test_system_temp
   when: [commit, merge, nightly]
+  # what judges each test (the outcomes and the report); the folders the tests write in the tree: the guard's and the
+  # registry cache
+  harness: &runner [bin/testguard.py, bin/unittest_outcomes.py]
+  writes: &guard [.state, .shared]
+  # bin/run-tests writes its report where TEST_REPORT says: graded, a pipe the platform holds
+  report: .state/report.xml
 # every test, under the runner's fresh HOME; a test that wrote into it fails the tier (a real run would write real files), and
 # bin/run-tests fails on what a test leaves in the HOME and the private temp folder it gives them.
 # run-tests keeps each module's duration in the tier's cache folder, to start the slow ones first and split them, and
@@ -47,6 +56,9 @@ tests:
     TEST_FLAKY="$BRUNNA_TIER_CACHE/flaky.jsonl" bin/py bin/run-tests tests &&
     { leaks=$(find "$HOME" -type f); [ -z "$leaks" ] || { echo "tests wrote to HOME:"; echo "$leaks"; exit 1; }; }
   when: [merge, nightly]
+  harness: *runner
+  writes: *guard
+  report: .state/report.xml
   paths: *platform
 jobs:
 - name: librarian
