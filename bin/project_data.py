@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import os
+import stat
 import pathlib
 import re
 import sys
@@ -306,6 +307,16 @@ def size(root: pathlib.Path, patterns: list[str], cap: int | None = None, unread
     """Bytes of what the backup would take under root (excludes applied, symlinks not followed); stops past cap.
     unreadable, when given, collects what the backup couldn't read (a folder or file the owner can't read)."""
     total = 0
+    try:
+        top = os.lstat(root)
+    except OSError:
+        return 0
+    if not stat.S_ISDIR(top.st_mode):   # an entry that is one file: os.walk would call it an error, never a file
+        if stat.S_ISLNK(top.st_mode) or any(excluded(str(root), x) for x in patterns):
+            return 0
+        if unreadable is not None and not os.access(root, os.R_OK, follow_symlinks=False):
+            unreadable.append(str(root))
+        return top.st_size
     onerror = (lambda err: unreadable.append(str(err.filename))) if unreadable is not None else None
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=onerror):
         dirnames[:] = [d for d in dirnames if not any(excluded(os.path.join(dirpath, d), x) for x in patterns)]

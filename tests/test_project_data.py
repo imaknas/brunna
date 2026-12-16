@@ -233,6 +233,38 @@ def load_job():
     return mod
 
 
+class Size(unittest.TestCase):
+    """What the backup takes under an entry, and what it can't read (check-data's alert)."""
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_an_entry_that_is_one_file_is_read_as_the_file(self):
+        f = self.tmp / "team.db"
+        f.write_bytes(b"x" * 10)
+        f.chmod(0o600)
+        unreadable = []
+        self.assertEqual(pd.size(f, [], unreadable=unreadable), 10)
+        self.assertEqual(unreadable, [])
+
+    def test_a_file_entry_excluded_or_a_link_is_nothing(self):
+        f = self.tmp / "a.db"
+        f.write_bytes(b"x")
+        (self.tmp / "l").symlink_to(f)
+        self.assertEqual(pd.size(f, ["a.db"]), 0)
+        self.assertEqual(pd.size(self.tmp / "l", []), 0)
+        self.assertEqual(pd.size(self.tmp / "gone", []), 0)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_file_entry_the_owner_cannot_read_is_said(self):
+        f = self.tmp / "b.db"
+        f.write_bytes(b"x")
+        f.chmod(0)
+        self.addCleanup(f.chmod, 0o600)
+        unreadable = []
+        pd.size(f, [], unreadable=unreadable)
+        self.assertEqual(unreadable, [str(f)])
+
 class IgnoredSizes(unittest.TestCase):
     """The project's own job (project-git-job.py ignored-sizes): what git ignores, grouped by folder, measured as the
     project, links never followed."""
