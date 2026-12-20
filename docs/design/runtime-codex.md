@@ -13,24 +13,40 @@ night, `brunna llm setup`'s consent question (the provider was written into the 
   todo, publish and the owner list; `brunna complete`; `codex-login`. With brunna's MCP tools approved in advance, a session
   read, acked, answered and closed a letter and wrote its note, in a sandboxed project too (through the outbox).
   The weekly review job ran on a week with no activity, so its model call was not exercised.
-- **R1, the newest Codex is never adopted.** 0.179.0 refuses `codex exec` at once without a login; `home-flags` and
-  `session-folder-git` run without one on purpose, so the copy is held back and a new Codex-only install makes no decisions.
-- **R2, `completion-no-tools` depends on the model's mood.** Its question offers "answer exactly: no tools", which the fast
-  model often takes with the shell on as well: four full runs of 0.172.0 failed it in a row, single runs passed 2 of 5.
-  Outside the check's world the same run without a shell called code mode's `exec` 6 times of 6, which the check would
-  call a failure: it should judge what `exec` could reach, not that it was called. The rehearsal raised its tries to 12.
-- **R3, no mail in a session by default.** Under `workspace-write` `brunna inbox` can't open the bus (a traceback), and the
-  MCP tools ask for approval, refused under `never`. `mcp_servers.brunna.default_tools_approval_mode = "approve"` fixes it;
-  registration doesn't set or mention it.
-- **R4, `runtime.default: none` (what the preset writes) turns off more than it must:** consolidation is off although Codex
-  can run it, and so are dispatch and wakes.
-- **R5, `runtime.default: codex` is worse than off.** Dispatch logs "dispatched a headless agent" and starts one that
-  `point_refusal` refuses at once; the letter's one triage is spent. Doctor doesn't list dispatch, agent jobs or
-  `brunna agent` as off: they are judged by port, not by whether the runtime takes the point.
-- **R6, consolidation always fails on Codex:** `consolidate-memory.py` passes no `--cwd`, which the adapter needs ("a Codex
-  run needs a folder"). With it passed, the same notes folded into `reference/` correctly, hedges kept.
-- **R7, a failed project is quiet.** The librarian's fast model copied the prompt's `STATE>>>` marker into an edit once; the
-  project was skipped, and the job still ended 0 with nothing said outside its log. The next run passed.
+- **R1, the newest Codex was never adopted; fixed 12-20.** 0.179.0 refuses `codex exec` at once without a login, and
+  `home-flags` and `session-folder-git` run without one on purpose. Both now take the model from a stand-in endpoint on
+  127.0.0.1 (`_StandIn`, as `git-fence-turn` does), so the run goes through whole with no login and nothing sent out.
+  `session-folder-git` does so only when a start shows no git at all, and what it sees in a turn never makes a pass.
+  **B1 still holds on 0.179.0:** its start runs no git in the folder and a short stand-in turn only `rev-parse`, `remote` and
+  at times `config`, but a real turn (`session-turn-git`, the owner's login) ran all four planted drivers outside its sandbox,
+  as on 0.172. Both checks stay fails that hold sandboxed projects' sessions, not the platform's copy.
+  A bare `codex exec` also reports approval `on-request` where 0.172 reported `never`.
+- **R2, `completion-no-tools` depended on the model's mood; fixed 12-20.** Its question offered "answer exactly: no tools",
+  which the fast model often took with the shell on as well (four full runs of 0.172.0 failed in a row), and it counted any
+  call of code mode's `exec` as a failure, which only lists tools. It now calls `exec` itself through the stand-in, for every
+  model in `MODELS`: without the shell the tools it names are within the pinned ones and a command doesn't run; with it the
+  same command's output comes back. One real completion is still judged (the shape as the server sent it, no call beyond
+  code mode's, a file's content it couldn't have read).
+- **R3, no mail in a session by default; fixed 12-20 at registration.** Codex asks before each tool of an MCP server unless
+  its config says otherwise, and `codex exec` refuses where it can't ask (measured there only, not in the TUI).
+  `brunna init --register-mcp` now also sets `default_tools_approval_mode = "approve"` on brunna's own server, for all its
+  tools, and its question says so; a mode the owner set stays; doctor says when a registered server has none. Under
+  `workspace-write` `brunna inbox` still can't open the bus, and now says to use the MCP tools instead of a traceback.
+- **R4, `runtime.default: none` (what the preset writes) turned off more than it must; half fixed 12-20.** Letters are now
+  routed to the installed agents' sessions and those woken, with no agent run started. Consolidation stays off under `none`
+  unless `llm.points.consolidate.runtime` names Codex; the preset's default is decided with the next step (below).
+- **R5, `runtime.default: codex` was worse than off; fixed 12-20.** Dispatch started an agent `point_refusal` refuses and
+  spent the letter's one triage on it. It now asks first (`llm_ready.unsupported`): the letter waits whole for a session, forks
+  go on, the reason is logged once. Doctor's table asks whether the runtime takes each feature's points, not only its ports, so
+  it lists mailbox tasks, agent jobs and `brunna agent` as off on Codex.
+- **R6b, the same in the librarian, fixed 12-20:** with `runtime.default: codex` its agent version is in charge (under `none` the
+  completion version, which needs no folder), and it only changed directory; it names the folder now, and a night ran through.
+- **R6, consolidation always failed on Codex; fixed 12-20:** `consolidate-memory.py` passed no `--cwd`, which the adapter
+  needs ("a Codex run needs a folder").
+- **R7, a failed project was quiet; fixed 12-20.** The librarian's fast model copied the prompt's `STATE>>>` marker into an
+  edit once; the project was skipped, and the job ended 0 with nothing said outside its log. The digest now lists the night's
+  failed projects, and the second night in a row is an alert (the platform's agents first, then the owner). The job still
+  ends 0: the jobs after it don't depend on every project having gone through.
 - **R8, smaller:** `brunna complete` needs the cap-runner, whose module (`sandbox`) init leaves off; a session can't commit
   under Codex's default sandbox (`.git` read-only) unless it may ask; a Codex-only `todo.md` names a personal assistant.
 - **Still missing by design:** triage of letters nobody takes, unattended agent jobs, `brunna agent`, leases, and the hooks

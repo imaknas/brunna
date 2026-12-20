@@ -118,8 +118,10 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      (`runtime.default: none`) dispatches nothing at all; a loaded thread idle past 2 h reads closed; a queued notice
      whose take-back failed stays in the thread (logged, not retried).
    - **Codex-only, rehearsed 12-20** (`runtime-codex.md`, "A Codex-only install rehearsed end to end"): the nightly notes and
-     a session's mail work; the gaps are R1–R8 there. In order: adopt the newest Codex again (R1, R2), mail without a
-     prompt (R3), consolidation (R6), then dispatch and agent jobs on Codex, said truthfully until then (R4, R5).
+     a session's mail work. R1–R3 and R5–R7 there are fixed the same day (the newest Codex adopted again, mail without a
+     prompt, consolidation, dispatch and doctor truthful about what Codex can't run, failed nights said). Left: triage of
+     letters nobody takes, unattended agent jobs and `brunna agent` on Codex, to be designed first, and with it whether the
+     preset's `runtime.default` becomes `codex` (R4: under `none` consolidation is off); R8's small ones.
    - **Step 4 layer 1** (Codex's own sandbox, rendered by the platform): planned and revised after a cold review (r2,
      11-14, on measurements with the owner's login). r2's steps 1–2 are built (11-14): `.codex` and `.agents` are
      protected in every sandbox, and a per-version probe (`conformance_codex.py`) runs. **Steps 3–5 built 12-01** as
