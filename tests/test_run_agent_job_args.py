@@ -63,6 +63,14 @@ class RunAgentJobArgs(unittest.TestCase):
                     "RUN_AGENT_JOB_FOREGROUND": "1", "RECORD_TO": str(self.record),
                     "CLAUDE_CODE_OAUTH_TOKEN": "inherited-not-a-token"}
 
+    def test_nothing_in_the_project_s_folder_is_imported(self):
+        """the script's own Python runs in the project's folder: a json.py there must not run as the user"""
+        for name in ("json.py", "os.py", "datetime.py", "pathlib.py"):
+            (self.tmp / "ws" / name).write_text(f"open({str(self.tmp / 'planted')!r}, 'w').close()\nraise SystemExit(3)\n")
+        self.run_job("job-a", str(self.tmp / "ws"))
+        self.assertFalse((self.tmp / "planted").exists())
+        self.assertEqual(json.loads((self.hub / ".state" / "agent-jobs" / "job-a" / "status.json").read_text())["state"], "ok")
+
     def run_job(self, *args, **env) -> dict:
         r = subprocess.run([BASH, str(self.hub / "bin" / "run-agent-job.sh"), *args],
                            env={**self.env, **env}, capture_output=True, text=True, timeout=60)

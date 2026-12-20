@@ -83,9 +83,9 @@ git -C "$OLD_PATH/.agent-memory" fetch -q "$MEMORY_REMOTE"
 # the repo's origin, read as the project (its .git is the project's to write)
 origin_json=$("$HUB/bin/py" "$HUB/bin/project_git.py" origin "$OLD") \
   || fail "$(hub_msg "{path}: its origin can't be read (see above); nothing was changed" path="$OLD_PATH")"
-CUR_ORIGIN=$("$HUB/bin/py" -c 'import json,sys; print(json.load(sys.stdin)["url"] or "(native)")' <<<"$origin_json")
-CUR_URLS=$("$HUB/bin/py" -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(d.get("urls") or []) or d["url"] or "(native)")' <<<"$origin_json")
-CUR_PUSH=$("$HUB/bin/py" -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(d["push"]) or d["url"] or "(native)")' <<<"$origin_json")
+CUR_ORIGIN=$("$HUB/bin/py" -I -c 'import json,sys; print(json.load(sys.stdin)["url"] or "(native)")' <<<"$origin_json")
+CUR_URLS=$("$HUB/bin/py" -I -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(d.get("urls") or []) or d["url"] or "(native)")' <<<"$origin_json")
+CUR_PUSH=$("$HUB/bin/py" -I -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(d["push"]) or d["url"] or "(native)")' <<<"$origin_json")
 GIVEN_ORIGIN="$NEW_ORIGIN"
 NEW_ORIGIN="${NEW_ORIGIN:-$CUR_ORIGIN}"
 # re-pointed when --origin names another URL than the one it fetches from or pushes to

@@ -43,8 +43,9 @@ OUT="$HUB/.state/agent-jobs/$NAME"
 CWD="${2:-$OUT}"
 mkdir -p "$OUT"
 
+# every inline script runs with -I: this runs in the project's folder, and `python -` would import the project's json.py
 status() {  # status <state> [key=value...]
-  "$HUB/bin/py" - "$OUT/status.json" "$@" <<'PY'
+  "$HUB/bin/py" -I - "$OUT/status.json" "$@" <<'PY'
 import json, os, sys, datetime, pathlib
 path, state, *kv = sys.argv[1:]
 p = pathlib.Path(path)
@@ -78,7 +79,7 @@ if [ -z "${RUN_AGENT_JOB_FOREGROUND:-}" ]; then
   # detach completely (double fork + setsid): when a launchd job ends, launchd kills what's left in the same process
   # group, and a plain nohup ... & gets killed along with the scheduler's tick (hit on 2026-10-14). This step's exit code is
   # whether the run started, up to its exec: the pipe closes at the exec (not inherited), or gets a byte if it can't happen
-  if ! "$HUB/bin/py" - "$OUT/runner.log" "$0" "$@" <<'PY'
+  if ! "$HUB/bin/py" -I - "$OUT/runner.log" "$0" "$@" <<'PY'
 import os, sys
 log, *argv = sys.argv[1:]
 r, w = os.pipe()
@@ -155,7 +156,7 @@ rc=$?
 
 # the report's footer is written below (owner-facing text, in the UI language); this step leaves its values in .footer
 rm -f "$OUT/.footer"
-"$HUB/bin/py" - "$raw" "$report" "$OUT/.footer" "$(hub_msg "claude printed no JSON")" <<'PY' >"$OUT/.parsed" 2>&1
+"$HUB/bin/py" -I - "$raw" "$report" "$OUT/.footer" "$(hub_msg "claude printed no JSON")" <<'PY' >"$OUT/.parsed" 2>&1
 import json, sys
 raw, report, footer, no_json = sys.argv[1:]
 try:

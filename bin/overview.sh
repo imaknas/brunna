@@ -35,7 +35,7 @@ origin: {origin}" name="$name" path="$local_path" origin="$origin"
   echo "$SERVICES_HEADING"
   # the registry's services: (what render-services runs) and the hand-written services.tsv, one list
   matched=$(
-    "$AGENT_HUB/bin/py" - "$AGENT_HUB/bin" "$name" <<'PY'
+    "$AGENT_HUB/bin/py" -I - "$AGENT_HUB/bin" "$name" <<'PY'
 import importlib.util, sys
 sys.path.insert(0, sys.argv[1])
 import hubconf
@@ -69,7 +69,7 @@ PY
 
   # the MCP service it provides, which isn't a long-running one: a session's relay starts it for its callers
   provided=$(
-    "$AGENT_HUB/bin/py" - "$AGENT_HUB/bin" "$name" <<'PY'
+    "$AGENT_HUB/bin/py" -I - "$AGENT_HUB/bin" "$name" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import service_index

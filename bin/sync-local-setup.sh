@@ -84,10 +84,11 @@ while IFS= read -r INSTR; do
 # new machine; the rule content lives in agent-hub: change it once and every project that lists it catches up.
 # stdout: "<name>\t<path>" for each listed rule whose file is missing (reported below, in the UI language). A temp file,
 # not $(…): bash 3.2 misparses a heredoc inside a command substitution
+# (-I: this runs in the project's folder, whose own os.py or the like is never imported)
 missing=$(mktemp) || exit 1
 tracked=""   # a link the repo commits says where to write (a fresh clone's, anywhere): never written through
 [ -L "$INSTR" ] && git ls-files --error-unmatch -- "$INSTR" >/dev/null 2>&1 && tracked=1
-"$AGENT_HUB/bin/py" - "$AGENT_HUB/bin" "$INSTR" .agent-memory/RULES "$tracked" <<'PY' >"$missing"
+"$AGENT_HUB/bin/py" -I - "$AGENT_HUB/bin" "$INSTR" .agent-memory/RULES "$tracked" <<'PY' >"$missing"
 import os
 import sys
 from pathlib import Path
