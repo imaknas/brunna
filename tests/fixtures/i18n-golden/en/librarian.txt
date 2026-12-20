@@ -193,6 +193,13 @@ summary p0
 summary phand
 <!-- digest:projects:end -->
 
+<!-- digest:librarian-failed:begin -->
+## Not tidied up tonight (the notes wait for the next night)
+
+- p2: the model's result can't be trusted (no structured answer, files it may not touch, or an update it reported but didn't make)
+- p3: the model's result can't be trusted (no structured answer, files it may not touch, or an update it reported but didn't make)
+<!-- digest:librarian-failed:end -->
+
 === done notes
 h1: librarian applied this to STATE.md (<TODAY>, see review-log)
 h2: librarian applied this to STATE.md (<TODAY>, see review-log)

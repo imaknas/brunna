@@ -817,6 +817,50 @@ def commit_state(d: pathlib.Path, msg: str) -> None:
         raise memory_paths.Blocked(f"STATE.md could not be committed: {memory_paths.one_line(memory_paths.scrub(r.stderr), 300)}")
 
 
+FAILED = STATE_DIR / "librarian-failed.json"   # project → {"days": [the days its run failed, in a row], "error"}
+FAILED_NIGHTS = 2   # an alert from the second night on: one failed call is usually right the next night
+
+
+def failed_call(proj: str, error: str | None) -> None:
+    """What became of a project's run tonight: why it failed, or None (it went through, or there is nothing left to do). The
+    digest says tonight's (failed_section); the second night in a row is an alert, once, until it works again."""
+    import alert
+    try:
+        rec = json.loads(FAILED.read_text())
+    except (OSError, ValueError):
+        rec = {}
+    if not isinstance(rec, dict):
+        rec = {}
+    key = f"librarian-failed:{proj}"
+    if error is None:
+        had = rec.pop(proj, None)
+    else:
+        had = rec.get(proj) if isinstance(rec.get(proj), dict) else {}
+        rec[proj] = {"days": sorted({*had.get("days", []), TODAY}), "error": error[:300]}
+    if had is not None:
+        FAILED.write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
+    nights = len((rec.get(proj) or {}).get("days", []))
+    try:
+        if nights >= FAILED_NIGHTS:   # the error can quote a note: it stays in the log and the digest
+            alert.once(key, [_("{project}: its notes have not been tidied up for {n} nights: the run fails ({log} says "
+                               "why). The notes are kept and wait", project=proj, n=nights, log=LOG)],
+                       _("{project}: its notes are tidied up again", project=proj), ids=["failed"])
+        elif not nights and key in alert.open_keys(key):
+            alert.once(key, [], _("{project}: its notes are tidied up again", project=proj), ids=[])
+    except Exception as e:   # a broken alert doesn't stop the run
+        log(f"{proj}: the alert was not sent: {e!r}")
+
+
+def failed_section() -> str:
+    """The digest's section on tonight's failed projects ("" when none failed)."""
+    try:
+        rec = json.loads(FAILED.read_text())
+    except (OSError, ValueError):
+        return ""
+    rows = [f"- {proj}: {r['error']}" for proj, r in sorted(rec.items()) if TODAY in r.get("days", [])]
+    return "## " + _("Not tidied up tonight (the notes wait for the next night)") + "\n\n" + "\n".join(rows) if rows else ""
+
+
 def process(proj: str, d: pathlib.Path, handoffs: list[dict], digest: list[str]) -> None:
     import alert
     key, problems = f"memory-copy-blocked:{proj}", []
@@ -850,6 +894,7 @@ def _process(proj: str, d: pathlib.Path, handoffs: list[dict], digest: list[str]
     nums = " ".join(f"#{jstr(h.get('handoff_id'))}" for h in mine)
     if head == last and not ids:
         log(f"{proj}: no new commits, skip")
+        failed_call(proj, None)
         return
 
     changed, rng = "", ""
@@ -860,6 +905,7 @@ def _process(proj: str, d: pathlib.Path, handoffs: list[dict], digest: list[str]
     if not changed and not ids:
         log(f"{proj}: no memory/ changes in range {rng}")
         ckpt.write_text(head + "\n")
+        failed_call(proj, None)
         return
 
     if changed:
@@ -904,6 +950,7 @@ def _process(proj: str, d: pathlib.Path, handoffs: list[dict], digest: list[str]
             run(["git", "-C", str(d), "clean", "-fdq"])
         log(_("{project}: the model call failed ({error}); the copy is restored and the checkpoint not advanced",
               project=proj, error=(obj or {}).get("llm_error") or f"exit {rc}"))
+        failed_call(proj, str((obj or {}).get("llm_error") or f"exit {rc}"))
         return
     if (cost := add_cost(obj)):
         log(f"{proj}: call cost ${cost} (model: {used_model(obj)})")
@@ -989,8 +1036,11 @@ def _process(proj: str, d: pathlib.Path, handoffs: list[dict], digest: list[str]
     # do not advance the checkpoint, and run the same range next time
     if (reported == "true" and actually != "true") or stray or no_output:
         log(_("{project}: this result is not trustworthy; the checkpoint is not advanced, retrying next time", project=proj))
+        failed_call(proj, _("the model's result can't be trusted (no structured answer, files it may not touch, or an update it "
+                            "reported but didn't make)"))
         return
     ckpt.write_text(new_sha + "\n")
+    failed_call(proj, None)
 
     if ids:
         r = run([PY, str(HUB / "bin" / "hubbus"), "done", *ids, "--note",
@@ -1085,6 +1135,7 @@ def main() -> int:
         # no project summaries today: drop this section (in case an earlier run the same day wrote one)
         hublib.digest_append("projects", "")
         log("nothing to digest today")
+    hublib.digest_append("librarian-failed", failed_section())   # last: index.md is made from what was tidied up
     log(f"=== librarian run end (total cost today: ${f'{total_cost:.6f}' if cost_added else '0'}) ===")
     return 0
 

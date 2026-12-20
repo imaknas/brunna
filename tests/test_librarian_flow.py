@@ -392,6 +392,12 @@ class InCharge(unittest.TestCase):
         self.assertNotIn("<!-- shadow", (env.tmp / "copies" / "p1" / "STATE.md").read_text())
         self.assertFalse(env.ckpt_at_head("p1"))
         self.assertIn(zh("the edit list is invalid: {error}", error=""), log)
+        # and said in the digest, with the first of the nights it failed kept
+        digest = next((env.hub / "digest").glob("*.md")).read_text()
+        self.assertIn(zh("Not tidied up tonight (the notes wait for the next night)"), digest)
+        self.assertIn("- p1: ", digest)
+        failed = json.loads((env.hub / ".state" / "librarian-failed.json").read_text())
+        self.assertEqual((list(failed), failed["p1"]["days"]), (["p1"], [TODAY]))
         # the format fix by edit list
         st = (env.tmp / "copies" / "pdang" / "STATE.md").read_text()
         self.assertNotIn("- [ ] " + F["untagged"] + "\n", st)

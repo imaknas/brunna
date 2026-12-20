@@ -10,6 +10,7 @@ import pathlib
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("librarian", ROOT / "bin" / "librarian.py")
@@ -48,6 +49,64 @@ class Handoffs(unittest.TestCase):
     def test_empty_quote_is_still_shown_like_jq(self):
         self.assertIn("own words: ", lib.handoff_text({"effect": "x", "fact": "f", "quote": "", "why": "w", "ts": "t"}))
         self.assertNotIn("own words", lib.handoff_text({"effect": "x", "fact": "f", "quote": None, "why": "w", "ts": "t"}))
+
+
+class FailedNights(unittest.TestCase):
+    """A project whose model call fails: the digest says tonight's, an alert from the second night in a row, until it works."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.sent, self.open, self.down = [], set(), False
+
+        def once(key, problems, ok_text, ids=None):
+            self.sent.append((key, len(problems)))
+            if self.down:
+                return False
+            (self.open.add if problems else self.open.discard)(key)
+            return True
+        import alert
+        for target, name, value in ((lib, "FAILED", pathlib.Path(d.name) / "failed.json"), (lib, "log", lambda m: None),
+                                    (alert, "once", once), (alert, "open_keys", lambda prefix: set(self.open))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def night(self, day, error):
+        with mock.patch.object(lib, "TODAY", day):
+            lib.failed_call("p", error)
+            return lib.failed_section()
+
+    def test_the_second_night_alerts_and_a_night_that_works_ends_it(self):
+        self.assertIn("- p: bad list", self.night("2026-01-01", "bad list"))
+        self.night("2026-01-01", "again")   # a second run the same day is the same night
+        self.assertEqual(self.sent, [])
+        self.night("2026-01-02", "bad list")
+        self.assertEqual(self.sent, [("librarian-failed:p", 1)])
+        self.assertEqual(self.night("2026-01-03", None), "")
+        self.assertEqual(self.sent[1:], [("librarian-failed:p", 0)])
+        self.night("2026-01-04", "bad list")
+        self.assertEqual(len(self.sent), 2, "counted afresh")
+
+    def test_a_close_that_didnt_go_is_tried_again(self):
+        self.night("2026-01-01", "x")
+        self.night("2026-01-02", "x")
+        self.down = True
+        self.night("2026-01-03", None)
+        self.down = False
+        self.night("2026-01-04", None)
+        self.assertEqual(self.open, set())
+
+    def test_one_bad_night_sends_nothing(self):
+        self.night("2026-01-01", "x")
+        self.night("2026-01-02", None)
+        self.night("2026-01-03", None)
+        self.assertEqual(self.sent, [])
+
+    def test_the_alert_goes_to_the_platforms_agents_first(self):
+        import alert
+        import hubconf
+        self.assertEqual(alert.route("librarian-failed:p"), hubconf.hub_project())
 
 
 class Dangling(unittest.TestCase):

@@ -193,6 +193,13 @@ summary p0
 summary phand
 <!-- digest:projects:end -->
 
+<!-- digest:librarian-failed:begin -->
+## 今晚沒有整理(筆記留到下一晚)
+
+- p2: 模型的結果不能採信(沒有結構化的回答、動了不該動的檔案,或說有更新其實沒有)
+- p3: 模型的結果不能採信(沒有結構化的回答、動了不該動的檔案,或說有更新其實沒有)
+<!-- digest:librarian-failed:end -->
+
 === done notes
 h1: librarian 套用進 STATE.md(<TODAY>,見 review-log)
 h2: librarian 套用進 STATE.md(<TODAY>,見 review-log)

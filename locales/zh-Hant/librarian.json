@@ -43,5 +43,9 @@
  "{project}: nothing more is written in the memory copy {path} ({why}); the checkpoint is not advanced, left for the next night": "{project}:記憶副本 {path} 不再寫任何東西({why});檢查點不前進,留到下一晚",
  "{project}: its notes are not tidied up: the librarian can't write in the memory copy {path} ({why})": "{project}:它的筆記沒有整理:librarian 沒辦法寫記憶副本 {path}({why})",
  "{project}: the librarian can write in its memory copy again": "{project}:librarian 又可以寫它的記憶副本了",
- "{project}: not now: {reason}; the checkpoint stays, the notes wait": "{project}:現在不行:{reason};checkpoint 不動,筆記等著"
+ "{project}: not now: {reason}; the checkpoint stays, the notes wait": "{project}:現在不行:{reason};checkpoint 不動,筆記等著",
+ "{project}: its notes are tidied up again": "{project}:筆記又有整理了",
+ "Not tidied up tonight (the notes wait for the next night)": "今晚沒有整理(筆記留到下一晚)",
+ "{project}: its notes have not been tidied up for {n} nights: the run fails ({log} says why). The notes are kept and wait": "{project}:筆記已經 {n} 個晚上沒有整理,因為整理一直失敗(原因在 {log})。筆記都還在,等著整理",
+ "the model's result can't be trusted (no structured answer, files it may not touch, or an update it reported but didn't make)": "模型的結果不能採信(沒有結構化的回答、動了不該動的檔案,或說有更新其實沒有)"
 }
