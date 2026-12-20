@@ -321,6 +321,49 @@ class TomlWriter(unittest.TestCase):
                 runtime_codex.set_trust(text, {self.K: "sha256:1"})
 
 
+class McpApproval(unittest.TestCase):
+    """The approval of the platform's own MCP server in the user's config (registering it, on the owner's yes)."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.cfg = pathlib.Path(d.name).resolve() / "config.toml"
+        p = mock.patch.object(runtime_codex, "codex_home", lambda: self.cfg.parent)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_it_is_set_once_and_the_rest_kept(self):
+        text = '# mine\nmodel = "x"\n\n[mcp_servers.brunna]  # added\ncommand = "/b"\nargs = ["mcp"]\n\n[mcp_servers.other]\ncommand = "/o"\n'
+        self.cfg.write_text(text)
+        self.assertEqual((runtime_codex.mcp_approval("brunna"), runtime_codex.mcp_approval("none")), ("", None))
+        runtime_codex.mcp_approve("brunna")
+        line = 'default_tools_approval_mode = "approve"\n'
+        self.assertEqual(self.cfg.read_text(), text.replace("# added\n", "# added\n" + line))
+        runtime_codex.mcp_approve("brunna")
+        self.assertEqual(self.cfg.read_text().count(line), 1)
+        self.assertEqual(runtime_codex.mcp_approval("other"), "")
+
+    def test_the_mode_the_owner_set_stays(self):
+        text = '[mcp_servers."brunna"]\ncommand = "/b"\ndefault_tools_approval_mode = "prompt"\n'
+        self.cfg.write_text(text)
+        runtime_codex.mcp_approve("brunna")
+        self.assertEqual(self.cfg.read_text(), text)
+
+    def test_a_form_it_doesnt_edit_or_no_such_server_is_refused_unwritten(self):
+        for text in ('mcp_servers.brunna.command = "/b"\n', '[mcp_servers]\nbrunna = { command = "/b" }\n', ""):
+            self.cfg.write_text(text)
+            with self.subTest(text=text), self.assertRaises(runtime_codex.Refused):
+                runtime_codex.mcp_approve("brunna")
+            self.assertEqual(self.cfg.read_text(), text)
+
+    def test_a_header_inside_a_multiline_string_changes_nothing(self):
+        text = 'note = """\n[mcp_servers.brunna]\n"""\n[mcp_servers.brunna]\ncommand = "/b"\n'
+        self.cfg.write_text(text)
+        with self.assertRaises(runtime_codex.Refused):
+            runtime_codex.mcp_approve("brunna")
+        self.assertEqual(self.cfg.read_text(), text)
+
+
 class NothingInstallsItForTheOwner(unittest.TestCase):
     def test_only_the_owners_command_calls_the_install(self):
         import re

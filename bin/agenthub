@@ -975,16 +975,40 @@ def offer_mcp_registration(presets: dict[str, dict]) -> None:
     if not tools:
         return
     labels = ", ".join(info["label"] for _n, info in tools)
-    if not UI().consent("register_mcp", _("Let your AI apps ({tools}) use brunna in every folder? This adds "
-                                          "brunna to their tools for your user account (as an MCP server).",
-                                          tools=labels)):
+    ask = _("Let your AI apps ({tools}) use brunna in every folder? This adds "
+            "brunna to their tools for your user account (as an MCP server).", tools=labels)
+    # a tool that asks before every call of a server's tools unless its settings say otherwise, and refuses them where it
+    # can't ask: the same yes covers that setting, so it says so
+    unasked = {n: approve for n, _info in tools if callable(approve := getattr(mcp_adapter(n), "mcp_approve", None))}
+    if unasked:
+        ask += " " + _("In {tools}, brunna's tools (reading and sending letters, notes, questions to you) then run without "
+                       "asking you each time.", tools=", ".join(info["label"] for n, info in tools if n in unasked))
+    if not UI().consent("register_mcp", ask):
         print(_("Not registered. Later: brunna init --register-mcp"))
         return
-    for _n, info in tools:
-        argv = mcp_argv(info["mcp_register"])
+    for n, info in tools:
+        argv, server = mcp_argv(info["mcp_register"]), names.current("cli")
+        try:   # a mode the owner set stays, though registering again writes the entry anew
+            had = mcp_adapter(n).mcp_approval(server) if n in unasked else None
+        except ValueError as e:
+            print(_("registering in {tool} failed: {error}", tool=info["label"], error=str(e)[:200]))
+            continue
         r = subprocess.run(argv, env=agent_env(info), capture_output=True, text=True)
-        print(_("✓ registered in {tool}", tool=info["label"]) if r.returncode == 0 else
-              _("registering in {tool} failed: {error}", tool=info["label"], error=(r.stderr or r.stdout).strip()[:200]))
+        if r.returncode != 0:
+            print(_("registering in {tool} failed: {error}", tool=info["label"], error=(r.stderr or r.stdout).strip()[:200]))
+            continue
+        print(_("✓ registered in {tool}", tool=info["label"]))
+        if n in unasked:
+            try:
+                unasked[n](server, had or "approve")
+            except Exception as e:   # registered all the same: said, and doctor says it until it is set
+                print(_("{tool} still asks before each of brunna's tools: {error}", tool=info["label"], error=str(e)[:200]))
+
+
+def mcp_adapter(name: str):
+    """The runtime adapter of a preset's name, or None (a preset of a module with no adapter)."""
+    import runtime_ports
+    return runtime_ports._module(name) if name in runtime_ports.RUNTIMES else None
 
 
 def set_agent(choice: str, args: dict) -> int:
@@ -1849,6 +1873,15 @@ def doctor_user_settings_of(add, name, mod) -> None:
         add("warn", _("{runtime}: {why}", runtime=name, why=why),
             _("brunna user-settings --install --runtime {runtime} (a setting for your user: only you run it)",
               runtime=name))
+    asks = getattr(mod, "mcp_approval", None)
+    try:
+        unset = callable(asks) and asks(names.current("cli")) == ""   # registered, and how to ask left to the tool
+    except ValueError:   # its config can't be read: its own rows say so
+        unset = False
+    if unset:
+        add("info", _("{runtime}: it asks before each of brunna's tools, and where it can't ask (codex exec) it refuses them, "
+                      "so a session there reads no letters through them", runtime=name),
+            _("brunna init --register-mcp (it asks you first)"))
     notes = getattr(mod, "doctor_notes", None)   # the runtime's own rows (Codex: an administrator's layer, its login store)
     try:
         rows = notes() if callable(notes) else []

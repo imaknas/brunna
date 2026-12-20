@@ -3294,6 +3294,64 @@ def _set_trust(text: str, entries: dict[str, str]) -> str:
     return out
 
 
+APPROVAL_KEY = "default_tools_approval_mode"
+
+
+def mcp_approval(server: str) -> str | None:
+    """How the user's config has Codex ask before the tools of this MCP server: the mode it sets, "" when the server is
+    there and sets none (Codex asks, and `codex exec`, which can't, refuses: measured 12-20), None when the server isn't
+    there. ValueError when the config can't be read."""
+    servers = _toml_file(codex_home() / "config.toml").get("mcp_servers")
+    s = servers.get(server) if isinstance(servers, dict) else None
+    return str(s.get(APPROVAL_KEY) or "") if isinstance(s, dict) else None
+
+
+def set_mcp_approval(text: str, server: str, mode: str) -> str:
+    """config.toml's text with [mcp_servers.<server>] default_tools_approval_mode = mode where that table sets none. The rest
+    is kept byte for byte and the result checked (as set_trust). Refused for a form this writer doesn't edit."""
+    import copy
+    import tomllib
+    import user_file
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(_("config.toml doesn't parse ({error})", error=e)) from e
+    header = re.compile(r"\s*\[\s*mcp_servers\s*\.\s*(?:%s|%s)\s*\]\s*(?:#.*)?$" % (re.escape(server), re.escape(_toml_string(server))))
+    lines = text.splitlines(keepends=True)
+    at = next((i for i, line in enumerate(lines) if header.match(line.rstrip("\r\n"))), None)
+    if at is None:
+        raise Refused(_("config.toml sets the MCP server {server} in a form this writer doesn't edit", server=server))
+    nl = user_file.line_end(text)
+    if not lines[at].endswith("\n"):
+        lines[at] += nl
+    lines.insert(at + 1, f"{APPROVAL_KEY} = {_toml_string(mode)}{nl}")
+    out = "".join(lines)
+    expect = copy.deepcopy(before)
+    try:
+        expect["mcp_servers"][server][APPROVAL_KEY] = mode
+        after = tomllib.loads(out)
+    except (KeyError, TypeError, tomllib.TOMLDecodeError) as e:
+        raise Refused(_("config.toml would not parse after the edit ({error})", error=e)) from e
+    if not _same(after, expect):
+        raise Refused(_("config.toml would change more than that server's approval; nothing was written"))
+    return out
+
+
+def mcp_approve(server: str, mode: str = "approve") -> None:
+    """The tools of the platform's own MCP server run without Codex asking each time, in the user's config: only as part of
+    registering it, on the owner's own yes to that (agenthub offer_mcp_registration). A mode already set stays."""
+    cfg = codex_home() / "config.toml"
+    if cfg.is_symlink():
+        raise Refused(_("{file} is a link", file=cfg))
+    if mcp_approval(server):
+        return
+    before = _read(cfg)
+    after = set_mcp_approval(before, server, mode)
+    if _read(cfg) != before:
+        raise Refused(_("{config} changed while this ran", config=cfg))
+    _write(cfg, after)
+
+
 def _read(path: pathlib.Path) -> str:
     """The file's text as it is, line ends included (CRLF stays CRLF); "" when there is none."""
     if not path.exists():

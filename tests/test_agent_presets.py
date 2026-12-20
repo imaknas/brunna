@@ -47,6 +47,25 @@ class Presets(unittest.TestCase):
                 ah.offer_mcp_registration(presets)
             self.assertEqual(run.call_args.args[0], ["x", "mcp", "add", "brunna", "/hub/bin/agenthub", "mcp"])
 
+    def test_a_tool_that_asks_before_each_call_is_told_not_to_by_the_same_yes(self):
+        """Codex refuses a server's tools where it can't ask: the question says so, the yes sets it, a mode the owner set
+        stays, and without a yes nothing is written"""
+        presets = {"codex": {"label": "Codex", "find": ["codex"], "mcp_register": ["codex", "mcp", "add", "{server}", "{cli}"]}}
+        for answer, had, want in (("", None, "approve"), ("", "", "approve"), ("", "prompt", "prompt"), ("n", None, None)):
+            asked, mod = [], mock.Mock()
+            mod.mcp_approval.return_value = had
+            with self.subTest(answer=answer, had=had), mock.patch.object(ah, "agent_found", lambda info: True), \
+                    mock.patch.object(ah.subprocess, "run") as run, mock.patch.object(ah, "cli_command", lambda: ["/hub/x"]), \
+                    mock.patch.object(ah, "mcp_adapter", lambda n: mod), mock.patch.object(ah.sys.stdin, "isatty", lambda: True), \
+                    mock.patch("builtins.input", lambda q: asked.append(q) or answer), \
+                    mock.patch("builtins.print", lambda *a, **k: asked.append(" ".join(map(str, a)))):
+                run.return_value.returncode = 0
+                ah.init_dialogue.use(ah.init_dialogue.Terminal(False))
+                ah.offer_mcp_registration(presets)
+                self.assertIn(ah._("In {tools}, brunna's tools (reading and sending letters, notes, questions to you) then "
+                                   "run without asking you each time.", tools="Codex"), " ".join(asked))
+                self.assertEqual([c.args[1] for c in mod.mcp_approve.call_args_list], [want] if want else [])
+
     def test_offered_agents(self):
         presets = ah.agent_presets()
         self.assertEqual(list(presets)[:2], ["claude", "codex"], "adapters first, then modules")

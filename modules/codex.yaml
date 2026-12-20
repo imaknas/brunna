@@ -30,7 +30,7 @@ runtime_preset:
   # never --yes, an answers file or an agent)
   login_use: "Let Codex make brunna's own decisions with your Codex login? The nightly notes, the first look at a project, the weekly review and your projects' own model calls then run on it and send what they read (notes, README, commit titles) to OpenAI, on your ChatGPT plan, or billed per use if you signed in with an API key (brunna can't tell the cost, so with llm.budget set it makes no decisions). brunna downloads its own checked copy (about 450 MB), checks it every day with about 20 small calls, and raises your own codex to the version it checked. To stop: brunna llm setup"
   # global in ~/.codex/config.toml, shared with the Codex (ChatGPT) desktop app
-  mcp_register: [codex, mcp, add, "{server}", --, "{cli}", mcp]
+  mcp_register: [codex, mcp, add, "{server}", --, "{cli}", mcp]   # + the approval of its tools (runtime_codex.mcp_approve)
   # agenthub uninstall
   mcp_unregister: [codex, mcp, remove, "{server}"]
   settings:

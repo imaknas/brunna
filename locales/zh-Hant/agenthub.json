@@ -482,5 +482,9 @@
  "names: the rollback of the migration left {n} {n:thing|things} to change by hand: {first}": "名稱：遷移的回復留下 {n} 件要手動改的事:{first}",
  "{cli} migrate-names --verify looks for them again": "{cli} migrate-names --verify 會再檢查一次",
  "names: the migration's journal {journal} can't be read: {error}": "名稱：讀不到遷移的紀錄檔 {journal}:{error}",
- "✗ {what} (change it by hand)": "✗ {what}(請手動改)"
+ "✗ {what} (change it by hand)": "✗ {what}(請手動改)",
+ "In {tools}, brunna's tools (reading and sending letters, notes, questions to you) then run without asking you each time.": "之後在 {tools} 裡,brunna 的工具(讀信寄信、記筆記、問你問題)執行時不會每次都先問你。",
+ "{tool} still asks before each of brunna's tools: {error}": "{tool} 用 brunna 的每個工具前還是會先問:{error}",
+ "{runtime}: it asks before each of brunna's tools, and where it can't ask (codex exec) it refuses them, so a session there reads no letters through them": "{runtime}:用 brunna 的每個工具前都會先問,而在不能問的地方(codex exec)就直接拒絕,所以那裡的 session 沒辦法用它們讀信",
+ "brunna init --register-mcp (it asks you first)": "brunna init --register-mcp(會先問你)"
 }

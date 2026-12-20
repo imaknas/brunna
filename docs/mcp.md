@@ -95,6 +95,9 @@ folder, the desktop apps' too, can reach it; it does so only on your yes at the 
 PATH).
 
 - **Codex CLI**: `codex mcp add brunna -- ~/.local/bin/brunna mcp`
+  Codex asks before each tool of a server unless its config says otherwise, and `codex exec` refuses where it can't ask:
+  `brunna init` sets `default_tools_approval_mode = "approve"` under `[mcp_servers.brunna]` in `~/.codex/config.toml` with
+  the same yes (its question says so; a mode you set yourself stays). Registering by hand, add that line yourself
 - **Antigravity CLI**: `agy mcp add brunna ~/.local/bin/brunna mcp`
 - **Claude Code**: the platform already delivers letters into the session with hooks, so there is no need to register;
   if you want to, `claude mcp add brunna -- ~/.local/bin/brunna mcp`
