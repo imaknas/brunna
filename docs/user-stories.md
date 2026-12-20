@@ -11,12 +11,12 @@ model, and most of it needs Claude Code today.
 |---|---|---|---|---|---|
 | Claude Code | yes | yes | yes | yes | yes |
 | Claude Desktop, its Code tab | yes | yes | yes | yes | yes |
-| Codex CLI | yes | at the start | not yet | not yet | your choice |
+| Codex CLI | yes | at the start | not yet | if you agree in `brunna init` | your choice |
 | Codex app | as the CLI; local use isn't measured | as the CLI | not yet | not yet | your choice |
 | Claude Code and Codex | yes, shared | both | Claude Code's sessions | by Claude Code | yes |
 | Copilot, Cursor, another agent with MCP | yes, set up by hand; Copilot isn't tested | no | no | no | your choice |
 
-"Your choice" is `brunna llm setup`: your Codex login, an API key, or a local Ollama. With none, notes stay as they are.
+"Your choice" is `brunna llm setup`: your Codex login (the same yes in `brunna init` covers it), an API key, or a local Ollama. With none, notes stay as they are.
 
 **Only Claude Code.** Enter an Anthropic API key when init asks (optional: without one, the table's last two columns, scheduled agent jobs and folding old notes are off). Connect your projects and work as usual. A session opens with the project's notes and any mail, writes
 notes as it goes, and the rest runs by itself. A session can send a letter to another project, and that project's session is
@@ -27,7 +27,7 @@ woken to handle it.
 folder, so they aren't connected.
 
 **Only Codex.** Run `brunna user-settings --install --runtime codex` once, and letters and notes reminders appear when a session
-opens; the mailbox and the notes are brunna's tools (MCP). Projects you sandbox aren't served in Codex yet, and Codex is never
+opens; the mailbox and the notes are brunna's tools (MCP). Sessions in projects you sandbox aren't served in Codex yet (letters to them are answered, with your yes), and Codex is never
 woken: nothing yet says whether somebody is looking at the thread.
 
 **Claude Code and Codex.** One mailbox and one set of notes per project, whichever you open. Start in Codex, note where you

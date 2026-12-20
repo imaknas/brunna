@@ -34,7 +34,8 @@ night, `brunna llm setup`'s consent question (the provider was written into the 
   `workspace-write` `brunna inbox` still can't open the bus, and now says to use the MCP tools instead of a traceback.
 - **R4, `runtime.default: none` (what the preset writes) turned off more than it must; half fixed 12-20.** Letters are now
   routed to the installed agents' sessions and those woken, with no agent run started. Consolidation stays off under `none`
-  unless `llm.points.consolidate.runtime` names Codex; the preset's default is decided with the next step (below).
+  unless `llm.points.consolidate.runtime` names Codex. The preset writes `codex` on the owner's yes since 12-20
+  (`run-rule-tools.md`, "Step 1 as built").
 - **R5, `runtime.default: codex` was worse than off; fixed 12-20.** Dispatch started an agent `point_refusal` refuses and
   spent the letter's one triage on it. It now asks first (`llm_ready.unsupported`): the letter waits whole for a session, forks
   go on, the reason is logged once. Doctor's table asks whether the runtime takes each feature's points, not only its ports, so
@@ -49,7 +50,8 @@ night, `brunna llm setup`'s consent question (the provider was written into the 
   ends 0: the jobs after it don't depend on every project having gone through.
 - **R8, smaller:** `brunna complete` needs the cap-runner, whose module (`sandbox`) init leaves off; a session can't commit
   under Codex's default sandbox (`.git` read-only) unless it may ask; a Codex-only `todo.md` names a personal assistant.
-- **Still missing by design:** triage of letters nobody takes, unattended agent jobs, `brunna agent`, leases, and the hooks
+- **Triage of letters nobody takes:** built the same day (`run-rule-tools.md`, step 1).
+- **Still missing by design:** unattended agent jobs, `brunna agent`, leases, and the hooks
   and `brunna push` in sandboxed projects.
 
 **The owner's decisions of 12-01** (they replace what the sections below say about D4, D10, D11 and D13): Codex does what
@@ -59,7 +61,8 @@ Claude Code does today.
   is accepted, as Claude Code's is (a Claude Desktop session keeps running unwatched and is woken all the while); if
   waking an unwatched session is ever changed, it changes for Claude Code and Codex together.
 - **D13:** fork and resume are built now, under Claude Code's conditions (a background fork only for a project that isn't
-  sandboxed), without waiting for the fence.
+  sandboxed), without waiting for the fence. Narrowed 12-20 by the owner: a run that never starts in the project's folder, its
+  reading done in the project's own sandbox (`run-rule-tools.md`), serves a sandboxed project too; its sessions still wait.
 - **D10:** Step 4 layer 1's r2 steps 3–5 are built now, as Claude Code's sandboxed sessions' settings are rendered now; what
   it is called follows what Claude Code's are called.
 - **D11:** the owner's Codex login may be used for the measurements Step 1 and Step 2 left (B1 on 0.172, `--output-schema`

@@ -161,7 +161,7 @@ says what is off and why.
 | You use | Notes, mailbox, your list | Runs by itself | Sandboxed projects |
 |---|---|---|---|
 | Claude Code, or Claude Desktop's Code tab | yes | yes | yes |
-| Codex | yes | the nightly notes, if you choose (`brunna llm setup`) | not yet |
+| Codex | yes | letters and the nightly notes, if you agree (`brunna init` asks); agent jobs not yet | letters answered; your sessions not yet |
 | Claude Code and Codex | yes, shared | yes, through Claude Code | in Claude Code |
 | Copilot, Cursor, another agent with MCP | yes, set up by hand; Copilot isn't tested | the nightly notes, with a model of your own | no |
 

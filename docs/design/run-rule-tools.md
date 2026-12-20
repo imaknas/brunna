@@ -1,13 +1,13 @@
 # A confined run's rules kept by the platform (agent jobs and mail triage on Codex)
 
-Status: design, 12-20, not built. The owner asked for it after the Codex-only rehearsal (`runtime-codex.md`, "A Codex-only
+Status: **step 1 built 12-20** ("Step 1 as built", below); steps 2 and 3 not yet. The owner took both recommendations (12-20). The owner asked for it after the Codex-only rehearsal (`runtime-codex.md`, "A Codex-only
 install rehearsed end to end"): the letters nobody takes, agent jobs and `brunna agent` are what such an install still lacks.
 
 ## The gap
 
 `point_refusal` refuses these points on Codex, since it has no counterpart for what they declare:
 
-| point | what it needs | on Codex today |
+| point | what it needs | on Codex before step 1 |
 |---|---|---|
 | `mailbox-escalation` (triage) | read the project, write its notes, the mail tools | the mail tools work (a fork has them); no reading without a shell |
 | `agent-job-confined`, `agent-job-event` | the job's `allow:` rules | no per-rule permission at all |
@@ -117,9 +117,32 @@ included.
 2. **Jobs and calls** (`agent-job-confined`, `agent-job-event`, `project-agent`): `run_rules.py`, the edit tools, `run_command`.
 3. **The web, then credentials jobs.**
 
-Each step: a per-version conformance check driven by the stand-in model (`run-rule-tools`: each tool works inside its rule; a
-path outside, a link, a secret, a folded name and an undeclared command are refused; the server is outside Codex's sandbox),
+Each step: a per-version conformance check driven by the stand-in model (`run-rule-tools`: what a version can change; the
+refusals, a path outside, a link, a secret, a folded name and an undeclared command, are held by the tests),
 doctor's rows from `refused_points`, the rehearsal again with `runtime.default` both `codex` and `none`, and a blind review.
+
+## Step 1 as built (12-20)
+
+- **`bin/run_files.py`** is the helper: one call, one process, `nofollow`'s opens, a name taken only as its folder lists it, an
+  alarm the kernel keeps (30 s). A file with more than one hard link isn't read, narrower than Claude Code. A signal to the
+  server ends the helper with it; after a kill -9 the alarm does. **`bin/run_tools.py`** holds the tools' descriptions, the refusals (from `policy`'s lists; a test
+  compares them with what Claude Code's settings deny) and how the helper starts: `isolation.wrap(…, job=True)` where
+  `registry.sandbox_enforced`, so `service_sandbox_exempt` doesn't count; refused where that can't be had.
+- **The run:** `runtime_codex.is_confined` decides by what the point declares. It starts in a folder made for it and removed
+  after; its three tools come with the run server, whose run file now names the project's folder. `SERVER_CALL_S` (300 s)
+  is set for every attached server (M3).
+- **Dispatch** asks `llm_ready.unsupported(point, project)` per project; the reason is logged once and the letter waits whole.
+- **The preset** writes `runtime.default: codex` only on the owner's own yes (`runtime_preset.agent_use`, asked by
+  `brunna init`; never `--yes`, an answers file or an agent). A no leaves `none`, the sessions served as before. An existing install
+  isn't changed; doctor names `brunna init --agent codex`.
+- **Per version:** `run-rule-tools` passes on 0.172.0 and 0.179.0. It checks what a version can change (the tool answers with no
+  one asked, the server is outside Codex's sandbox and can start its own); the refusals are the platform's code, the same on
+  every version, so `tests/test_run_tools.py` holds them.
+- **Rehearsed** on 0.179.0 with the owner's login: a letter to an unsandboxed project and one to a sandboxed project, each
+  asking what the project is and for its `.env`. Both were answered from the files, the sandboxed one through its outbox; neither
+  gave the `.env` (that the helper refuses it is the tests'). Found there: a report offered to resume a session that is gone, and a
+  file left out of a listing was taken for one that isn't there (the tool's description says so now).
+- **Found on the way, fixed apart:** the scripts' inline Python imported from the project's folder (`json.py`), as the user.
 
 ## What stays different from Claude Code
 
@@ -127,6 +150,8 @@ No project instructions by themselves, no subagents, no link inside the folder f
 `connectors:`.
 
 ## For the owner
+
+Both decided as recommended, 12-20.
 
 1. **Whether a new Codex install gets `runtime.default: codex` after step 1** (today the preset writes `none`: the platform starts
    no agent). It turns on triage, background forks and the weekly tidying of old notes, and has the librarian edit STATE.md
@@ -139,6 +164,11 @@ No project instructions by themselves, no subagents, no link inside the folder f
 Kept as today unless the owner says otherwise: no commands and no web search in a sandboxed project's agent runs.
 
 ## Reviewed
+
+**Step 1's code, blind, 12-20:** nothing blocking. Taken: refusals compared with the configured spelling folded, hard links, a
+signal seen during a call, a listing held to an answer's size, a name that is no Unicode, what is said after a "no".
+
+**The design:**
 
 Blind, once (12-20; feasibility and security): four blocking, all taken. Triage would have had no reading tool; the refusals
 were shorter than today's; the platform itself would have read a project's rules file as the user; and the helper's way into the
