@@ -29,7 +29,7 @@ rec = {"argv": sys.argv[1:], "env": {k: os.environ.get(k) for k in
        ("LLM_AUTH", "AGENT_JOB_ALLOW", "AGENT_JOB_POINT", "CLAUDE_CODE_OAUTH_TOKEN")}, "cwd": os.getcwd()}
 pathlib = __import__("pathlib")
 pathlib.Path(os.environ["RECORD_TO"]).write_text(json.dumps(rec))
-print(json.dumps({"result": "fine", "session_id": "s-1", "num_turns": 1, "duration_ms": 1000}))
+print(os.environ.get("RECORDER_SAYS") or json.dumps({"result": "fine", "session_id": "s-1", "num_turns": 1, "duration_ms": 1000}))
 """
 # event jobs: the prompt is rebuilt with the events; the fake only copies it
 EVENTS = """import shutil, sys
@@ -71,10 +71,21 @@ class RunAgentJobArgs(unittest.TestCase):
         self.assertFalse((self.tmp / "planted").exists())
         self.assertEqual(json.loads((self.hub / ".state" / "agent-jobs" / "job-a" / "status.json").read_text())["state"], "ok")
 
-    def run_job(self, *args, **env) -> dict:
+    def test_the_report_names_no_session_that_is_gone(self):
+        for said, resumes in (({"session_id": "s-1", "num_turns": 1}, True), ({"session_id": "t-1", "num_turns": None, "resumable": False}, False),
+                              ({"session_id": None, "is_error": True}, False)):
+            self.run_job("job-a", str(self.tmp / "ws"), rc=int(bool(said.get("is_error"))),
+                         RECORDER_SAYS=json.dumps({"result": "fine", **said}))
+            out = self.hub / ".state" / "agent-jobs" / "job-a"
+            text = max(out.glob("2*.md"), key=lambda f: f.stat().st_mtime).read_text()
+            self.assertIn(said["session_id"] or "session: -", text)
+            self.assertNotIn("None", text)
+            self.assertEqual("--resume" in text, resumes)
+
+    def run_job(self, *args, rc=0, **env) -> dict:
         r = subprocess.run([BASH, str(self.hub / "bin" / "run-agent-job.sh"), *args],
                            env={**self.env, **env}, capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.returncode, rc, r.stderr)
         return json.loads(self.record.read_text())
 
     def test_default_job_is_sealed_from_ambient_mcp(self):

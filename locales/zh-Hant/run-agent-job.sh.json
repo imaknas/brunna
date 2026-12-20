@@ -9,5 +9,6 @@
  "(to continue the discussion: on the hub machine, cd {cwd} && claude --resume {session})": "(接著討論:在 hub 主機上 cd {cwd} && claude --resume {session})",
  "the run could not be started in the background": "無法在背景啟動",
  "run-agent-job: {name}: {error}": "run-agent-job:{name}:{error}",
- "run-agent-job: {name}: not a job name": "run-agent-job:{name}:不是 job 名稱"
+ "run-agent-job: {name}: not a job name": "run-agent-job:{name}:不是 job 名稱",
+ "job: {name} · workdir: {cwd} · session: {session} · {minutes} min": "job: {name} · 工作目錄: {cwd} · session: {session} · {minutes} 分鐘"
 }

@@ -6263,7 +6263,7 @@ def run(task):
             structured = None
     return TaskResult(True, text=got["text"], structured_output=structured, session_id=got.get("thread"),
                       stop="end", runtime_version=version, input_tokens=tin, output_tokens=tout,
-                      cache_read_tokens=cached, notes=notes)
+                      cache_read_tokens=cached, notes=notes, resumable=False)   # its home is thrown away
 
 
 # ---------- auth (runtime_ports' auth port) ----------

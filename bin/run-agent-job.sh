@@ -156,9 +156,9 @@ rc=$?
 
 # the report's footer is written below (owner-facing text, in the UI language); this step leaves its values in .footer
 rm -f "$OUT/.footer"
-"$HUB/bin/py" -I - "$raw" "$report" "$OUT/.footer" "$(hub_msg "claude printed no JSON")" <<'PY' >"$OUT/.parsed" 2>&1
+"$HUB/bin/py" -I - "$raw" "$report" "$OUT/.footer" "$(hub_msg "claude printed no JSON")" "$SECONDS" <<'PY' >"$OUT/.parsed" 2>&1
 import json, sys
-raw, report, footer, no_json = sys.argv[1:]
+raw, report, footer, no_json, took = sys.argv[1:]
 try:
     d = json.loads(open(raw).read())
 except ValueError:
@@ -168,7 +168,9 @@ result = (d.get("result") or "").strip()
 with open(report, "w") as f:
     f.write(result + "\n\n---\n")
 with open(footer, "w") as f:
-    f.write(f"{d.get('session_id')}\n{d.get('num_turns')}\n{round((d.get('duration_ms') or 0) / 60000, 1)}\n")
+    turns = d.get("num_turns")   # not every tool counts them, nor keeps the run's session
+    ms = d.get("duration_ms") or int(took) * 1000
+    f.write(f"{d.get('session_id') or '-'}\n{'' if turns is None else turns}\n{round(ms / 60000, 1)}\n{'yes' if d.get('session_id') and d.get('resumable') is not False else ''}\n")
 print(f"session_id={d.get('session_id', '')}")
 print(f"notify={'yes' if result.startswith('🔔') else 'no'}")
 print(f"summary={result.splitlines()[0][:200] if result else ''}")
@@ -177,10 +179,15 @@ if d.get("is_error"):
     print("error=" + " ".join(str(d.get("llm_error") or d.get("subtype", "is_error")).split())[:300])
 PY
 if [ -f "$OUT/.footer" ]; then
-  { read -r sid; read -r turns; read -r minutes; } <"$OUT/.footer"
-  { hub_say "job: {name} · workdir: {cwd} · session: {session} · {turns} {turns:turn|turns} · {minutes} min" \
-      name="$NAME" cwd="$CWD" session="$sid" turns="$turns" minutes="$minutes"
-    hub_say "(to continue the discussion: on the hub machine, cd {cwd} && claude --resume {session})" cwd="$CWD" session="$sid"
+  { read -r sid; read -r turns; read -r minutes; read -r resumable; } <"$OUT/.footer"
+  { if [ -n "$turns" ]; then
+      hub_say "job: {name} · workdir: {cwd} · session: {session} · {turns} {turns:turn|turns} · {minutes} min" \
+        name="$NAME" cwd="$CWD" session="$sid" turns="$turns" minutes="$minutes"
+    else
+      hub_say "job: {name} · workdir: {cwd} · session: {session} · {minutes} min" \
+        name="$NAME" cwd="$CWD" session="$sid" minutes="$minutes"
+    fi
+    [ -z "$resumable" ] || hub_say "(to continue the discussion: on the hub machine, cd {cwd} && claude --resume {session})" cwd="$CWD" session="$sid"
   } >>"$report"
   rm -f "$OUT/.footer"
 fi

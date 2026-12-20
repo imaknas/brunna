@@ -1109,6 +1109,7 @@ class TaskResult(NamedTuple):
     refused: str = ""                    # the service refused the login (its status, in fixed words): never the run's own text
     cache_read_tokens: int | None = None   # the part of input_tokens read from a cache / written to one, when the tool
     cache_write_tokens: int | None = None  # says (docs/design/provider-batch.md 0b)
+    resumable: bool = True               # False: the run's session isn't kept, so nobody can go on with it
     notes: tuple = ()                    # what the run wants said that is no error (a protection it kept, and why)
 
 
