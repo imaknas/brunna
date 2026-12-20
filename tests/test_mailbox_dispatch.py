@@ -726,6 +726,52 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class DispatchOurs(Dispatch):
+    """The platform's own tick (no runtime handed in): what its runtime can't run is never started."""
+
+    def ours(self, default, refused=(), installed=("codex",)):
+        import llm_ready
+        import runtime_ports
+        logged = []
+        self.m.log_once = lambda key, msg: logged.append((key, msg))
+        with unittest.mock.patch.object(runtime_ports, "default_name", lambda: default), \
+                unittest.mock.patch.object(runtime_ports, "installed", lambda: list(installed)), \
+                unittest.mock.patch.object(runtime_ports, "load", unittest.mock.Mock(
+                    side_effect=runtime_ports.Unsupported("no agent") if default == "none" else None)), \
+                unittest.mock.patch.object(runtime_ports, "Sessions", lambda: self.rt), \
+                unittest.mock.patch.object(llm_ready, "unsupported", lambda p: "can't" if p in refused else None):
+            return self.m.dispatch(self.c), dict(logged)
+
+    def test_a_letter_its_agent_cant_take_waits_unspent(self):
+        self.send("m1", "proj", "request", minutes_ago=30)
+        left, logged = self.ours("codex", ("mailbox-escalation",))
+        self.assertEqual((left, self.handled), (1, []))
+        self.assertIn("can't", logged["dispatch-no-triage"])
+        self.assertFalse(self.m.has_via(self.c, "m1", "triage"), "nothing spent: one that can take it later does")
+        said = "SELECT COUNT(*) FROM events WHERE id='m1:received'"
+        self.assertEqual(self.c.execute(said).fetchone()[0], 1, "its sender hears that it waits")
+        self.ours("codex", ("mailbox-escalation",))
+        self.assertEqual(self.c.execute(said).fetchone()[0], 1, "once")
+        self.assertEqual(self.ours("codex")[1]["dispatch-no-triage"], "")
+        self.assertEqual(self.handled, [("proj", ["m1"])])
+
+    def test_a_fork_still_answers_where_triage_is_refused(self):
+        self.seen("S1", minutes_ago=600)
+        self.rt.tokens["S1"] = 1_000
+        self.send("m1", "proj", "question", to_session="S1", minutes_ago=10)
+        self.ours("codex", ("mailbox-escalation",))
+        self.assertEqual((self.resumed, self.handled), ([("m1", "S1")], []))
+
+    def test_with_no_agent_an_installed_ones_sessions_still_get_their_letters(self):
+        """runtime.default none with a coding agent installed: letters are routed to its sessions; no run starts"""
+        self.send("m1", "proj", "request", minutes_ago=30)
+        with unittest.mock.patch.object(self.rt, "live_sessions", wraps=self.rt.live_sessions) as asked:
+            self.assertEqual(self.ours("none")[0], 1)
+        asked.assert_called()
+        self.assertEqual((self.handled, self.resumed), ([], []))
+        self.assertEqual(self.ours("none", installed=("none",))[0], 0)
+
+
 class DispatchWithoutAgent(Dispatch):
     """No coding agent (runtime.default: none): no agent dispatched, the letter stays, the reason logged once."""
 

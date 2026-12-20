@@ -48,5 +48,6 @@
  "its adapter doesn't say whether the tool trusts the platform's hooks (user_untrusted): not supported": "它的 adapter 沒說這個工具是否信任平台的 hooks(user_untrusted):不支援",
  "{point} works in a branch call's export, and runtime {name} can't run there; pin the call to a runtime that can (llm.points.<project>/<call>.runtime)": "{point} 在 branch 呼叫的 export 裡工作，而 runtime {name} 不能在那裡跑；把這個呼叫 pin 到能跑的 runtime(llm.points.<project>/<call>.runtime)",
  "runtime {name} can't run one command under a run's profile": "runtime {name} 不能在 run 的 profile 下跑單一命令",
- "way to run one command under a branch call's profile": "在 branch 呼叫的 profile 下跑單一命令的方式"
+ "way to run one command under a branch call's profile": "在 branch 呼叫的 profile 下跑單一命令的方式",
+ "way to run {points}": "執行 {points} 的方法"
 }

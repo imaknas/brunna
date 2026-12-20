@@ -298,5 +298,7 @@
  "this project should not be findable": "這個專案不要被找到",
  "pick up the answer to an earlier request": "拿之前那個請求的回答",
  "hubbus: cannot write the request into {project}'s folder ({e})": "hubbus:沒辦法把請求寫進 {project} 的資料夾({e})",
- "cannot tell which sessions are being answered in the background: {e!r}": "看不出哪些 session 正在背景被回信:{e!r}"
+ "cannot tell which sessions are being answered in the background: {e!r}": "看不出哪些 session 正在背景被回信:{e!r}",
+ "letters no session takes wait for one: the platform's agent can't handle them ({e})": "沒有 session 接手的信會留著等 session,因為平台的 agent 處理不了({e})",
+ "hubbus: can't open the mailbox {db} from here. In an agent's sandbox, use brunna's MCP tools instead (inbox, send, done…: brunna init --register-mcp adds them)": "hubbus:從這裡打不開信箱 {db}。在 agent 的沙盒裡請改用 brunna 的 MCP 工具(inbox、send、done…;用 brunna init --register-mcp 加上)"
 }

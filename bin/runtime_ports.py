@@ -716,6 +716,32 @@ def features(providers: bool | None = None, propose: bool | None = None) -> tupl
     )
 
 
+def feature_points(propose: bool | None = None) -> dict[str, tuple[str, ...]]:
+    """{a features() row: the agent-shaped judgment points it starts}, for the rows that start any: a runtime with the ports may
+    still refuse the point (its optional point_refusal; Codex runs only some), which turns the row off too. Keyed by the
+    row's label, the order features() lists them in."""
+    if propose is None:
+        propose = _feature_settings()[1]
+    rows = [f for f, _need in features(propose=propose)]
+    return {rows[1]: ("consolidate",),
+            rows[2]: ("mailbox-propose" if propose else "mailbox-escalation",),
+            rows[3]: ("agent-job-confined", "agent-job-event"),
+            rows[4]: (RESUME_POINT,),
+            rows[5]: ("lease-session",),
+            rows[-3]: ("agent-job-confined",),
+            rows[-2]: ("project-agent",),
+            rows[-1]: ("agent-job-confined",)}
+
+
+def refused_points(name: str | None, points) -> list[str]:
+    """Those of the points this runtime says it doesn't run (its optional point_refusal)."""
+    refusal = getattr(_module(name or default_name()), "point_refusal", None)
+    if not callable(refusal):
+        return []
+    import llm_ready
+    return [p for p in points if refusal(p, llm_ready.declaration(p))]
+
+
 def __getattr__(name: str):
     if name == "PORT_LABELS":
         return port_labels()
@@ -795,7 +821,13 @@ def feature_gaps(name: str | None = None) -> list[tuple[str, list[str]]]:
     if throwaway_only(name):
         have = have - {"agent"}
         labels["agent"] = _("agent runs outside the platform's throwaway worktree")
-    return [(f, [labels.get(p) or missing_label(name, p) for p in need if p not in have]) for f, need in features()]
+    points, out = feature_points(), []
+    for f, need in features():
+        miss = [labels.get(p) or missing_label(name, p) for p in need if p not in have]
+        if not miss and (refused := refused_points(name, points.get(f, ()))):
+            miss = [_("way to run {points}", points=_(", ").join(refused))]
+        out.append((f, miss))
+    return out
 
 
 PORTS = {

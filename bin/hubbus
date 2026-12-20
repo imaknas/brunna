@@ -2555,6 +2555,15 @@ def received_line(c, r) -> None:
                 project=now_named(r["to_project"]), id=r["id"] if EVENT_ID.match(r["id"]) else "?")})
 
 
+def received_once(c, r) -> None:
+    """received_line in its own transaction, for a letter that waits here every tick."""
+    if c.execute("SELECT 1 FROM events WHERE id=?", (f"{r['id']}:received",)).fetchone():
+        return
+    c.execute("BEGIN IMMEDIATE")
+    received_line(c, r)
+    c.execute("COMMIT")
+
+
 def run_handler(c, proj, ws, rows) -> bool:
     """Triage, the last resort: a headless agent in that project (templates/prompts/mailbox.md, filled by prompts.render;
     judgment point mailbox-escalation) answers what it can and asks the owner the rest. It takes nothing: via triage, once
@@ -3167,12 +3176,16 @@ def end_route(c, r, st, proj, alive) -> bool:
     return same
 
 
+def triage_point() -> str:
+    """The judgment point an agent is given a letter nobody took at (mailbox.handler)."""
+    return "mailbox-propose" if (hubconf.get("mailbox") or {}).get("handler") == "propose" else "mailbox-escalation"
+
+
 def held_runs() -> dict:
     """Why a fork or a triage couldn't start now where runs are billed per use (bin/spending.py): no login, no budget, too little
     of it left. Empty where they aren't. kept: whether a letter was held back this tick for it."""
     import spending
-    triage = "mailbox-propose" if (hubconf.get("mailbox") or {}).get("handler") == "propose" else "mailbox-escalation"
-    kinds = {k: p for k, p in (("triage", triage), ("fork", FORK_POINT)) if spending.terms(p)}
+    kinds = {k: p for k, p in (("triage", triage_point()), ("fork", FORK_POINT)) if spending.terms(p)}
     if not kinds:
         return {}
     return {"kinds": kinds, "kept": None, **{k: spending.blocked(p) for k, p in kinds.items()}}
@@ -3197,7 +3210,8 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
     mailbox-session-first.md "Each tick"). Returns the number of letters still waiting for a hook. wakes: what to send later goes
     here, for a caller that writes the views first; with none it goes now."""
     ours = rt is None
-    no_runs = None   # why the platform can start no agent run now (no checked copy of the tool): routes only
+    no_runs = None   # why the platform can start no agent run now (no agent, no checked copy of it): routes only
+    no_triage = None   # why its agent can't be given letters nobody took (it doesn't run that point): routes and forks only
     if rt is None:
         import runtime_ports  # the runtime is only reached through the interface (Claude Code is one implementation)
         try:
@@ -3206,18 +3220,29 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             runtime_ports.load(ports=("agent", "sessions"), platform_runs=False)
             rt = runtime_ports.Sessions()   # the sessions of every installed runtime, each call routed by its id
         except runtime_ports.Unsupported as e:
-            # no coding agent (runtime.default: none): no agent dispatched, letters stay in the mailbox for a person
-            # (a session opening, or the owner side, sees them); the reason is logged once, not every minute
+            # no coding agent the platform starts (runtime.default: none): no agent dispatched, letters stay in the mailbox
+            # for a person (a session opening, or the owner side, sees them); the reason is logged once, not every minute.
+            # The owner's own sessions, in any installed agent, are still routed their letters and woken
             log_once("dispatch-unsupported", _("mailbox delegation dispatches no agent: {e}", e=e))
-            return 0
-        log_once("dispatch-unsupported", "")
-        try:
-            runtime_ports.load(ports=("agent",))
-        except runtime_ports.NoCheckedCopy as e:
-            no_runs = str(e)
-        # a fork or triage started now would fail and use up the letter's one chance: they wait for a checked copy
-        log_once("dispatch-no-copy", _("mailbox dispatch routes letters to sessions but starts no agent run: {e}", e=no_runs)
-                 if no_runs else "")
+            if not any("sessions" in runtime_ports.capabilities(n) for n in runtime_ports.installed()):
+                return 0
+            rt, no_runs = runtime_ports.Sessions(), str(e)
+        else:
+            log_once("dispatch-unsupported", "")
+            try:
+                runtime_ports.load(ports=("agent",))
+            except runtime_ports.NoCheckedCopy as e:
+                no_runs = str(e)
+            # a fork or triage started now would fail and use up the letter's one chance: they wait for a checked copy
+            log_once("dispatch-no-copy", _("mailbox dispatch routes letters to sessions but starts no agent run: {e}", e=no_runs)
+                     if no_runs else "")
+        if no_runs is None:
+            # an agent that runs only some points (its point_refusal): a triage it refuses would be spent on a run that can
+            # only fail, so the letter waits for a session, whole
+            import llm_ready
+            no_triage = llm_ready.unsupported(triage_point())
+            log_once("dispatch-no-triage", _("letters no session takes wait for one: the platform's agent can't handle them ({e})",
+                                             e=no_triage) if no_triage else "")
     held = held_runs() if ours and no_runs is None else {}
     try:
         live = rt.live_sessions()
@@ -3320,10 +3345,7 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             ready = cands if not cands or t.room(proj) else [s for s in cands if s in t.owed]
             if cands and not ready:
                 # the same word as triage's: it isn't routed, and hooks and triage go on. Once: a flood waits here every tick
-                if not c.execute("SELECT 1 FROM events WHERE id=?", (f"{r['id']}:received",)).fetchone():
-                    c.execute("BEGIN IMMEDIATE")
-                    received_line(c, r)
-                    c.execute("COMMIT")
+                received_once(c, r)
                 log_once(f"daily-wakes-{proj}", _("{project}: {max} {max:wake|wakes} today already; no more routes today (triage and "
                                                   "hooks go on)", project=proj, max=DAILY_WAKES))
             elif cands:
@@ -3364,7 +3386,8 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             fork = sid is not None and sizes[sid] is not None and sizes[sid] <= RESUME_MAX_TOKENS \
                 and runs_today(c, proj) < DAILY_RUNS
             triaged = has_via(c, r["id"], "triage")
-            if triaged and not fork:   # nothing left to start: it waits for a hook or for a fork's chance
+            if (triaged or no_triage) and not fork:   # nothing (left) to start: it waits for a hook or for a fork's chance
+                received_once(c, r)   # the word a triage's start would have given
                 waiting += 1
                 continue
             if platform_rounds(c, thread_chain(c, r)) >= THREAD_MAX_ROUNDS:
@@ -4922,6 +4945,12 @@ def main() -> None:
         cli()
     except Refused as e:
         sys.exit(str(e))
+    except sqlite3.OperationalError as e:
+        if "unable to open database file" not in str(e):
+            raise
+        # an agent's own sandbox (Codex's default one lets a command write only the project's folder)
+        sys.exit(_("hubbus: can't open the mailbox {db} from here. In an agent's sandbox, use brunna's MCP tools instead (inbox, send, "
+                   "done…: brunna init --register-mcp adds them)", db=DB))
 
 
 def cli() -> None:

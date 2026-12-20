@@ -69,6 +69,33 @@ def needs(points, providers: bool) -> set:
     return out
 
 
+class RefusedPoints(unittest.TestCase):
+    """A runtime with the ports may still refuse the point a feature starts (Codex runs only some): the row is off, and says
+    which."""
+
+    def test_the_points_are_the_ones_the_rows_ports_come_from(self):
+        for propose in (False, True):
+            table = runtime_ports.features(providers=False, propose=propose)
+            points = runtime_ports.feature_points(propose)
+            self.assertLessEqual(set(points), {f for f, _n in table})
+            for feat, names in points.items():
+                self.assertLessEqual(set(names), set(POINTS), feat)
+        points = runtime_ports.feature_points(False)
+        table = runtime_ports.features(providers=False, propose=False)
+        for i in (1, 2, 3, 4):
+            self.assertEqual(points[table[i][0]], ROWS[i][0])
+
+    def test_codex_says_what_it_cant_run(self):
+        table = {f: (ok, miss) for f, ok, miss in runtime_ports.feature_table("codex")}
+        rows = [f for f, _n in runtime_ports.features()]
+        self.assertTrue(table[rows[1]][0], "consolidation")
+        self.assertTrue(table[rows[4]][0], "a background fork")
+        for i, point in ((2, "mailbox-escalation"), (3, "agent-job-event"), (AGENT, "project-agent")):
+            self.assertFalse(table[rows[i]][0])
+            self.assertIn(point, table[rows[i]][1])
+        self.assertTrue(all(ok for _f, ok, _m in runtime_ports.feature_table("claude")))
+
+
 class FeatureNeeds(unittest.TestCase):
     def test_rows_ask_for_what_the_points_need(self):
         for providers in (False, True):
