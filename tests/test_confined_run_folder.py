@@ -196,6 +196,35 @@ class RuleCheck(unittest.TestCase):
         with mock.patch.object(registry, "refresh", lambda: {"projects": {}}):
             self.assertTrue(llm.rule_refusal("agent-job-confined", SPEC, runtime_fake, task), "not in the registry")
 
+    def test_a_job_with_no_rules_is_listed_where_nothing_else_holds_it(self):
+        import registry
+        import runtime_claude
+        import runtime_codex
+        import runtime_ports
+        job = {"name": "free", "kind": "agent", "prompt": "x"}
+        index = {"projects": {"p": {"name": "p", "jobs": [job, {**job, "name": "held", "allow": ["Read"]}]},
+                              "s": {"name": "s", "enforce": {"sandbox": True}, "jobs": [job]}}}
+        for rt, want in ((runtime_claude, []), (runtime_codex, ["p/free"])):
+            with mock.patch.object(runtime_ports, "load", lambda *a, rt=rt, **k: rt):
+                out = registry.rules_refused(index)
+            self.assertEqual(sorted(out), want)
+        self.assertIn("allow:", out["p/free"])
+
+    def test_each_job_is_judged_by_the_runtime_its_point_is_pinned_to(self):
+        import registry
+        import runtime_claude
+        import runtime_codex
+        import runtime_ports
+        job = {"kind": "agent", "prompt": "x"}
+        index = {"projects": {"p": {"name": "p", "jobs": [{**job, "name": "free"}, {**job, "name": "web", "allow": ["WebSearch"]}]}}}
+        rts, get = {"claude": runtime_claude, "codex": runtime_codex}, hubconf.get
+        for default, pinned, want in (("codex", "claude", []), ("claude", "codex", ["p/free", "p/web"])):
+            conf = {"llm": {"points": {k: {"runtime": pinned} for k in ("agent-job", "agent-job-confined")}}}
+            with self.subTest(default), mock.patch.object(runtime_ports, "default_name", lambda d=default: d), \
+                    mock.patch.object(runtime_ports, "load", lambda name=None, d=default, **k: rts[name or d]), \
+                    mock.patch.object(hubconf, "get", lambda k, d=None, conf=conf: conf.get(k, get(k, d))):
+                self.assertEqual(sorted(registry.rules_refused(index)), want)
+
     def test_the_registry_lists_what_a_job_would_refuse(self):
         import registry
         index = {"projects": {

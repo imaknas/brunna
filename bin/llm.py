@@ -652,6 +652,19 @@ def mail_tools(spec: dict, env) -> bool:
 RESERVED_SERVERS = tuple(f"{cli}-run" for cli in names.all("cli"))
 
 
+def run_rules_of(spec: dict, env) -> list:
+    """The rules a registry job's or a declared call's run carries (allow_from_env)."""
+    var = spec.get("allow_from_env")
+    return json.loads((env or {}).get(var) or "[]") if var else []
+
+
+def serves_files(rt, task) -> bool:
+    """Whether the runtime has the platform's server do this run's file work and commands (its optional served_run: an agent
+    that can't be held to a run's rules itself; docs/design/run-rule-tools.md)."""
+    served = getattr(rt, "served_run", None)
+    return bool(callable(served) and served(task))
+
+
 def attach_server(point: str, spec: dict, rt, task, run_dir) -> tuple:
     """The platform's MCP server for this run (M2): → (task, None), or (task, why it can't run). The server reads the run's
     values from server.json, written here once the runtime has made the tools final, never from its env or arguments,
@@ -668,7 +681,7 @@ def attach_server(point: str, spec: dict, rt, task, run_dir) -> tuple:
     run_file = pathlib.Path(run_dir) / "server.json"
     server = runtime_ports.ToolServer(id=f"{names.current('cli')}-run", command=sys.executable,
                                       args=(str(hubconf.ROOT / "bin" / "mcp_server.py"), "--run", str(run_file)),
-                                      env=env, tools=tuple(mcp_server.run_tools(spec)))
+                                      env=env, tools=tuple(mcp_server.run_tools(spec)) if mail_tools(spec, task.env) else ())
     if any("$" in x for x in (server.command, *server.args, *env.values())):
         return task, _("{point} did not start: the platform's tool server for it would be given a $ in its command, "
                        "arguments or environment, which the runtime may expand", point=point)
@@ -679,7 +692,7 @@ def attach_server(point: str, spec: dict, rt, task, run_dir) -> tuple:
     if spec.get("letters_env"):
         body["letters"] = run_letters(task.env, spec["letters_env"])
     if any(t in mcp_server.file_tools() for t in tools):   # an agent with no file tools of its own: the run's folder
-        body["folder"] = os.path.realpath(task.cwd or os.getcwd())
+        body.update(folder=os.path.realpath(task.cwd or os.getcwd()), allow=run_rules_of(spec, task.env), limit_s=int(task.timeout_s))
     fd = os.open(run_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(json.dumps(body, ensure_ascii=False))
@@ -853,7 +866,7 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
             print(why, file=sys.stderr)
             return 2
         return fail(key, spec, why)
-    if mail_tools(spec, env):
+    if mail_tools(spec, env) or serves_files(rt, task):
         task, why = attach_server(a.point, spec, rt, task, run_dir)
         if why:
             if getattr(a, "dry_run", False):

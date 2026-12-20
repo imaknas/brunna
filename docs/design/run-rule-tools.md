@@ -1,6 +1,6 @@
 # A confined run's rules kept by the platform (agent jobs and mail triage on Codex)
 
-Status: **step 1 built 12-20** ("Step 1 as built", below); steps 2 and 3 not yet. The owner took both recommendations (12-20). The owner asked for it after the Codex-only rehearsal (`runtime-codex.md`, "A Codex-only
+Status: **steps 1 and 2 built 12-20** ("Step 1 as built", "Step 2 as built", below); step 3 not yet. The owner took both recommendations (12-20). The owner asked for it after the Codex-only rehearsal (`runtime-codex.md`, "A Codex-only
 install rehearsed end to end"): the letters nobody takes, agent jobs and `brunna agent` are what such an install still lacks.
 
 ## The gap
@@ -144,10 +144,33 @@ doctor's rows from `refused_points`, the rehearsal again with `runtime.default` 
   file left out of a listing was taken for one that isn't there (the tool's description says so now).
 - **Found on the way, fixed apart:** the scripts' inline Python imported from the project's folder (`json.py`), as the user.
 
+## Step 2 as built (12-20)
+
+- **`bin/run_rules.py`**: `problems()` is what no confined run may have, moved from `runtime_claude` and asked by both runtimes;
+  `held()` turns the rest into what the server keeps (file patterns, commands) and names each rule it can't keep whole. Reading
+  rules narrow nothing, so there are no `(kind, pattern)` pairs: only writes and commands come out. The web, a service's tools and
+  any unknown tool refuse the run until step 3. Claude Code's arguments and settings for these points are byte for byte as before.
+- **No git folder under another name:** a file named `HEAD`, or anything beside one, is never written: git takes a folder with
+  `HEAD`, `objects` and `refs` for a repo, and its `config` starts commands at the next `git status` there.
+- **Writing** (`run_files.py`): the path must match a rule's pattern whole, in the spelling the folder has; a write is renamed into
+  place and keeps the file's mode. What is never written is `run_tools.unwritten` (the policy's deny list, every runtime's settings
+  folder, and for a text that is anyone's the rules files and `.agent-memory` but its notes); a test writes to every path Claude
+  Code's settings deny and must be refused.
+- **Commands** (`run_tools.Commands`, `bin/run_exec.py`): as designed. The server runs one on a thread, so it reads a cancel and
+  goes on answering. Codex is told to wait a minute longer than the run's own time (`tool_timeout_sec`), so it never gives up on a
+  call the server is still busy with (M3). Output keeps its first 20 kB and last 40 kB. What is left of its process group ends with it; a command the owner's
+  rules name that starts a session of its own (`setsid`) can outlive it, as under Claude Code.
+- **The server** takes a run whose point has no mail only with a folder, and then gives it no mail tool; its file names the run's
+  rules and it reads them again: a tool the rules don't give refuses the run. `served_run` is how a runtime asks for it, so Claude
+  Code never gets it. Triage keeps `note` alone.
+- **Refused, with the reason:** an `agent-job` without `allow:` (`rules_refused` lists it), a sandboxed project's job with
+  `cwd: state`, a credentials job (Codex has no `credential_tools` port yet).
+
 ## What stays different from Claude Code
 
 No project instructions by themselves, no subagents, no link inside the folder followed, no `agent-job` without `allow:`, no
-`connectors:`.
+`connectors:`. A writing rule is read as it is written: `Edit(*.md)` is the top folder's files alone, `Edit(docs)` the file
+`docs`, never what is in it (`docs/**`). A rule with `[`, `{`, `\` or a leading `!` refuses the run.
 
 ## For the owner
 
@@ -167,6 +190,10 @@ Kept as today unless the owner says otherwise: no commands and no web search in 
 
 **Step 1's code, blind, 12-20:** nothing blocking. Taken: refusals compared with the configured spelling folded, hard links, a
 signal seen during a call, a listing held to an answer's size, a name that is no Unicode, what is said after a "no".
+
+**Step 2's code, blind, 12-20:** nothing blocking. Taken: the git folder above, the size of a replacement checked before it is
+made, each job judged by the runtime its point is pinned to, what the consent question says of credentials, `..` in a glued `*`,
+a rule too long to keep, a job's folder by its full path, and the platform's own files in a job's state folder.
 
 **The design:**
 

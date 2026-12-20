@@ -4,7 +4,7 @@ $ agenthub modules
   assistant    Muninn(選用的個人助理):問題對帳、通道租借
 ✓ backup       每晚加密雲端備份 + 每月還原測試
   claude       Claude Code 的登入檢查、headless token 到期提醒
-  codex        你的 Codex 對話會收到平台的信和筆記提醒;你同意的話,brunna 也會用你的 Codex 登入自己啟動 Codex,處理沒有對話接手的信,也做 brunna 自己的判斷(每晚的筆記、每週回顧);agent 工作還是需要別的 agent
+  codex        你的 Codex 對話會收到平台的信和筆記提醒;你同意的話,brunna 也會用你的 Codex 登入自己啟動 Codex,處理沒有對話接手的信、專案宣告了規則的 agent 工作和呼叫,也做 brunna 自己的判斷(每晚的筆記、每週回顧)
   consolidate  每晚把超過 14 天的 memory 日期檔整理進 reference/(在 librarian 之前)(要有 LLM:brunna llm setup)
   container-vm 每 15 分鐘:Colima 裡 30 分鐘沒有 container 在跑就停掉
   mirror       每晚更新 mirror-list.txt 裡每個 repo 的 --mirror clone

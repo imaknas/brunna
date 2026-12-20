@@ -792,24 +792,45 @@ def rules_refused(index: dict) -> dict[str, str]:
             if isinstance(job, dict) and job.get("kind") == "agent" and job.get("allow")]
     agents = [(name, doc, agent, decl) for name, doc in sorted(index["projects"].items())
               for agent, decl in (doc.get("agents") or {}).items() if isinstance(decl, dict) and decl.get("allow")]
-    if not jobs and not agents:
+    # (a sandboxed project's are unconfined_sandboxed's, refused on every runtime)
+    open_jobs = [f"{name}/{job.get('name')}" for name, doc in sorted(index["projects"].items()) if not sandbox_enforced(doc)
+                 for job in doc.get("jobs") or [] if isinstance(job, dict) and job.get("kind") == "agent" and not job.get("allow")]
+    if not jobs and not agents and not open_jobs:
         return {}
     import runtime_ports
-    try:
-        rt = runtime_ports.load(None, ports=("rule_check",))
-    except (runtime_ports.Unsupported, runtime_ports.MissingFunctions, LookupError, ImportError) as e:
-        return {"*": _("the rules of confined agent jobs can't be checked on this runtime, so none of them runs: {why}",
-                       why=e)}
-    # a runtime that has the port for other runs (Codex: a mailbox fork) may still refuse these points whole
-    refusal = getattr(rt, "point_refusal", None)
-    if callable(refusal):
-        import yaml
-        points = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]
-        for point in ("agent-job-confined", "agent-job-event", "project-agent"):
-            if point in points and (why := refusal(point, points[point])):
-                return {"*": _("confined agent jobs don't run on this runtime: {why}", why=why)}
-    out = {}
+    import yaml
+    points = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]
+    loaded, out = {}, {}
+
+    def asked(point: str, key: str | None = None) -> tuple:
+        """(the runtime the owner's pins give this run, its name: None for the default; the adapter, or None; why none)."""
+        own = runtime_ports.call_runtime(point, points.get(point) or {}, key)
+        own = None if own == runtime_ports.default_name() else own
+        if own not in loaded:
+            try:
+                loaded[own] = (runtime_ports.load(own, ports=("rule_check",)), None)
+            except (runtime_ports.Unsupported, runtime_ports.MissingFunctions, LookupError, ImportError) as e:
+                loaded[own] = (None, str(e))
+        rt, why = loaded[own]
+        # a runtime that has the port for other runs (Codex: a mailbox fork) may still refuse this point whole
+        refusal = getattr(rt, "point_refusal", None)
+        if callable(refusal) and point in points and (said := refusal(point, points[point])):
+            return own, None, said
+        return own, rt, why
+    for job in open_jobs:   # what can't load says so elsewhere (no agent at all)
+        own, rt, why = asked("agent-job")
+        if rt is None and loaded[own][0] is not None:
+            out[job] = _("agent job {job} declares no allow:, and this runtime has nothing else to hold it to: it doesn't run until "
+                         "it does", job=job)
     for name, doc, job in jobs:
+        own, rt, why = asked("agent-job-event" if "trigger" in job else "agent-job-confined")
+        if rt is None:
+            if loaded[own][0] is not None:
+                out["*"] = _("confined agent jobs don't run on this runtime: {why}", why=why)
+            else:
+                out["*"] = _("the rules of confined agent jobs can't be checked on this runtime, so none of them runs: {why}",
+                             why=why)
+            continue
         cwd = hubconf.STATE / "agent-jobs" / agent_state_name(name, job) if job.get("cwd") == "state" else None
         # an event job's prompt carries any bus writer's text (agent-job-event: prompt_source untrusted)
         problems = rt.rules_problems(job["allow"], sandboxed=sandbox_enforced(doc), network=list(doc.get("network") or []),
@@ -817,34 +838,25 @@ def rules_refused(index: dict) -> dict[str, str]:
         if problems:
             out[f"{name}/{job.get('name')}"] = _("agent job {job} doesn't run until its allow: changes: {problems}",
                                                  job=f"{name}/{job.get('name')}", problems="; ".join(problems))
-    loaded, agent_spec = {}, None
     for name, doc, agent, decl in agents:
         # a declared agent runs on the runtime the owner pinned it to (runtime_ports.call_runtime), else the default's
-        own = runtime_ports.call_runtime("project-agent", {}, f"{name}/{agent}")
-        art = rt
-        if own and own != runtime_ports.default_name():
-            if own not in loaded:
-                try:
-                    loaded[own] = (runtime_ports.load(own, ports=("rule_check",)), None)
-                except (runtime_ports.Unsupported, runtime_ports.MissingFunctions, LookupError, ImportError) as e:
-                    loaded[own] = (None, str(e))
-                if loaded[own][0] is not None and callable(getattr(loaded[own][0], "point_refusal", None)):
-                    if agent_spec is None:
-                        import yaml
-                        agent_spec = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]["project-agent"]
-                    if (why := loaded[own][0].point_refusal("project-agent", agent_spec)):
-                        loaded[own] = (None, why)
-            art, why = loaded[own]
-            if art is None:
+        own, rt, why = asked("project-agent", f"{name}/{agent}")
+        if rt is None:
+            if own is None:
+                out["*"] = _("confined agent jobs don't run on this runtime: {why}", why=why) if loaded[own][0] is not None else \
+                    _("the rules of confined agent jobs can't be checked on this runtime, so none of them runs: {why}", why=why)
+            else:
                 out[f"{name}/agents.{agent}"] = _("agent call {agent} doesn't run on {runtime}, the runtime it is pinned to: "
                                                   "{why}", agent=f"{name}/{agent}", runtime=own, why=why)
-                continue
+            continue
         # a declared agent runs in the project's folder, loads no tool servers (project-agent), its prompt the project's
-        problems = art.rules_problems(decl["allow"], sandboxed=sandbox_enforced(doc), network=list(doc.get("network") or []),
-                                      untrusted=False, servers=False)
+        problems = rt.rules_problems(decl["allow"], sandboxed=sandbox_enforced(doc), network=list(doc.get("network") or []),
+                                     untrusted=False, servers=False)
         if problems:
             out[f"{name}/agents.{agent}"] = _("agent call {agent} doesn't run until its allow: changes: {problems}",
                                               agent=f"{name}/{agent}", problems="; ".join(problems))
+    if "*" in out and not any(rt is not None for rt, _why in loaded.values()):
+        return out   # nothing can be asked: said once
     for job, why in credential_refusals(index).items():   # a credentials job: its rules against its servers too
         out[job] = f"{out[job]}; {why}" if job in out else why
     return out

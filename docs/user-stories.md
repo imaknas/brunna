@@ -27,7 +27,7 @@ woken to handle it.
 folder, so they aren't connected.
 
 **Only Codex.** Run `brunna user-settings --install --runtime codex` once, and letters and notes reminders appear when a session
-opens; the mailbox and the notes are brunna's tools (MCP). Sessions in projects you sandbox aren't served in Codex yet (letters to them are answered, with your yes), and Codex is never
+opens; the mailbox and the notes are brunna's tools (MCP). Sessions in projects you sandbox aren't served in Codex yet (letters to them are answered and their jobs run, with your yes), and Codex is never
 woken: nothing yet says whether somebody is looking at the thread.
 
 **Claude Code and Codex.** One mailbox and one set of notes per project, whichever you open. Start in Codex, note where you

@@ -50,9 +50,10 @@ night, `brunna llm setup`'s consent question (the provider was written into the 
   ends 0: the jobs after it don't depend on every project having gone through.
 - **R8, smaller:** `brunna complete` needs the cap-runner, whose module (`sandbox`) init leaves off; a session can't commit
   under Codex's default sandbox (`.git` read-only) unless it may ask; a Codex-only `todo.md` names a personal assistant.
-- **Triage of letters nobody takes:** built the same day (`run-rule-tools.md`, step 1).
-- **Still missing by design:** unattended agent jobs, `brunna agent`, leases, and the hooks
-  and `brunna push` in sandboxed projects.
+- **Triage of letters nobody takes, agent jobs with `allow:`, `brunna agent`:** built the same day (`run-rule-tools.md`, steps 1
+  and 2).
+- **Still missing:** jobs that use the web or the platform's credentials (its step 3); by design, agent jobs without `allow:`,
+  leases, and the hooks and `brunna push` in sandboxed projects.
 
 **The owner's decisions of 12-01** (they replace what the sections below say about D4, D10, D11 and D13): Codex does what
 Claude Code does today.

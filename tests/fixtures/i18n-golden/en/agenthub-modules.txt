@@ -4,7 +4,7 @@ $ agenthub modules
   assistant    Muninn, an optional personal assistant: question reconciliation, channel leases
 ✓ backup       Nightly encrypted cloud backup + monthly restore test
   claude       Claude Code login check, headless token expiry reminders
-  codex        your Codex chats get letters and notes reminders from the platform; if you agree, brunna also starts Codex by itself, with your Codex login, for letters no chat takes and for its own decisions (nightly notes, weekly review); agent jobs need another agent
+  codex        your Codex chats get letters and notes reminders from the platform; if you agree, brunna also starts Codex by itself, with your Codex login, for letters no chat takes, the jobs and calls your projects declare with their rules, and its own decisions (nightly notes, weekly review)
   consolidate  Nightly: folds memory date files older than 14 days into reference/ (before the librarian) (needs an LLM: brunna llm setup)
   container-vm Every 15 minutes: stops Colima when no container has run in it for 30 minutes
   mirror       Nightly: updates the --mirror clone of every repo in mirror-list.txt

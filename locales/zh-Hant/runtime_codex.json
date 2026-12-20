@@ -276,5 +276,7 @@
  "the command could not start: {error}": "命令啟動不了:{error}",
  "config.toml sets the MCP server {server} in a form this writer doesn't edit": "config.toml 裡 MCP server {server} 的寫法是這個工具不改的",
  "config.toml would change more than that server's approval; nothing was written": "config.toml 會改到那個 server 的允許設定以外的東西;什麼都沒寫",
- "{point} runs on Codex only with the platform's tools for its project, reading its files and writing its notes": "{point} 在 Codex 上只能用平台給這個專案的工具來跑:讀專案的檔案、寫專案的筆記"
+ "{point} runs on Codex only with the platform's tools for its project, reading its files and writing its notes": "{point} 在 Codex 上只能用平台給這個專案的工具來跑:讀專案的檔案、寫專案的筆記",
+ "{point} has no allow: rules, and on Codex there is nothing else to hold it to: declare allow: for it": "{point} 沒有 allow: 規則,而在 Codex 上沒有別的東西能限制它:請替它宣告 allow:",
+ "a sandboxed project's job with cwd: state doesn't run on Codex: the project's sandbox can't read that folder": "有沙箱的專案,cwd: state 的 job 不在 Codex 上執行:專案的沙箱讀不到那個資料夾"
 }

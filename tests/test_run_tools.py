@@ -158,6 +158,164 @@ class Reading(Scratch):
         self.assertEqual(r.returncode, -14)
 
 
+class Writing(Scratch):
+    def setUp(self):
+        super().setUp()
+        for path, text in {"out/a.txt": "one two two\n", "src/b.py": "x\n", "out/.git/config": "x\n", "out/.claude/settings.json": "{}",
+                           "out/sub/CLAUDE.md": "x\n", ".agent-memory/memory/d.md": "x\n", ".agent-memory/STATE.md": "x\n"}.items():
+            f = self.ws / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+        (self.ws / "out" / "link.txt").symlink_to(self.ws / "src" / "b.py")
+        (self.ws / "out" / "away").symlink_to(self.tmp)
+        os.link(self.ws / "src" / "b.py", self.ws / "out" / "twice.txt")
+        self.patterns, self.untrusted = ["out/**"], False
+
+    def ask(self, op, **args):
+        return rf.answer({"op": op, "args": args, "folder": str(self.ws), "refused": {"paths": [], "names": [".git", ".env*"]},
+                          "write": {"patterns": self.patterns, "paths": [str(self.ws / "out" / "kept")],
+                                    "names": [".claude", *(["CLAUDE.md"] if self.untrusted else [])], "notes_only": self.untrusted}})
+
+    def test_written(self):
+        self.assertEqual(self.ask("write_file", path="out/new/deep/n.txt", content="né\n"), {"text": "", "wrote": "out/new/deep/n.txt", "new": True})
+        self.assertEqual((self.ws / "out/new/deep/n.txt").read_text(), "né\n")
+        (self.ws / "out" / "a.txt").chmod(0o750)
+        self.assertFalse(self.ask("write_file", path="./out//a.txt", content="")["new"])
+        self.assertEqual(((self.ws / "out/a.txt").read_text(), (self.ws / "out/a.txt").stat().st_mode & 0o777), ("", 0o750))
+        self.assertFalse([p for p in (self.ws / "out").rglob("*hub-new*")])
+
+    def test_edited(self):
+        self.assertEqual(self.ask("edit_file", path="out/a.txt", old_text="one", new_text="1")["n"], 1)
+        self.assertEqual(self.ask("edit_file", path="out/a.txt", old_text="two", new_text="2")["why"], "several")
+        self.assertEqual(self.ask("edit_file", path="out/a.txt", old_text="two", new_text="2", all=True)["n"], 2)
+        self.assertEqual((self.ws / "out/a.txt").read_text(), "1 2 2\n")
+        for args, why in (({"old_text": "zz", "new_text": ""}, "absent"), ({"old_text": "", "new_text": "x"}, "nothing"),
+                          ({"old_text": "1", "new_text": "1"}, "nothing"), ({"old_text": "1"}, "text"), ({"old_text": "1", "new_text": "\ud800"}, "text")):
+            with self.subTest(args):
+                self.assertEqual(self.ask("edit_file", path="out/a.txt", **args)["why"], why)
+        self.assertEqual(self.ask("edit_file", path="out/none", old_text="a", new_text="b")["why"], "missing")
+
+    REFUSED = {"src/b.py": "rule", "README.md": "rule", "out": "rule", "/etc/x": "outside", "out/../src/b.py": "outside", "": "folder",
+               "out/.git/config": "refused", "out/.GIT/new": "refused", "out/x/.env": "refused", "out/.claude/settings.json": "kept",
+               "out/.Claude/new": "kept", "out/kept/x": "kept", "out/link.txt": "link", "out/away/x": "not-folder", "out/twice.txt": "names",
+               "out/A.txt": "spelling", "out/a.txt/x": "not-folder", "out/a\nb": "path", "OUT/new": "rule"}
+
+    def test_never_written(self):
+        before = {p: p.read_bytes() for p in self.ws.rglob("*") if p.is_file()}
+        for path, why in self.REFUSED.items():
+            with self.subTest(path):
+                self.assertEqual(self.ask("write_file", path=path, content="PLANTED").get("why"), why)
+                self.assertIn("why", self.ask("edit_file", path=path, old_text="x", new_text="PLANTED"))
+        self.assertEqual({p: p.read_bytes() for p in self.ws.rglob("*") if p.is_file()}, before)
+
+    def test_no_git_folder_under_another_name(self):
+        for d in ("out/repo", "src/bare"):
+            (self.ws / d).mkdir()
+            (self.ws / d / "HEAD").write_text("ref: x\n")
+        self.patterns = ["**"]
+        for path in ("out/repo/config", "out/repo/hooks/pre-commit", "src/bare/config"):
+            with self.subTest(path):
+                self.assertEqual(self.ask("write_file", path=path, content="x")["why"], "kept")
+
+    def test_a_replacement_too_large_is_never_made(self):
+        (self.ws / "out" / "big").write_text("a" * 1_000_000)
+        got = self.ask("edit_file", path="out/big", old_text="a", new_text="b" * 1_000_000, all=True)
+        self.assertEqual((got["why"], got["size"]), ("too-large", 10 ** 12))
+
+    def test_a_text_that_is_anyones_writes_no_instructions(self):
+        self.patterns = ["**"]
+        for path in ("out/sub/CLAUDE.md", ".agent-memory/STATE.md", ".agent-memory/memory", ".agent-memory/Memory/x.md", ".agent-memory/AGENT.md",
+                     ".Agent-Memory/memory/x.md"):
+            self.untrusted = True
+            with self.subTest(path):
+                self.assertIn(self.ask("write_file", path=path, content="x").get("why"), ("kept", "spelling", "not-file"))
+        self.assertTrue(self.ask("write_file", path=".agent-memory/memory/new.md", content="x")["new"])
+        self.untrusted = False
+        self.assertIn("wrote", self.ask("write_file", path="out/sub/CLAUDE.md", content="x"))
+
+
+class Starting(Scratch):
+    """Commands: what a rule names, as a list of words, and nothing left when its server is gone."""
+
+    def commands(self, *rules, limit=20, **doc):
+        import run_rules
+        with mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {"p": {**self.doc, **doc}}}):
+            return run_tools.Commands("p", self.ws, run_rules.held([f"Bash({r})" for r in rules]).commands, False,
+                                      {"PATH": os.environ["PATH"], "ONLY": "this"}, limit)
+
+    def test_started_in_the_folder_with_its_own_environment(self):
+        ok, text = self.commands("sh *").call({"command": ["sh", "-c", "pwd; env; echo err >&2"]})
+        self.assertTrue(ok, text)
+        self.assertIn(str(self.ws), text)
+        self.assertIn("ONLY=this", text)
+        self.assertNotIn("HOME=", text)
+        self.assertIn("err", text)
+        ok, text = self.commands("sh *").call({"command": ["sh", "-c", "echo out; exit 3"]})
+        self.assertEqual((ok, "out" in text, "3" in text), (False, True, True))
+
+    def test_words_are_no_shells(self):
+        ok, text = self.commands("echo *").call({"command": ["echo", "$HOME", ";", "ls", "*", "a  b"]})
+        self.assertEqual((ok, text), (True, "$HOME ; ls * a  b\n"))
+
+    def test_not_started(self):
+        c = self.commands("echo a", "agenthub-like")
+        for words in (["echo", "b"], ["ls"], [], "echo a", None, ["echo", 1], ["echo", "a\0"], ["agenthub", "send"]):
+            with self.subTest(words):
+                self.assertFalse(c.call({"command": words})[0])
+        self.assertFalse(self.commands("*").call({"command": ["brunna", "send"]})[0])
+        self.assertFalse(self.commands("nope *").call({"command": ["nope"]})[0])
+
+    def test_none_for_a_sandboxed_project_or_anyones_text(self):
+        with self.assertRaises(ValueError):
+            self.commands("echo *", enforce={"sandbox": True})
+        with mock.patch.object(registry, "refresh", lambda *a, **k: {"projects": {"p": self.doc}}), self.assertRaises(ValueError):
+            run_tools.Commands("p", self.ws, [], True, {}, 5)
+
+    def gone(self, pid, within=10):
+        import time
+        end = time.monotonic() + within
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_its_time_and_its_group(self):
+        ok, text = self.commands("sh *", limit=1).call({"command": ["sh", "-c", "sleep 100 & echo $!; wait"]})
+        self.assertFalse(ok)
+        self.assertIn("1", text.splitlines()[-1])
+        self.assertTrue(self.gone(int(text.split()[0])))
+
+    def test_what_it_leaves_running_ends_with_it(self):
+        ok, text = self.commands("sh *").call({"command": ["sh", "-c", "sleep 100 & echo $!"]})
+        self.assertTrue(ok)
+        self.assertTrue(self.gone(int(text.split()[0])))
+
+    def test_the_servers_end_is_the_commands(self):
+        """The server killed outright: its runner sees the pipe close and ends the command's group."""
+        pid = self.ws / "pid"
+        code = (f"import sys; sys.path[:0] = {[str(BIN)]!r}\nimport run_tools, run_rules\n"
+                f"c = object.__new__(run_tools.Commands); c.folder, c.env, c.limit_s, c.shown = {str(self.ws)!r}, "
+                f"{{'PATH': {os.environ['PATH']!r}}}, 60, []\nc.commands = run_rules.held(['Bash(sh *)']).commands\n"
+                "c.call({'command': ['sh', '-c', 'echo $$ > pid.new; mv pid.new pid; sleep 100']})")
+        p = subprocess.Popen([sys.executable, "-c", code])
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        import time
+        end = time.monotonic() + 20
+        while not pid.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        p.kill()
+        self.assertTrue(self.gone(int(pid.read_text())))
+
+    def test_a_long_output_keeps_its_ends(self):
+        ok, text = self.commands("seq *").call({"command": ["seq", "1", "50000"]})
+        self.assertTrue(ok)
+        self.assertEqual((text[:4], text[-6:]), ("1\n2\n", "50000\n"))
+        self.assertLess(len(text), 61_000)
+
+
 class Decided(Scratch):
     """run_tools.refused against what a Claude Code run of the same project is denied: the two come from the same lists, and
     neither may read what the other may not."""
@@ -234,6 +392,53 @@ class Decided(Scratch):
                 self.assertTrue(r.hit(rf.components(path)), path)
         self.assertGreater(seen, 30)
 
+    def test_everything_a_claude_code_run_may_not_write(self):
+        """Every Edit and Write deny of its settings, for a trusted and an untrusted run: no such path is written here."""
+        import runtime_claude
+        self.pol["deny_write"] = [self.ws / "ops", self.ws / "ops.toml"]
+        (self.ws / ".agent-memory" / "memory").mkdir(parents=True)
+        (self.ws / ".agent-memory" / "extra").mkdir()
+        for untrusted in (True, False):
+            run_dir = self.tmp / f"run{untrusted}"
+            run_dir.mkdir()
+            spec = {"prompt_source": "untrusted"} if untrusted else {}
+            with mock.patch.object(runtime_claude, "project_roots", lambda p: [self.ws]), \
+                    mock.patch.object(policy, "notes_dir", lambda p: self.ws / ".agent-memory" / "memory"), \
+                    mock.patch.object(policy, "run_roots", lambda p: [self.ws]):
+                f = runtime_claude.platform_settings("p", spec, run_dir, None, self.ws)
+                files = run_tools.Files("p", self.ws, untrusted, writes=["**"])
+            base, seen = runtime_claude._rule_path(self.ws), 0
+            for rule in json.loads(f.read_text())["permissions"]["deny"]:
+                tool, _, path = rule.partition("(")
+                if tool not in ("Edit", "Write") or not path.startswith(f"{base}/"):
+                    continue
+                path = path[len(base) + 1:-1].replace("/**/", "/some/").removeprefix("**/").replace("/**", "/in").replace("*", "x")
+                seen += 1
+                got = rf.answer({"op": "write_file", "args": {"path": path, "content": "x"}, "folder": str(self.ws),
+                                 "refused": files.refused, "write": files.write})
+                with self.subTest(rule, untrusted=untrusted):
+                    self.assertIn(got.get("why"), ("refused", "kept"), path)
+            self.assertGreater(seen, 10)
+
+    def test_a_jobs_own_folder_keeps_the_platforms_files(self):
+        state = self.tmp / "state"
+        job = state / "agent-jobs" / "p-j"
+        job.mkdir(parents=True)
+        self.docs["p"]["jobs"] = [{"name": "j", "kind": "agent"}]
+        with mock.patch.object(hubconf, "STATE", state), mock.patch.object(policy, "run_roots", lambda p: [self.ws]):
+            files = run_tools.Files("p", job, True, writes=["**"])
+            with self.assertRaises(ValueError):
+                run_tools.Files("p", state / "agent-jobs", True)
+
+        def why(path):
+            return rf.answer({"op": "write_file", "args": {"path": path, "content": "x"}, "folder": str(job), "refused": files.refused,
+                              "write": files.write}).get("why")
+        for path in ("status.json", "runner.log", ".2026-12-20-2110.json", ".footer", ".parsed", "HEAD", "x/head"):
+            with self.subTest(path):
+                self.assertEqual(why(path), "kept")
+        for path in ("seen.json", "STOP", ".seen"):
+            self.assertIsNone(why(path), path)
+
     def test_a_folder_inside_a_place_no_run_reads(self):
         (self.ws / "creds" / "in").mkdir(parents=True)
         with self.assertRaisesRegex(ValueError, "creds"):
@@ -286,6 +491,76 @@ class Served(Base):
         self.assertNotIn(".env", res[3][1])
         self.assertNotIn("K=1", res[4][1])
         self.assertEqual((res[5][0], len(res)), (True, 7), "a name that is no Unicode ends nothing")
+
+    def job(self, allow, calls, point="agent-job-confined", mail=(), tools=None, **extra):
+        import run_rules
+        held = run_rules.held(allow)
+        tools = tools if tools is not None else [*mail, *rf.TOOLS, *(rf.EDITS if held.writes else ()), *(["run_command"] if held.commands else ())]
+        f = self.run_file(point=point, tools=tools, folder=str(self.ws["demo"]), allow=allow, limit_s=30, **extra)
+        return self.serve(f, calls)
+
+    def test_a_jobs_rules(self):
+        init, tools, res = self.job(["Edit(./out/**)"], [("write_file", {"path": "out/a", "content": "x"}),
+                                                         ("write_file", {"path": "README.md", "content": "x"}), ("run_command", {"command": ["ls"]}),
+                                                         ("send", {"to": "other", "type": "info", "text": "x"})])
+        self.assertEqual(tools, [*rf.TOOLS, *rf.EDITS])
+        self.assertNotIn("mail", init["instructions"])
+        self.assertEqual([bad for bad, _t in res], [False, True, True, True])
+        self.assertIn("out/**", res[1][1])
+        self.assertEqual((self.ws["demo"] / "out" / "a").read_text(), "x")
+        self.assertEqual((self.ws["demo"] / "README.md").read_text(), "hello\n")
+        self.assertEqual(self.rows(), [])
+
+    def test_a_file_that_names_more_than_its_point_or_rules_give_refuses_the_run(self):
+        for point in ("agent-job-event", "project-agent"):
+            for extra in ("send", "note", "ask_owner"):
+                with self.subTest(point, tool=extra):
+                    _i, _t, res = self.job([], [("read_file", {"path": "README.md"})], point=point, tools=[*rf.TOOLS, extra])
+                    self.assertTrue(res[0][0])
+            _i, _t, res = self.job([], [("read_file", {"path": "README.md"})], point=point)
+            self.assertFalse(res[0][0], res)
+        for allow, tools in (([], [*rf.TOOLS, "write_file"]), ([], [*rf.TOOLS, "run_command"]), (["WebSearch"], rf.TOOLS)):
+            with self.subTest(allow, tools=tools):
+                self.assertTrue(self.job(allow, [("read_file", {"path": "README.md"})], tools=list(tools))[2][0][0])
+        _i, _t, res = self.job(["Bash(ls *)"], [("read_file", {"path": "README.md"})], point="agent-job-event")
+        self.assertTrue(res[0][0], "anyone's text starts no command")
+
+    def test_a_command_is_cancelled_and_the_server_still_answers(self):
+        import time
+        f = self.run_file(point="agent-job-confined", tools=[*rf.TOOLS, "run_command"], folder=str(self.ws["demo"]),
+                          allow=["Bash(sh *)"], limit_s=60)
+        p = subprocess.Popen([sys.executable, str(BIN / "mcp_server.py"), "--run", str(f)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             env={**self.env, "SECRET_OF_THE_SHELL": "x"}, text=True, cwd=self.tmp)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdin.close(), p.stdout.close()))
+
+        def say(**msg):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+            p.stdin.flush()
+
+        def start(mid, sh):
+            say(id=mid, method="tools/call", params={"name": "run_command", "arguments": {"command": ["sh", "-c", sh]}})
+        say(id=0, method="initialize", params={"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}})
+        self.assertIn("run_command", json.loads(p.stdout.readline())["result"]["instructions"])
+        start(1, "echo $$ > pid.new; mv pid.new pid; sleep 100")
+        pid, end = self.ws["demo"] / "pid", time.monotonic() + 30
+        while not pid.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        say(method="notifications/cancelled", params={"requestId": 1})
+        start(2, "env; echo done")
+        got = json.loads(p.stdout.readline())
+        text = got["result"]["content"][0]["text"]
+        self.assertEqual((got["id"], got["result"]["isError"]), (2, False))
+        self.assertIn("CONFINED=1", text)
+        self.assertIn("HUB_LLM_POINT=agent-job-confined", text)
+        self.assertNotIn("SECRET_OF_THE_SHELL", text)
+        for _n in range(200):
+            try:
+                os.kill(int(pid.read_text()), 0)
+                time.sleep(0.05)
+            except ProcessLookupError:
+                break
+        else:
+            self.fail("the cancelled command still runs")
 
     def test_another_projects_folder_refuses_the_run(self):
         _i, _t, res = self.read([("read_file", {"path": "README.md"}), ("inbox", {})], folder=self.ws["other"])

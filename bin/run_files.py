@@ -1,15 +1,18 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
-"""Reads a project's files for a confined run whose agent has none of its own (docs/design/run-rule-tools.md): the
+"""Reads and writes a project's files for a confined run whose agent has none of its own (docs/design/run-rule-tools.md): the
 platform's run server (bin/mcp_server.py, through bin/run_tools.py) starts it once per call, as the project: in the
 sandbox of the project's own jobs where it is sandboxed, as the user otherwise.
 
 Standard library and nofollow.py only: inside a sandbox the registry and the settings can't be read, so what is refused
 is computed outside, before the model acts, and handed in. This keeps the rules; the sandbox is the second wall.
 
-  run_files.py < request     one JSON object on stdin: {op, args, folder, refused, limit_s}; one JSON object on stdout:
+  run_files.py < request     one JSON object on stdin: {op, args, folder, refused, write?, limit_s}; one JSON object on stdout:
                              {"text": …} or {"why": <a code below>, …}. Nothing else is an answer.
 
-ops: read_file {path, offset?, limit?}, find_files {pattern, path?}, search_files {pattern, path?, files?}.
+ops: read_file {path, offset?, limit?}, find_files {pattern, path?}, search_files {pattern, path?, files?}; and where the run's
+rules name a file to write, edit_file {path, old_text, new_text, all?} and write_file {path, content}, with the request's
+write: {patterns (relative to the folder; the path must match one whole), paths and names as refused's, never written though
+they may be read, notes_only: of the notes folder nothing but the notes}.
 
 refused (Refused): what the run never reads, whatever the project's sandbox would let it:
   paths   absolute paths, resolved: each and everything under it
@@ -34,6 +37,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import nofollow  # noqa: E402
 
 TOOLS = ("read_file", "find_files", "search_files")
+EDITS = ("edit_file", "write_file")
 FILE_MAX = 4 << 20        # a file larger than this is not read
 OUT_MAX = 60_000          # characters of one answer
 LINE_MAX = 400            # characters of one matching line shown
@@ -210,15 +214,15 @@ def read_file(folder: str, refused: Refused, args: dict) -> dict:
     return {"text": "".join(out), **({"cut": "lines", "from": start, "to": last, "of": len(lines)} if more or start > 1 else {})}
 
 
-def glob_regex(pattern: str) -> re.Pattern:
+def glob_regex(pattern: str, anywhere: bool = True) -> re.Pattern:
     """A file pattern over a path under the folder searched: * and ? stay in one name, ** crosses folders, {a,b} is either;
-    one with no / is a name at any depth."""
+    one with no / is a name at any depth (anywhere: not in a rule, which is read as it is written)."""
     if not isinstance(pattern, str) or not pattern or len(pattern) > 500:
         raise No("pattern")
     parts = asked(pattern)
     if not parts:
         raise No("pattern")
-    if len(parts) == 1:
+    if len(parts) == 1 and anywhere:
         parts = ("**", *parts)
     parts = [p for i, p in enumerate(parts) if p != "**" or parts[i + 1:i + 2] != ("**",)]   # a run of them is one
     out = ""
@@ -331,6 +335,105 @@ def search_files(folder: str, refused: Refused, args: dict) -> dict:
     return {"text": "\n".join(found), **({"cut": cut, "n": len(found)} if cut else {})}
 
 
+def place(folder: str, refused: Refused, write: dict, path) -> tuple[tuple[str, ...], os.stat_result | None]:
+    """Where a call writes: (the path's parts as the volume has them, the file there or None). A folder on the way that isn't
+    there is made by the write; one spelled otherwise there is named instead of written through."""
+    parts = asked(path)
+    if not parts:
+        raise No("folder", path=".")
+    shown = "/".join(parts)
+    if any(ord(c) < 32 or 0xd800 <= ord(c) < 0xe000 for c in shown):
+        raise No("path")
+    kept = Refused(folder, write["paths"], write["names"])
+    mine = [i for i, p in enumerate(parts) if fold(p) == NOTES]
+    if refused.hit(parts):
+        raise No("refused", path=shown)
+    if kept.hit(parts) or write["notes_only"] and any(parts[i + 1:i + 2] != ("memory",) or len(parts) < i + 3 for i in mine):
+        raise No("kept", path=shown)
+    if not any(glob_regex(p, anywhere=False).fullmatch(shown) for p in write["patterns"]):
+        raise No("rule", path=shown, rules=write["patterns"])
+    fd, got = os.open(folder, nofollow.DIR | os.O_CLOEXEC), ()
+    try:
+        for i, p in enumerate(parts):
+            there = os.listdir(fd)
+            # a folder holding a HEAD may be a git folder, whatever it is called: a config written beside it runs commands
+            if any(fold(e) == "head" for e in there):
+                raise No("kept", path=shown)
+            name = next((e for e in there if same(e, p)), None)
+            if name is None:
+                if (other := next((e for e in there if fold(e) == fold(p)), None)):
+                    raise No("spelling", path=shown, name=other)
+                return (*got, *parts[i:]), None
+            got = (*got, name)
+            if i == len(parts) - 1:
+                return got, os.stat(name, dir_fd=fd, follow_symlinks=False)
+            try:
+                nfd = os.open(name, nofollow.DIR | nofollow.FLAGS, dir_fd=fd)
+            except OSError:
+                raise No("not-folder", path="/".join(got), link=is_link(fd, name)) from None
+            os.close(fd)
+            fd = nfd
+    finally:
+        os.close(fd)
+
+
+def put(folder: str, parts, st, data: bytes) -> None:
+    if len(data) > FILE_MAX:
+        raise No("too-large", path="/".join(parts), size=len(data), most=FILE_MAX)
+    nofollow.replace(folder, "/".join(parts), data, stat.S_IMODE(st.st_mode) if st else None)
+
+
+def current(folder: str, refused: Refused, parts) -> bytes:
+    fd = opened(folder, parts[:-1], refused)
+    try:
+        return content(fd, parts[-1], "/".join(parts))
+    finally:
+        os.close(fd)
+
+
+def text_of(args: dict, key: str) -> str:
+    v = args.get(key)
+    if not isinstance(v, str):
+        raise No("text", key=key)
+    try:
+        v.encode()
+    except UnicodeEncodeError:
+        raise No("text", key=key) from None
+    return v
+
+
+def write_file(folder: str, refused: Refused, args: dict, write: dict) -> dict:
+    data = text_of(args, "content").encode()
+    parts, st = place(folder, refused, write, args.get("path"))
+    if st is not None:
+        current(folder, refused, parts)   # a regular file of one name, or it isn't replaced
+    put(folder, parts, st, data)
+    return {"text": "", "wrote": "/".join(parts), "new": st is None}
+
+
+def edit_file(folder: str, refused: Refused, args: dict, write: dict) -> dict:
+    old, new = text_of(args, "old_text"), text_of(args, "new_text")
+    parts, st = place(folder, refused, write, args.get("path"))
+    path = "/".join(parts)
+    if st is None:
+        raise No("missing", path=path)
+    if not old or old == new:
+        raise No("nothing", path=path)
+    try:
+        text = current(folder, refused, parts).decode()
+    except UnicodeDecodeError:
+        raise No("binary", path=path) from None
+    n = text.count(old)
+    if (size := len(text.encode()) + n * (len(new.encode()) - len(old.encode()))) > FILE_MAX:   # before it is made
+        raise No("too-large", path=path, size=size, most=FILE_MAX)
+    if n == 0:
+        raise No("absent", path=path)
+    if n > 1 and args.get("all") is not True:
+        raise No("several", path=path, n=n)
+    put(folder, parts, st, text.replace(old, new).encode())
+    return {"text": "", "edited": path, "n": n}
+
+
 def list_one(folder: str, refused: Refused, parts):
     """The one file a search's path names, as walk's step; None when it names a folder."""
     if not parts:
@@ -344,6 +447,7 @@ def list_one(folder: str, refused: Refused, parts):
 
 
 OPS = {"read_file": read_file, "find_files": find_files, "search_files": search_files}
+WRITING = {"edit_file": edit_file, "write_file": write_file}
 
 
 def answer(req: dict) -> dict:
@@ -351,10 +455,13 @@ def answer(req: dict) -> dict:
     folder = req["folder"]
     refused = Refused(folder, req["refused"]["paths"], req["refused"]["names"])
     try:
+        if req["op"] in WRITING:
+            return WRITING[req["op"]](folder, refused, req["args"], req["write"])
         return OPS[req["op"]](folder, refused, req["args"])
     except No as e:
         return {"why": e.why, **e.values}
-    except OSError as e:
+    except (OSError, ValueError) as e:
+        e = e if isinstance(e, OSError) else OSError(str(e))
         return {"why": "error", "path": str((req["args"] or {}).get("path") or "."), "error": e.strerror or str(e)}
 
 

@@ -5517,9 +5517,9 @@ EXPORT_FIELDS = frozenset({"project_env", "tier_from_env", "prompts", "tool_serv
 FORK_FIELDS = frozenset({"settings", "project_env", "mail", "letters_env", "prompt_source", "tool_servers", "prompts"})
 FORK_FLAG = "--fork"
 # A confined run (docs/design/run-rule-tools.md): the project's files are read by the platform's run server, which keeps the
-# rules, and Codex starts in an empty folder of its own with no shell. The fields only such a point holds; any other (a
-# job's own rules, allow_from_env) still refuses it
-CONFINED_FIELDS = FORK_FIELDS
+# rules, and Codex starts in an empty folder of its own with no shell. The fields only such a point holds. A credentials job
+# is refused before (no credential_tools port), and by the rules it names
+CONFINED_FIELDS = FORK_FIELDS | {"allow_from_env", "tier_from_env", "mail_from_env", "credentials_from_env"}
 MODES = ("dontAsk", "acceptEdits")
 ARGS_HELD = ("--strict-mcp-config", "--no-session-persistence")   # what the run's home always does
 _EDIT_RULE = re.compile(r"^Edit\(\./([^()*?\[\]{}\s]+?)(/\*\*)?\)$")
@@ -5540,6 +5540,8 @@ def point_refusal(point: str, spec: dict) -> str | None:
     to what Codex can hold (docs/design/runtime-codex.md, Step 1 (1d) and its r2)."""
     if spec.get("shape") == "completion":
         return None
+    if spec.get("permission_mode") == "auto":
+        return _("{point} has no allow: rules, and on Codex there is nothing else to hold it to: declare allow: for it", point=point)
     fork = point in FORK_POINTS
     export = spec.get("works_in") == "export"
     confined = is_confined(point, spec)
@@ -5563,9 +5565,10 @@ def point_refusal(point: str, spec: dict) -> str | None:
                      "rules or tools of its own, no settings file, for its project", point=point)
         return None
     elif confined:
-        # its rules must be ones the run server keeps whole: reading, and the notes through its note tool
-        if not spec.get("project_env") or spec.get("mail") != "tools" or spec.get("tool_servers") != "allowed_only" \
-                or spec.get("prompts") not in (None, "none") \
+        # the point's own rules: reading, and the notes through its note tool; a job's (allow_from_env) are its run's to judge
+        if not spec.get("project_env") or spec.get("mail") not in ("tools", "none") \
+                or spec.get("tool_servers") not in ("allowed_only", "none") \
+                or spec.get("prompts") not in (None, "none") or spec.get("permission_mode") != "dontAsk" \
                 or set(spec.get("allowed_tools") or []) - {MEMORY_NOTES_RULE}:
             return _("{point} runs on Codex only with the platform's tools for its project, reading its files and writing its "
                      "notes", point=point)
@@ -6143,6 +6146,13 @@ def _copy_parent(sid: str, home) -> pathlib.Path:
 SERVER_CALL_S = 300   # a call's time: longer than any the platform's server makes (a question's check 150 s, a read 80 s)
 
 
+def call_s(task, sv) -> int:
+    """How long Codex waits on a call of this server: a command has the run's own time, and a call Codex gave up on would hold
+    the next one up (M3), so it waits a little longer than that."""
+    import run_tools
+    return max(SERVER_CALL_S, int(task.timeout_s) + 60) if run_tools.COMMAND in sv.tools else SERVER_CALL_S
+
+
 def server_args(task) -> list[str]:
     """The -c list that attaches the platform's tool servers to a run (run_server made their tools final): each server's
     command, arguments and environment as given (llm.py refuses a $ in any), its tools the only ones enabled, each
@@ -6152,22 +6162,39 @@ def server_args(task) -> list[str]:
         key = f"mcp_servers.{sv.id}"
         env = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in sv.env.items())
         out += ["-c", f"{key}.command={_toml(sv.command)}", "-c", f"{key}.args=[{', '.join(_toml(a) for a in sv.args)}]",
-                "-c", f"{key}.tool_timeout_sec={SERVER_CALL_S}", "-c", f"{key}.env={{{env}}}", "-c", f"{key}.enabled_tools=[{', '.join(_toml(t) for t in sv.tools)}]"]
+                "-c", f"{key}.tool_timeout_sec={call_s(task, sv)}", "-c", f"{key}.env={{{env}}}", "-c", f"{key}.enabled_tools=[{', '.join(_toml(t) for t in sv.tools)}]"]
         for t in sv.tools:
             out += ["-c", f"{key}.tools.{t}.approval_mode=\"approve\""]
     return out
 
 
+def _job_rules(task) -> list:
+    """The rules the run's own job or call declares (allow_from_env), beside its point's."""
+    var = task.spec.get("allow_from_env")
+    return json.loads((task.env or {}).get(var) or "[]") if var else []
+
+
+def served_run(task) -> bool:
+    """Whether the platform's run server does this run's file work and commands: every confined run's, whether or not its
+    point has mail (llm.py attaches the server then)."""
+    return is_confined(task.point, task.spec)
+
+
 def run_server(task):
     """The platform's tool servers for this run, made final: note only for a run whose rules write the notes (as
-    runtime_claude.run_server), and the reading tools for a confined run, which has none of its own. Their tools reach the run through server_args."""
+    runtime_claude.run_server), and for a confined run, which has no tools of its own, those its rules give it. Their tools
+    reach the run through server_args."""
     if not task.servers:
         return task
-    notes = MEMORY_NOTES_RULE in (task.spec.get("allowed_tools") or [])
+    rules = _job_rules(task)
+    notes = MEMORY_NOTES_RULE in [*(task.spec.get("allowed_tools") or []), *rules]
     files = ()
     if is_confined(task.point, task.spec):
         import run_files
-        files = run_files.TOOLS
+        import run_rules
+        import run_tools
+        held = run_rules.held(rules, task.cwd or os.getcwd())
+        files = (*run_files.TOOLS, *(run_files.EDITS if held.writes else ()), *((run_tools.COMMAND,) if held.commands else ()))
     return task._replace(servers=tuple(sv._replace(tools=(*(t for t in sv.tools if t != "note" or notes), *files))
                                        for sv in task.servers))
 
@@ -6188,9 +6215,19 @@ def command_rules(rules) -> list[str]:
 
 
 def rules_problems(rules, *, sandboxed: bool, network, untrusted: bool, cwd=None, servers: bool = True) -> list[str]:
-    """Why a confined run with these rules doesn't start on Codex, one sentence each: only Edit(./…) rules naming a path
-    below its folder have a counterpart in its profile (point_refusal's table), and a sandboxed project's run never runs
-    here."""
+    """Why a job's or a declared call's run with these rules doesn't start on Codex, one sentence each: what holds on every
+    runtime (run_rules.problems), then what the run server can't keep whole."""
+    import run_rules
+    out = run_rules.problems(rules, sandboxed=sandboxed, network=network, untrusted=untrusted, cwd=cwd, servers=servers)
+    out = out or run_rules.held(rules, cwd).problems
+    if sandboxed and run_rules.job_folder(cwd):
+        out.append(_("a sandboxed project's job with cwd: state doesn't run on Codex: the project's sandbox can't read that folder"))
+    return out
+
+
+def _fork_rules_problems(rules, *, sandboxed: bool) -> list[str]:
+    """The same for a run held by its profile (a fork): only Edit(./…) rules naming a path below its folder have a counterpart
+    there (point_refusal's table), and a sandboxed project's never runs here."""
     out = [_("{rule} has no counterpart in Codex's profile", rule=r) for r in rules or [] if not _edit_rule_ok(str(r))]
     if sandboxed:
         out.append(_("a sandboxed project's confined run doesn't run on Codex (B1)"))
@@ -6201,9 +6238,9 @@ def rule_problems(task, *, sandboxed: bool, network, untrusted: bool) -> list[st
     if is_confined(task.point, task.spec):   # held by the run server, not a profile: a sandboxed project's too
         project = (task.env or {}).get(task.spec.get("project_env") or "")
         why = point_refusal(task.point, task.spec) or project_refusal(task.point, task.spec, project)
-        return [why] if why else []
-    return rules_problems(task.spec.get("allowed_tools") or [], sandboxed=sandboxed, network=network,
-                          untrusted=untrusted, cwd=task.cwd)
+        return [why] if why else rules_problems(_job_rules(task), sandboxed=sandboxed, network=network, untrusted=untrusted,
+                                                cwd=task.cwd or os.getcwd(), servers=task.spec.get("tool_servers") != "none")
+    return _fork_rules_problems(task.spec.get("allowed_tools") or [], sandboxed=sandboxed)
 
 
 def describe(task) -> list:

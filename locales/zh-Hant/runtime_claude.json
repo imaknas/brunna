@@ -44,16 +44,6 @@
  "the worktree hooks in {file}": "{file} 裡的 worktree hook",
  "a session can be woken once its first turn has ended, while it has been idle under {days} days; a background session from the agent view can stop after about an hour unless pinned, and then can't be": "session 跑完第一輪之後才叫得醒,閒置超過 {days} 天就叫不醒;agent view 的背景 session 沒釘選的話大約一小時後可能就停了,停了就叫不醒",
  "could not make a folder for the run: {e}": "沒辦法替這次執行建資料夾:{e}",
- "{rule} is not a permission rule": "{rule} 不是權限規則",
- "{rule} names a path that isn't relative to the run's folder (write ./… or a name in it)": "{rule} 寫的路徑不是相對於這次執行的資料夾(請寫 ./… 或資料夾裡的名字)",
- "{rule} enters a .git or {folder} folder, which no confined run writes": "{rule} 進到 .git 或 {folder} 資料夾,受限執行從不寫那裡",
- "{rule}: a sandboxed project's confined run fetches only from the domains in its own network: list": "{rule}:有沙箱的專案,受限執行只能從它自己 network: 清單裡的網域抓取",
- "{rule}: a sandboxed project's confined run may name only reading and editing files, and WebFetch to its own domains": "{rule}:有沙箱的專案,受限執行只能列讀寫檔案的工具,以及到它自己網域的 WebFetch",
- "{rule} runs the platform's command line, which a confined run reaches only through the platform's tools": "{rule} 會跑平台的指令列,受限執行只能透過平台的工具碰到平台",
- "{rule} names the platform's own tool server, which only the platform gives a run": "{rule} 指名平台自己的工具伺服器,那只有平台能給一次執行",
- "{rule}: a run whose prompt anyone can write fetches only from the domains in its project's network: list": "{rule}:prompt 誰都能寫的執行,只能從專案 network: 清單裡的網域抓取",
- "{rule}: a run whose prompt anyone can write (an event job, a mail handler) may name only reading and editing files, and WebFetch to its project's own domains": "{rule}:prompt 誰都能寫的執行(事件 job、信箱處理者)只能列讀寫檔案的工具,以及到專案自己網域的 WebFetch",
- "{rule} names a tool server, and this run loads none": "{rule} 指名一個工具伺服器,而這次執行一個都不載入",
  "not a version: {version!r}": "不是版本號:{version!r}",
  "npm install did not run: {error}": "npm install 沒跑起來:{error}",
  "npm install failed (exit {code})": "npm install 失敗(exit {code})",
@@ -131,5 +121,6 @@
  "the download failed: {error}": "下載失敗:{error}",
  "the download is larger than the manifest says": "下載的檔案比清單寫的大",
  "{file}: {folder} is there under both paths; the entry for {new} is kept, the other left as it is": "{file}:{folder} 在新舊兩個路徑下都有;留下 {new} 那筆,另一筆不動",
- "{file} changed while this ran (or is a link); nothing was written": "{file} 在執行期間被改了(或它是個連結);什麼都沒寫"
+ "{file} changed while this ran (or is a link); nothing was written": "{file} 在執行期間被改了(或它是個連結);什麼都沒寫",
+ "{rule} is not a permission rule": "{rule} 不是權限規則"
 }

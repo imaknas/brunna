@@ -34,6 +34,9 @@ class SystemTempIsNoPlaceForIt(unittest.TestCase):
             # it names TMPDIR only as an environment name a service's secret may not take (service-ecosystem.md,
             # step 1); it makes no temp folder
             "bin/service_manifest.py",
+            # a confined run's command is told the TMPDIR its server was started with, which is the run's own, under private_tmp
+            # (run-rule-tools.md, "Commands"); it makes no temp folder
+            "bin/mcp_server.py",
             # an installed service's TMPDIR is its own cache/tmp, never a temp area (service-ecosystem.md, step 2a):
             # policy names it, sandboxed-run makes the folder
             "bin/policy.py", "bin/sandboxed-run",

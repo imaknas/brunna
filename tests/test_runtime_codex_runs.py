@@ -432,7 +432,7 @@ class Points(unittest.TestCase):
     def test_every_declared_point_maps_fully_or_is_refused(self):
         runs = {p for p, spec in POINTS.items() if spec.get("shape") != "completion" and rx.point_refusal(p, spec) is None}
         self.assertEqual(runs, {"librarian-state", "librarian-todo-format", "consolidate", "mailbox-conversation", "mailbox-escalation",
-                                "project-branch"})   # project-branch: in an export only (tests/test_codex_export.py)
+                                "agent-job-confined", "agent-job-event", "project-agent", "project-branch"})   # project-branch: in an export only (tests/test_codex_export.py)
         for p, spec in POINTS.items():
             if spec.get("shape") == "completion":
                 self.assertIsNone(rx.point_refusal(p, spec))

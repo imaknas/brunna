@@ -91,9 +91,13 @@ class RefusedPoints(unittest.TestCase):
         self.assertTrue(table[rows[1]][0], "consolidation")
         self.assertTrue(table[rows[4]][0], "a background fork")
         self.assertTrue(table[rows[2]][0], "a letter nobody took")
-        for i, point in ((3, "agent-job-event"), (AGENT, "project-agent")):
-            self.assertFalse(table[rows[i]][0])
-            self.assertIn(point, table[rows[i]][1])
+        self.assertTrue(table[rows[3]][0], "jobs with allow:")
+        self.assertTrue(table[rows[AGENT]][0], "brunna agent")
+        self.assertFalse(table[rows[-1]][0], "credentials jobs")
+        with mock.patch.object(runtime_ports._module("codex"), "point_refusal", lambda point, spec: point == "project-agent" and "no"):
+            refused = {f: (ok, miss) for f, ok, miss in runtime_ports.feature_table("codex")}
+        self.assertFalse(refused[rows[AGENT]][0])
+        self.assertIn("project-agent", refused[rows[AGENT]][1])
         self.assertTrue(all(ok for _f, ok, _m in runtime_ports.feature_table("claude")))
 
 

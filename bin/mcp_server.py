@@ -196,10 +196,11 @@ def run_tools(spec: dict) -> tuple:
 
 
 def file_tools() -> tuple:
-    """The tools a run reads its project's files with, for an agent that has none of its own (run_tools.py): its adapter adds
-    them (run_server), and the run's file then names the folder."""
+    """The tools a run works on its project's files with, for an agent that has none of its own (run_tools.py): its adapter adds
+    them (run_server), and the run's file then names the folder and the run's rules."""
     import run_files
-    return run_files.TOOLS
+    import run_tools as work
+    return (*run_files.TOOLS, *run_files.EDITS, work.COMMAND)
 
 
 def notes_base(project: str) -> pathlib.Path | None:
@@ -212,7 +213,7 @@ class Run:
 
     def __init__(self, path: str):
         self.project = self.point = self.letters = self.chain = self.depth = self.workspace = None
-        self.tools, self.refusal, self.job, self.files = HANDLER_TOOLS, None, False, None
+        self.tools, self.refusal, self.job, self.files, self.commands = HANDLER_TOOLS, None, False, None, None
         try:
             self._load(pathlib.Path(path))
         except Exception as e:
@@ -239,9 +240,10 @@ class Run:
         if not isinstance(d, dict):
             raise ValueError(_("its file {file} is not a JSON object", file=path))
         spec = point_spec(str(d.get("point")))
-        if not spec or spec.get("mail") != "tools":
+        mail, works = bool(spec) and spec.get("mail") == "tools", d.get("folder") is not None
+        if not spec or not mail and not (works and spec.get("settings") == "platform"):
             raise ValueError(_("{point} does not declare the mail tools", point=d.get("point")))
-        self.point, allowed = d["point"], (*run_tools(spec), *(file_tools() if d.get("folder") is not None else ()))
+        self.point, allowed = d["point"], (*(run_tools(spec) if mail else ()), *(file_tools() if works else ()))
         self.tools, self.job = allowed, not spec.get("letters_env")
         tools = d.get("tools")
         if not isinstance(tools, list) or not all(isinstance(t, str) and t in allowed for t in tools):
@@ -262,13 +264,39 @@ class Run:
             if d.get(k) is not None and not isinstance(d[k], str):
                 raise ValueError(_("its file's {key} is not text", key=k))
         self.chain, self.depth = d.get("chain"), d.get("depth")
-        if d.get("folder") is not None:
+        if works:
             if not isinstance(d["folder"], str):
                 raise ValueError(_("its file's {key} is not text", key="folder"))
-            import run_tools as reading
-            # what it never reads is decided here, before the model acts
-            self.files = reading.Files(project, d["folder"], untrusted=spec.get("prompt_source") == "untrusted")
+            import run_rules
+            import run_files
+            import run_tools as work
+            # what it never reads or writes, and the commands it may start, are decided here, before the model acts
+            untrusted = spec.get("prompt_source") == "untrusted"
+            held = run_rules.held(d.get("allow") or [], d["folder"])
+            if held.problems:
+                raise ValueError("; ".join(held.problems))
+            self.files = work.Files(project, d["folder"], untrusted=untrusted, writes=held.writes)
+            if held.commands:
+                self.commands = work.Commands(project, d["folder"], held.commands, untrusted, command_env(self), int(d.get("limit_s") or 600))
+            have = (*run_files.TOOLS, *(run_files.EDITS if held.writes else ()), *((work.COMMAND,) if held.commands else ()))
+            if [t for t in self.tools if t in file_tools() and t not in have]:
+                raise ValueError(_("its tools are not ones {point} gives", point=self.point))
         self.project, self.workspace = project, pathlib.Path(ws)
+
+
+def command_env(run: Run) -> dict:
+    """The environment of a command a run starts, written out: none of the login shell's variables, the instance's locations, and
+    the marks the platform's own commands refuse by."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if os.environ.get(k)}
+    for k in LOCATIONS:
+        if (v := names.env(k)):
+            names.env_set(env, k, v)
+    names.env_set(env, "CONFINED", "1")
+    for k, v in (("JOB_CHAIN", run.chain), ("JOB_DEPTH", run.depth)):
+        if v is not None:
+            names.env_set(env, k, v)
+    env["HUB_LLM_POINT"] = run.point
+    return env
 
 
 def run_env(run: Run) -> dict:
@@ -576,8 +604,8 @@ def run_tool_list(run: Run) -> list:
                      "ids": _ids(), "note": _str("how they were handled")}}}
         out.append(t)
     if run.files is not None:
-        import run_tools as reading
-        out += [t for t in reading.TOOLS if t["name"] in run.tools]
+        import run_tools as work
+        out += [t for t in work.listed(run.files, run.commands) if t["name"] in run.tools]
     return out
 
 
@@ -586,10 +614,17 @@ RUN_INSTRUCTIONS = ("These tools send and read this project's mail for the work 
                     "started for.")
 RUN_FILES_INSTRUCTIONS = (" read_file, find_files and search_files read the project's files: use them wherever you are told "
                           "to read something in the project's folder, with paths relative to it.")
+RUN_EDITS_INSTRUCTIONS = " edit_file and write_file change those your rules name, as their descriptions say."
+RUN_COMMAND_INSTRUCTIONS = " run_command starts the commands your rules name, in that folder."
 
 
 def run_instructions(run: Run) -> str:
-    return RUN_INSTRUCTIONS + (RUN_FILES_INSTRUCTIONS if run.files is not None else "")
+    said = RUN_INSTRUCTIONS if run.files is None or set(run.tools) - set(file_tools()) else ""
+    if run.files is not None:
+        said += RUN_FILES_INSTRUCTIONS
+        said += RUN_EDITS_INSTRUCTIONS if "edit_file" in run.tools else ""
+        said += RUN_COMMAND_INSTRUCTIONS if run.commands is not None else ""
+    return said.strip()
 
 
 # outside every registered project (docs/design/newcomer-path.md B5): what agent-hub is, and connecting the folder
@@ -757,6 +792,7 @@ class Client:
         self.inflight: dict = {}       # the client's id of a service call under way → how to cancel it (reason)
         self.cancelled: set = set()    # ids the client cancelled before their call was answered
         self.inflight_lock = _t.Lock()
+        self.commands: dict = {}       # the client's id of a run's command under way → the event that ends it
         self.slots = _t.BoundedSemaphore(SERVICE_CALLS)
         self.threads: list = []
         import queue
@@ -783,6 +819,31 @@ class Client:
 
     def line(self) -> str:
         return self.pending.pop(0) if self.pending else self._next()
+
+    def run_command(self, run, mid, args, answer) -> None:
+        """A run's command, on a thread of its own, so that its cancel is read meanwhile. The end of this server ends it too:
+        its runner sees the pipe close (run_exec.py)."""
+        import threading
+        stop = self.commands[mid] = threading.Event()
+
+        class Cancelled(Exception):
+            pass
+
+        def check():
+            if stop.is_set():
+                raise Cancelled
+
+        def work():
+            try:
+                ok, text = run_call(run, "run_command", args if isinstance(args, dict) else {}, check)
+            except Cancelled:
+                return
+            except Exception as e:   # noqa: BLE001 (said, as any other call's)
+                ok, text = False, _("platform error: {e!r}", e=e)
+            finally:
+                self.commands.pop(mid, None)
+            answer({"content": [{"type": "text", "text": text}], "isError": not ok})
+        threading.Thread(target=work, daemon=True).start()
 
     def call_hook(self, mid):
         """What a service's call is told while it waits: which child and id it is out at, so a cancel naming the client's
@@ -1137,7 +1198,7 @@ def rules_answer(args: dict) -> tuple[bool, str]:
     return True, text
 
 
-def run_call(run: Run, name: str, args: dict) -> tuple[bool, str]:
+def run_call(run: Run, name: str, args: dict, check=check_signal) -> tuple[bool, str]:
     """A confined run's call: its file read and checked at start; its project the file's, its folder checked again; its
     tools the file's (ack, pass and open-questions are never among them)."""
     if run.refusal:
@@ -1152,7 +1213,8 @@ def run_call(run: Run, name: str, args: dict) -> tuple[bool, str]:
         return False, _("{folder} is not {project}'s folder; this run's mail is refused", folder=run.workspace,
                         project=run.project)
     if name in file_tools():
-        return run.files.call(name, args, check=check_signal)
+        import run_tools as work
+        return run.commands.call(args, check) if name == work.COMMAND else run.files.call(name, args, check=check)
     if name == "note":
         return write_note(run.project, _text(args, "text"))
     if name == "rules":
@@ -1470,6 +1532,9 @@ def serve(run_file: str | None = None) -> int:
                     args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
                     client.service_call(services, mid, tname, args, req)
                 continue
+            if run is not None and run.commands is not None and tname == "run_command":
+                client.run_command(run, mid, params.get("arguments") or {}, answer)
+                continue
             try:
                 ok, text = call(project, why, params.get("name", ""), params.get("arguments") or {}, client, run, req)
             except NeedInput as e:   # a modern request's question for the user (MRTR)
@@ -1502,7 +1567,9 @@ def serve(run_file: str | None = None) -> int:
             serve_task(method, mid, msg.get("params") or {}, req, services)
         elif method == "notifications/cancelled":   # a listen stream, or a service's call under way, by the client's id
             rid = (msg.get("params") or {}).get("requestId")
-            if not streams.end(rid):
+            if rid in client.commands:
+                client.commands[rid].set()
+            elif not streams.end(rid):
                 client.cancel(rid, str((msg.get("params") or {}).get("reason") or ""))
         elif method == "ping" and mid is not None:
             answer({})

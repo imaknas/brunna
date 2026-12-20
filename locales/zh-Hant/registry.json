@@ -309,5 +309,6 @@
  "tests.{tier}: {field} must list one or more paths in the repo": "tests.{tier}:{field} 要列出一個以上 repo 裡的路徑",
  "tests.{tier}: {field}: {why}": "tests.{tier}:{field}:{why}",
  "tests.{tier}: writes: {folder} holds the harness file {file}": "tests.{tier}:writes:{folder} 裡有 harness 檔案 {file}",
- "runtime_preset.{key} is the text asked of the owner": "runtime_preset.{key} 是要問使用者的文字"
+ "runtime_preset.{key} is the text asked of the owner": "runtime_preset.{key} 是要問使用者的文字",
+ "agent job {job} declares no allow:, and this runtime has nothing else to hold it to: it doesn't run until it does": "agent job {job} 沒有宣告 allow:,而這個 runtime 沒有別的東西能限制它,所以宣告之前不會執行"
 }

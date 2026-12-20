@@ -62,6 +62,7 @@ import sys
 from typing import NamedTuple
 
 import i18n
+import run_rules
 
 _ = i18n.domain(__file__)
 NOT_FOUND = "claude not found"   # also what is_login_error looks for (with its translation)
@@ -1200,6 +1201,7 @@ def unsupported(port: str) -> str | None:
 # platform's runtime is. Here only what the runtime needs to resume or move its own sessions.
 
 import datetime  # noqa: E402
+import itertools  # noqa: E402
 
 
 def slug_for_path(path: str) -> str:
@@ -1212,7 +1214,6 @@ def slug_for_path(path: str) -> str:
 # extra_args / allow_from_env / extra_allow_env in the judgment point declaration (Task.spec) are Claude-specific and
 # read here for now, until layer 2's neutral policy is settled.
 
-import itertools  # noqa: E402
 
 from runtime_ports import TaskResult  # noqa: E402
 
@@ -1335,19 +1336,11 @@ _GLOB = re.compile(r"[*?\[{]")
 RULE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(\([^\n\r\0]*\))?")   # - : a tool server's id keeps it (mcp_id)
 
 
-WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+WRITE_TOOLS = run_rules.WRITES
 
 
 def job_folder(cwd) -> pathlib.Path | None:
-    """The run's working directory when it is an unattended job's own state folder (<state>/agent-jobs/<job>, registry
-    `cwd: state`; never the platform's .settings), whatever its rules allow."""
-    import hubconf
-    if not cwd:
-        return None
-    base = pathlib.Path(cwd).resolve()
-    if base.parent != (hubconf.STATE / "agent-jobs").resolve() or base.name.startswith("."):
-        return None
-    return base
+    return run_rules.job_folder(cwd)
 
 
 def own_state_dir(allowed, cwd) -> pathlib.Path | None:
@@ -1381,7 +1374,7 @@ def project_roots(project: str) -> list[pathlib.Path]:
     return policy.run_roots(project)
 
 
-FORBIDDEN_PARTS = (".git", HUB_RUN)   # no confined run writes into one, compared case-insensitively (the volume may be)
+FORBIDDEN_PARTS = run_rules.FORBIDDEN_PARTS
 
 
 def _forbidden_part(p) -> bool:
@@ -1433,49 +1426,7 @@ def _linked_rules(allowed, cwd, roots=None) -> tuple[list[str], list[str]]:
 
 
 # ---------- what a confined run's own rules may be (runtime_ports' rule_check; project-agent-calls.md A2) ----------
-FILE_TOOLS = ("Read", "Glob", "Grep", *WRITE_TOOLS)
-# all a sandboxed project's confined run may name: its shell can't be kept from the user's Keychain, so it has none
-SANDBOXED_TOOLS = ("Read", "Glob", "Grep", *WRITE_TOOLS)
-_PARTS = re.compile(r"([A-Za-z][A-Za-z0-9_-]*)(?:\((.*)\))?", re.S)
-
-
-def _outside_path(path: str, cwd) -> bool:
-    """A rule's path that isn't relative to the run's folder: ~/…, //… or /… (the settings file's folder), or one with
-    ..; except an absolute one whose fixed part is the run's own job folder or inside it (registry `cwd: state`: what
-    own_state_dir already reads)."""
-    if ".." in path.split("/"):
-        return True
-    if not path.startswith(("~", "/")):
-        return False
-    base = job_folder(cwd)
-    if base is None or not path.startswith(("~/", "//")):
-        return True
-    root = pathlib.Path.home() if path.startswith("~/") else pathlib.Path("/")
-    parts = path[2:].split("/")
-    target = root.joinpath(*itertools.takewhile(lambda p: not _GLOB.search(p), parts)).resolve()
-    return not (target == base or base in target.parents)
-
-
-def _cli_words() -> set[str]:
-    """The platform's commands by name, as a Bash rule could run them (lowercase)."""
-    import names
-    return {*(c.lower() for c in names.all("cli")), "hubbus"}
-
-
-def _names_cli(arg: str) -> bool:
-    """A Bash rule's argument that runs the platform's CLI (brunna, agenthub, bin/hub, hubbus), whatever the subcommand."""
-    for word in re.split(r"[\s;&|()]+", arg.lower()):
-        word = word.strip("'\"`")
-        base = word.rsplit("/", 1)[-1]
-        if base in _cli_words() or word.endswith("bin/hub") or word == "hub":
-            return True
-    return False
-
-
-def _reserved_server(tool: str) -> bool:
-    import names
-    parts = tool.split("__")
-    return parts[0] == "mcp" and len(parts) > 1 and parts[1].lower() in {f"{c}-run" for c in names.all("cli")}
+FILE_TOOLS = run_rules.FILE_TOOLS
 
 
 def command_rules(rules) -> list[str]:
@@ -1484,49 +1435,8 @@ def command_rules(rules) -> list[str]:
 
 
 def rules_problems(rules, *, sandboxed: bool, network, untrusted: bool, cwd=None, servers: bool = True) -> list[str]:
-    """Why a confined run with these rules (the point's and the job's own, never what the platform adds) doesn't start,
-    one sentence each; [] = it may. untrusted: its prompt is text anyone who can write the bus wrote, so it is held to the
-    same list as a sandboxed project's run (docs/design/confined-mail-tools.md M6): a shell or the open web, with Read
-    always on, would let that text read the project's files and carry them out. servers: False for a run that loads no
-    tool servers (a project's declared agent, docs/design/project-agent-calls.md A2): a rule naming one is refused."""
-    out = []
-    for r in rules:
-        m = _PARTS.fullmatch(r)
-        if not m:
-            out.append(_("{rule} is not a permission rule", rule=r))
-            continue
-        tool, arg = m.group(1), m.group(2)
-        if tool in FILE_TOOLS and arg is not None:
-            if _outside_path(arg, cwd):
-                out.append(_("{rule} names a path that isn't relative to the run's folder (write ./… or a name in it)",
-                             rule=r))
-            fixed = itertools.takewhile(lambda p: not _GLOB.search(p), arg.split("/"))
-            if any(p.lower() in FORBIDDEN_PARTS for p in fixed):
-                out.append(_("{rule} enters a .git or {folder} folder, which no confined run writes", rule=r,
-                             folder=HUB_RUN))
-        # reinforcement, not the boundary (a broader rule or a path gets past a name): a confined run reaches the
-        # platform only through its tools; a script the job runs may call the CLI itself
-        if tool == "Bash" and arg is not None and _names_cli(arg):
-            out.append(_("{rule} runs the platform's command line, which a confined run reaches only through the "
-                         "platform's tools", rule=r))
-        if _reserved_server(tool):
-            out.append(_("{rule} names the platform's own tool server, which only the platform gives a run", rule=r))
-        elif not servers and tool.split("__")[0] == "mcp":
-            out.append(_("{rule} names a tool server, and this run loads none", rule=r))
-        if sandboxed or untrusted:
-            if tool == "WebFetch":
-                domain = arg[len("domain:"):] if arg and arg.startswith("domain:") else None
-                if domain is None or domain not in (network or []):
-                    out.append(_("{rule}: a sandboxed project's confined run fetches only from the domains in its own "
-                                 "network: list", rule=r) if sandboxed else
-                               _("{rule}: a run whose prompt anyone can write fetches only from the domains in its "
-                                 "project's network: list", rule=r))
-            elif tool not in SANDBOXED_TOOLS:
-                out.append(_("{rule}: a sandboxed project's confined run may name only reading and editing files, and "
-                             "WebFetch to its own domains", rule=r) if sandboxed else
-                           _("{rule}: a run whose prompt anyone can write (an event job, a mail handler) may name only "
-                             "reading and editing files, and WebFetch to its project's own domains", rule=r))
-    return out
+    """What holds for a confined run's rules on every runtime (run_rules.problems); its own permission rules keep the rest."""
+    return run_rules.problems(rules, sandboxed=sandboxed, network=network, untrusted=untrusted, cwd=cwd, servers=servers)
 
 
 def run_server(task):
@@ -1589,7 +1499,7 @@ def credential_rules_problems(rules, servers) -> list[str]:
     out, servers = [], set(servers or ())
     named = {sid: rules_tools_named(rules, sid) for sid in servers}
     for r in rules or []:
-        m = _PARTS.fullmatch(r) if isinstance(r, str) else None
+        m = run_rules.PARTS.fullmatch(r) if isinstance(r, str) else None
         if not m:
             out.append(_("{rule} is not a permission rule", rule=r))
             continue
@@ -1605,7 +1515,7 @@ def credential_rules_problems(rules, servers) -> list[str]:
         if tool in FILE_TOOLS:
             if arg is None:
                 out.append(_("{rule} reaches every file: a credentials job names a path in its folder", rule=r))
-            elif _outside_path(arg, None):
+            elif run_rules.outside_path(arg, None):
                 out.append(_("{rule} names a path outside its folder, which a credentials job may not", rule=r))
             continue
         if tool == "WebFetch" and arg is not None and arg.startswith("domain:"):

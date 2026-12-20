@@ -85,7 +85,7 @@ so the agent never holds your keys.
   adapter: neither can be held to a judgment point's limits, so they handle mailbox requests only, in the platform's
   throwaway copy, with the platform applying only the notes and letters (Codex has an adapter of its own: its sessions are
   served, and with your yes in `brunna init` the platform starts a checked copy of it with your login for letters no session
-  takes and for its own decisions,
+  takes, for jobs and `brunna agent` calls that declare their rules, and for its own decisions,
   [docs/design/runtime-codex.md](design/runtime-codex.md)). The platform's own judgment calls can go to Anthropic, any
   OpenAI-compatible API, a local Ollama, or the coding agent's own login. When a capability is missing, it is switched off explicitly and `brunna doctor` says why.
 

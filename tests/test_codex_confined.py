@@ -79,12 +79,52 @@ class Confined(Temp):
 
     def test_what_still_isnt_held(self):
         self.assertIsNone(rx.point_refusal(POINT, SPEC))
-        for changed in ({"allowed_tools": ["Edit(./src/**)"]}, {"allow_from_env": "AGENT_JOB_ALLOW"}, {"mail": "none"},
-                        {"tool_servers": None}, {"project_env": None}, {"tools": "Read,Bash"}, {"permission_mode": "bypass"}):
+        for changed in ({"allowed_tools": ["Edit(./src/**)"]}, {"tool_servers": None}, {"project_env": None}, {"mail": None},
+                        {"tools": "Read,Bash"}, {"permission_mode": "bypass"}, {"new_field": 1}):
             with self.subTest(changed):
                 self.assertIsNotNone(rx.point_refusal(POINT, {**SPEC, **changed}))
-        for point in ("agent-job", "agent-job-confined", "agent-job-event", "project-agent"):
-            self.assertIsNotNone(rx.point_refusal(point, POINTS[point]), point)
+        for point in ("agent-job-confined", "agent-job-event", "project-agent"):
+            self.assertIsNone(rx.point_refusal(point, POINTS[point]), point)
+        self.assertIn("declare allow:", rx.point_refusal("agent-job", POINTS["agent-job"]))
+
+    def job(self, *allow, point="agent-job-confined", tools=(), timeout_s=3600):
+        task = self.task(spec=POINTS[point], extra=(), tools=tools)
+        return rx.run_server(task._replace(point=point, env={"AGENT_JOB_PROJECT": "proj", "AGENT_JOB_ALLOW": json.dumps(allow)},
+                                           timeout_s=timeout_s, servers=tuple(s._replace(tools=tools) for s in task.servers)))
+
+    def test_a_jobs_rules_decide_its_tools(self):
+        mail = ("send", "ask_owner", "note")
+        for allow, given, want in (
+                ((), (), run_files.TOOLS), (("Read(./x/**)",), (), run_files.TOOLS),
+                (("Edit(./out/**)",), mail, ("send", "ask_owner", *run_files.TOOLS, *run_files.EDITS)),
+                ((rx.MEMORY_NOTES_RULE,), mail, (*mail, *run_files.TOOLS, *run_files.EDITS)),
+                (("Bash(git log *)",), (), (*run_files.TOOLS, "run_command"))):
+            with self.subTest(allow):
+                self.assertEqual(self.job(*allow, tools=given).servers[0].tools, want)
+        self.assertNotIn("edit_file", self.task().servers[0].tools, "triage writes its notes with note alone")
+
+    def test_a_call_may_last_as_long_as_a_command(self):
+        self.assertIn("mcp_servers.brunna-run.tool_timeout_sec=3660", rx.server_args(self.job("Bash(git log *)")))
+        self.assertIn("mcp_servers.brunna-run.tool_timeout_sec=300", rx.server_args(self.job("Edit(./out/**)")))
+
+    def test_a_jobs_run_is_judged_by_its_rules(self):
+        def why(*allow, point="agent-job-confined", sandboxed=False, untrusted=False):
+            return rx.rule_problems(self.job(*allow, point=point), sandboxed=sandboxed, network=[], untrusted=untrusted)
+        self.assertEqual(why("Edit(./out/**)", "Bash(git log *)"), [])
+        self.assertEqual(why("Edit(./out/**)", sandboxed=True), [])
+        for bad in (why("WebSearch"), why("Bash(git log *)", sandboxed=True), why("Bash(git log *)", untrusted=True),
+                    why("mcp__db__q", point="project-agent"), why("Edit(../x)")):
+            self.assertEqual(len(bad), 1)
+        self.why = "no sandbox here"
+        self.assertEqual(why("Edit(./out/**)", sandboxed=True), ["no sandbox here"])
+
+    def test_a_job_runs(self):
+        exe = self.stand_in(answer="done")
+        res = rx.run(self.job("Edit(./out/**)", point="project-agent"))
+        self.assertTrue(res.ok, res.error)
+        argv = codex_fake.calls(exe)[-1]["argv"]
+        self.assertIn('web_search="disabled"', argv)
+        self.assertNotIn(str(self.ws), json.dumps(argv))
 
     def test_other_arguments_refuse_it(self):
         res = rx.run(self.task(extra=("--add-dir", "/")))
@@ -107,7 +147,8 @@ class Confined(Temp):
                 mock.patch.object(runtime_ports, "load", lambda *a, **k: rx):
             self.assertIsNone(llm_ready.unsupported(POINT))
             self.assertEqual(llm_ready.unsupported(POINT, "proj"), "no sandbox here")
-            self.assertIsNotNone(llm_ready.unsupported("agent-job-event", "proj"))
+            self.assertEqual(llm_ready.unsupported("agent-job-event", "proj"), "no sandbox here")
+            self.assertIsNotNone(llm_ready.unsupported("agent-job", "proj"))
 
 
 if __name__ == "__main__":
