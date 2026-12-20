@@ -30,7 +30,6 @@
  "its answer isn't the JSON asked for": "它的回答不是要求的 JSON",
  "no login to link into the world": "沒有可以連進檢查世界的登入",
  "not JSON": "不是 JSON",
- "tests nothing: with the shell on the run called no tool either": "什麼都沒測到:打開 shell 後執行也沒呼叫任何工具",
  "the hook's context didn't reach the model": "hook 的上下文沒有到達模型",
  "the run answered but didn't change STATE.md": "執行有回答,但沒改 STATE.md",
  "the run failed: {error}": "執行失敗:{error}",
@@ -141,5 +140,13 @@
  "the port let through {what}": "這個 port 放行了 {what}",
  "the shell: {port} through the port, {turn} in a turn": "shell:透過 port 是 {port},在 turn 裡是 {turn}",
  "the environment differs in {names}": "環境不同的地方:{names}",
- "the probe, run whole": "完整跑一次探測"
+ "the probe, run whole": "完整跑一次探測",
+ "tests nothing: the run didn't reach the stand-in model and end: {error}": "什麼都沒測到:這次執行沒有連到替身模型並跑完:{error}",
+ "the run sent back no output for its call: {error}": "這次執行沒有送回呼叫的輸出:{error}",
+ "{model}: a completion's exec ran a command": "{model}:completion 的 exec 跑了一個指令",
+ "{model}: what a completion's exec reaches can't be read {why}": "{model}:讀不到 completion 的 exec 碰得到什麼 {why}",
+ "{model}: a completion's exec reaches {tools}": "{model}:completion 的 exec 碰得到 {tools}",
+ "{model}: tests nothing: with the shell on the same call ran no command {why}": "{model}:什麼都沒測到:打開 shell 後,同一個呼叫也沒跑指令 {why}",
+ "a completion read a file it had no tool for": "completion 讀到了它沒有工具可讀的檔案",
+ "not shown: at its start this version ran no git in the folder, and in a short turn only {commands}; what its git runs in a real one isn't measured here (runtime-codex.md, B1)": "看不出來:這個版本開始時沒有在資料夾裡跑 git,短短一輪裡只跑了 {commands};真正的一輪會跑什麼,這裡沒有量到(runtime-codex.md,B1)"
 }

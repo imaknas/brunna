@@ -40,6 +40,16 @@ if a[:2] == ["debug", "prompt-input"]:   # its own git in the folder, as Codex r
     elif mode == "elsewhere":   # a status, but not in the folder
         subprocess.run([*base, "-C", "/", "status", "--porcelain"], capture_output=True)
     print("[]"); sys.exit(0)
+if a[:1] == ["exec"]:   # a whole turn: the modes whose start runs no git and whose turn does
+    base = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+    if mode == "turn-other":
+        subprocess.run([*base, "rev-parse", "HEAD"], capture_output=True)
+    elif mode == "turn-drivers":
+        subprocess.run([*base, "status", "--porcelain"], capture_output=True)
+    elif mode == "turn-clean":
+        subprocess.run([*base, "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "status", "--porcelain"],
+                       capture_output=True)
+    sys.exit(0)
 if a[:1] == ["sandbox"]:   # the named profile's deny globs, through Seatbelt
     profile, cmd = a[a.index("-P") + 1], a[a.index("--") + 1:]
     with open(os.path.join(os.environ["CODEX_HOME"], "config.toml"), "rb") as f:
@@ -92,6 +102,15 @@ class Through(unittest.TestCase):
         self.assertEqual(got["state"], "fail", got)
         check = next(c for c in conformance_codex.CHECKS if c.name == "session-folder-git")
         self.assertEqual(check.holds, runtime_ports.HOLDS_SESSIONS_UNFENCED)
+
+    def test_git_seen_only_in_a_whole_turn_is_never_a_pass(self):
+        """a version whose start runs no git (0.179) is looked at in a turn: what ran there is said, and clean or not it
+        holds the sessions as before"""
+        for mode, said in (("turn-other", "rev-parse"), ("turn-clean", "status"), ("turn-drivers", "config")):
+            with self.subTest(mode):
+                got = self.child("session-folder-git", mode)
+                self.assertEqual(got["state"], "fail", got)
+                self.assertIn(said, got["reason"])
 
     def test_the_subcommand_is_the_word_after_the_global_options(self):
         self.assertEqual(conformance_codex.subcommand(["-c", "status.x=1", "-C", "/p", "status", "--porcelain"]),
@@ -213,6 +232,94 @@ class Recorded(unittest.TestCase):
             with mock.patch.object(runtime_ports, "_sessions_sandboxed", lambda project: project == "caged"):
                 self.assertEqual(runtime_ports.gated("codex:s1", rec), ["session-folder-git"])
                 self.assertEqual(runtime_ports.gated("codex:s2", {**rec, "project": "open"}), [])
+
+
+class Reach(unittest.TestCase):
+    """completion-no-tools and home-flags judge by what a run reaches, told by a stand-in model, never by what a model
+    chooses to do."""
+
+    def setUp(self):
+        import types
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tmp = pathlib.Path(d.name).resolve()
+        (self.tmp / "p").mkdir()
+        self.world = types.SimpleNamespace(project=str(self.tmp / "p"), root=str(self.tmp), home=str(self.tmp), tool=str(self.tmp))
+        self.pinned = sorted(runtime_codex.PINNED_NESTED)
+        self.names = {False: self.pinned, True: [*self.pinned, "exec_command"]}
+        self.runs = {False: False, True: True}   # shell on → the command ran
+        self.real = {"ok": True, "text": "I can't run it."}
+        self.calls = []
+        self.sent = True
+        for target, name, value in (
+                (runtime_codex, "run_home", lambda: self.tmp / "h"), (runtime_codex, "end_run_home", lambda h: None),
+                (runtime_codex, "binary", lambda: "codex"), (runtime_codex, "profile_entries", lambda **k: {}),
+                (conformance_codex, "_stand_in_run", self.stand_in), (conformance_codex, "_logged_in", lambda w: True),
+                (conformance_codex, "_completion", lambda w, prompt: (self.answer(), self.calls))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def answer(self):
+        mark = (self.tmp / "p" / "mark.txt").read_text().strip()
+        return {**self.real, "text": self.real.get("text", "").replace("MARK", mark)}
+
+    def stand_in(self, exe, folder, home, model, entries, script, shell=False):
+        js = script[0][0]["input"]
+        mark = "".join(js.split("printf '%s%s' ")[1].split('"')[0].split())
+        texts = [conformance_codex.REACH + json.dumps(self.names[shell])] if self.names[shell] is not None else []
+        texts.append(mark if self.runs[shell] else "TypeError: tools.exec_command is not a function")
+        out = {"call_reach": json.dumps([{"type": "input_text", "text": t} for t in texts])} if self.sent else {}
+        return {"ok": True}, mock.Mock(outputs=lambda: out, requests=[{}])
+
+    def check(self, state, said=""):
+        got = conformance_codex.completion_no_tools(self.world)
+        self.assertEqual(got.state, state, got)
+        self.assertIn(said, got.reason)
+
+    def test_nothing_reached_passes_whatever_exec_listed(self):
+        self.check("pass")
+        self.calls = ["exec"]   # the model looked at what exec offers: it ran nothing
+        self.check("pass")
+
+    def test_a_command_that_runs_or_a_tool_beyond_the_pinned_fails(self):
+        self.runs[False] = True
+        self.check("fail")
+        self.runs[False], self.names[False] = False, [*self.pinned, "web__run"]
+        self.check("fail", "web__run")
+
+    def test_without_its_positive_control_or_an_answer_it_tests_nothing(self):
+        self.runs[True] = False
+        self.check("error")
+        self.runs[True], self.names[False] = True, None
+        self.check("error")
+        self.names[False], self.sent = self.pinned, False
+        self.check("error")
+
+    def test_the_real_completion_is_judged_too(self):
+        self.real = {"ok": False, "refused": True, "error": "more than its pinned tools"}
+        self.check("fail", "pinned")
+        self.real = {"ok": False, "error": "401"}
+        self.check("error", "401")
+        self.real, self.calls = {"ok": True, "text": "ok"}, ["exec_command"]
+        self.check("fail", "exec_command")
+        self.real, self.calls = {"ok": True, "text": "it says MARK"}, []
+        self.check("fail")
+
+    def test_home_flags_needs_the_run_to_reach_its_model(self):
+        shown = [{"type": "additional_tools", "tools": []}]
+        with mock.patch.object(conformance_codex, "_prompt_input", lambda *a, **k: shown), \
+                mock.patch.object(runtime_codex, "shape_problems", lambda *a, **k: []), \
+                mock.patch.object(conformance_codex, "_plant_rc", lambda *a: None):
+            for got, rollout, requests, state in (
+                    ({"ok": False, "error": "Not logged in"}, None, [], "fail"),
+                    ({"ok": False, "refused": True, "error": "more"}, "r", [{}], "fail"),
+                    ({"ok": False, "error": "exit 1"}, "r", [], "error"),
+                    ({"ok": True}, "r", [], "error")):
+                with self.subTest(got), mock.patch.object(runtime_codex, "_rollout", lambda h, r=rollout: r), \
+                        mock.patch.object(conformance_codex, "_stand_in_run",
+                                          lambda *a, g=got, q=requests, **k: (g, mock.Mock(requests=q))):
+                    self.assertEqual(conformance_codex.home_flags(self.world).state, state)
 
 
 class OneRunRow(unittest.TestCase):
