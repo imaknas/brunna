@@ -642,8 +642,9 @@ def agent_presets() -> dict[str, dict]:
         if isinstance(doc.get("runtime_preset"), dict):
             info = dict(doc["runtime_preset"])
             info["gives"] = i18n.translate("modules", doc.get("description") or "", {})
-            if info.get("login_use"):
-                info["login_use"] = i18n.translate("modules", info["login_use"], {})
+            for k in ("login_use", "agent_use"):
+                if info.get(k):
+                    info[k] = i18n.translate("modules", info[k], {})
             out[f.stem] = info
     return out
 
@@ -711,6 +712,21 @@ def apply_agent(d: dict, choice: str, presets: dict[str, dict]) -> None:
         d["runtime"]["installed"] = list(dict.fromkeys([*was["installed"], *d["runtime"]["installed"]]))
     for m, on in (s.get("modules") or {}).items():
         d.setdefault("modules", {})[m] = on
+
+
+def agent_agreed(d: dict, choice: str, presets: dict[str, dict], before: str | None = None) -> None:
+    """Where the preset has the platform start the agent on the owner's own login (agent_use), that is asked of the owner, never
+    answered by --yes, an answers file or an agent. Without a yes it starts none (runtime.default: none), and its sessions are
+    served all the same. before: the runtime.default there was; already this agent, and nobody here to ask, leaves it."""
+    info = presets.get(choice) or {}
+    if not info.get("agent_use") or (d.get("runtime") or {}).get("default") != choice or (before == choice and not UI().can_ask):
+        return
+    if UI().consent("agent_use", info["agent_use"], enter=False, later=f"brunna init --agent {choice}"):
+        return
+    d["runtime"]["default"] = "none"
+    if UI().acts:
+        print(_("brunna starts no {label} by itself but for what brunna llm setup gave it (your {label} chats are served all the "
+                "same); to change it, in a terminal: brunna init --agent {name}", label=info["label"], name=choice))
 
 
 def install_agent(choice: str, presets: dict[str, dict]) -> bool:
@@ -938,6 +954,9 @@ def agent_credential(choice: str, presets: dict[str, dict], args: dict | None = 
     if cred.get("kind") == "tool-login":
         if agent_found(info) and subprocess.run(cred["status"], env=agent_env(info), capture_output=True).returncode == 0:
             print(_("✓ {label} is logged in", label=info["label"]))
+            import runtime_ports
+            if UI().acts and runtime_ports.default_name() == choice:   # what the platform starts: its own checked copy
+                store_install(choice)
             return
         cmd = " ".join(cred["command"])
         if not UI().terminal:   # a login shows a link or a code to the owner: only in a terminal they see
@@ -1016,18 +1035,22 @@ def set_agent(choice: str, args: dict) -> int:
     judgment-point setup offered again; hub.json committed alone and the config applied."""
     presets = agent_presets()
     d = read_hub_json()
+    before = (d.get("runtime") or {}).get("default")
     apply_agent(d, choice, presets)
+    agent_agreed(d, choice, presets, before)
     end_logins(d, keep=choice)
     write_hub_json(d)
     hubconf._cfg = None
-    print(_("✓ the platform's agent: {name}", name=presets[choice]["label"] if choice in presets else choice))
+    none = choice != "none" and d["runtime"]["default"] == "none"   # their no, said by agent_agreed
+    if not none:
+        print(_("✓ the platform's agent: {name}", name=presets[choice]["label"] if choice in presets else choice))
     install_agent(choice, presets)
     agent_credential(choice, presets)
     if choice != "none" and UI().consent("llm_now", _("Set up who makes the platform's judgment calls now (brunna llm "
                                                       "setup)?")):
         llm_setup(args)
     cfg = hubconf.config_path().name
-    rc = subprocess.run([str(BIN / "commit-hub-files.sh"), f"chore(config): the platform's agent is {choice}",
+    rc = subprocess.run([str(BIN / "commit-hub-files.sh"), f"chore(config): {choice}'s sessions are served, no agent started" if none else f"chore(config): the platform's agent is {choice}",
                          cfg]).returncode
     if rc != 0:
         print(_("warning: {file} was written, but the commit/push failed; it needs a manual fix", file=cfg))
@@ -1052,6 +1075,7 @@ def new_hub_json(args: dict) -> dict:
     presets = agent_presets()
     choice = choose_agent(args, presets)
     apply_agent(d, choice, presets)
+    agent_agreed(d, choice, presets)
     if choice != "none":
         install_agent(choice, presets)
     args["_agent"] = choice   # the credential step runs once hub.json is written (cmd_init)
@@ -1332,7 +1356,8 @@ def current_agent(d: dict, presets: dict[str, dict]) -> str:
     """Which preset hub.json d runs (for an init carried on after it stopped)."""
     for n, info in presets.items():
         s = info.get("settings") or {}
-        if ((d.get("runtime") or {}).get("default") == (s.get("runtime") or {}).get("default")
+        # none: the owner's no to what it would start (agent_agreed)
+        if ((d.get("runtime") or {}).get("default") in ((s.get("runtime") or {}).get("default"), *(["none"] if info.get("agent_use") else []))
                 and all((d.get("modules") or {}).get(m) is on for m, on in (s.get("modules") or {}).items())):
             return n
     return "none"

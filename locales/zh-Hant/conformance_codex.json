@@ -148,5 +148,6 @@
  "{model}: a completion's exec reaches {tools}": "{model}:completion 的 exec 碰得到 {tools}",
  "{model}: tests nothing: with the shell on the same call ran no command {why}": "{model}:什麼都沒測到:打開 shell 後,同一個呼叫也沒跑指令 {why}",
  "a completion read a file it had no tool for": "completion 讀到了它沒有工具可讀的檔案",
- "not shown: at its start this version ran no git in the folder, and in a short turn only {commands}; what its git runs in a real one isn't measured here (runtime-codex.md, B1)": "看不出來:這個版本開始時沒有在資料夾裡跑 git,短短一輪裡只跑了 {commands};真正的一輪會跑什麼,這裡沒有量到(runtime-codex.md,B1)"
+ "not shown: at its start this version ran no git in the folder, and in a short turn only {commands}; what its git runs in a real one isn't measured here (runtime-codex.md, B1)": "看不出來:這個版本開始時沒有在資料夾裡跑 git,短短一輪裡只跑了 {commands};真正的一輪會跑什麼,這裡沒有量到(runtime-codex.md,B1)",
+ "the attached server's tool didn't answer with the file: {output}": "附上的 server 的工具沒有回出檔案內容:{output}"
 }

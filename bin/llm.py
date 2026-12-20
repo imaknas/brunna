@@ -678,6 +678,8 @@ def attach_server(point: str, spec: dict, rt, task, run_dir) -> tuple:
             "chain": names.env("JOB_CHAIN"), "depth": names.env("JOB_DEPTH")}
     if spec.get("letters_env"):
         body["letters"] = run_letters(task.env, spec["letters_env"])
+    if any(t in mcp_server.file_tools() for t in tools):   # an agent with no file tools of its own: the run's folder
+        body["folder"] = os.path.realpath(task.cwd or os.getcwd())
     fd = os.open(run_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(json.dumps(body, ensure_ascii=False))

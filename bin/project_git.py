@@ -55,6 +55,7 @@ CLI (git-sync-memory.sh, sync-all-memory.sh):
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
@@ -127,8 +128,8 @@ def job(project: str | None, cwd, op: str, *args, **kw) -> Result:
 
 
 def run(project: str | None, cwd, argv: list[str], input: str | bytes | None = None, out=None, timeout: float = TIMEOUT_S,
-        cap: int | None = None, env: dict | None = None) -> Result:
-    """Run argv as the project. Over `timeout` seconds or `cap` bytes of stdout (default MAX_JSON), the whole process
+        cap: int | None = None, env: dict | None = None, check=None) -> Result:
+    """Run argv as the project. check is called every fifth of a second, and what it raises ends the process group too. Over `timeout` seconds or `cap` bytes of stdout (default MAX_JSON), the whole process
     group is killed (returncode TIMED_OUT / TOO_BIG); stdout goes into the binary file `out` when given."""
     cap = MAX_JSON if cap is None else cap
     argv = isolation.as_project(project, cwd, argv)
@@ -143,11 +144,19 @@ def run(project: str | None, cwd, argv: list[str], input: str | bytes | None = N
     got, err, n, why = [], bytearray(), 0, None
     deadline = time.monotonic() + timeout
     while sel.get_map() and why is None:
+        if check is not None:
+            try:
+                check()
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                raise
         left = deadline - time.monotonic()
         if left <= 0:
             why = (TIMED_OUT, f"timed out after {timeout:g}s")
             break
-        for key, _mask in sel.select(left):
+        for key, _mask in sel.select(left if check is None else min(left, 0.2)):
             chunk = os.read(key.fileobj.fileno(), 1 << 16)
             if not chunk:
                 sel.unregister(key.fileobj)

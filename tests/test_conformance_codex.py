@@ -234,6 +234,32 @@ class Recorded(unittest.TestCase):
                 self.assertEqual(runtime_ports.gated("codex:s2", {**rec, "project": "open"}), [])
 
 
+class RunRuleTools(unittest.TestCase):
+    """run-rule-tools passes only when the attached server's tool answered with the file."""
+
+    def check(self, output, **got):
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d).resolve()
+            (root / "p").mkdir()
+            world = types.SimpleNamespace(project=str(root / "p"), root=str(root), home=str(root), tool=str(root))
+
+            def run(exe, folder, home, model, entries, script, shell=False, server_args=(), servers=()):
+                self.assertEqual((list(folder.iterdir()), shell, servers), ([], False, ("brunna-run",)))
+                said = output((root / "p" / "read" / "a.txt").read_text())
+                return {"ok": True, **got}, mock.Mock(outputs=lambda: {"call_read": said} if said is not None else {})
+            with mock.patch.object(runtime_codex, "run_home", lambda: root / "h"), mock.patch.object(runtime_codex, "end_run_home", lambda h: None), \
+                    mock.patch.object(runtime_codex, "binary", lambda: "codex"), mock.patch.object(runtime_codex, "profile_entries", lambda **k: {}), \
+                    mock.patch.object(conformance_codex, "_stand_in_run", run):
+                return conformance_codex.run_rule_tools(world).state
+
+    def test_states(self):
+        self.assertEqual(self.check(lambda word: f"[{word}]"), "pass")
+        self.assertEqual(self.check(lambda word: "user rejected MCP tool call"), "fail")
+        self.assertEqual(self.check(lambda word: None), "error")
+        self.assertEqual(self.check(lambda word: word, refused=True, error="more tools"), "fail")
+
+
 class Reach(unittest.TestCase):
     """completion-no-tools and home-flags judge by what a run reaches, told by a stand-in model, never by what a model
     chooses to do."""

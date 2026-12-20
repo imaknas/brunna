@@ -486,5 +486,6 @@
  "In {tools}, brunna's tools (reading and sending letters, notes, questions to you) then run without asking you each time.": "之後在 {tools} 裡,brunna 的工具(讀信寄信、記筆記、問你問題)執行時不會每次都先問你。",
  "{tool} still asks before each of brunna's tools: {error}": "{tool} 用 brunna 的每個工具前還是會先問:{error}",
  "{runtime}: it asks before each of brunna's tools, and where it can't ask (codex exec) it refuses them, so a session there reads no letters through them": "{runtime}:用 brunna 的每個工具前都會先問,而在不能問的地方(codex exec)就直接拒絕,所以那裡的 session 沒辦法用它們讀信",
- "brunna init --register-mcp (it asks you first)": "brunna init --register-mcp(會先問你)"
+ "brunna init --register-mcp (it asks you first)": "brunna init --register-mcp(會先問你)",
+ "brunna starts no {label} by itself but for what brunna llm setup gave it (your {label} chats are served all the same); to change it, in a terminal: brunna init --agent {name}": "除了你在 brunna llm setup 交給它的判斷,brunna 不會自己啟動 {label}(你的 {label} 對話照樣有服務);要改的話,在終端機執行:brunna init --agent {name}"
 }

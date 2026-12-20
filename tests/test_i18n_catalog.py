@@ -233,7 +233,7 @@ class Catalogs(unittest.TestCase):
             # what check-secrets shows: the description (`agenthub modules`) and each secret's rotate text
             for what, text in [("description", doc.get("description"))] + \
                     [(f"secret {s.get('name')} rotate", s.get("rotate")) for s in doc.get("secrets") or []] + \
-                    [("runtime_preset.login_use", (doc.get("runtime_preset") or {}).get("login_use"))]:
+                    [(f"runtime_preset.{k}", (doc.get("runtime_preset") or {}).get(k)) for k in ("login_use", "agent_use")]:
                 if not text:
                     continue
                 used.add(text)

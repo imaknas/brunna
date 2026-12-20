@@ -2,7 +2,7 @@
 work (docs/design/tool-agnostic.md principle 3: a feature whose capability is missing is switched off explicitly, with
 the reason, instead of failing on every item it would have handled).
 
-  llm_ready.unsupported(point) -> str | None    None: it can be called (a call may still fail: no login, no key, a
+  llm_ready.unsupported(point[, project]) -> str | None    None: it can be called (a call may still fail: no login, no key, a
                                                 network error; those are real failures). Otherwise the reason it is off
   llm_ready.librarian() -> str | None            the same for the nightly tidy-up (either of its versions will do)
   llm_ready.held_up(point, project) -> str | None   the feature is on, but a run couldn't start now (the day's budget)
@@ -57,7 +57,9 @@ def job(name: str) -> str | None:
             "consolidate/consolidate-memory": lambda: unsupported("consolidate")}.get(name, lambda: None)()
 
 
-def unsupported(point: str) -> str | None:
+def unsupported(point: str, project: str | None = None) -> str | None:
+    """project: also why this project's run of it can't be had here (the runtime's optional project_refusal), for a caller
+    that would otherwise spend something on a run that can only fail."""
     import completion
     import runtime_ports
     spec = declaration(point)
@@ -84,6 +86,9 @@ def unsupported(point: str) -> str | None:
     if callable(refusal) and (why := refusal(point, spec)):
         return why
     if (why := runtime_ports.works_in_refusal(name, point, spec)):
+        return why
+    refusal = getattr(mod, "project_refusal", None)
+    if project and callable(refusal) and (why := refusal(point, spec, project)):
         return why
     if runtime_ports.throwaway_only(name) and point not in runtime_ports.THROWAWAY_POINTS:
         # it refuses every other point (runtime_command, runtime_acp): off, so a caller with a fallback takes it (the librarian's

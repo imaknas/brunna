@@ -79,8 +79,7 @@ class Presets(unittest.TestCase):
         presets = ah.agent_presets()
         d = {"runtime": {"default": "claude"}, "modules": {"claude": True, "codex": False, "owner": True}}
         ah.apply_agent(d, "codex", presets)
-        self.assertEqual((d["runtime"]["default"], d["runtime"]["installed"]), ("none", ["codex"]),
-                         "no default until a Codex copy can be promoted (runtime-codex.md, Step 1 r2's step 6)")
+        self.assertEqual((d["runtime"]["default"], d["runtime"]["installed"]), ("codex", ["codex"]))
         e = {"runtime": {"default": "claude", "installed": ["claude"]}, "modules": {}}
         ah.apply_agent(e, "codex", presets)
         self.assertEqual(e["runtime"]["installed"], ["claude", "codex"], "added to, never replaced")
@@ -89,6 +88,43 @@ class Presets(unittest.TestCase):
         ah.apply_agent(d, "none", presets)
         self.assertEqual(d["runtime"]["default"], "none")
         self.assertFalse(d["modules"]["codex"])
+
+    def test_the_platform_starts_codex_only_on_the_owners_own_yes(self):
+        """agent_use: never by --yes, nor where nobody can answer; a no leaves its sessions served"""
+        self.addCleanup(ah.init_dialogue.use, ah.init_dialogue.Terminal())
+        presets = ah.agent_presets()
+        for answer, yes, want in (("y", False, "codex"), ("n", False, "none"), ("", False, "none"), (None, False, "none"), ("y", True, "none")):
+            with self.subTest(answer=answer, yes=yes):
+                d = {"runtime": {"default": "none"}, "modules": {}}
+                ah.init_dialogue.use(ah.init_dialogue.Terminal(yes))
+                with mock.patch.object(ah.sys.stdin, "isatty", lambda: answer is not None), \
+                        mock.patch("builtins.input", lambda q: answer), contextlib.redirect_stdout(io.StringIO()) as out:
+                    ah.apply_agent(d, "codex", presets)
+                    ah.agent_agreed(d, "codex", presets)
+                self.assertEqual((d["runtime"]["default"], d["runtime"]["installed"], d["modules"]["codex"]), (want, ["codex"], True))
+                self.assertEqual("init --agent codex" in out.getvalue(), want == "none")
+                self.assertEqual(ah.current_agent(d, presets), "codex", "an init carried on still knows the agent")
+        for what in ("login", "OpenAI", "450 MB", "every day", "raises", "billed per use", "To stop", "files"):
+            self.assertIn(what, yaml.safe_load((ROOT / "modules" / "codex.yaml").read_text())["runtime_preset"]["agent_use"])
+        ah.init_dialogue.use(ah.init_dialogue.Terminal(True))
+        d = {"runtime": {"default": "codex"}, "modules": {}}
+        ah.agent_agreed(d, "codex", presets, "codex")
+        self.assertEqual(d["runtime"]["default"], "codex", "a yes they gave earlier isn't taken back where nobody can be asked")
+        d = {"runtime": {}, "modules": {}}
+        ah.init_dialogue.use(mock.Mock(consent=mock.Mock(side_effect=AssertionError("asked"))))
+        ah.apply_agent(d, "claude", presets)
+        ah.agent_agreed(d, "claude", presets)
+
+    def test_the_copy_is_installed_once_the_login_is_there_and_codex_is_started(self):
+        self.addCleanup(ah.init_dialogue.use, ah.init_dialogue.Terminal())
+        ah.init_dialogue.use(ah.init_dialogue.Terminal())
+        for default, want in (("codex", 1), ("none", 0)):
+            with mock.patch.object(ah, "agent_found", lambda *a: pathlib.Path("/x")), mock.patch.object(ah, "agent_env", lambda *a: {}), \
+                    mock.patch.object(ah.subprocess, "run", lambda *a, **k: mock.Mock(returncode=0)), \
+                    mock.patch("runtime_ports.default_name", lambda: default), mock.patch.object(ah, "store_install") as store, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ah.agent_credential("codex", ah.agent_presets())
+            self.assertEqual(store.call_count, want, default)
 
     def test_codex_module_validates(self):
         doc = yaml.safe_load((ROOT / "modules" / "codex.yaml").read_text())
@@ -266,7 +302,8 @@ class LoginUse(unittest.TestCase):
     def test_the_presets_text_is_checked(self):
         doc = yaml.safe_load((ROOT / "modules" / "codex.yaml").read_text())
         for bad in ("", "  ", 1, ["x"], {}):
-            self.assertTrue(registry.validate_module({**doc, "runtime_preset": {**doc["runtime_preset"], "login_use": bad}}, "codex"), bad)
+            for key in ("login_use", "agent_use"):
+                self.assertTrue(registry.validate_module({**doc, "runtime_preset": {**doc["runtime_preset"], key: bad}}, "codex"), bad)
 
 
 class Provider(unittest.TestCase):

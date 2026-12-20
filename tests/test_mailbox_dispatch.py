@@ -729,7 +729,7 @@ if __name__ == "__main__":
 class DispatchOurs(Dispatch):
     """The platform's own tick (no runtime handed in): what its runtime can't run is never started."""
 
-    def ours(self, default, refused=(), installed=("codex",)):
+    def ours(self, default, refused=(), installed=("codex",), unfit=()):
         import llm_ready
         import runtime_ports
         logged = []
@@ -739,7 +739,7 @@ class DispatchOurs(Dispatch):
                 unittest.mock.patch.object(runtime_ports, "load", unittest.mock.Mock(
                     side_effect=runtime_ports.Unsupported("no agent") if default == "none" else None)), \
                 unittest.mock.patch.object(runtime_ports, "Sessions", lambda: self.rt), \
-                unittest.mock.patch.object(llm_ready, "unsupported", lambda p: "can't" if p in refused else None):
+                unittest.mock.patch.object(llm_ready, "unsupported", lambda p, proj=None: "can't" if p in refused or proj in unfit else None):
             return self.m.dispatch(self.c), dict(logged)
 
     def test_a_letter_its_agent_cant_take_waits_unspent(self):
@@ -753,6 +753,18 @@ class DispatchOurs(Dispatch):
         self.ours("codex", ("mailbox-escalation",))
         self.assertEqual(self.c.execute(said).fetchone()[0], 1, "once")
         self.assertEqual(self.ours("codex")[1]["dispatch-no-triage"], "")
+        self.assertEqual(self.handled, [("proj", ["m1"])])
+
+    def test_a_project_its_agent_cant_serve_here_keeps_its_letters(self):
+        """a sandboxed project where its sandbox can't be had: the letter's one triage isn't spent on a run that can only fail"""
+        self.send("m1", "proj", "request", minutes_ago=30)
+        left, logged = self.ours("codex", unfit=("proj",))
+        self.assertEqual((left, self.handled), (1, []))
+        self.assertIn("can't", logged["dispatch-no-triage-proj"])
+        self.assertEqual(logged["dispatch-no-triage"], "", "other projects' letters go on")
+        self.assertFalse(self.m.has_via(self.c, "m1", "triage"))
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM events WHERE id='m1:received'").fetchone()[0], 1)
+        self.ours("codex")
         self.assertEqual(self.handled, [("proj", ["m1"])])
 
     def test_a_fork_still_answers_where_triage_is_refused(self):

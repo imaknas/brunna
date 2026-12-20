@@ -187,6 +187,9 @@ CREDENTIAL_NAMES = (".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "id_rs
 CREDENTIAL_TOP = ("secrets", "data/secrets")
 
 
+HUB_RUN = ".hub-run"   # the platform's request folder in a project's workspace and runtime folder (cap-runner.py)
+
+
 def credential_names() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(at any depth, at the top of a folder the run works in): the neutral list; a runtime writes it in its own rules."""
     return CREDENTIAL_NAMES, CREDENTIAL_TOP

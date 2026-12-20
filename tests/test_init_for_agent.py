@@ -67,8 +67,21 @@ class ForAgent(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("error", json.loads(r.stdout))
 
+    def test_starting_codex_on_the_owners_login_is_theirs_to_answer(self):
+        r = self.hub_cmd("init", "--questions", "--answers", self.answers(agent="codex"))
+        self.assertEqual({q["id"]: q["via"] for q in json.loads(r.stdout)["questions"]}.get("agent_use"), "dialog", r.stderr)
+        with mock.patch.object(init_dialogue, "has_screen", lambda: False), redirect_stdout(io.StringIO()):
+            agent = init_dialogue.Agent()
+            self.addCleanup(init_dialogue.use, init_dialogue.Terminal())
+            ah.init_dialogue.use(agent)
+            d, presets = {"runtime": {}, "modules": {}}, ah.agent_presets()
+            ah.apply_agent(d, "codex", presets)
+            ah.agent_agreed(d, "codex", presets)
+        self.assertEqual((d["runtime"]["default"], [n["id"] for n in agent.needs]), ("none", ["agent_use"]))
+        self.assertIn("brunna init --agent codex", agent.needs[0]["needs_user"])
+
     def test_the_file_cannot_consent_or_carry_secrets(self):
-        for bad in ({"register_mcp": "yes"}, {"connect_root": "yes"}, {"agent_key": "x"}, {"llm_key": "x"},
+        for bad in ({"agent_use": "yes"}, {"register_mcp": "yes"}, {"connect_root": "yes"}, {"agent_key": "x"}, {"llm_key": "x"},
                     {"agent": "someone"}, {"owner": 5}, {"owner": "--dry-run"}, {"owner": "--scheduler-only"}):
             with self.subTest(bad=bad):
                 r = self.hub_cmd("init", "--answers", self.answers(**bad), "--no-launchd")

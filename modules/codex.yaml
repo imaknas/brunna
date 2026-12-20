@@ -2,16 +2,17 @@
 # platform's user-level hooks (Step 2: letters at a session's start, notes reminders, the platform's rules), and reach the
 # mailbox through brunna's MCP server (docs/mcp.md, registered by init); the weekly statistics read its session files. The
 # platform's own runs (Step 1) use a copy of Codex in the platform's store, checked and promoted by brunna/update-runtimes,
-# never your own: the judgment points that only answer (completions), then those that work in a copy of a memory branch;
-# the rest stay on another runtime or an LLM provider, and doctor says which. They start only once the owner picks Codex in
-# `agenthub llm setup` and says yes to login_use (they use the login), or pins a point. The first copy was promoted and
+# never your own: the judgment points that only answer (completions), those that work in a copy of a memory branch, and the
+# letters no session takes (docs/design/run-rule-tools.md); agent jobs stay on another runtime, and doctor says so. They start
+# only once the owner says yes to agent_use in `agenthub init`, or to login_use in `agenthub llm setup` (the decisions alone),
+# or pins a point. The first copy was promoted and
 # ran a review on 11-25 (runtime-codex.md, Step 6). A sandboxed project's Codex sessions get nothing from the platform
 # until Codex's own git is fenced (Step 4, git-config-fence.md).
 # `agenthub init` offers it in its agent step and turns this module on when it is picked.
 v: 1
 name: codex
 type: module
-description: "your Codex chats get letters and notes reminders from the platform; brunna llm setup can have brunna's own decisions (nightly notes, weekly review) made with your Codex login; mailbox requests and agent jobs need another agent"
+description: "your Codex chats get letters and notes reminders from the platform; if you agree, brunna also starts Codex by itself, with your Codex login, for letters no chat takes and for its own decisions (nightly notes, weekly review); agent jobs need another agent"
 runtime_preset:
   label: Codex
   find: codex
@@ -29,15 +30,18 @@ runtime_preset:
   # asked by agenthub llm setup before the platform's decisions are made with this agent's own login (the owner's own yes:
   # never --yes, an answers file or an agent)
   login_use: "Let Codex make brunna's own decisions with your Codex login? The nightly notes, the first look at a project, the weekly review and your projects' own model calls then run on it and send what they read (notes, README, commit titles) to OpenAI, on your ChatGPT plan, or billed per use if you signed in with an API key (brunna can't tell the cost, so with llm.budget set it makes no decisions). brunna downloads its own checked copy (about 450 MB), checks it every day with about 20 small calls, and raises your own codex to the version it checked. To stop: brunna llm setup"
+  # asked when this agent is picked in init (the same: never --yes, an answers file or an agent): what the platform starts by
+  # itself. Without a yes runtime.default is none, and its sessions are served all the same
+  agent_use: "Let brunna start Codex by itself with your Codex login? It then answers letters between your projects that no open chat takes, goes on with an idle chat when a reply to it comes, tidies old notes, and makes brunna's own decisions (the nightly notes, the first look at a project, the weekly review and your projects' own model calls). These runs read your projects' files and notes, except credentials, and send what they read to OpenAI, on your ChatGPT plan, or billed per use if you signed in with an API key. brunna downloads its own checked copy (about 450 MB), checks it every day with about 20 small calls, and raises your own codex to the version it checked. With a no, your Codex chats still get letters and reminders. To stop: brunna init --agent codex, and answer no (decisions you gave it in brunna llm setup stay with it until you pick another there)"
   # global in ~/.codex/config.toml, shared with the Codex (ChatGPT) desktop app
   mcp_register: [codex, mcp, add, "{server}", --, "{cli}", mcp]   # + the approval of its tools (runtime_codex.mcp_approve)
   # agenthub uninstall
   mcp_unregister: [codex, mcp, remove, "{server}"]
   settings:
     runtime:
-      # its sessions are served: installed joins what the instance has (apply_agent keeps the others). Not the default: it
-      # can't handle the mailbox or agent jobs. brunna's own decisions on it are llm setup's question (login_use)
-      default: none
+      # its sessions are served: installed joins what the instance has (apply_agent keeps the others). The default only past
+      # agent_use; agent jobs don't run on it yet (docs/design/run-rule-tools.md, step 2)
+      default: codex
       installed: [codex]
     modules:
       codex: true

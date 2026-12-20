@@ -5429,6 +5429,17 @@ def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s
 
 # ---------- completion (runtime_ports' completion port) ----------
 
+def _run_folder() -> pathlib.Path:
+    """A folder of its own for a run that works in none; ValueError when it is inside a repo, which Codex's git would read."""
+    import tempfile
+    import hubconf
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="hub-codex-", dir=hubconf.private_tmp()))
+    if not _no_git_above(folder):
+        folder.rmdir()
+        raise ValueError(_(FOLDER_GIT))
+    return folder
+
+
 def complete(req, conf):
     """A judgment point's answer only, on the store's checked copy, in an empty folder of its own: no tool but code mode's
     exec, whose nested tools have nothing to reach (no MCP server, `apply_patch` held by the read-only profile), every read
@@ -5505,6 +5516,10 @@ WORKS_IN = ("export",)
 EXPORT_FIELDS = frozenset({"project_env", "tier_from_env", "prompts", "tool_servers"})
 FORK_FIELDS = frozenset({"settings", "project_env", "mail", "letters_env", "prompt_source", "tool_servers", "prompts"})
 FORK_FLAG = "--fork"
+# A confined run (docs/design/run-rule-tools.md): the project's files are read by the platform's run server, which keeps the
+# rules, and Codex starts in an empty folder of its own with no shell. The fields only such a point holds; any other (a
+# job's own rules, allow_from_env) still refuses it
+CONFINED_FIELDS = FORK_FIELDS
 MODES = ("dontAsk", "acceptEdits")
 ARGS_HELD = ("--strict-mcp-config", "--no-session-persistence")   # what the run's home always does
 _EDIT_RULE = re.compile(r"^Edit\(\./([^()*?\[\]{}\s]+?)(/\*\*)?\)$")
@@ -5527,7 +5542,9 @@ def point_refusal(point: str, spec: dict) -> str | None:
         return None
     fork = point in FORK_POINTS
     export = spec.get("works_in") == "export"
-    extra = sorted(set(spec) - KNOWN_FIELDS - (FORK_FIELDS if fork else EXPORT_FIELDS if export else frozenset()))
+    confined = is_confined(point, spec)
+    extra = sorted(set(spec) - KNOWN_FIELDS - (FORK_FIELDS if fork else EXPORT_FIELDS if export else
+                                               CONFINED_FIELDS if confined else frozenset()))
     if extra:
         return _("{point} declares {fields}, which a Codex run can't hold: it runs on another runtime", point=point,
                  fields=", ".join(extra))
@@ -5545,6 +5562,13 @@ def point_refusal(point: str, spec: dict) -> str | None:
             return _("{point} runs on Codex in an export only as a branch call: a shell held by the run's profile, no "
                      "rules or tools of its own, no settings file, for its project", point=point)
         return None
+    elif confined:
+        # its rules must be ones the run server keeps whole: reading, and the notes through its note tool
+        if not spec.get("project_env") or spec.get("mail") != "tools" or spec.get("tool_servers") != "allowed_only" \
+                or spec.get("prompts") not in (None, "none") \
+                or set(spec.get("allowed_tools") or []) - {MEMORY_NOTES_RULE}:
+            return _("{point} runs on Codex only with the platform's tools for its project, reading its files and writing its "
+                     "notes", point=point)
     elif spec.get("works_in") != "memory":
         return _("{point} doesn't work in a copy of a memory branch, and Codex runs git as you in its folder (B1): only "
                  "those points run on Codex", point=point)
@@ -5566,6 +5590,20 @@ def point_refusal(point: str, spec: dict) -> str | None:
     if (bad := [a for a in spec.get("extra_args") or [] if a not in ARGS_HELD]):
         return _("{point}'s arguments {args} mean nothing to Codex", point=point, args=", ".join(map(str, bad)))
     return None
+
+
+def is_confined(point: str, spec: dict) -> bool:
+    """A point held to its project by the platform's own settings (settings: platform) that isn't a fork of a session: its
+    run is the one the run server reads for."""
+    return spec.get("settings") == "platform" and point not in FORK_POINTS and not spec.get("works_in")
+
+
+def project_refusal(point: str, spec: dict, project: str) -> str | None:
+    """Why this project's run of the point can't be had on this machine (llm_ready.unsupported), or None."""
+    if not is_confined(point, spec):
+        return None
+    import run_tools
+    return run_tools.problem(project)
 
 
 def _git_config_problems(config: pathlib.Path) -> list[str]:
@@ -5759,7 +5797,7 @@ def _fork_of(task) -> str | None:
     such a point without it, is refused: Unsupported)."""
     import runtime_ports
     fork = task.point in FORK_POINTS
-    if not task.extra and not fork:
+    if not fork and (not task.extra or is_confined(task.point, task.spec) and set(task.extra) <= set(ARGS_HELD)):
         return None
     ex = list(task.extra)
     if not fork or len(ex) != 2 or ex[0] != FORK_FLAG or not _ID.match(str(ex[1])):
@@ -5883,6 +5921,10 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
         raise runtime_ports.Unsupported(why)
     fork = _fork_of(task)
     shell = bool({t for t in str(task.spec.get("tools") or "").split(",") if t})
+    if is_confined(task.point, task.spec):
+        shell, cwd = False, pathlib.Path(task.cwd)   # run() and describe() gave it the empty folder
+        entries = profile_entries(read=[cwd], exe=exe)
+        return cwd, run_args(task.model, entries) + server_args(task), entries, shell, None, ()
     if task.spec.get("works_in") == "export":
         if fork or task.servers:   # a branch call forks no session and gets no tool server
             raise runtime_ports.Unsupported(_("{point} runs in an export as a fresh run with no tool servers", point=task.point))
@@ -6098,6 +6140,9 @@ def _copy_parent(sid: str, home) -> pathlib.Path:
     return dst
 
 
+SERVER_CALL_S = 300   # a call's time: longer than any the platform's server makes (a question's check 150 s, a read 80 s)
+
+
 def server_args(task) -> list[str]:
     """The -c list that attaches the platform's tool servers to a run (run_server made their tools final): each server's
     command, arguments and environment as given (llm.py refuses a $ in any), its tools the only ones enabled, each
@@ -6107,7 +6152,7 @@ def server_args(task) -> list[str]:
         key = f"mcp_servers.{sv.id}"
         env = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in sv.env.items())
         out += ["-c", f"{key}.command={_toml(sv.command)}", "-c", f"{key}.args=[{', '.join(_toml(a) for a in sv.args)}]",
-                "-c", f"{key}.env={{{env}}}", "-c", f"{key}.enabled_tools=[{', '.join(_toml(t) for t in sv.tools)}]"]
+                "-c", f"{key}.tool_timeout_sec={SERVER_CALL_S}", "-c", f"{key}.env={{{env}}}", "-c", f"{key}.enabled_tools=[{', '.join(_toml(t) for t in sv.tools)}]"]
         for t in sv.tools:
             out += ["-c", f"{key}.tools.{t}.approval_mode=\"approve\""]
     return out
@@ -6115,11 +6160,15 @@ def server_args(task) -> list[str]:
 
 def run_server(task):
     """The platform's tool servers for this run, made final: note only for a run whose rules write the notes (as
-    runtime_claude.run_server). Their tools reach the run through server_args."""
+    runtime_claude.run_server), and the reading tools for a confined run, which has none of its own. Their tools reach the run through server_args."""
     if not task.servers:
         return task
     notes = MEMORY_NOTES_RULE in (task.spec.get("allowed_tools") or [])
-    return task._replace(servers=tuple(sv._replace(tools=tuple(t for t in sv.tools if t != "note" or notes))
+    files = ()
+    if is_confined(task.point, task.spec):
+        import run_files
+        files = run_files.TOOLS
+    return task._replace(servers=tuple(sv._replace(tools=(*(t for t in sv.tools if t != "note" or notes), *files))
                                        for sv in task.servers))
 
 
@@ -6149,6 +6198,10 @@ def rules_problems(rules, *, sandboxed: bool, network, untrusted: bool, cwd=None
 
 
 def rule_problems(task, *, sandboxed: bool, network, untrusted: bool) -> list[str]:
+    if is_confined(task.point, task.spec):   # held by the run server, not a profile: a sandboxed project's too
+        project = (task.env or {}).get(task.spec.get("project_env") or "")
+        why = point_refusal(task.point, task.spec) or project_refusal(task.point, task.spec, project)
+        return [why] if why else []
     return rules_problems(task.spec.get("allowed_tools") or [], sandboxed=sandboxed, network=network,
                           untrusted=untrusted, cwd=task.cwd)
 
@@ -6160,12 +6213,15 @@ def describe(task) -> list:
         exe = binary()
     except runtime_ports.Unsupported:
         exe = NAME
+    if is_confined(task.point, task.spec):
+        task = task._replace(cwd="<an empty folder>")
     _cwd, args, _entries, _shell, fork, _notes = _agent_plan(task, exe, make=False)
     return [exe, "exec", *(["fork"] if fork else []), "--strict-config", "--skip-git-repo-check", "--json", *args,
             "-o", "<file>", *([fork] if fork else []), "-"]
 
 
 def run(task):
+    import shutil
     import runtime_ports
     from runtime_ports import TaskResult
     try:
@@ -6175,8 +6231,11 @@ def run(task):
     version = copy.version if copy else None
     if not user_auth_file().is_file():
         return TaskResult(False, error=_(NOT_LOGGED_IN), runtime_version=version, started=False)
-    home = None
+    home = empty = None
     try:
+        if is_confined(task.point, task.spec):   # a folder of its own, as a completion's: no repo, no rules file (B1)
+            empty = _run_folder()
+            task = task._replace(cwd=str(empty))
         cwd, args, entries, shell, fork, notes = _agent_plan(task, exe)
         home = run_home()
         parent = _copy_parent(fork, home) if fork else None
@@ -6190,6 +6249,8 @@ def run(task):
                           runtime_version=version, started=False)
     finally:
         end_run_home(home)
+        if empty:
+            shutil.rmtree(empty, ignore_errors=True)
     tin, tout, cached = got.get("tokens") or (None, None, None)
     if not got["ok"]:
         return TaskResult(False, error=got["error"], runtime_version=version, input_tokens=tin, output_tokens=tout,

@@ -3260,6 +3260,18 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
     run_cut = iso(now() - datetime.timedelta(days=PLATFORM_RUN_DAYS))
     hour_cut = iso(now() - datetime.timedelta(minutes=TAKE_TIMEOUT_MIN))
     waiting, sizes = 0, {}
+    unfit = {}   # project → why its letters can't be triaged here though other projects' can, asked when one would be
+
+    def not_here(proj) -> str | None:
+        """A sandboxed project on a machine where its sandbox can't be had: a triage would be spent on a run that can only fail."""
+        if not ours or no_runs or no_triage:
+            return None
+        if proj not in unfit:
+            import llm_ready
+            unfit[proj] = llm_ready.unsupported(triage_point(), proj)
+            log_once(f"dispatch-no-triage-{proj}", _("{project}: letters no session takes wait for one ({e})", project=proj, e=unfit[proj])
+                     if unfit[proj] else "")
+        return unfit[proj]
 
     def one_project(proj, ws) -> None:
         nonlocal waiting, live, alive
@@ -3386,7 +3398,7 @@ def dispatch(c, rt=None, wakes: list | None = None) -> int:
             fork = sid is not None and sizes[sid] is not None and sizes[sid] <= RESUME_MAX_TOKENS \
                 and runs_today(c, proj) < DAILY_RUNS
             triaged = has_via(c, r["id"], "triage")
-            if (triaged or no_triage) and not fork:   # nothing (left) to start: it waits for a hook or for a fork's chance
+            if (triaged or no_triage or not_here(proj)) and not fork:   # nothing (left) to start: it waits for a hook or for a fork's chance
                 received_once(c, r)   # the word a triage's start would have given
                 waiting += 1
                 continue

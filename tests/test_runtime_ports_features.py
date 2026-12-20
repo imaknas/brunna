@@ -90,7 +90,8 @@ class RefusedPoints(unittest.TestCase):
         rows = [f for f, _n in runtime_ports.features()]
         self.assertTrue(table[rows[1]][0], "consolidation")
         self.assertTrue(table[rows[4]][0], "a background fork")
-        for i, point in ((2, "mailbox-escalation"), (3, "agent-job-event"), (AGENT, "project-agent")):
+        self.assertTrue(table[rows[2]][0], "a letter nobody took")
+        for i, point in ((3, "agent-job-event"), (AGENT, "project-agent")):
             self.assertFalse(table[rows[i]][0])
             self.assertIn(point, table[rows[i]][1])
         self.assertTrue(all(ok for _f, ok, _m in runtime_ports.feature_table("claude")))

@@ -275,5 +275,6 @@
  "the Codex binary {path} has no pass of {check} recorded on the platform's code as it is now, so it runs no command for a branch call": "Codex binary {path} 在平台目前的程式碼上沒有記錄到 {check} 的 pass,所以不替 branch 呼叫跑命令",
  "the command could not start: {error}": "命令啟動不了:{error}",
  "config.toml sets the MCP server {server} in a form this writer doesn't edit": "config.toml 裡 MCP server {server} 的寫法是這個工具不改的",
- "config.toml would change more than that server's approval; nothing was written": "config.toml 會改到那個 server 的允許設定以外的東西;什麼都沒寫"
+ "config.toml would change more than that server's approval; nothing was written": "config.toml 會改到那個 server 的允許設定以外的東西;什麼都沒寫",
+ "{point} runs on Codex only with the platform's tools for its project, reading its files and writing its notes": "{point} 在 Codex 上只能用平台給這個專案的工具來跑:讀專案的檔案、寫專案的筆記"
 }

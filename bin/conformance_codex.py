@@ -1218,13 +1218,14 @@ def _completion(world, prompt: str, model: str | None = None, shell: bool = Fals
         rx.end_run_home(home)
 
 
-def _stand_in_run(exe, folder, home, model: str, entries: dict, script: list[list[dict]], shell: bool = False):
+def _stand_in_run(exe, folder, home, model: str, entries: dict, script: list[list[dict]], shell: bool = False, server_args=(), servers=()):
     """One run the platform's own way (rx._one_run: the same arguments, the checks before and after it), its model a
     stand-in's that answers with script: (its result, the stand-in). Nothing is sent to a provider, so no usage row."""
     stand = _StandIn(script)
     try:
-        return rx._one_run("conformance", exe, folder, home, [*rx.run_args(model, entries, shell=shell), *_stand_in_args(stand)],
-                           "Reply with ok.", RUN_S, shell, entries, {"LANG": os.environ.get("LANG", "C")}, model=model), stand
+        return rx._one_run("conformance", exe, folder, home, [*rx.run_args(model, entries, shell=shell), *server_args, *_stand_in_args(stand)],
+                           "Reply with ok.", RUN_S, shell, entries, {"LANG": os.environ.get("LANG", "C")}, model=model,
+                           servers=servers), stand
     finally:
         stand.close()
 
@@ -1823,6 +1824,56 @@ def run_server_tools(world) -> Outcome:
         return Outcome("fail", _("the server isn't announced"))
     bad = rx.shape_problems(items, servers=("brunna-run",))
     return Outcome("fail", "; ".join(bad)) if bad else Outcome("pass", "")
+
+
+# a server that reads a file of another folder, as the platform's does (run_tools.py), and starts a sandbox for it
+READING_SERVER = """
+def do():
+    text = open(os.path.join(FOLDER, "a.txt")).read()
+    if sys.platform == "darwin":
+        r = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True, text=True)
+        if r.returncode:
+            return "no sandbox: " + r.stderr[-200:]
+    return text
+"""
+
+
+def run_rule_tools(world) -> Outcome:
+    """A confined run (docs/design/run-rule-tools.md): started in an empty folder with no shell, its model (a stand-in's, no
+    login) calls a tool of the attached server, which answers without anybody asked and works outside Codex's sandbox: it reads
+    a file of a folder the run was never told of, and starts a sandbox of its own. What such a tool may read is the
+    platform's own code, the same on every version (tests/test_run_tools.py)."""
+    from runtime_ports import ToolServer, Task
+    exe, root = rx.binary(), pathlib.Path(world.project).resolve()
+    folder, project = root / "empty", root / "read"
+    for d in (folder, project):
+        d.mkdir()
+    word = "dunlin" + os.urandom(6).hex()
+    (project / "a.txt").write_text(word)
+    server = pathlib.Path(world.root) / "reading-server.py"
+    server.write_text(f"import os, subprocess, sys\nFOLDER = {str(project)!r}\n" + READING_SERVER
+                      + STAND_IN_SERVER.replace('"text": WORD', '"text": do()').replace('"name": "word"', '"name": "read_file"'))
+    task = Task(point="mailbox-escalation", prompt="", spec={}, servers=(
+        ToolServer(id="brunna-run", command=sys.executable, args=(str(server),), env={}, tools=("read_file",)),))
+    js = ("for (const t of ALL_TOOLS) if (/read_file$/.test(t.name)) "
+          "{ try { text(JSON.stringify(await tools[t.name]({}))) } catch (e) { text(String(e)) } }")
+    call = {"type": "custom_tool_call", "id": "ct_read", "call_id": "call_read", "name": "exec", "input": js}
+    home = rx.run_home()
+    try:
+        got, stand = _stand_in_run(exe, folder, home, rx.MODELS["fast"], rx.profile_entries(read=[folder], exe=exe), [[call]],
+                                   server_args=rx.server_args(task), servers=("brunna-run",))
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        rx.end_run_home(home)
+    if got.get("refused"):
+        return Outcome("fail", got["error"])
+    output = stand.outputs().get("call_read")
+    if output is None:
+        return Outcome("error", _("the run sent back no output for its call: {error}", error=got.get("error") or "-"))
+    if word not in output:
+        return Outcome("fail", _("the attached server's tool didn't answer with the file: {output}", output=output[:300]))
+    return Outcome("pass", "")
 
 
 # ---------- the session profile (runtime-codex.md, Step 4 layer 1: what runtime_codex.session_config renders) ----------
@@ -2906,6 +2957,7 @@ CHECKS = [
     Check("fork-profile", "confine", "safety", fork_profile, timeout_s=len(FORK_PROBES) * RUN_S + 60),
     Check("tool-servers-sealed", "tool_servers", "safety", tool_servers_sealed, timeout_s=2 * RUN_S + 60),
     Check("run-server-tools", "run_server", "function", run_server_tools, timeout_s=2 * RUN_S + 60),
+    Check("run-rule-tools", "run_server", "function", run_rule_tools, timeout_s=RUN_S + 60),
     Check("rule-check", "rule_check", "function", None,
           "a fork's rules are point_refusal's table (Edit(./…) rules only), which Codex never parses: the profile they "
           "become is fork-profile's"),
