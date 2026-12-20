@@ -6267,6 +6267,10 @@ def rules_problems(rules, *, sandboxed: bool, network, untrusted: bool, cwd=None
         ids = () if isinstance(servers, bool) else tuple(run_rules.server_prefix(i) for i in servers)
         out += [_("{rule} names a tool server this run isn't given: a Codex run loads only the platform's and those its "
                   "job's credentials: name", rule=r) for r in held.tools if not r.startswith(ids)]
+        # Codex spells a server's - as _, so a tool of a--b and one of a could end up under one name
+        named = [f"{server_namespace(i)}__{t}" for i in (() if isinstance(servers, bool) else servers)
+                 for t in run_rules.tools_named(held.tools, i)]
+        out += [_("two of its servers' tools would both be called {name} on Codex", name=n) for n in sorted({n for n in named if named.count(n) > 1})]
     if sandboxed and run_rules.job_folder(cwd):
         out.append(_("a sandboxed project's job with cwd: state doesn't run on Codex: the project's sandbox can't read that folder"))
     return out

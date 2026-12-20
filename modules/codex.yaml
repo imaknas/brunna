@@ -3,7 +3,7 @@
 # mailbox through brunna's MCP server (docs/mcp.md, registered by init); the weekly statistics read its session files. The
 # platform's own runs (Step 1) use a copy of Codex in the platform's store, checked and promoted by brunna/update-runtimes,
 # never your own: the judgment points that only answer (completions), those that work in a copy of a memory branch, and the
-# letters no session takes (docs/design/run-rule-tools.md); agent jobs stay on another runtime, and doctor says so. They start
+# letters no session takes (docs/design/run-rule-tools.md); agent jobs without allow: stay on another runtime, and doctor says so. They start
 # only once the owner says yes to agent_use in `agenthub init`, or to login_use in `agenthub llm setup` (the decisions alone),
 # or pins a point. The first copy was promoted and
 # ran a review on 11-25 (runtime-codex.md, Step 6). A sandboxed project's Codex sessions get nothing from the platform

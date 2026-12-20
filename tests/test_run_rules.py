@@ -130,6 +130,9 @@ class Both(unittest.TestCase):
             return len(runtime_codex.rules_problems([rule], sandboxed=False, untrusted=False, network=[], servers=servers))
         self.assertEqual([bad("mcp__db__q", s) for s in (("db",), True, False, ("d",), ("db-2",))], [0, 1, 1, 1, 1])
         self.assertEqual(bad("mcp__brunna-run__send", ("brunna",)), 1)
+        both = ["mcp__a--b__c", "mcp__a__b__c"]
+        for rules, want in ((both, 1), (["mcp__a--b__c", "mcp__a__d"], 0)):
+            self.assertEqual(len(runtime_codex.rules_problems(rules, sandboxed=False, untrusted=False, network=[], servers=("a--b", "a"))), want)
 
 
 if __name__ == "__main__":

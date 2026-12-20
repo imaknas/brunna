@@ -178,6 +178,9 @@ doctor's rows from `refused_points`, the rehearsal again with `runtime.default` 
   (`credential_tools`, the rules' reading in `run_rules.py`, shared). The bridge has 60 s to start, since it asks the service first.
   A bare `WebFetch` was never allowed there, so on Codex such a job has no web. The check `credential-bridge`: the tool the rules
   name is offered and answers, another the server lists is not offered.
+- **Measured with the real bridge** (12-20, 0.172.0 and 0.179.0, a stand-in service and model): Codex called the service's tool
+  through it, and the bridge ended as `terminated`; one killed before it could say so reads as no failure either. No real service
+  has been used from Codex yet.
 - **Rules that need nothing:** `ToolSearch` and `TodoWrite` reach nothing and are let be. `PushNotification` does something for the owner
   that Codex can't, so it refuses the run rather than being left out.
 
