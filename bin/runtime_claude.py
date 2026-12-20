@@ -765,9 +765,13 @@ def run_write_denied(project: str, folders) -> list[str]:
     common directory (from the pointer files, never by running git in the project's repo), and the platform's request
     folder in the project's workspace and runtime folder. The runtime matches these as the volume does (case, too)."""
     import gitdirs
+    import policy
     import registry
     places = list(dict.fromkeys(pathlib.Path(os.path.realpath(f)) for f in [*project_roots(project), *folders] if f))
     rules = [r for f in places for r in _git_rules(f)]
+    # nor a git folder under another name: git takes one with HEAD, objects and refs for a repo, whose config starts commands
+    rules += [f"{t}({_rule_path(f)}{mid}{n})" for f in places for n in policy.GIT_FENCE_FILES for mid in ("/", "/**/")
+              for t in ("Edit", "Write")]
     for f in places:
         found = gitdirs.dirs(f)
         if found:

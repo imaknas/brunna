@@ -353,7 +353,7 @@ class GitDenied(unittest.TestCase):
         rule = runtime_claude._rule_path
         deny = self.deny(folders=[self.extra])
         for folder in (self.ws, self.extra):
-            for tail in ("/.git", "/.git/**", "/**/.git", "/**/.git/**"):
+            for tail in ("/.git", "/.git/**", "/**/.git", "/**/.git/**", "/HEAD", "/**/HEAD"):
                 for tool in ("Edit", "Write"):
                     self.assertIn(f"{tool}({rule(folder)}{tail})", deny)
         for tool in ("Edit", "Write"):
