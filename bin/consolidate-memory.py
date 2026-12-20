@@ -250,7 +250,8 @@ def build_prompt(s: dict, repo: pathlib.Path, *, owner: str | None = None, lang:
 def run_model(prompt: str, repo: pathlib.Path, model: str, project: str = "") -> tuple[dict | None, str]:
     # judgment point consolidate (permission dontAsk, only Edit memory/reference/** and STATE.md, schema:
     # contracts/llm-points.yaml)
-    cmd = [sys.executable, str(HUB / "bin" / "llm.py"), "run", "consolidate", *(["--model", model] if model else [])]
+    cmd = [sys.executable, str(HUB / "bin" / "llm.py"), "run", "consolidate", "--cwd", str(repo),
+           *(["--model", model] if model else [])]
     env = {**GIT_ENV, "HUB_MEMORY_OF": project}  # whose copy, for llm.py's alert; llm.py decides claude's credentials
     try:
         r = subprocess.run(cmd, input=prompt, cwd=repo, env=env, capture_output=True, text=True, timeout=CALL_TIMEOUT + 60)

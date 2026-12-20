@@ -52,5 +52,19 @@ class Hedges(unittest.TestCase):
         self.assertEqual(got, {"memory/2026-09-01.md": FIX["salient"]["missing"]})
 
 
+class Call(unittest.TestCase):
+    def test_the_run_is_told_its_folder(self):
+        """a runtime that starts only in a folder it checked (Codex) refuses a run that names none"""
+        import subprocess
+        import tempfile
+        from unittest import mock
+        m = load()
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(m.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "{}", "")) as run:
+            m.run_model("p", pathlib.Path(d), "", "proj")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[argv.index("--cwd") + 1], d)
+
+
 if __name__ == "__main__":
     unittest.main()
