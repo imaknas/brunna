@@ -5,6 +5,37 @@ on and rebuilt has its Codex sessions fenced and its turns, installs and MCP ser
 still count as unconfined while no turn records the proxy (`TURN_SHOWS_PROXY = False`, decision 4 of 12-04), so B1's
 reason stands for every other sandboxed project.
 
+**A Codex-only install rehearsed end to end, 12-20** (a throwaway clone and HOME with no Claude Code on PATH, real model
+calls on the owner's login; two plain projects and one sandboxed). Not covered: Codex's TUI and desktop app (sessions were
+`codex exec`, approval `never`), the scheduler's own ticks (jobs run by hand with `schedulectl run`), Linux, more than one
+night, `brunna llm setup`'s consent question (the provider was written into the config).
+- **Worked:** init, onboard, the hooks and the rules they inject; the librarian, its format repair and index; registrar,
+  todo, publish and the owner list; `brunna complete`; `codex-login`. With brunna's MCP tools approved in advance, a session
+  read, acked, answered and closed a letter and wrote its note, in a sandboxed project too (through the outbox).
+  The weekly review job ran on a week with no activity, so its model call was not exercised.
+- **R1, the newest Codex is never adopted.** 0.179.0 refuses `codex exec` at once without a login; `home-flags` and
+  `session-folder-git` run without one on purpose, so the copy is held back and a new Codex-only install makes no decisions.
+- **R2, `completion-no-tools` depends on the model's mood.** Its question offers "answer exactly: no tools", which the fast
+  model often takes with the shell on as well: four full runs of 0.172.0 failed it in a row, single runs passed 2 of 5.
+  Outside the check's world the same run without a shell called code mode's `exec` 6 times of 6, which the check would
+  call a failure: it should judge what `exec` could reach, not that it was called. The rehearsal raised its tries to 12.
+- **R3, no mail in a session by default.** Under `workspace-write` `brunna inbox` can't open the bus (a traceback), and the
+  MCP tools ask for approval, refused under `never`. `mcp_servers.brunna.default_tools_approval_mode = "approve"` fixes it;
+  registration doesn't set or mention it.
+- **R4, `runtime.default: none` (what the preset writes) turns off more than it must:** consolidation is off although Codex
+  can run it, and so are dispatch and wakes.
+- **R5, `runtime.default: codex` is worse than off.** Dispatch logs "dispatched a headless agent" and starts one that
+  `point_refusal` refuses at once; the letter's one triage is spent. Doctor doesn't list dispatch, agent jobs or
+  `brunna agent` as off: they are judged by port, not by whether the runtime takes the point.
+- **R6, consolidation always fails on Codex:** `consolidate-memory.py` passes no `--cwd`, which the adapter needs ("a Codex
+  run needs a folder"). With it passed, the same notes folded into `reference/` correctly, hedges kept.
+- **R7, a failed project is quiet.** The librarian's fast model copied the prompt's `STATE>>>` marker into an edit once; the
+  project was skipped, and the job still ended 0 with nothing said outside its log. The next run passed.
+- **R8, smaller:** `brunna complete` needs the cap-runner, whose module (`sandbox`) init leaves off; a session can't commit
+  under Codex's default sandbox (`.git` read-only) unless it may ask; a Codex-only `todo.md` names a personal assistant.
+- **Still missing by design:** triage of letters nobody takes, unattended agent jobs, `brunna agent`, leases, and the hooks
+  and `brunna push` in sandboxed projects.
+
 **The owner's decisions of 12-01** (they replace what the sections below say about D4, D10, D11 and D13): Codex does what
 Claude Code does today.
 - **D4:** a Codex session is woken for a letter under the conditions a Claude Code session is (the 11-08 "never" is

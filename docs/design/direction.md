@@ -117,6 +117,9 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      doesn't say whether a window is attached), the owner accepted 12-01 as Claude Code's (D4). Left: a Codex-only machine
      (`runtime.default: none`) dispatches nothing at all; a loaded thread idle past 2 h reads closed; a queued notice
      whose take-back failed stays in the thread (logged, not retried).
+   - **Codex-only, rehearsed 12-20** (`runtime-codex.md`, "A Codex-only install rehearsed end to end"): the nightly notes and
+     a session's mail work; the gaps are R1–R8 there. In order: adopt the newest Codex again (R1, R2), mail without a
+     prompt (R3), consolidation (R6), then dispatch and agent jobs on Codex, said truthfully until then (R4, R5).
    - **Step 4 layer 1** (Codex's own sandbox, rendered by the platform): planned and revised after a cold review (r2,
      11-14, on measurements with the owner's login). r2's steps 1–2 are built (11-14): `.codex` and `.agents` are
      protected in every sandbox, and a per-version probe (`conformance_codex.py`) runs. **Steps 3–5 built 12-01** as
