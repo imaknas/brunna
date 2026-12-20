@@ -88,7 +88,8 @@ The current interfaces (the other layers get added one at a time, following the 
                                                          caller's, the job's; never what the platform adds) don't start,
                                                          one sentence each for people; [] = it may start
     rules_problems(rules, *, sandboxed, network, untrusted, cwd=None, servers=True) -> list[str]   the same for a
-                                                         job's or a declared agent's allow: list (servers=False: the
+                                                         job's or a declared agent's allow: list (servers: the ids its
+                                                         credentials: give it, or True; False: the
                                                          run loads no tool servers, so a rule naming one is refused)
                                                          alone (registry.py check and the status page list them)
     command_rules(rules) -> list[str]                    those of a job's rules that start a command, whose program

@@ -120,6 +120,8 @@ class Adapter(unittest.TestCase):
             with self.subTest(bad):
                 self.assertNotEqual(p([*ALLOW, bad], {"upwork"}), [], bad)
         self.assertTrue(p(["ToolSearch"], {"upwork"}), "a server none of whose tools is named")
+        self.assertEqual(len(p(["mcp__db__q", "mcp__db_"], {"db"})), 1, "a server's name misspelled")
+        self.assertEqual(len(p(["mcp__db__q", "mcp__db"], {"db"})), 1, "a whole server")
 
     def test_the_port_and_the_fake(self):
         self.assertIn("credential_tools", runtime_ports.capabilities("claude"))

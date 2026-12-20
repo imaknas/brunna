@@ -798,8 +798,7 @@ def rules_refused(index: dict) -> dict[str, str]:
     if not jobs and not agents and not open_jobs:
         return {}
     import runtime_ports
-    import yaml
-    points = yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]
+    points = _declared_points()
     loaded, out = {}, {}
 
     def asked(point: str, key: str | None = None) -> tuple:
@@ -834,7 +833,7 @@ def rules_refused(index: dict) -> dict[str, str]:
         cwd = hubconf.STATE / "agent-jobs" / agent_state_name(name, job) if job.get("cwd") == "state" else None
         # an event job's prompt carries any bus writer's text (agent-job-event: prompt_source untrusted)
         problems = rt.rules_problems(job["allow"], sandboxed=sandbox_enforced(doc), network=list(doc.get("network") or []),
-                                     untrusted="trigger" in job, cwd=cwd)
+                                     untrusted="trigger" in job, cwd=cwd, servers=credential_servers(doc, job) or True)
         if problems:
             out[f"{name}/{job.get('name')}"] = _("agent job {job} doesn't run until its allow: changes: {problems}",
                                                  job=f"{name}/{job.get('name')}", problems="; ".join(problems))
@@ -1599,6 +1598,17 @@ def validate_job_credentials(job: dict, doc: dict) -> list[str]:
     return errs
 
 
+def _declared_points() -> dict:
+    import yaml
+    return yaml.safe_load((hubconf.ROOT / "contracts" / "llm-points.yaml").read_text())["points"]
+
+
+def credential_servers(doc: dict, job: dict) -> tuple:
+    """The ids of the tool servers a job holds platform credentials for."""
+    have = credential_entries(doc)
+    return tuple(dict.fromkeys(have[c]["server"]["id"] for c in job.get("credentials") or [] if c in have))
+
+
 def credential_refusals(index: dict, rt=None) -> dict[str, str]:
     """{project/job: why} for the credentials jobs whose rules don't fit what such a run may have (the runtime's
     credential_tools port: the rules name exactly the tools of the servers it lists, and nothing that runs code or reads
@@ -1610,15 +1620,13 @@ def credential_refusals(index: dict, rt=None) -> dict[str, str]:
     import runtime_ports
     if rt is None:
         try:
-            rt = runtime_ports.load(None, ports=("credential_tools",))
+            rt = runtime_ports.load(runtime_ports.call_runtime("agent-job-confined", _declared_points().get("agent-job-confined") or {}), ports=("credential_tools",))
         except (runtime_ports.Unsupported, runtime_ports.MissingFunctions, LookupError, ImportError) as e:
             return {f"{n}/{j.get('name')}": _("its credentials can't be given on this runtime: {why}", why=e)
                     for n, _d, j in jobs}
     out = {}
     for name, doc, job in jobs:
-        have = credential_entries(doc)
-        servers = {have[c]["server"]["id"] for c in job["credentials"] if c in have}
-        problems = rt.credential_rules_problems(job["allow"], servers)
+        problems = rt.credential_rules_problems(job["allow"], credential_servers(doc, job))
         if problems:
             out[f"{name}/{job.get('name')}"] = _("agent job {job} doesn't run until its allow: changes: {problems}",
                                                  job=f"{name}/{job.get('name')}", problems="; ".join(problems))

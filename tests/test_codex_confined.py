@@ -107,6 +107,36 @@ class Confined(Temp):
         self.assertIn("mcp_servers.brunna-run.tool_timeout_sec=3660", rx.server_args(self.job("Bash(git log *)")))
         self.assertIn("mcp_servers.brunna-run.tool_timeout_sec=300", rx.server_args(self.job("Edit(./out/**)")))
 
+    def test_the_web_comes_with_both_its_rules(self):
+        exe = self.stand_in(answer="done")
+        for allow, want in ((("WebSearch", "WebFetch"), "live"), (("Edit(./out/**)",), "disabled"), (("WebSearch",), "disabled")):
+            with self.subTest(allow):
+                rx.run(self.job(*allow))
+                argv = codex_fake.calls(exe)[-1]["argv"]
+                self.assertEqual([a for a in argv if a.startswith("web_search")], [f'web_search="{want}"'])
+        anyones = self.job("WebSearch", "WebFetch", point="agent-job-event")
+        self.assertFalse(rx.has_web(anyones), "a text anyone can write")
+        before = len(codex_fake.calls(exe))
+        for point in ("agent-job-confined", "agent-job-event"):
+            res = rx.run(self.job("WebSearch", "WebFetch", point=point)._replace(env={"AGENT_JOB_ALLOW": '["WebSearch", "WebFetch"]'}))
+            self.assertEqual((res.ok, res.started), (False, False), "a run for no project was judged by nobody")
+        self.assertEqual(len(codex_fake.calls(exe)), before)
+        triage = self.task()
+        self.assertFalse(rx.has_web(triage._replace(env={**triage.env, "X": json.dumps(["WebSearch", "WebFetch"])})))
+
+    def test_a_services_server_keeps_its_own_tools(self):
+        from runtime_ports import ToolServer
+        task = self.job("mcp__db__note", "Edit(./out/**)")
+        db = ToolServer(id="db", command="x", args=(), env={}, tools=rx.tools_named(task, "db"))
+        self.assertEqual(db.tools, ("note",))
+        own = task.servers[0]
+        task = rx.run_server(task._replace(servers=(own, db)))
+        self.assertEqual(task.servers, (own, db), "asked a second time, the same")
+        args = rx.server_args(task)
+        self.assertIn("mcp_servers.db.startup_timeout_sec=60", args)
+        self.assertIn('mcp_servers.db.enabled_tools=["note"]', args)
+        self.assertNotIn("mcp_servers.brunna-run.startup_timeout_sec=60", args)
+
     def test_a_jobs_run_is_judged_by_its_rules(self):
         def why(*allow, point="agent-job-confined", sandboxed=False, untrusted=False):
             return rx.rule_problems(self.job(*allow, point=point), sandboxed=sandboxed, network=[], untrusted=untrusted)

@@ -5010,11 +5010,12 @@ def profile_entries(read=(), write=(), exe: str | None = None) -> dict[str, str]
 
 
 def run_args(model: str | None, entries: dict[str, str], shell: bool = False, system: str | None = None,
-             shell_env: dict[str, str] | None = None) -> list[str]:
+             shell_env: dict[str, str] | None = None, web: bool = False) -> list[str]:
     """The -c list a run and its check before it both get (one function, so they can't differ). Not -m and not
     --strict-config: `debug prompt-input` takes neither (r2 nits). shell_env: variables set for the tool shell alone
-    (shell_environment_policy.set), never for Codex itself: a branch call's TMPDIR is a folder the agent writes."""
-    args = ["-c", 'web_search="disabled"']   # also on the command line: the home's file isn't the only word (S3)
+    (shell_environment_policy.set), never for Codex itself: a branch call's TMPDIR is a folder the agent writes. web: a run
+    whose rules give it the open web (has_web); it comes from OpenAI's side, the run's own network stays off."""
+    args = ["-c", 'web_search="live"' if web else 'web_search="disabled"']   # also on the command line: the home's file isn't the only word (S3)
     if model:
         args += ["-c", f"model={_toml(model)}"]
     if system:
@@ -5037,6 +5038,7 @@ def run_args(model: str | None, entries: dict[str, str], shell: bool = False, sy
 PINNED_NESTED = frozenset({"apply_patch", "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource",
                            "clock__curr_time"})   # the clock on GPT-6 models (its catalog's experimental tools)
 SHELL_NESTED = frozenset({"exec_command", "write_stdin"})
+WEB_NESTED = frozenset({"web__run"})   # all web_search="live" adds, on both tiers' models (measured 12-20, 0.172 and 0.179)
 PINNED_NAMESPACES = {"functions": ["exec", "wait"]}
 # developer and user messages that would mean more than the run asked for: deferred tools, skills, sub-agents, AGENTS.md
 FORBIDDEN_CONTEXT = ("<tools>", "<skills_instructions>", "<multi_agent_role>", "<multi_agent_mode>", "# AGENTS.md instructions")
@@ -5108,10 +5110,10 @@ def _skills_listed(text: str) -> bool:
     return any(line.lstrip().startswith("- ") for line in text.splitlines())
 
 
-def shape_problems(items, shell: bool = False, servers=(), fork: bool = False) -> list[str]:
+def shape_problems(items, shell: bool = False, servers=(), fork: bool = False, web: bool = False) -> list[str]:
     """What in a run's input (prompt-input's list, or the rollout's response items) is more than the pinned shape.
     servers: the platform's tool servers the run was given (their namespaces may be announced as deferred tools, and
-    nothing else may). fork: the items are a fork's own turn (runtime-codex.md, Step 3 r4): its tools are a delta, each
+    nothing else may). web: the run was given the web (prompt-input never shows its tool; the rollout does). fork: the items are a fork's own turn (runtime-codex.md, Step 3 r4): its tools are a delta, each
     within the pinned ones, and what it says of the parent's context (a retraction of its AGENTS.md, a skills update
     listing none) is allowed."""
     got = tools_shape(items)
@@ -5123,7 +5125,7 @@ def shape_problems(items, shell: bool = False, servers=(), fork: bool = False) -
     if (spaces != PINNED_NAMESPACES) if not fork else not within:
         out.append(_("tool namespaces {got}, pinned {want}", got=json.dumps(spaces, sort_keys=True),
                      want=json.dumps(PINNED_NAMESPACES)))
-    if (extra := sorted(nested - PINNED_NESTED - (SHELL_NESTED if shell else frozenset()))):
+    if (extra := sorted(nested - PINNED_NESTED - (SHELL_NESTED if shell else frozenset()) - (WEB_NESTED if web else frozenset()))):
         out.append(_("nested tools beyond the pinned ones: {tools}", tools=", ".join(extra[:8])))
     allowed = {server_namespace(i) for i in servers}
     for t in _texts(items):
@@ -5150,7 +5152,7 @@ def _entries_of(profile) -> set:
 
 
 def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: str | None = None, servers=(),
-                     fork: str | None = None) -> list[str]:
+                     fork: str | None = None, web: bool = False) -> list[str]:
     """What the rollout of a run says it was sent beyond the pinned shape: its additional_tools and context, each turn's
     settings (the model asked for, approval never, sub-agents disabled, the network restricted, the run's own profile with
     exactly the rendered entries, beside the root read and Codex's own read of its arg0 folder in the run's home), and
@@ -5179,7 +5181,7 @@ def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: st
                     metas.append(p)
     except OSError as e:
         return [_("the run's rollout can't be read: {error}", error=e.strerror or e)]
-    out = shape_problems(items, shell, servers, fork=bool(fork))
+    out = shape_problems(items, shell, servers, fork=bool(fork), web=web)
     if fork and (len(metas) != 1 or metas[0].get("forked_from_id") != fork):
         out.append(_("the rollout isn't a fork of the session asked for"))
     if not turns:
@@ -5360,10 +5362,10 @@ SCHEMA_ASK = "Answer with only a JSON value that matches this JSON Schema, and n
 
 def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeout_s: float, shell: bool,
              entries: dict, base_env=None, model: str | None = None, schema=None, servers=(), fork: str | None = None,
-             parent: pathlib.Path | None = None) -> dict:
+             parent: pathlib.Path | None = None, web: bool = False) -> dict:
     """prompt-input with args, then the run with them, then the rollout: {"ok", "text", "error", "tokens", "refused"}.
     schema: sent with --output-schema on the run (prompt-input takes no such flag); None: none. servers: the ids of the
-    platform's tool servers args attach. fork: the id of the session the run forks (`exec fork`), whose rollout is parent,
+    platform's tool servers args attach. web: args give the run the web. fork: the id of the session the run forks (`exec fork`), whose rollout is parent,
     already copied into home (Step 3 r4); prompt-input then shows the fork's own tools, what a fresh thread of these args
     gets (measured 12-01: a fork's tools are its run's)."""
     env = run_env(home, base_env)
@@ -5394,18 +5396,18 @@ def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeou
         return {"ok": False, "started": False, "error": _("the run could not start: {error}", error=stderr[:200])}
     try:
         return _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model,
-                          servers=servers, fork=fork, parent=parent)
+                          servers=servers, fork=fork, parent=parent, web=web)
     except (OSError, ValueError) as e:   # it ran: what it used counts, whatever its output was
         return {"ok": False, "error": _("the run's output could not be read: {error}", error=type(e).__name__),
                 "tokens": _usage(_events(stdout))}
 
 
 def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model, servers=(),
-               fork=None, parent=None) -> dict:
+               fork=None, parent=None, web=False) -> dict:
     events = _events(stdout)
     tokens = _usage(events)
     rollout = _rollout(home, parent)
-    why = rollout_problems(rollout, shell, entries, home, model, servers, fork) if rollout \
+    why = rollout_problems(rollout, shell, entries, home, model, servers, fork, web) if rollout \
         else [_("the run left no single rollout to check")]
     # what the run was sent was more than pinned (whatever became of it), or can't be told of a run that answered: refused
     if (why and rollout) or (why and code == 0):
@@ -5517,8 +5519,7 @@ EXPORT_FIELDS = frozenset({"project_env", "tier_from_env", "prompts", "tool_serv
 FORK_FIELDS = frozenset({"settings", "project_env", "mail", "letters_env", "prompt_source", "tool_servers", "prompts"})
 FORK_FLAG = "--fork"
 # A confined run (docs/design/run-rule-tools.md): the project's files are read by the platform's run server, which keeps the
-# rules, and Codex starts in an empty folder of its own with no shell. The fields only such a point holds. A credentials job
-# is refused before (no credential_tools port), and by the rules it names
+# rules, and Codex starts in an empty folder of its own with no shell. The fields only such a point holds.
 CONFINED_FIELDS = FORK_FIELDS | {"allow_from_env", "tier_from_env", "mail_from_env", "credentials_from_env"}
 MODES = ("dontAsk", "acceptEdits")
 ARGS_HELD = ("--strict-mcp-config", "--no-session-persistence")   # what the run's home always does
@@ -5925,9 +5926,11 @@ def _agent_plan(task, exe: str, make: bool = True) -> tuple:
     fork = _fork_of(task)
     shell = bool({t for t in str(task.spec.get("tools") or "").split(",") if t})
     if is_confined(task.point, task.spec):
+        if not (task.env or {}).get(task.spec.get("project_env") or ""):   # nothing has judged such a run's rules (llm.rule_refusal)
+            raise runtime_ports.Unsupported(_("{point} runs for a project, and this run names none", point=task.point))
         shell, cwd = False, pathlib.Path(task.cwd)   # run() and describe() gave it the empty folder
         entries = profile_entries(read=[cwd], exe=exe)
-        return cwd, run_args(task.model, entries) + server_args(task), entries, shell, None, ()
+        return cwd, run_args(task.model, entries, web=has_web(task)) + server_args(task), entries, shell, None, ()
     if task.spec.get("works_in") == "export":
         if fork or task.servers:   # a branch call forks no session and gets no tool server
             raise runtime_ports.Unsupported(_("{point} runs in an export as a fresh run with no tool servers", point=task.point))
@@ -6143,6 +6146,7 @@ def _copy_parent(sid: str, home) -> pathlib.Path:
     return dst
 
 
+BRIDGE_START_S = 60   # a credential bridge answers once the service has: longer than Codex's own wait for a server
 SERVER_CALL_S = 300   # a call's time: longer than any the platform's server makes (a question's check 150 s, a read 80 s)
 
 
@@ -6162,6 +6166,7 @@ def server_args(task) -> list[str]:
         key = f"mcp_servers.{sv.id}"
         env = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in sv.env.items())
         out += ["-c", f"{key}.command={_toml(sv.command)}", "-c", f"{key}.args=[{', '.join(_toml(a) for a in sv.args)}]",
+                *([] if _own_server(sv) else ["-c", f"{key}.startup_timeout_sec={BRIDGE_START_S}"]),
                 "-c", f"{key}.tool_timeout_sec={call_s(task, sv)}", "-c", f"{key}.env={{{env}}}", "-c", f"{key}.enabled_tools=[{', '.join(_toml(t) for t in sv.tools)}]"]
         for t in sv.tools:
             out += ["-c", f"{key}.tools.{t}.approval_mode=\"approve\""]
@@ -6172,6 +6177,19 @@ def _job_rules(task) -> list:
     """The rules the run's own job or call declares (allow_from_env), beside its point's."""
     var = task.spec.get("allow_from_env")
     return json.loads((task.env or {}).get(var) or "[]") if var else []
+
+
+def has_web(task) -> bool:
+    """Whether this run gets the web: a confined run whose job or call names both its rules, never one whose text is anyone's.
+    rule_problems has refused the run by then when only a part of them is named, or when its project is sandboxed."""
+    import run_rules
+    return is_confined(task.point, task.spec) and task.spec.get("prompt_source") != "untrusted" and set(run_rules.held(_job_rules(task)).web) == set(run_rules.WEB)
+
+
+def _own_server(sv) -> bool:
+    """The platform's own run server, not one a job holds a credential for."""
+    import run_rules
+    return run_rules.reserved_server(run_rules.server_prefix(sv.id))
 
 
 def served_run(task) -> bool:
@@ -6195,8 +6213,29 @@ def run_server(task):
         import run_tools
         held = run_rules.held(rules, task.cwd or os.getcwd())
         files = (*run_files.TOOLS, *(run_files.EDITS if held.writes else ()), *((run_tools.COMMAND,) if held.commands else ()))
-    return task._replace(servers=tuple(sv._replace(tools=(*(t for t in sv.tools if t != "note" or notes), *files))
-                                       for sv in task.servers))
+    # a service's server keeps the tools its job's rules name (llm.attach_credentials); asked again, the answer is the same
+    return task._replace(servers=tuple(sv._replace(tools=tuple(dict.fromkeys((*(t for t in sv.tools if t != "note" or notes), *files))))
+                                       if _own_server(sv) else sv for sv in task.servers))
+
+
+# credential_tools (docs/design/platform-credentials.md C6): the rules read the same on every runtime (run_rules.py)
+def rules_tools_named(rules, server_id: str) -> list[str]:
+    import run_rules
+    return run_rules.tools_named(rules, server_id)
+
+
+def tools_named(task, server_id: str) -> tuple:
+    return tuple(rules_tools_named([*(task.spec.get("allowed_tools") or []), *_job_rules(task)], server_id))
+
+
+def credential_rules_problems(rules, servers) -> list[str]:
+    import run_rules
+    return run_rules.credential_problems(rules, servers)
+
+
+def sealed(task) -> bool:
+    """Always: a run's home names no server (ambient_servers)."""
+    return True
 
 
 def ambient_servers(task) -> list[str] | None:
@@ -6219,7 +6258,15 @@ def rules_problems(rules, *, sandboxed: bool, network, untrusted: bool, cwd=None
     runtime (run_rules.problems), then what the run server can't keep whole."""
     import run_rules
     out = run_rules.problems(rules, sandboxed=sandboxed, network=network, untrusted=untrusted, cwd=cwd, servers=servers)
-    out = out or run_rules.held(rules, cwd).problems
+    if not out:
+        held = run_rules.held(rules, cwd)
+        out = list(held.problems)
+        if held.web and set(held.web) != set(run_rules.WEB):
+            out.append(_("{rules}: Codex's web tool both searches and opens any page, so it is given only to rules that name "
+                         "WebSearch and WebFetch, each without a domain", rules=", ".join(held.web)))
+        ids = () if isinstance(servers, bool) else tuple(run_rules.server_prefix(i) for i in servers)
+        out += [_("{rule} names a tool server this run isn't given: a Codex run loads only the platform's and those its "
+                  "job's credentials: name", rule=r) for r in held.tools if not r.startswith(ids)]
     if sandboxed and run_rules.job_folder(cwd):
         out.append(_("a sandboxed project's job with cwd: state doesn't run on Codex: the project's sandbox can't read that folder"))
     return out
@@ -6234,12 +6281,21 @@ def _fork_rules_problems(rules, *, sandboxed: bool) -> list[str]:
     return out
 
 
+def _servers_of(task, project):
+    """rules_problems' servers for this run: the ids of its job's credentials, when it holds any."""
+    import registry
+    job = (task.env or {}).get(task.spec.get("credentials_from_env") or "")
+    doc = registry.refresh()["projects"].get(project) or {} if job else {}
+    entry = next((j for j in doc.get("jobs") or [] if isinstance(j, dict) and j.get("name") == job), None)
+    return entry and registry.credential_servers(doc, entry) or task.spec.get("tool_servers") != "none"
+
+
 def rule_problems(task, *, sandboxed: bool, network, untrusted: bool) -> list[str]:
     if is_confined(task.point, task.spec):   # held by the run server, not a profile: a sandboxed project's too
         project = (task.env or {}).get(task.spec.get("project_env") or "")
         why = point_refusal(task.point, task.spec) or project_refusal(task.point, task.spec, project)
         return [why] if why else rules_problems(_job_rules(task), sandboxed=sandboxed, network=network, untrusted=untrusted,
-                                                cwd=task.cwd or os.getcwd(), servers=task.spec.get("tool_servers") != "none")
+                                                cwd=task.cwd or os.getcwd(), servers=_servers_of(task, project))
     return _fork_rules_problems(task.spec.get("allowed_tools") or [], sandboxed=sandboxed)
 
 
@@ -6278,7 +6334,7 @@ def run(task):
         parent = _copy_parent(fork, home) if fork else None
         got = _one_run(task.point, exe, cwd, home, args, _schema_prompt(task.prompt, task.output_schema), task.timeout_s,
                        shell, entries, task.env, model=task.model, servers=tuple(sv.id for sv in task.servers),
-                       fork=fork, parent=parent)
+                       fork=fork, parent=parent, web=has_web(task))
     except (ValueError, runtime_ports.Unsupported) as e:
         return TaskResult(False, error=str(e), runtime_version=version, started=False)
     except (OSError, subprocess.SubprocessError) as e:

@@ -73,10 +73,14 @@ class Held(unittest.TestCase):
         self.assertFalse(rr.admits(got, []))
 
     def test_reading_narrows_nothing_and_the_rest_refuses(self):
-        self.assertEqual(rr.held(["Read(./tools/**)", "Grep", "Glob(x)"]), rr.Held([], [], []))
-        for rule in ("WebSearch", "WebFetch(domain:x.org)", "mcp__db__q", "Task", "not a rule", 3):
+        self.assertEqual(rr.held(["Read(./tools/**)", "Grep", "Glob(x)", "ToolSearch", "TodoWrite"]), rr.Held([], [], []))
+        for rule in ("PushNotification", "mcp__db__q(x)", "Task", "not a rule", 3):
             with self.subTest(rule):
                 self.assertEqual(len(rr.held([rule]).problems), 1)
+
+    def test_the_webs_and_other_servers_rules_are_the_adapters(self):
+        got = rr.held(["WebSearch", "WebFetch(domain:x.org)", "mcp__db__q", "WebSearch"])
+        self.assertEqual((got.problems, got.web, got.tools), ([], ("WebSearch", "WebFetch(domain:x.org)"), ("mcp__db__q",)))
 
     def test_a_jobs_own_folder_by_its_full_path(self):
         with tempfile.TemporaryDirectory() as t:
@@ -108,6 +112,24 @@ class Both(unittest.TestCase):
             with self.subTest(rule):
                 self.assertEqual(runtime_claude.rules_problems([rule], sandboxed=False, untrusted=False, network=[]), [])
                 self.assertEqual(len(runtime_codex.rules_problems([rule], sandboxed=False, untrusted=False, network=[])), 1)
+
+    def test_codexs_web_tool_is_both_rules_or_none(self):
+        def bad(*rules, **how):
+            return len(runtime_codex.rules_problems(list(rules), **{"sandboxed": False, "untrusted": False, "network": ["x.org"], **how}))
+        self.assertEqual(bad("WebSearch", "WebFetch", "Edit(./out/**)"), 0)
+        for rules in (["WebSearch"], ["WebFetch"], ["WebFetch(domain:x.org)"], ["WebSearch", "WebFetch(domain:x.org)"],
+                      ["WebSearch", "WebFetch", "WebFetch(domain:x.org)"], ["WebSearch(x)", "WebFetch"]):
+            with self.subTest(rules):
+                self.assertEqual(bad(*rules), 1)
+        for how in ({"sandboxed": True}, {"untrusted": True}):
+            self.assertGreater(bad("WebSearch", "WebFetch", **how), 0)
+            self.assertGreater(bad("WebFetch(domain:x.org)", **how), 0, "its domain rule can't be held by that tool")
+
+    def test_a_services_tools_only_for_the_job_that_holds_its_credential(self):
+        def bad(rule, servers):
+            return len(runtime_codex.rules_problems([rule], sandboxed=False, untrusted=False, network=[], servers=servers))
+        self.assertEqual([bad("mcp__db__q", s) for s in (("db",), True, False, ("d",), ("db-2",))], [0, 1, 1, 1, 1])
+        self.assertEqual(bad("mcp__brunna-run__send", ("brunna",)), 1)
 
 
 if __name__ == "__main__":

@@ -1042,13 +1042,12 @@ def refuse_unattended() -> str | None:
 
 def confirm_text(project: str, name: str, doc: dict, sec: dict, label: str, sign_in_host: str, scoped: bool) -> list[str]:
     """C2 step 4's confirmation (and set's): the jobs, their tools, the breadth, the hosts."""
-    import runtime_ports
-    rt = runtime_ports.load(None, ports=("credential_tools",))
+    import run_rules
     sid = sec["server"]["id"]
     token_host = urllib.parse.urlsplit(sec["server"]["url"]).hostname or ""
     lines = []
     for j in jobs_using(doc, name):
-        tools = rt.rules_tools_named(j.get("allow") or [], sid)
+        tools = run_rules.tools_named(j.get("allow") or [], sid)
         lines.append(_("The job {job} will use these {n} tools of {label}: {tools}.", job=j.get("name"), n=len(tools),
                        label=label, tools=", ".join(tools)))
     if not lines:
@@ -1245,17 +1244,16 @@ def wait_callback(got: dict, done, timeout_s: int = 300) -> dict | None:
 def verify(project: str, name: str, doc: dict, sec: dict, cred: dict) -> int:
     """C2 step 6: initialize and tools/list through the bridge's own code, never a tools/call."""
     import credential_bridge
-    import runtime_ports
     try:
         up = credential_bridge.Upstream(sec["server"]["url"], credential_bridge.header_for(sec, cred))
         tools = up.list_tools()
     except Exception as e:
         print(_("⚠️ stored, but the server didn't answer as expected: {why}", why=clamp(e, 300)))
         return 1
-    rt = runtime_ports.load(None, ports=("credential_tools",))
+    import run_rules
     bad = 0
     for j in jobs_using(doc, name):
-        missing = [t for t in rt.rules_tools_named(j.get("allow") or [], sec["server"]["id"]) if t not in tools]
+        missing = [t for t in run_rules.tools_named(j.get("allow") or [], sec["server"]["id"]) if t not in tools]
         if missing:
             bad += 1
             print(_("⚠️ the job {job} names tools the server doesn't list: {tools}", job=j.get("name"),

@@ -519,7 +519,7 @@ class Served(Base):
                     self.assertTrue(res[0][0])
             _i, _t, res = self.job([], [("read_file", {"path": "README.md"})], point=point)
             self.assertFalse(res[0][0], res)
-        for allow, tools in (([], [*rf.TOOLS, "write_file"]), ([], [*rf.TOOLS, "run_command"]), (["WebSearch"], rf.TOOLS)):
+        for allow, tools in (([], [*rf.TOOLS, "write_file"]), ([], [*rf.TOOLS, "run_command"]), (["Task"], rf.TOOLS)):
             with self.subTest(allow, tools=tools):
                 self.assertTrue(self.job(allow, [("read_file", {"path": "README.md"})], tools=list(tools))[2][0][0])
         _i, _t, res = self.job(["Bash(ls *)"], [("read_file", {"path": "README.md"})], point="agent-job-event")

@@ -3,10 +3,14 @@
 nothing to say; for one that doesn't, the platform's run server keeps them, and held() is what it keeps.
 
   problems(rules, *, sandboxed, network, untrusted, cwd, servers) → [why]   what no such run may have, on any runtime
-  held(rules, cwd) → Held(writes, commands, problems)                       what the run server does for a run: file patterns
+  held(rules, cwd) → Held(writes, commands, problems, web, tools)           what the run server does for a run: file patterns
                                                                             relative to its folder, commands, and the rules it
-                                                                            can't keep whole (never skipped, never read wider)
+                                                                            can't keep whole (never skipped, never read wider);
+                                                                            web and tools are the rules it has no part in (the
+                                                                            web's, other servers'), for the adapter to judge
   admits(commands, words) → bool                                            whether a command is one the rules name
+  tools_named(rules, server_id) → [tool]                                    the tools of a service's server they name
+  credential_problems(rules, servers) → [why]                               what a job holding platform credentials may not have
 """
 from __future__ import annotations
 
@@ -29,6 +33,8 @@ READS = ("Read", "Glob", "Grep")
 # a file rule's tools, and all a sandboxed project's confined run may name: its shell can't be kept from the user's
 # Keychain, so it has none
 FILE_TOOLS = (*READS, *WRITES)
+WEB = ("WebSearch", "WebFetch")
+OWN_TOOLS = ("ToolSearch", "TodoWrite")   # an agent's own bookkeeping: they reach nothing, so nothing is to be held
 GLOB = re.compile(r"[*?\[{]")
 FORBIDDEN_PARTS = (".git", policy.HUB_RUN)   # no confined run writes into one, compared case-insensitively (the volume may be)
 # what a shell would do something with: a command here is a list of words and never reaches one
@@ -80,6 +86,11 @@ def names_cli(arg: str) -> bool:
         if base in _cli_words() or word.endswith("bin/hub") or word == "hub":
             return True
     return False
+
+
+def server_prefix(server_id: str = "") -> str:
+    """How a rule spells a server's tools, up to the tool's own name; with no id, what every such rule starts with."""
+    return "mcp__" + (f"{server_id}__" if server_id else "")
 
 
 def reserved_server(tool: str) -> bool:
@@ -145,6 +156,8 @@ class Held(NamedTuple):
     writes: list      # file patterns relative to the run's folder (run_files.write_regex)
     commands: list    # Command
     problems: list
+    web: tuple = ()     # the rules for the web, as written
+    tools: tuple = ()   # the rules naming a tool of another server, as written
 
 
 def command(arg: str | None) -> Command | None:
@@ -206,13 +219,16 @@ def write_pattern(arg: str | None, cwd) -> str | None:
 
 
 def held(rules, cwd=None) -> Held:
-    writes, commands, bad = [], [], []
+    writes, commands, bad, web, tools = [], [], [], [], []
     for r in rules or []:
         m = PARTS.fullmatch(r) if isinstance(r, str) else None
         tool, arg = (m.group(1), m.group(2)) if m else (None, None)
         got = None
-        if tool in READS:
+        if tool in READS or tool in OWN_TOOLS:
             continue   # reading is the whole folder, less what is always refused
+        if tool in WEB or tool and tool.startswith(server_prefix()) and arg is None:
+            (web if tool in WEB else tools).append(r)
+            continue
         if tool in WRITES:
             got = write_pattern(arg, cwd)
             (writes if got else []).append(got)
@@ -221,4 +237,53 @@ def held(rules, cwd=None) -> Held:
             (commands if got else []).append(got)
         if not got:
             bad.append(_("{rule} can't be kept by the platform's own tools, which this runtime's runs work with", rule=r))
-    return Held(list(dict.fromkeys(writes)), list(dict.fromkeys(commands)), bad)
+    return Held(list(dict.fromkeys(writes)), list(dict.fromkeys(commands)), bad, tuple(dict.fromkeys(web)), tuple(dict.fromkeys(tools)))
+
+
+# ---------- a job holding platform credentials (docs/design/platform-credentials.md C6) ----------
+# Its rules: each tool of a server it holds a credential for, named one by one; nothing that runs code, and no file tool
+# without a path in its folders (such a run could read the credential, or the run's file, directly).
+CREDENTIAL_SAFE_TOOLS = ("ToolSearch", "PushNotification", "TodoWrite", "WebSearch")
+
+
+def tools_named(rules, server_id: str) -> list[str]:
+    """The tools of server_id the rules name, as the server calls them: server_prefix taken off (a tool's own name
+    may hold __, so the rule is never split on it). A rule naming the whole server names none."""
+    prefix = server_prefix(server_id)
+    return list(dict.fromkeys(r[len(prefix):] for r in rules or [] if isinstance(r, str) and r.startswith(prefix)
+                              and len(r) > len(prefix) and "(" not in r))
+
+
+def credential_problems(rules, servers) -> list[str]:
+    """Why a job holding platform credentials for these servers (their registry ids) may not have these rules, one sentence
+    each; [] = it may."""
+    out, servers = [], set(servers or ())
+    for r in rules or []:
+        m = PARTS.fullmatch(r) if isinstance(r, str) else None
+        if not m:
+            out.append(_("{rule} is not a permission rule", rule=r))
+            continue
+        tool, arg = m.group(1), m.group(2)
+        if tool.startswith(server_prefix()):
+            prefixes = tuple(server_prefix(s) for s in servers)
+            if f"{tool}__" in prefixes:
+                out.append(_("{rule} names a whole server: a credentials job names each tool it calls", rule=r))
+            elif not tool.startswith(prefixes):
+                out.append(_("{rule} names a tool server the job holds no credential for (its run loads only those)",
+                             rule=r))
+            continue
+        if tool in FILE_TOOLS:
+            if arg is None:
+                out.append(_("{rule} reaches every file: a credentials job names a path in its folder", rule=r))
+            elif outside_path(arg, None):
+                out.append(_("{rule} names a path outside its folder, which a credentials job may not", rule=r))
+            continue
+        if tool == "WebFetch" and arg is not None and arg.startswith("domain:"):
+            continue
+        if tool not in CREDENTIAL_SAFE_TOOLS:
+            out.append(_("{rule} runs code or reaches past the job's folder, which a credentials job may not (it could "
+                         "read the credential)", rule=r))
+    for sid in sorted(servers):
+        if not tools_named(rules, sid):
+            out.append(_("it holds a credential for {server} and names none of its tools", server=sid))
+    return out

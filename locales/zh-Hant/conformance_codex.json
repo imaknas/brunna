@@ -149,5 +149,8 @@
  "{model}: tests nothing: with the shell on the same call ran no command {why}": "{model}:什麼都沒測到:打開 shell 後,同一個呼叫也沒跑指令 {why}",
  "a completion read a file it had no tool for": "completion 讀到了它沒有工具可讀的檔案",
  "not shown: at its start this version ran no git in the folder, and in a short turn only {commands}; what its git runs in a real one isn't measured here (runtime-codex.md, B1)": "看不出來:這個版本開始時沒有在資料夾裡跑 git,短短一輪裡只跑了 {commands};真正的一輪會跑什麼,這裡沒有量到(runtime-codex.md,B1)",
- "the attached server's tool didn't answer with the file: {output}": "附上的 server 的工具沒有回出檔案內容:{output}"
+ "the attached server's tool didn't answer with the file: {output}": "附上的 server 的工具沒有回出檔案內容:{output}",
+ "a tool the rules don't name is offered: {output}": "規則沒列的工具也給了模型:{output}",
+ "the attached server's tool didn't answer: {output}": "接上的伺服器,它的工具沒有回答:{output}",
+ "with the web on, {model} is offered no web tool": "開了網路,{model} 卻沒有拿到網路工具"
 }

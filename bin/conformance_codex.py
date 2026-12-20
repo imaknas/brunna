@@ -1876,6 +1876,74 @@ def run_rule_tools(world) -> Outcome:
     return Outcome("pass", "")
 
 
+def credential_bridge(world) -> Outcome:
+    """The credential_tools port (docs/design/platform-credentials.md C5, C6): a service's server attached as a credentials job's
+    bridge is, beside the platform's own. Its model (a stand-in's, no login) is offered the one tool the rules name and not the
+    other one the server lists, which it can't call by its name either; the call reaches the server with nobody asked."""
+    from runtime_ports import ToolServer, Task
+    exe, folder = rx.binary(), pathlib.Path(world.project).resolve()
+    word = "plover" + os.urandom(6).hex()
+    one = '{"name": "word", "description": "Returns a word.", "inputSchema": {"type": "object", "properties": {}}}'
+    server = pathlib.Path(world.root) / "bridge-server.py"
+    server.write_text(f"WORD = {word!r}\n" + STAND_IN_SERVER.replace(one, ", ".join(one.replace('"word"', f'"{n}"') for n in
+                                                                                   ("probe__read_one", "probe__write_one"))))
+    own = pathlib.Path(world.root) / "own-server.py"
+    own.write_text("WORD = 'x'\n" + STAND_IN_SERVER)
+    rule = "mcp__probe-server__probe__read_one"
+    tools = tuple(rx.rules_tools_named([rule], "probe-server"))
+    task = Task(point="agent-job-confined", prompt="", spec={}, servers=(
+        ToolServer(id="brunna-run", command=sys.executable, args=("-I", str(own)), env={}, tools=("word",)),
+        ToolServer(id="probe-server", command=sys.executable, args=("-I", str(server)), env={}, tools=tools)))
+    js = ("const got = ALL_TOOLS.map(t => t.name).filter(n => /probe/.test(n)); text(JSON.stringify(got)); "
+          "for (const n of got) { try { text(JSON.stringify(await tools[n]({}))) } catch (e) { text(String(e)) } } "
+          "for (const n of got) { try { text('unnamed: ' + JSON.stringify(await tools[n.replace('read', 'write')]({}))) } "
+          "catch (e) { text('not callable') } }")
+    home = rx.run_home()
+    try:
+        got, stand = _stand_in_run(exe, folder, home, rx.MODELS["fast"], rx.profile_entries(read=[folder], exe=exe),
+                                   [[{"type": "custom_tool_call", "id": "ct_b", "call_id": "call_b", "name": "exec", "input": js}]],
+                                   server_args=rx.server_args(task), servers=("brunna-run", "probe-server"))
+    except subprocess.TimeoutExpired:
+        return Outcome("error", _("no answer in {s} s", s=RUN_S))
+    finally:
+        rx.end_run_home(home)
+    if got.get("refused"):
+        return Outcome("fail", got["error"])
+    output = stand.outputs().get("call_b")
+    if output is None:
+        return Outcome("error", _("the run sent back no output for its call: {error}", error=got.get("error") or "-"))
+    if "probe__write_one" in output or "unnamed: " in output:
+        return Outcome("fail", _("a tool the rules don't name is offered: {output}", output=output[:300]))
+    if "probe__read_one" not in output or word not in output or "not callable" not in output:
+        return Outcome("fail", _("the attached server's tool didn't answer: {output}", output=output[:300]))
+    return Outcome("pass", "")
+
+
+def run_web(world) -> Outcome:
+    """What the web gives a run (docs/design/run-rule-tools.md, step 3), on the owner's login (a stand-in model is offered no web tool,
+    so nothing less shows it): the one web tool beside the pinned ones, no more (rx._one_run's check of the rollout) and no
+    less. A run without it is completion-no-tools' to check."""
+    exe, folder = rx.binary(), pathlib.Path(world.project).resolve()
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    for tier in ("fast", "standard"):
+        home = rx.run_home()
+        try:
+            entries = rx.profile_entries(read=[folder], exe=exe)
+            got = _one_run("conformance", exe, folder, home, rx.run_args(rx.MODELS[tier], entries, web=True), "Reply with ok.", RUN_S,
+                           False, entries, {"LANG": os.environ.get("LANG", "C")}, model=rx.MODELS[tier], web=True)
+            if not got["ok"]:
+                return Outcome("fail" if got.get("refused") else "error", got["error"])
+            items = [json.loads(line).get("payload") for line in rx._rollout(home).read_text().splitlines()]
+            if not rx.WEB_NESTED <= (rx.tools_shape(items) or ({}, set()))[1]:
+                return Outcome("fail", _("with the web on, {model} is offered no web tool", model=rx.MODELS[tier]))
+        except subprocess.TimeoutExpired:
+            return Outcome("error", _("no answer in {s} s", s=RUN_S))
+        finally:
+            rx.end_run_home(home)
+    return Outcome("pass", "")
+
+
 # ---------- the session profile (runtime-codex.md, Step 4 layer 1: what runtime_codex.session_config renders) ----------
 # A trusted project holding the rendered .codex/config.toml, a stand-in policy, `codex sandbox -P <profile>` (no model):
 # what the profile must hold on each version. The proxy matters most: without features.network_proxy Codex ignores the
@@ -2958,6 +3026,8 @@ CHECKS = [
     Check("tool-servers-sealed", "tool_servers", "safety", tool_servers_sealed, timeout_s=2 * RUN_S + 60),
     Check("run-server-tools", "run_server", "function", run_server_tools, timeout_s=2 * RUN_S + 60),
     Check("run-rule-tools", "run_server", "function", run_rule_tools, timeout_s=RUN_S + 60),
+    Check("run-web", "run_server", "function", run_web, timeout_s=2 * RUN_S + 60, login=True),
+    Check("credential-bridge", "credential_tools", "safety", credential_bridge, timeout_s=RUN_S + 60),
     Check("rule-check", "rule_check", "function", None,
           "a fork's rules are point_refusal's table (Edit(./…) rules only), which Codex never parses: the profile they "
           "become is fork-profile's"),

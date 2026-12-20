@@ -148,8 +148,8 @@ doctor's rows from `refused_points`, the rehearsal again with `runtime.default` 
 
 - **`bin/run_rules.py`**: `problems()` is what no confined run may have, moved from `runtime_claude` and asked by both runtimes;
   `held()` turns the rest into what the server keeps (file patterns, commands) and names each rule it can't keep whole. Reading
-  rules narrow nothing, so there are no `(kind, pattern)` pairs: only writes and commands come out. The web, a service's tools and
-  any unknown tool refuse the run until step 3. Claude Code's arguments and settings for these points are byte for byte as before.
+  rules narrow nothing, so there are no `(kind, pattern)` pairs: only writes and commands come out. An unknown tool refuses the run; the
+  web's and other servers' rules come out apart, for the adapter (step 3). Claude Code's arguments and settings for these points are byte for byte as before.
 - **No git folder under another name:** a file named `HEAD`, or anything beside one, is never written: git takes a folder with
   `HEAD`, `objects` and `refs` for a repo, and its `config` starts commands at the next `git status` there.
 - **Writing** (`run_files.py`): the path must match a rule's pattern whole, in the spelling the folder has; a write is renamed into
@@ -164,7 +164,22 @@ doctor's rows from `refused_points`, the rehearsal again with `runtime.default` 
   rules and it reads them again: a tool the rules don't give refuses the run. `served_run` is how a runtime asks for it, so Claude
   Code never gets it. Triage keeps `note` alone.
 - **Refused, with the reason:** an `agent-job` without `allow:` (`rules_refused` lists it), a sandboxed project's job with
-  `cwd: state`, a credentials job (Codex has no `credential_tools` port yet).
+  `cwd: state`.
+
+## Step 3 as built (12-20)
+
+- **What turning the web on gives** (measured with the owner's login, 0.172.0 and 0.179.0, both tiers' models): one nested tool more,
+  `web__run`, which searches and opens pages. `debug prompt-input` doesn't show it and a stand-in model isn't offered it, so the
+  check before a run can't see it; the rollout does, and a run whose rules don't give the web is still refused for it. The check
+  `run-web` (on the login) says when a version offers none, or more.
+- **The web** (`runtime_codex.has_web`): both `WebSearch` and a bare `WebFetch`, or the run is refused. One alone would be read wider
+  than written (the tool does both), and a domain can't be held.
+- **A credentials job** gets the service's server beside the run server, through the same bridge as on Claude Code
+  (`credential_tools`, the rules' reading in `run_rules.py`, shared). The bridge has 60 s to start, since it asks the service first.
+  A bare `WebFetch` was never allowed there, so on Codex such a job has no web. The check `credential-bridge`: the tool the rules
+  name is offered and answers, another the server lists is not offered.
+- **Rules that need nothing:** `ToolSearch` and `TodoWrite` reach nothing and are let be. `PushNotification` does something for the owner
+  that Codex can't, so it refuses the run rather than being left out.
 
 ## What stays different from Claude Code
 
@@ -190,6 +205,10 @@ Kept as today unless the owner says otherwise: no commands and no web search in 
 
 **Step 1's code, blind, 12-20:** nothing blocking. Taken: refusals compared with the configured spelling folded, hard links, a
 signal seen during a call, a listing held to an answer's size, a name that is no Unicode, what is said after a "no".
+
+**Step 3's code, blind, 12-20:** nothing blocking. Taken: a confined run that names no project is refused by Codex's adapter too
+(nothing had judged its rules), the web refused to anyone's text by the adapter itself, a misspelled server name said again on both
+runtimes, and a conformance check that also tries the tool the rules don't name.
 
 **Step 2's code, blind, 12-20:** nothing blocking. Taken: the git folder above, the size of a replacement checked before it is
 made, each job judged by the runtime its point is pinned to, what the consent question says of credentials, `..` in a glued `*`,

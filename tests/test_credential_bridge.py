@@ -436,9 +436,10 @@ class LlmRun(Scratch):
     """A credentials job through llm.run itself, on a stand-in runtime: the ports it loads, the bridge attached after
     the rule check and before the run, and the bridge's status read after it (a dry run, then stubbed runs)."""
 
-    def run_llm(self, status=None, dry=False):
+    def run_llm(self, status=None, dry=False, adapter=None):
         import argparse
         import types
+        import completion
         import llm
         import registry
         ws = self.tmp / "ws"
@@ -465,6 +466,10 @@ class LlmRun(Scratch):
             rules_tools_named=runtime_claude.rules_tools_named,
             credential_rules_problems=runtime_claude.credential_rules_problems,
             ambient_servers=lambda task: None, servers_named=lambda task: [])
+        if adapter:   # its own judgment of the run, up to starting it
+            rt = types.SimpleNamespace(run=run, describe=rt.describe, **{k: getattr(adapter, k) for k in (
+                "rule_problems", "run_server", "sealed", "tools_named", "rules_tools_named", "credential_rules_problems", "served_run",
+                "point_refusal", "ambient_servers", "servers_named")})
 
         def load(name=None, ports=(), **k):
             seen["loaded"].append(tuple(ports))
@@ -474,6 +479,7 @@ class LlmRun(Scratch):
                                prompt_file=str(self.tmp / "daily.md"), dry_run=dry, extra=["--strict-mcp-config"])
         failed = []
         with mock.patch.dict(os.environ, env), mock.patch.object(hubconf, "STATE", self.tmp / "state"), \
+                mock.patch.object(completion, "USAGE", self.tmp / "state" / "llm-usage.jsonl"), \
                 mock.patch.object(runtime_ports, "load", load), \
                 mock.patch.object(runtime_ports, "capabilities", lambda name=None: {"agent", "confine", "rule_check"}), \
                 mock.patch("registry.refresh", lambda: {"projects": {"demo": doc}}), \
@@ -489,6 +495,20 @@ class LlmRun(Scratch):
         self.assertEqual((code, failed), (0, []))
         self.assertTrue(any("credential_tools" in p and "run_server" in p for p in seen["loaded"]), seen["loaded"])
         self.assertEqual([s.id for s in seen["task"].servers], ["upwork"])
+
+    def test_on_codex_the_bridge_stands_beside_the_platforms_server(self):
+        import registry
+        import runtime_codex
+        code, seen, failed = self.run_llm(status={"initialized": True, "ended": "terminated"}, adapter=runtime_codex)
+        self.assertEqual((code, failed), (0, []))
+        own, bridge = seen["task"].servers
+        self.assertEqual((own.id, own.tools), ("brunna-run", ("read_file", "find_files", "search_files")))
+        self.assertEqual((bridge.id, set(bridge.tools)), ("upwork", {"upwork__get_messages", "echo_auth"}))
+        self.assertNotIn(TOKEN, json.dumps(runtime_codex.server_args(seen["task"])))
+        self.assertFalse(runtime_codex.has_web(seen["task"]))
+        index = {"projects": {"demo": {**self.doc, "name": "demo"}}}
+        with mock.patch.object(runtime_ports, "load", lambda *a, **k: runtime_codex):
+            self.assertEqual(registry.rules_refused(index), {}, "the registry says the same")
 
     def test_a_run_whose_bridge_connected_passes_and_one_whose_didnt_fails(self):
         code, seen, failed = self.run_llm(status={"initialized": True, "ended": "terminated"})

@@ -9,7 +9,7 @@ the token never enters the agent's environment, arguments, config or the run's f
 
 The run file (written by llm.py, 600) names the project, the job and the credential. It is read once, without following
 a link, and only from the platform's run folders (as bin/mcp_server.py reads its own); the job's credentials and the
-tools it may call are then taken again from the registry (the runtime's credential_tools port), and anything that
+tools it may call are then taken again from the registry (run_rules.tools_named), and anything that
 doesn't match refuses every call.
 
 What passes, and how:
@@ -265,9 +265,8 @@ class Run:
         if job is None or self.name not in (job.get("credentials") or []):
             raise ValueError(_("{project}'s job {job} doesn't list the credential {name}", project=self.project,
                                job=self.job, name=self.name))
-        import runtime_ports
-        rt = runtime_ports.load(None, ports=("credential_tools",))
-        tools = tuple(rt.rules_tools_named(job.get("allow") or [], self.id))
+        import run_rules
+        tools = tuple(run_rules.tools_named(job.get("allow") or [], self.id))
         if set(tools) != set(d.get("tools") or []):
             raise ValueError(_("its tools are not the ones the job's rules name"))
         self.tools = tools
