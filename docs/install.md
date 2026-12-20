@@ -79,7 +79,8 @@ your own Anthropic API key. Make one in the [Claude Console](https://platform.cl
     app's) or are yours to update. Codex is the same: its checked copy is the vendor's own package, downloaded from
     OpenAI's releases and checked, with no node, and your own copy may come from OpenAI's installer (which `brunna init`
     offers), npm, Homebrew or the desktop app. Whether brunna may start Codex by itself on your login is asked of you in
-    `brunna init`, in a terminal (`--yes` doesn't answer it); without a yes its sessions are served and nothing is started;
+    `brunna init`, in a terminal (`--yes` doesn't answer it); without a yes its sessions are served and nothing is started. Codex's own sandbox keeps `.git` read-only, so a session
+    commits only when it may ask you or runs with more access;
   - `gh`, logged in (`gh auth login`) before `brunna init`, to create GitHub repos on onboarding (a folder with no history
     yet starts with an empty commit: none of its files is committed or published until you or an agent does): init reads
     `github.owner` from it. Without it, `brunna onboard` keeps a new project on this machine and says so (`--public`

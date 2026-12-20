@@ -170,7 +170,8 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
                 except FileNotFoundError:
                     continue  # just got picked up
                 say(_("the platform's run service is not running (nobody picked the request up in {secs:g} s), so the "
-                      "request was withdrawn. Tell the user that brunna's cap-runner service is not running", secs=PICKUP_S))
+                      "request was withdrawn. Tell the user that brunna's cap-runner service is not running "
+                      "(brunna doctor says why; brunna modules enable sandbox turns it on)", secs=PICKUP_S))
                 say(prompts.rules_hint(*topics))
                 return 125
             time.sleep(0.3)

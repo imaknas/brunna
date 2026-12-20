@@ -409,5 +409,15 @@ class EnglishLibrarianMarkers(unittest.TestCase):
                          [en_mark("task-p-1", LIB_TAG).strip(), mark("task-p-2", LIB_TAG)])
         self.assertTrue(edits.check_markers(doc, doc.replace("task-p-1", "task-p-x"), librarian.KEY_MARK))
 
+
+class KeptElsewhere(unittest.TestCase):
+    def test_an_install_with_no_assistant_is_sent_to_its_own_list(self):
+        for side, named in (("builtin", True), ("assistant", False)):
+            with mock.patch.object(hubconf, "owner_side", lambda side=side: side):
+                said = gen_todo.kept_elsewhere(2, "waiting on owner: <key>")
+            self.assertEqual("brunna owner" in said, named, said)
+            self.assertEqual(gen_todo.ASSISTANT in said, not named, said)
+
+
 if __name__ == "__main__":
     unittest.main()

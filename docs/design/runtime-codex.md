@@ -50,6 +50,8 @@ night, `brunna llm setup`'s consent question (the provider was written into the 
   ends 0: the jobs after it don't depend on every project having gone through.
 - **R8, smaller:** `brunna complete` needs the cap-runner, whose module (`sandbox`) init leaves off; a session can't commit
   under Codex's default sandbox (`.git` read-only) unless it may ask; a Codex-only `todo.md` names a personal assistant.
+  Taken the same day: doctor and the timed-out request say that the module is off and how to turn it on (it stays off by
+  default), the install guide says it of commits, and `todo.md` points at `brunna owner` where there is no assistant.
 - **Triage of letters nobody takes, agent jobs with `allow:`, `brunna agent`:** built the same day (`run-rule-tools.md`), jobs
   that use the web or the platform's credentials included.
 - **Still missing:** by design, agent jobs without `allow:`, jobs that use claude.ai's connectors, leases, and the hooks and `brunna push` in sandboxed projects.

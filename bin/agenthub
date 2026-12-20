@@ -2714,6 +2714,7 @@ def doctor_project_calls(add) -> None:
     except Exception as e:   # what can't be told is said, never skipped
         add("warn", _("cannot tell where projects' model calls go: {error}", error=e), "schedulectl models")
         return
+    doctor_runner(add)
     for key, _tier, t, why in calls:
         if t is None:
             add("bad", _("project model call {key}: {reason}", key=key, reason=why), "schedulectl models")
@@ -2726,6 +2727,19 @@ def doctor_project_calls(add) -> None:
     for key in agent_pins:
         add("bad", _("llm.points.{key} pins a provider on an agent call (registry agents:), which runs on the runtime: "
                      "the call is refused", key=key), _("pin only a model there, or make it a model call (models:)"))
+
+
+def doctor_runner(add) -> None:
+    """Projects that hand the platform something to run (cap-runner.py's eligible(): a model or agent call, a sandboxed one's capabilities and questions) while
+    the module that runs its service is off: each such request would wait, then be withdrawn."""
+    import registry
+    if "sandbox" in registry.enabled_modules():
+        return
+    asks = sorted(name for name, doc in hubconf.projects().items()
+                  if doc.get("models") or doc.get("agents") or (doc.get("enforce") or {}).get("sandbox") is True)
+    if asks:
+        add("bad", _("the module sandbox is off, and it runs what these projects hand to the platform (brunna complete, brunna agent, "
+                     "brunna cap-run, a sandboxed project's questions to you): {projects}", projects=", ".join(asks)), "brunna modules enable sandbox")
 
 
 def doctor_memory_branches(add) -> None:

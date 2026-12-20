@@ -1,6 +1,6 @@
 {
  "no such job: {job_id}": "找不到工作 {job_id}",
- "the platform's run service is not running (nobody picked the request up in {secs:g} s), so the request was withdrawn. Tell the user that brunna's cap-runner service is not running": "平台的代跑服務沒在跑({secs:g} 秒沒人接手),請求已撤回;請告訴使用者(brunna 的 cap-runner)",
+ "the platform's run service is not running (nobody picked the request up in {secs:g} s), so the request was withdrawn. Tell the user that brunna's cap-runner service is not running (brunna doctor says why; brunna modules enable sandbox turns it on)": "平台的代跑服務沒在跑({secs:g} 秒沒人接手),請求已撤回;請告訴使用者(brunna 的 cap-runner)(brunna doctor 會說原因;brunna modules enable sandbox 會打開它)",
  "queued (one job at a time per project, with a platform-wide limit)": "排隊中(同一個專案一次只跑一個、全平台有上限)",
  "timed out; the job was stopped (use --timeout for longer; the limit is {settings} cap_runner.max_timeout_s)": "逾時,工作被停掉了(要更久用 --timeout,上限看 {settings} cap_runner.max_timeout_s)",
  "request rejected: {reason}": "請求被拒絕:{reason}",

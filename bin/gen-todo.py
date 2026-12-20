@@ -82,6 +82,15 @@ def parse(source: str, text: str, items: dict, problems: list) -> None:
                               source=source, line=line[:60]))
 
 
+def kept_elsewhere(n: int, marker: str) -> str:
+    """Where the owner's to-dos with a key are: on the built-in owner side's list, or with the personal assistant."""
+    if hubconf.owner_side() == "builtin":
+        return _("{n} more {n:is|are} on your list, which brunna owner shows (marked \"{marker}\" at the end of the line in "
+                 "STATE.md).", n=n, marker=marker)
+    return _("{n} more {n:is|are} registered in {assistant} (marked \"{marker}\" at the end of the line in STATE.md); "
+             "{assistant} is the authority for them, so they are not listed here.", n=n, assistant=ASSISTANT, marker=marker)
+
+
 def main() -> None:
     # by default, written to the data directory
     out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else hubconf.data_file("todo.md")
@@ -120,9 +129,7 @@ def main() -> None:
     for owner in OWNERS:
         o += [titles[owner], ""]
         if owner == "owner" and in_assistant:
-            o += ["> " + _("{n} more {n:is|are} registered in {assistant} (marked \"{marker}\" at the end of the line in STATE.md); "
-                           "{assistant} is the authority for them, so they are not listed here.",
-                           n=len(in_assistant), assistant=ASSISTANT, marker=marker), ""]
+            o += ["> " + kept_elsewhere(len(in_assistant), marker), ""]
         rows = items[owner]
         if not rows:
             o += [ui["todo_md_none"], ""]

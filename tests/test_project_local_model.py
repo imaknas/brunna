@@ -179,7 +179,8 @@ class NothingElseMoves(Base):
                      "points": {"proj/reviewer": {"provider": "local"}, "proj/classify": {"provider": "nope"},
                                 "proj/gone": {"provider": "local"}}})
         rows = []
-        hub.doctor_project_calls(lambda level, text, fix="": rows.append((level, text)))
+        with mock.patch("registry.enabled_modules", return_value=["sandbox"]):
+            hub.doctor_project_calls(lambda level, text, fix="": rows.append((level, text)))
         by = {level: [t for lv, t in rows if lv == level] for level in ("ok", "bad", "warn")}
         self.assertEqual(by["ok"], ["project model call proj/reviewer → local (local) big:35b"])
         [bad] = by["bad"]
@@ -188,6 +189,18 @@ class NothingElseMoves(Base):
         [warn] = by["warn"]
         self.assertIn("proj/gone", warn)
         self.assertEqual(len(rows), 3, "calls on the runtime have no line of their own")
+
+    def test_doctor_says_when_nothing_runs_what_projects_hand_over(self):
+        hub = load("agenthub_plm", "agenthub")
+        docs = {"calls": {"models": {"x": {}}}, "asks": {"agents": {"y": {}}}, "boxed": {"enforce": {"sandbox": True}}, "plain": {}}
+        for on, want in ([], 1), (["sandbox"], 0):
+            rows = []
+            with mock.patch("registry.enabled_modules", return_value=on), mock.patch.object(hubconf, "projects", lambda: docs):
+                hub.doctor_runner(lambda level, text, fix="": rows.append((level, text, fix)))
+            self.assertEqual(len(rows), want)
+            if rows:
+                self.assertEqual((rows[0][0], rows[0][2]), ("bad", "brunna modules enable sandbox"))
+                self.assertIn("asks, boxed, calls", rows[0][1])
 
 
 class Ollama(Base):

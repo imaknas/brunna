@@ -122,8 +122,7 @@ Ordered by what unblocks the most. "Owner" means the step waits for a decision o
      prompt, consolidation, dispatch and doctor truthful about what Codex can't run, failed nights said).
      **Triage of letters nobody takes built 12-20** (`run-rule-tools.md`, step 1: the platform's server keeps the run's rules;
      sandboxed projects too; `runtime.default: codex` for a new install on the owner's yes). **Agent jobs with `allow:` and
-     `brunna agent` built the same day** (step 2), **the web and jobs on the platform's credentials too** (step 3). Left: R8's
-     small ones.
+     `brunna agent` built the same day** (step 2), **the web and jobs on the platform's credentials too** (step 3), and R8's small ones.
    - **Step 4 layer 1** (Codex's own sandbox, rendered by the platform): planned and revised after a cold review (r2,
      11-14, on measurements with the owner's login). r2's steps 1–2 are built (11-14): `.codex` and `.agents` are
      protected in every sandbox, and a per-version probe (`conformance_codex.py`) runs. **Steps 3–5 built 12-01** as
