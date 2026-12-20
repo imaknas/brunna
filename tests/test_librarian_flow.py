@@ -52,6 +52,9 @@ import json, os, pathlib, sys
 point = sys.argv[2]; prompt = sys.stdin.read(); cwd = pathlib.Path.cwd(); env = pathlib.Path(os.environ["LIB_TEST_ENV"])
 with open(env / "llm-calls.jsonl", "a") as f:
     f.write(json.dumps({"point": point, "cwd": cwd.name, "prompt": prompt.replace(str(env), "<ENV>")}, ensure_ascii=False) + "\n")
+if point in ("librarian-state", "librarian-todo-format") and \
+        pathlib.Path(dict(zip(sys.argv[3::2], sys.argv[4::2])).get("--cwd", "/")).resolve() != cwd.resolve():
+    sys.exit("the run's folder isn't named")   # a runtime may start only in a folder it checked (Codex)
 if os.environ.get("LIB_TEST_FAIL"):   # what the real llm.py prints when the call cannot be made
     print(json.dumps({"type": "result", "is_error": True, "structured_output": None, "llm_point": point,
                       "llm_error": os.environ["LIB_TEST_FAIL"]}))

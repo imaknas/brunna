@@ -153,8 +153,9 @@ def llm(point: str, prompt: str, cwd, project: str | None = None) -> tuple[int, 
     (exit, parsed JSON, raw text). project: whose memory copy cwd is (llm.py's alert names it)."""
     env = {**os.environ, "HUB_MEMORY_OF": project} if project else None
     with LOG.open("a") as f:
-        r = subprocess.run([PY, str(HUB / "bin" / "llm.py"), "run", point], cwd=cwd, input=prompt, text=True,
-                           stdout=subprocess.PIPE, stderr=f, env=env)
+        # named too, not only where it starts: a runtime may start only in a folder it checked
+        r = subprocess.run([PY, str(HUB / "bin" / "llm.py"), "run", point, *(["--cwd", str(cwd)] if cwd else [])], cwd=cwd,
+                           input=prompt, text=True, stdout=subprocess.PIPE, stderr=f, env=env)
     text = r.stdout.rstrip("\n")
     try:
         obj = json.loads(text) if text else None
