@@ -44,6 +44,7 @@ class Upgrade(unittest.TestCase):
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)   # a setUp that fails leaves nothing either
         self.home, self.state, self.log_file = self.tmp / "home", self.tmp / "state", self.tmp / "steps.log"
         for d in (self.home / ".local" / "bin", self.state, self.tmp / "config"):
             d.mkdir(parents=True)
@@ -54,6 +55,9 @@ class Upgrade(unittest.TestCase):
         w.chmod(0o755)
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BRUNNA_", "AGENT_HUB_", "UPGRADE_"))},
                     "HOME": str(self.home), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                    # no background maintenance: it moves objects while a clone copies them
+                    "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+                    "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                     "GIT_COMMITTER_EMAIL": "t@t", "PATH": f"{self.wrapper_dir}:/usr/bin:/bin",
                     "AGENT_HUB_STATE": str(self.state), "AGENT_HUB_CONFIG": str(self.tmp / "config"),
@@ -70,9 +74,6 @@ class Upgrade(unittest.TestCase):
         self.git(self.tmp, "clone", "-q", str(self.origin), str(self.user))
         self.git(self.user, "checkout", "-q", "--detach", "v0.1.0")
         self.env["AGENT_HUB_ROOT"] = str(self.user)
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     # ---------- building the repo ----------
 
