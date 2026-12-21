@@ -188,6 +188,12 @@ vendors):
   so one that was killed still counts. A resumed or forked session's total includes what it had cost before (measured on
   Claude Code 2.1.331), so a run's own cost is what it rose by. `brunna llm usage` and the status page show them. The owner's
   own sessions aren't counted, woken ones included.
+- **Which model answered** (12-21): a row keeps the model asked for and, when the tool or service says, the models that
+  answered (`answered_by`: Claude Code's `modelUsage`, Codex's turn settings and any `model_reroute`, an API's `model`).
+  None of them the one asked for is `model_mismatch: other`, the one asked for answering less than another is `mostly`; both
+  are listed on the status page. A run on the tool's own default has nothing to compare, and a resumed Claude Code run says
+  nothing (its record is the whole conversation's); lease turns aren't covered yet. The owner's sessions carry it too, per reply (session-record `model`), and the weekly review lists each
+  project's models and the sessions whose replies came from more than one.
 - `budget.nightly_usd`: when exceeded, the remaining judgment points stop (`on_failure` as declared) and an alert is
   sent; unlimited if not set.
 - 429 / 529 retried with backoff (capped), not counted towards the "retry once on non-compliance".

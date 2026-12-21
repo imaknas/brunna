@@ -380,7 +380,23 @@ def model_usage_html(now: datetime.datetime) -> str:
         return (f"<h2>{title}</h2><div class=tbl><table><tr><th>{head}</th><th>{_('Runs')}</th><th>{_('Today')}</th>"
                 f"<th>{_('Tokens')}</th><th>{_('Cost')}</th></tr>{body}</table></div>")
     return (table(_("Model runs by kind of work (7 days)"), _("Work"), usage_log.summary(found, usage_log.work), today, esc)
-            + table(_("Model runs by project (7 days)"), _("Project"), usage_log.summary(mine, lambda r: r["project"]), today_by, proj_html))
+            + table(_("Model runs by project (7 days)"), _("Project"), usage_log.summary(mine, lambda r: r["project"]), today_by, proj_html)
+            + mismatch_html(found))
+
+
+def mismatch_html(found: list[dict]) -> str:
+    """The runs a model other than the one asked for answered, all of it or most (usage_log rows with model_mismatch: the
+    tool or service said so), newest first, at most 20."""
+    rows = [r for r in found if r.get("model_mismatch")]
+    if not rows:
+        return ""
+    body = "".join(f"<tr><td>{esc(str(r.get('ts', ''))[:16].replace('T', ' '))}</td><td>{esc(str(r.get('point') or ''))}</td>"
+                   f"<td>{proj_html(r['project']) if r.get('project') else '—'}</td><td>{esc(str(r.get('model') or ''))}</td>"
+                   f"<td>{esc(', '.join(map(str, r.get('answered_by') or ())))}"
+                   f"{esc(_(' (mostly)')) if r.get('model_mismatch') == 'mostly' else ''}</td></tr>"
+                   for r in sorted(rows, key=lambda r: str(r.get("ts", "")), reverse=True)[:20])
+    return (f"<h2>{_('Answered by another model (7 days): {n}', n=len(rows))}</h2><div class=tbl><table><tr><th>{_('When')}</th>"
+            f"<th>{_('Work')}</th><th>{_('Project')}</th><th>{_('Asked for')}</th><th>{_('Answered by')}</th></tr>{body}</table></div>")
 
 
 def waiting_html() -> str:

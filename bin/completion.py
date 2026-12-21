@@ -360,7 +360,7 @@ def record(point: str, target: dict, res, project: str | None = None, run: str |
     row = {"ts": usage_log.now(), "point": point,
            "provider": target["provider"], "model": target["model"], "input_tokens": res.input_tokens,
            "output_tokens": res.output_tokens, "cost_usd": cost, "stop": res.stop, "billing": billing(target),
-           **cache_fields(res)}
+           **cache_fields(res), **answered(target["model"], getattr(res, "models", ()))}
     if cost is None and entry and entry[2] is not None:
         cost = entry[2]
         row |= {"cost_usd": cost, "cost_assumed": True}
@@ -377,6 +377,34 @@ def record(point: str, target: dict, res, project: str | None = None, run: str |
         row["project"] = project
     usage_log.settle(USAGE, rid, row)
     return cost
+
+
+def answered(asked: str | None, models) -> dict:
+    """The usage row's answered_by (the models the tool or service says answered, the most output first) and
+    model_mismatch: when a model was asked for, "other" when none of them is it (same_model), "mostly" when it answered but
+    another answered more (the first). Nothing when it doesn't say."""
+    got = [m for m in models if isinstance(m, str) and m] if isinstance(models, (tuple, list)) else []
+    if not got:
+        return {}
+    out = {"answered_by": got}
+    if asked and not any(same_model(asked, m) for m in got):
+        out["model_mismatch"] = "other"
+    elif asked and not same_model(asked, got[0]):
+        out["model_mismatch"] = "mostly"
+    return out
+
+
+def same_model(asked: str, got: str) -> bool:
+    """Whether the service's name for a model is the one asked for: the same name, the name with a snapshot's date after
+    it (vendor-x-1 → vendor-x-1-20260101 or vendor-x-1-2026-01-01; vendor-x-latest → either), the name with the tag a
+    local server adds (x → x:latest), or a one-word alias that is one of its parts (x → vendor-x-1). A [suffix] on either
+    is an option of the run, not the model's name."""
+    import re
+    a, g = asked.strip().lower().split("[", 1)[0], got.strip().lower().split("[", 1)[0]
+    base = a.removesuffix("-latest")
+    return (a == g or g == a + ":latest"
+            or re.fullmatch(re.escape(base) + r"[-@](\d{8}|\d{4}-\d{2}-\d{2})", g) is not None   # a snapshot's date
+            or ("-" not in a and ":" not in a and a in g.replace(":", "-").split("-")))   # an alias
 
 
 def cache_fields(res) -> dict:
@@ -397,14 +425,14 @@ def priced(price: dict, res) -> float:
 def record_run(point: str, runtime: str, model: str | None, how: str, cost: float | None, stop: str | None,
                project: str | None = None, input_tokens: int | None = None, output_tokens: int | None = None,
                run: str | None = None, gated: bool = True, reserved: float | None = None,
-               cache_read_tokens: int | None = None, cache_write_tokens: int | None = None) -> None:
+               cache_read_tokens: int | None = None, cache_write_tokens: int | None = None, models: tuple = ()) -> None:
     """One row for an agent run (run: what usage_log.begin opened for it): the runtime is the provider, how the adapter says
     it is paid for. gated: one at a strength its project chose, whose cost must be told (unknown_cost_today)."""
     row = {"ts": usage_log.now(), "point": point,
            "provider": runtime, "model": model, "input_tokens": input_tokens, "output_tokens": output_tokens, "cost_usd": cost,
            "stop": stop, "billing": how,
            **{k: v for k, v in (("cache_read_tokens", cache_read_tokens), ("cache_write_tokens", cache_write_tokens))
-              if v is not None}}
+              if v is not None}, **answered(model, models)}
     if cost is None and reserved is not None:   # it gave none (its timeout, an unreadable result): what was held for it (spending)
         row |= {"cost_usd": reserved, "cost_assumed": True}
     elif how == "metered" and cost is None and gated:   # e.g. it ran to its timeout: what it spent can't be told (unknown_cost_today)

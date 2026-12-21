@@ -1112,6 +1112,8 @@ class TaskResult(NamedTuple):
     cache_write_tokens: int | None = None  # says (docs/design/provider-batch.md 0b)
     resumable: bool = True               # False: the run's session isn't kept, so nobody can go on with it
     notes: tuple = ()                    # what the run wants said that is no error (a protection it kept, and why)
+    models: tuple = ()                   # the models that answered, as the service names them, the most output (or turns)
+                                         # first; () when the tool doesn't say (usage_log: answered_by)
 
 
 class CommandResult(NamedTuple):
@@ -1167,6 +1169,7 @@ class CompletionResult(NamedTuple):
     capped: bool = False             # stopped at the most it may cost (CompletionRequest.max_cost_usd)
     cache_read_tokens: int | None = None    # the part of input_tokens (every input token the model read) read from a
     cache_write_tokens: int | None = None   # cache / written to one; None when the implementation can't tell
+    models: tuple = ()               # as TaskResult.models: who answered, as the service says
 
 
 # end = finished normally; length = truncated by length (a retry would truncate the same way, so no retry); refused =

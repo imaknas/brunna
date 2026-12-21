@@ -1904,12 +1904,22 @@ def _used(out, resumed: str | None, before: float | None) -> dict:
     else:
         u = out.get("usage")
         if not isinstance(u, dict):
-            return {"cost_usd": cost}
+            return {"cost_usd": cost, "models": answered_by(out) if resumed is None else ()}
         got = [sum(int(_num(u.get(k)) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
                int(_num(u.get("output_tokens")) or 0), int(_num(u.get("cache_read_input_tokens")) or 0),
                int(_num(u.get("cache_creation_input_tokens")) or 0)]
     return {"cost_usd": cost, "input_tokens": got[0], "output_tokens": got[1], "cache_read_tokens": got[2],
-            "cache_write_tokens": got[3]}
+            "cache_write_tokens": got[3], "models": answered_by(out) if resumed is None else ()}
+
+
+def answered_by(out) -> tuple:
+    """The models a result's modelUsage names (every model the run used: its own turns, subagents, background requests),
+    the most output first. A resumed run's is the whole conversation's, so _used says nothing for one."""
+    models = out.get("modelUsage") if isinstance(out, dict) else None
+    if not isinstance(models, dict):
+        return ()
+    rows = [(k, _num(v.get("outputTokens")) or 0) for k, v in models.items() if isinstance(k, str) and k and isinstance(v, dict)]
+    return tuple(k for k, _n in sorted(rows, key=lambda r: -r[1]))
 
 
 def run(task) -> TaskResult:
@@ -4305,7 +4315,7 @@ def complete(req, conf) -> CompletionResult:
     so = out.get("structured_output")
     return CompletionResult(True, text=json.dumps(so, ensure_ascii=False) if so is not None else str(out.get("result") or ""),
                             stop="end", input_tokens=tokens_in, output_tokens=usage.get("output_tokens"),
-                            cost_usd=out.get("total_cost_usd"), runtime_version=version, **cached)
+                            cost_usd=out.get("total_cost_usd"), runtime_version=version, models=answered_by(out), **cached)
 
 
 def health(conf) -> tuple:

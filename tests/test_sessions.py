@@ -395,6 +395,42 @@ class CodexSource(Temp):
             list(sessions_codex.records(f))
 
 
+
+class AnsweringModel(Temp):
+    """Which model wrote each reply, as the tool's own files say: kept as the record's model, never any text."""
+
+    def test_claude_names_it_and_its_own_notices_name_none(self):
+        f = self.tmp / "s.jsonl"
+        base = {"sessionId": "s", "cwd": pin.ALPHA, "timestamp": pin.at(1, 9)}
+        f.write_text("".join(json.dumps({**base, **x}) + "\n" for x in (
+            {"type": "assistant", "uuid": "a1", "message": {"model": "claude-fable-5-2", "content": []}},
+            {"type": "assistant", "uuid": "a2", "message": {"model": "<synthetic>", "content": []}},
+            {"type": "assistant", "uuid": "a3", "message": {"content": []}})))
+        self.assertEqual([t.model for t in sessions_claude.records(f)], ["claude-fable-5-2", "", ""])
+
+    def test_codex_follows_the_turn_and_a_reroute(self):
+        recs = codex_session("m1", pin.ALPHA, 1)
+        i = next(n for n, r in enumerate(recs) if r["type"] == "turn_context")
+        recs[i]["payload"]["model"] = "gpt-6-luna"
+        j = next(n for n, r in enumerate(recs) if r["payload"].get("id") == "m1-fc1")
+        recs.insert(j, cx(pin.at(1, 9, 7), "event_msg", {"type": "model_reroute", "from_model": "gpt-6-luna",
+                                                          "to_model": "gpt-6-luna-mini"}))
+        f = self.tmp / "rollout-m1.jsonl"
+        f.write_text("".join(json.dumps(r) + "\n" for r in recs))
+        got = [(t.id, t.model) for t in sessions_codex.records(f) if t.role == "assistant"]
+        self.assertEqual(got[0], ("m1-m3", "gpt-6-luna"))
+        self.assertEqual(got[-1][1], "gpt-6-luna-mini", "after the service moved it")
+        self.assertEqual(sessions_codex.folder(f), pin.ALPHA)
+
+    def test_the_record_carries_it_and_reads_it_back(self):
+        t = Turn(datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc), "s", "assistant", model="claude-opus-5-5")
+        o = sessions.to_record(t)
+        self.assertEqual(o["model"], "claude-opus-5-5")
+        self.assertEqual(contracts.check_json(SCHEMA, o), [])
+        self.assertEqual(sessions.from_record(o).model, "claude-opus-5-5")
+        self.assertNotIn("model", sessions.to_record(t._replace(role="human")), "only a reply has a model")
+
+
 class VersionsAndSkips(Temp):
     """Each entry carries the version of the tool that wrote it, and a reader counts per version what it skips, so a
     version that changed the format is seen (docs/design/runtime-versions.md section 6)."""

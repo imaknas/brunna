@@ -126,6 +126,19 @@ class Scan(unittest.TestCase):
         self.assertEqual((w["matrix"][0][22], w["matrix"][0][1], w["matrix"][6][23], w["matrix"][6][2]), (1, 1, 1, 1))
         self.assertEqual(w["rhythm"]["day_starts"], 6)
 
+    def test_the_models_that_wrote_the_replies(self):
+        for sid, model in (("a", "claude-fable-5-2"), ("a", "claude-fable-5-2"), ("b", "claude-fable-5-2"), ("b", "claude-opus-5-5")):
+            t = Turn(START + datetime.timedelta(days=1), sid, "assistant", folder="/w/proj", model=model)
+            with open(self.drop / "t.jsonl", "a") as fh:
+                fh.write(json.dumps(sessions.to_record(t)) + "\n")
+        self.add("/w/proj", 1, "human", sid="a")
+        weeks = self.m.scan(START, END)
+        self.addCleanup(setattr, self.m, "git_count", self.m.git_count)
+        self.m.git_count = lambda *a, **k: None
+        [p] = self.m.build_stats("2026-W45", START, END, weeks)["projects"]
+        self.assertEqual(p["models"], {"claude-fable-5-2": 3, "claude-opus-5-5": 1})
+        self.assertEqual(p["model_changes"], 1, "session b's replies came from two models")
+
     def test_only_human_turns_are_prompts_and_projects_kept_apart(self):
         self.add("/w/proj", 1, "human", sid="a")
         self.add("/w/proj", 1, "other")

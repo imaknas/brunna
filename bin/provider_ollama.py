@@ -106,7 +106,7 @@ def complete(req, conf) -> CompletionResult:
     if stop == "end" and not text:
         return CompletionResult(False, text="", stop="error", error=_("the model gave an empty answer"), **usage)
     return CompletionResult(stop == "end", text=text, stop=stop, error="" if stop == "end" else "done_reason=length",
-                            **usage)
+                            models=(data["model"],) if isinstance(data.get("model"), str) and data["model"] else (), **usage)
 
 
 def health(conf) -> tuple:

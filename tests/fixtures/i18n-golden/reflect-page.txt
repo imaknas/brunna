@@ -43,6 +43,7 @@
         <div class="mini"><span>commit</span><span class="num">1</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">0</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>跟 AI 協作的方式</h2>
       <p class="muted" style="font-size:14px">這週開了 1 次 subagent(上週 0)、session 之間傳了 0 次訊息(上週 0)。</p></header>
@@ -101,6 +102,7 @@
         <div class="mini"><span>commit</span><span class="num">1</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">0</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>跟 AI 協作的方式</h2>
       <p class="muted" style="font-size:14px">這週開了 1 次 subagent(上週 0)、session 之間傳了 0 次訊息(上週 0)。</p></header>
@@ -188,6 +190,7 @@
         <div class="mini"><span>commit</span><span class="num">0</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">0</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div></section><footer class="method">
     <p>資料:這台機器上 coding agent 的 session。訊息只算你實際送出的。</p>
@@ -236,6 +239,7 @@
         <div class="mini"><span>commit</span><span class="num">3</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">1</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">2 / 2</span></div>
+        
       </div>
     </div></div></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>跟 AI 協作的方式</h2>
       <p class="muted" style="font-size:14px">這週開了 0 次 subagent(上週 6)、session 之間傳了 0 次訊息(上週 3)。</p></header>
@@ -296,6 +300,7 @@
         <div class="mini"><span>commit</span><span class="num">12</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">4</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">5 / 8</span></div>
+        
       </div>
     </div><div class="proj">
       <div class="main">
@@ -313,6 +318,7 @@
         <div class="mini"><span>commit</span><span class="num">—</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">1</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">3 / 4</span></div>
+        
       </div>
     </div><div class="proj">
       <div class="main">
@@ -330,6 +336,7 @@
         <div class="mini"><span>commit</span><span class="num">0</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">—</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">2 / 2</span></div>
+        
       </div>
     </div><div class="proj">
       <div class="main">
@@ -347,6 +354,7 @@
         <div class="mini"><span>commit</span><span class="num">1</span></div>
         <div class="mini"><span>memory 筆記</span><span class="num">0</span></div>
         <div class="mini"><span>活躍天 / session</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div><p class="quiet-list">這週沒動:delta(上週 10)、zeta(上週 2)</p></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>跟 AI 協作的方式</h2>
       <p class="muted" style="font-size:14px">這週開了 6 次 subagent(上週 2)、session 之間傳了 3 次訊息(上週 1)。</p></header>

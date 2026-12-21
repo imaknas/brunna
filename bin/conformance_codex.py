@@ -80,7 +80,7 @@ def _one_run(*args, **kw) -> dict:
     tin, tout, cached = got.get("tokens") or (None, None, None)
     if got.get("started", True):
         completion.record_run("run", rx.NAME, kw.get("model"), rx.billing("token", {}, True), None, "end" if got.get("ok") else "error",
-                              None, tin, tout, run, gated=False, cache_read_tokens=cached)
+                              None, tin, tout, run, gated=False, cache_read_tokens=cached, models=tuple(got.get("models") or ()))
     else:
         usage_log.drop(completion.USAGE, run)
     return got
@@ -93,7 +93,7 @@ def _agent_run(task):
     if got.started:
         completion.record_run("run", rx.NAME, task.model, rx.billing("token", {}, True), got.cost_usd, "end" if got.ok else "error",
                               None, got.input_tokens, got.output_tokens, run, gated=False,
-                              cache_read_tokens=got.cache_read_tokens, cache_write_tokens=got.cache_write_tokens)
+                              cache_read_tokens=got.cache_read_tokens, cache_write_tokens=got.cache_write_tokens, models=got.models)
     else:
         usage_log.drop(completion.USAGE, run)
     return got

@@ -104,13 +104,22 @@ def _ts(s: str) -> datetime.datetime:
     return datetime.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
 
 
-def _entry(o: dict, sid: str, cwd: str, sub: bool, person: bool, new_style: bool) -> tuple[Turn | None, str]:
-    """One line → (its Turn or None, the session's folder after it)."""
+def _entry(o: dict, sid: str, cwd: str, sub: bool, person: bool, new_style: bool, model: list | None = None) -> tuple[Turn | None, str]:
+    """One line → (its Turn or None, the session's folder after it). model (one item, kept across lines): the model the
+    turn runs on, from its turn_context, or the one the service moved it to (event_msg model_reroute)."""
+    model = model if model is not None else [""]
     p, ts = o.get("payload"), o.get("timestamp")
     if not isinstance(p, dict) or not ts:
         return None, cwd
-    if o["type"] == "turn_context" and p.get("cwd"):
-        return None, str(p["cwd"])
+    if o["type"] == "turn_context":
+        if isinstance(p.get("model"), str):
+            model[0] = p["model"]
+        if p.get("cwd"):
+            return None, str(p["cwd"])
+        return None, cwd
+    if o["type"] == "event_msg" and p.get("type") == "model_reroute" and isinstance(p.get("to_model"), str):
+        model[0] = p["to_model"]
+        return None, cwd
     common = {"folder": cwd, "subagent": sub}
     if o["type"] == "event_msg":
         item = p.get("item") if p.get("type") == "item_completed" else None
@@ -123,13 +132,13 @@ def _entry(o: dict, sid: str, cwd: str, sub: bool, person: bool, new_style: bool
         return None, cwd
     kind = p.get("type")
     if kind == "message" and p.get("role") == "assistant":
-        return Turn(_ts(ts), sid, "assistant", id=str(p.get("id") or ""), **common), cwd
+        return Turn(_ts(ts), sid, "assistant", id=str(p.get("id") or ""), model=model[0], **common), cwd
     if kind in CALLS:
         name = str(p.get("name") or ("web_search" if kind == "web_search_call" else "shell"))
         k, collab = TOOLS.get(name, ("other", None))
         call = str(p.get("call_id") or p.get("id") or "")
         act = Action(k, "", collab, call, _command(name, p) if k == "run_command" else "")
-        return Turn(_ts(ts), sid, "assistant", "", (act,), str(p.get("id") or ""), **common), cwd
+        return Turn(_ts(ts), sid, "assistant", "", (act,), str(p.get("id") or ""), model=model[0], **common), cwd
     if kind in OUTPUTS and p.get("call_id"):
         return Turn(_ts(ts), sid, "other", id=str(p.get("id") or ""), results=(str(p["call_id"]),), **common), cwd
     if kind == "message":
@@ -152,6 +161,7 @@ def records(file: pathlib.Path, tally: dict | None = None):
         return
     new_style = '"UserMessage"' in raw
     parsed = recognised = 0
+    model = [""]
     with file.open(errors="replace") as fh:
         for line in fh:
             if not line.strip():
@@ -167,7 +177,7 @@ def records(file: pathlib.Path, tally: dict | None = None):
                 continue
             recognised += 1
             try:
-                t, cwd = _entry(o, sid, cwd, sub, person, new_style)
+                t, cwd = _entry(o, sid, cwd, sub, person, new_style, model)
             except (TypeError, ValueError, AttributeError):
                 tally_line(tally, version, True)
                 continue   # one malformed entry is skipped, not the whole run

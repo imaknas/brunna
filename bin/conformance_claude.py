@@ -133,7 +133,8 @@ def _counted(argv, *, stdin, cwd, timeout, env, fds=()) -> subprocess.CompletedP
         completion.record_run("run", rc.NAME, None, rc.billing(login_here(), e, True), used.get("cost_usd"),
                               str((got or {}).get("subtype") or ""), None, used.get("input_tokens"), used.get("output_tokens"), run,
                               gated=False, reserved=float(RUN_CAP_USD) if on_key else None,
-                              cache_read_tokens=used.get("cache_read_tokens"), cache_write_tokens=used.get("cache_write_tokens"))
+                              cache_read_tokens=used.get("cache_read_tokens"), cache_write_tokens=used.get("cache_write_tokens"),
+                              models=used.get("models") or ())
     return r
 
 

@@ -43,6 +43,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">1</span></div>
         <div class="mini"><span>memory notes</span><span class="num">0</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>How the work with AI went</h2>
       <p class="muted" style="font-size:14px">1 subagent this week (last week 0), 0 messages between sessions (last week 0).</p></header>
@@ -101,6 +102,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">1</span></div>
         <div class="mini"><span>memory notes</span><span class="num">0</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>How the work with AI went</h2>
       <p class="muted" style="font-size:14px">1 subagent this week (last week 0), 0 messages between sessions (last week 0).</p></header>
@@ -188,6 +190,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">0</span></div>
         <div class="mini"><span>memory notes</span><span class="num">0</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div></section><footer class="method">
     <p>Data: the coding agent's sessions on this machine. Only the messages you actually sent count.</p>
@@ -236,6 +239,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">3</span></div>
         <div class="mini"><span>memory notes</span><span class="num">1</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">2 / 2</span></div>
+        
       </div>
     </div></div></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>How the work with AI went</h2>
       <p class="muted" style="font-size:14px">0 subagents this week (last week 6), 0 messages between sessions (last week 3).</p></header>
@@ -296,6 +300,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">12</span></div>
         <div class="mini"><span>memory notes</span><span class="num">4</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">5 / 8</span></div>
+        
       </div>
     </div><div class="proj">
       <div class="main">
@@ -313,6 +318,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">—</span></div>
         <div class="mini"><span>memory notes</span><span class="num">1</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">3 / 4</span></div>
+        
       </div>
     </div><div class="proj">
       <div class="main">
@@ -330,6 +336,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">0</span></div>
         <div class="mini"><span>memory notes</span><span class="num">—</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">2 / 2</span></div>
+        
       </div>
     </div><div class="proj">
       <div class="main">
@@ -347,6 +354,7 @@ Weekly Reflect
         <div class="mini"><span>commit</span><span class="num">1</span></div>
         <div class="mini"><span>memory notes</span><span class="num">0</span></div>
         <div class="mini"><span>active days / sessions</span><span class="num">1 / 1</span></div>
+        
       </div>
     </div></div><p class="quiet-list">Quiet this week: delta (last week 10), zeta (last week 2)</p></section><section><header><span class="eyebrow">AI fluency · 4D</span><h2>How the work with AI went</h2>
       <p class="muted" style="font-size:14px">6 subagents this week (last week 2), 3 messages between sessions (last week 1).</p></header>

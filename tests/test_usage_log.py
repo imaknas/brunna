@@ -25,6 +25,11 @@ import runtime_claude as rc  # noqa: E402
 import usage_log  # noqa: E402
 from runtime_ports import CompletionResult  # noqa: E402
 
+_loader = importlib.machinery.SourceFileLoader("gsp_usage", str(ROOT / "bin" / "gen-status-page.py"))
+_spec = importlib.util.spec_from_loader("gsp_usage", _loader)
+gsp = importlib.util.module_from_spec(_spec)
+_loader.exec_module(gsp)
+
 SID = "01234567-89ab-cdef-0123-456789abcdef"
 
 
@@ -226,6 +231,20 @@ class Completions(Base):
         completion.record("route", self.TARGET, CompletionResult(False, stop="timeout"))
         self.assertEqual(([r["stop"] for r in self.rows()], self.open_files()), (["timeout"], []))
 
+    def test_the_rows_say_who_answered(self):
+        completion.begin("route", self.TARGET)
+        completion.record("route", self.TARGET, CompletionResult(True, stop="end", models=("other",)))
+        rid = usage_log.begin(self.log, "agent-job", "claude", "sonnet", "subscription", "proj")
+        completion.record_run("agent-job", "claude", "sonnet", "subscription", 0.1, "end", "proj", run=rid,
+                              models=("claude-sonnet-5-5", "claude-haiku-5-5"))
+        a, b = self.rows()
+        self.assertEqual((a["answered_by"], a["model_mismatch"]), (["other"], "other"))
+        self.assertEqual((b["answered_by"], "model_mismatch" in b), (["claude-sonnet-5-5", "claude-haiku-5-5"], False))
+        html = gsp.mismatch_html(self.rows())
+        self.assertIn("other", html)
+        self.assertEqual(html.count("<tr><td>"), 1, "only the run another model answered")
+        self.assertEqual(gsp.mismatch_html([b]), "")
+
     def test_one_that_never_started(self):
         completion.begin("route", self.TARGET)
         completion.record("route", self.TARGET, CompletionResult(False, stop="error", started=False))
@@ -267,19 +286,86 @@ class OwnCost(unittest.TestCase):
         out = {"total_cost_usd": 0.5, "modelUsage": {"a": {"inputTokens": 1, "cacheReadInputTokens": 2, "cacheCreationInputTokens": 4, "outputTokens": 8},
                                                      "b": {"inputTokens": 16, "outputTokens": 32}}, "usage": {"input_tokens": 999}}
         self.assertEqual(rc._used(out, None, None), {"cost_usd": 0.5, "input_tokens": 23, "output_tokens": 40,
-                                                 "cache_read_tokens": 2, "cache_write_tokens": 4})
+                                                 "cache_read_tokens": 2, "cache_write_tokens": 4, "models": ("b", "a")})
 
     def test_a_resumed_run(self):
         out = {"total_cost_usd": 3.0, "modelUsage": {"a": {"inputTokens": 900, "outputTokens": 900}},
                "usage": {"input_tokens": 1, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 4, "output_tokens": 8}}
         self.assertEqual(rc._used(out, SID, 2.5), {"cost_usd": 0.5, "input_tokens": 7, "output_tokens": 8,
-                                                "cache_read_tokens": 2, "cache_write_tokens": 4})
+                                                "cache_read_tokens": 2, "cache_write_tokens": 4, "models": ()})
         self.assertIsNone(rc._used(out, SID, None)["cost_usd"], "what it had cost couldn't be read")
         self.assertIsNone(rc._used(out, "", None)["cost_usd"])
         self.assertEqual(rc._used({"total_cost_usd": 0.1}, SID, 2.5)["cost_usd"], 0.0)
 
     def test_no_result(self):
-        self.assertEqual(rc._used(None, None, None), {"cost_usd": None})
+        self.assertEqual(rc._used(None, None, None), {"cost_usd": None, "models": ()})
+
+
+class Answered(unittest.TestCase):
+    """Which model answered: the tool's or service's own word, kept beside the one asked for."""
+
+    def test_an_alias_a_dated_name_and_another_model(self):
+        same = completion.same_model
+        for asked, got in (("sonnet", "claude-sonnet-5-5"), ("opus[1m]", "claude-opus-5-5"), ("gpt-6-luna", "gpt-6-luna"),
+                           ("claude-sonnet-5-5", "claude-sonnet-5-5-20261001"), ("qwen3.6:35b-mlx", "qwen3.6:35b-mlx"),
+                           ("gpt-4o", "gpt-4o-2024-08-06"), ("gpt-x-latest", "gpt-x-2026-01-01"), ("qwen2.5-coder", "qwen2.5-coder:latest")):
+            self.assertTrue(same(asked, got), (asked, got))
+        for asked, got in (("opus", "claude-fable-5-2"), ("sonnet", "claude-haiku-5-5"), ("gpt-6-luna", "gpt-6-luna-mini"),
+                           ("claude-sonnet-5", "claude-sonnet-5-5")):
+            self.assertFalse(same(asked, got), (asked, got))
+
+    def test_the_row(self):
+        a = completion.answered
+        self.assertEqual(a("sonnet", ("claude-sonnet-5-5", "claude-haiku-5-5")), {"answered_by": ["claude-sonnet-5-5", "claude-haiku-5-5"]})
+        self.assertEqual(a("opus", ("claude-fable-5-2",)), {"answered_by": ["claude-fable-5-2"], "model_mismatch": "other"})
+        self.assertEqual(a("opus", ("claude-sonnet-5-5", "claude-opus-5-5"))["model_mismatch"], "mostly", "switched part of the way")
+        self.assertEqual(a(None, ("claude-fable-5-2",)), {"answered_by": ["claude-fable-5-2"]}, "the tool's own default: nothing to compare")
+        self.assertEqual(a("opus", ()), {}, "a tool that doesn't say: nothing claimed")
+
+    def test_claudes_order_is_by_output(self):
+        out = {"modelUsage": {"claude-haiku-5-5": {"outputTokens": 3}, "claude-opus-5-5": {"outputTokens": 900}, "": {}, "x": 5}}
+        self.assertEqual(rc.answered_by(out), ("claude-opus-5-5", "claude-haiku-5-5"))
+        self.assertEqual(rc.answered_by({"result": "ok"}), ())
+
+    def test_codex_reroute(self):
+        import runtime_codex as rx
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        f = pathlib.Path(tmp.name) / "rollout.jsonl"
+        lines = [{"type": "turn_context", "payload": {"model": "gpt-6-luna"}},
+                 {"type": "event_msg", "payload": {"type": "agent_message"}},
+                 {"type": "turn_context", "payload": {"model": "gpt-6-luna"}},
+                 {"type": "event_msg", "payload": {"type": "model_reroute", "from_model": "gpt-6-luna", "to_model": "gpt-6-luna-mini"}},
+                 "not json"]
+        f.write_text("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines))
+        self.assertEqual(set(rx.answered_by(f)), {"gpt-6-luna", "gpt-6-luna-mini"}, "a rerouted turn is the new model's")
+        f.write_text("".join(json.dumps(x) + "\n" for x in lines[2:4]))
+        self.assertEqual(rx.answered_by(f), ("gpt-6-luna-mini",), "the one turn moved: the asked model answered none of it")
+        self.assertEqual(rx.answered_by(pathlib.Path(tmp.name) / "gone"), ())
+        self.assertEqual(rx._tokens({"tokens": (1, 2, 3), "models": ["m"]}), (1, 2, 3, ("m",)))
+        self.assertEqual(rx._tokens({}), (None, None, None, ()))
+
+    def test_providers_name_the_model(self):
+        import provider_anthropic
+        import provider_ollama
+        import provider_openai
+        req = types.SimpleNamespace(point="p", prompt="hi", model="m", schema=None, system=None, max_tokens=10, timeout_s=5,
+                                    max_cost_usd=None)
+        cases = ((provider_anthropic, {"model": "claude-x-1-20260101", "content": [{"type": "text", "text": "ok"}],
+                                       "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}}),
+                 (provider_openai, {"model": "gpt-x", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                                    "usage": {}}),
+                 (provider_ollama, {"model": "qwen:1", "message": {"content": "ok"}, "done_reason": "stop"}))
+        for mod, data in cases:
+            with mock.patch.object(mod, "call", lambda *a, data=data, **k: (200, data, {}, "")):
+                conf = {"base_url": "http://127.0.0.1:1", "api_key_file": "/nonexistent"}
+                with mock.patch.object(mod, "_headers", lambda c: {}, create=True), \
+                        mock.patch.object(mod, "_capabilities", lambda *a, **k: [], create=True):
+                    try:
+                        res = mod.complete(req, conf)
+                    except Exception as e:   # a provider needing more set-up: said, not hidden
+                        self.fail(f"{mod.__name__}: {e!r}")
+            self.assertEqual(res.models, (data["model"],), mod.__name__)
 
 
 class Leases(Base):

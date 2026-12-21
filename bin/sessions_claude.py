@@ -130,6 +130,9 @@ _IGNORED = {"api-request-blob", "api-request", "api-request-shape", "last-prompt
             "api-request-route"}
 
 
+SYNTHETIC = "<synthetic>"   # the model Claude Code names on an entry it wrote itself (an error, an interruption)
+
+
 def _turn(o: dict, fallback_sid: str) -> Turn | None:
     ts = o.get("timestamp")
     if not ts:
@@ -142,7 +145,9 @@ def _turn(o: dict, fallback_sid: str) -> Turn | None:
     content = content if isinstance(content, list) else []
     if o.get("type") == "assistant":
         acts = tuple(_action(c) for c in content if isinstance(c, dict) and c.get("type") == "tool_use")
-        return Turn(_parse_ts(ts), sid, "assistant", "", acts, **common)
+        model = (o.get("message") or {}).get("model")
+        model = model if isinstance(model, str) and model != SYNTHETIC else ""   # Claude Code's own notices name no model
+        return Turn(_parse_ts(ts), sid, "assistant", "", acts, model=model, **common)
     done = tuple(str(c.get("tool_use_id")) for c in content if isinstance(c, dict) and c.get("type") == "tool_result"
                  and c.get("tool_use_id"))
     return Turn(_parse_ts(ts), sid, "other", results=done, **common)

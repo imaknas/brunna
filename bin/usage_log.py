@@ -5,6 +5,9 @@ runtime and the login (docs/design/llm-providers.md, "Cost and quota").
   row is written and the file goes). A run killed in between leaves its file: the next begin, and whatever sums up the log,
   writes the row for it (stop "no-answer", with no cost, or what was reserved for it).
 - A row: ts, point, provider, model, input_tokens, output_tokens, cost_usd, stop, billing, and project when it was for one.
+  model is what was asked for (none: the tool's own default); answered_by, the models the tool or service says answered
+  (the most output first), when it says; model_mismatch: other when none of them is the one asked for, mostly when another answered more (completion.answered),
+  listed on the status page.
   billing: metered (pay-per-use, the cost is a charge) | subscription and unknown (the cost is what the tool says it would
   cost, not a charge) | local. cost_usd is the run's own: a runtime whose tool reports a whole conversation's total takes
   off what it stood at before (runtime_ports: session_cost).

@@ -105,7 +105,8 @@ def complete(req, conf) -> CompletionResult:
     return CompletionResult(stop == "end", text=text, stop=stop, error="" if stop == "end" else f"stop_reason={reason}",
                             input_tokens=tokens_in, output_tokens=usage.get("output_tokens"),
                             cache_read_tokens=read if tokens_in is not None else None,
-                            cache_write_tokens=wrote if tokens_in is not None else None)
+                            cache_write_tokens=wrote if tokens_in is not None else None,
+                            models=(data["model"],) if isinstance(data.get("model"), str) and data["model"] else ())
 
 
 def health(conf) -> tuple:

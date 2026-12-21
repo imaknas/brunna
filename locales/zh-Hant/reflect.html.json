@@ -55,5 +55,7 @@
  "brunna weekly review · {start} – {end}": "brunna 每週回顧 · {start} – {end}",
  "the import folder": "匯入資料夾",
  "Data: sessions on this machine from {sources}. Only the messages you actually sent count. Times are in {zone}.": "資料:這台機器上來自 {sources} 的 session。訊息只算你實際送出的。時間為 {zone}。",
- "Data: sessions on this machine from {sources}. Only the messages you actually sent count.": "資料:這台機器上來自 {sources} 的 session。訊息只算你實際送出的。"
+ "Data: sessions on this machine from {sources}. Only the messages you actually sent count.": "資料:這台機器上來自 {sources} 的 session。訊息只算你實際送出的。",
+ "models": "模型",
+ "The models that wrote this week's replies; sessions whose replies came from more than one: {n}": "這週回應是哪些模型寫的;回應來自不只一個模型的 session:{n} 個"
 }

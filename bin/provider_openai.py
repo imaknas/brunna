@@ -56,7 +56,8 @@ def complete(req, conf) -> CompletionResult:
     return CompletionResult(stop == "end", text=msg.get("content") or "", stop=stop,
                             error="" if stop == "end" else f"finish_reason={finish}",
                             input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
-                            cache_read_tokens=details.get("cached_tokens"), cache_write_tokens=details.get("cache_write_tokens"))
+                            cache_read_tokens=details.get("cached_tokens"), cache_write_tokens=details.get("cache_write_tokens"),
+                            models=(data["model"],) if isinstance(data.get("model"), str) and data["model"] else ())
 
 
 def health(conf) -> tuple:

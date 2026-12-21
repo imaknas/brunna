@@ -5402,11 +5402,50 @@ def _one_run(point: str, exe: str, folder, home, args: list, prompt: str, timeou
                 "tokens": _usage(_events(stdout))}
 
 
+def _tokens(got: dict) -> tuple:
+    """A run's (input, output, cached) tokens and the models that answered (_after_run's)."""
+    return (*(got.get("tokens") or (None, None, None)), tuple(got.get("models") or ()))
+
+
+def answered_by(path) -> tuple:
+    """The models a rollout says answered: each turn's model (turn_context), or the one the service moved it to when it
+    says so (event_msg model_reroute: from_model → to_model), the most turns first (Codex gives no output per model);
+    () when it can't be read."""
+    out: dict = {}
+    cur = None
+
+    def answered():
+        if cur:
+            out[cur] = out.get(cur, 0) + 1
+    try:
+        with open(path) as f:
+            for line in f:
+                if '"turn_context"' not in line and '"model_reroute"' not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                p = e.get("payload") if isinstance(e, dict) else None
+                if not isinstance(p, dict):
+                    continue
+                if e.get("type") == "turn_context":
+                    answered()
+                    cur = p.get("model") if isinstance(p.get("model"), str) else None
+                elif e.get("type") == "event_msg" and p.get("type") == "model_reroute" and isinstance(p.get("to_model"), str):
+                    cur = p["to_model"]
+    except (OSError, TypeError):
+        return ()
+    answered()
+    return tuple(sorted(out, key=lambda m: -out[m]))
+
+
 def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s, shell, entries, model, servers=(),
                fork=None, parent=None, web=False) -> dict:
     events = _events(stdout)
     tokens = _usage(events)
     rollout = _rollout(home, parent)
+    models = answered_by(rollout) if rollout else ()
     why = rollout_problems(rollout, shell, entries, home, model, servers, fork, web) if rollout \
         else [_("the run left no single rollout to check")]
     # what the run was sent was more than pinned (whatever became of it), or can't be told of a run that answered: refused
@@ -5414,12 +5453,12 @@ def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s
         refused = _("the run of {point} was sent more than its pinned tools ({what}): its result refused", point=point,
                     what="; ".join(why)[:300])
         _tools_alert(point, refused)
-        return {"ok": False, "error": refused, "refused": True, "tokens": tokens}
+        return {"ok": False, "error": refused, "refused": True, "tokens": tokens, "models": models}
     if timed_out:
-        return {"ok": False, "error": _("over {seconds} {seconds:second|seconds}", seconds=int(timeout_s)), "tokens": tokens}
+        return {"ok": False, "error": _("over {seconds} {seconds:second|seconds}", seconds=int(timeout_s)), "tokens": tokens, "models": models}
     if code != 0:
         return {"ok": False, "error": _("exit {code}: {detail}", code=code, detail=_failure(events, stderr)),
-                "tokens": tokens}
+                "tokens": tokens, "models": models}
     _tools_alert(point, None)
     try:
         text = out_file.read_text()
@@ -5481,12 +5520,13 @@ def complete(req, conf):
     finally:
         end_run_home(home)
         shutil.rmtree(folder, ignore_errors=True)
-    tin, tout, cached = got.get("tokens") or (None, None, None)
+    tin, tout, cached, models = _tokens(got)
     if not got["ok"]:
         return CompletionResult(False, stop="error", error=got["error"], input_tokens=tin, output_tokens=tout,
-                                runtime_version=version, started=got.get("started", True), cache_read_tokens=cached)
+                                runtime_version=version, started=got.get("started", True), cache_read_tokens=cached,
+                                models=models)
     return CompletionResult(True, text=got["text"], stop="end", input_tokens=tin, output_tokens=tout,
-                            runtime_version=version, cache_read_tokens=cached)
+                            runtime_version=version, cache_read_tokens=cached, models=models)
 
 
 def health(conf) -> tuple:
@@ -6348,10 +6388,10 @@ def run(task):
         end_run_home(home)
         if empty:
             shutil.rmtree(empty, ignore_errors=True)
-    tin, tout, cached = got.get("tokens") or (None, None, None)
+    tin, tout, cached, models = _tokens(got)
     if not got["ok"]:
         return TaskResult(False, error=got["error"], runtime_version=version, input_tokens=tin, output_tokens=tout,
-                          started=got.get("started", True), cache_read_tokens=cached, notes=notes)
+                          started=got.get("started", True), cache_read_tokens=cached, notes=notes, models=models)
     structured = None
     if task.output_schema is not None:
         try:
@@ -6360,7 +6400,7 @@ def run(task):
             structured = None
     return TaskResult(True, text=got["text"], structured_output=structured, session_id=got.get("thread"),
                       stop="end", runtime_version=version, input_tokens=tin, output_tokens=tout,
-                      cache_read_tokens=cached, notes=notes, resumable=False)   # its home is thrown away
+                      cache_read_tokens=cached, notes=notes, resumable=False, models=models)   # its home is thrown away
 
 
 # ---------- auth (runtime_ports' auth port) ----------

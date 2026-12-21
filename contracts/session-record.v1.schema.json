@@ -45,6 +45,11 @@
       "type": "boolean",
       "description": "An entry of a subagent the session started"
     },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "For role assistant: the model that wrote this entry, as the service names it (what answered, which may differ from what was asked for when the service moved the request); absent when the tool's files don't say"
+    },
     "actions": {
       "type": "array",
       "description": "For role assistant: the tool calls this entry started",

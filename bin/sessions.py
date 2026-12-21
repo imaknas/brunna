@@ -59,6 +59,7 @@ class Turn(NamedTuple):
     subagent: bool = False   # an entry of a subagent the session started
     results: tuple = ()      # the call ids (Action.call) whose results this entry returns
     version: str = ""        # the version of the tool that wrote this entry ("" when its files don't say)
+    model: str = ""          # for role assistant: the model that wrote it, as the service names it ("" when unknown)
 
 
 def tally_line(tally: dict | None, version: str, skipped: bool) -> None:
@@ -158,7 +159,7 @@ def from_record(o: dict) -> Turn:
     acts = tuple(Action(a["kind"], a.get("detail") or "", a.get("collab"), a.get("call") or "", a.get("command") or "",
                         bool(a.get("background"))) for a in o.get("actions") or ())
     return Turn(ts, o["session"], o["role"], "", acts, o.get("id") or "", o.get("folder") or "",
-                bool(o.get("subagent")), tuple(o.get("results") or ()), str(o.get("version") or ""))
+                bool(o.get("subagent")), tuple(o.get("results") or ()), str(o.get("version") or ""), str(o.get("model") or ""))
 
 
 def to_record(t: Turn) -> dict:
@@ -181,6 +182,8 @@ def to_record(t: Turn) -> dict:
         o["results"] = list(t.results)
     if t.version:
         o["version"] = t.version
+    if t.model and t.role == "assistant":
+        o["model"] = t.model
     return o
 
 

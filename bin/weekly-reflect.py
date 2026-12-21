@@ -95,6 +95,8 @@ class Week:
         self.times: list[datetime.datetime] = []
         self.agents = self.workflows = self.peer_msgs = 0
         self.skills: collections.Counter = collections.Counter()
+        self.models: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)   # replies per model
+        self.session_models: dict[tuple, set] = collections.defaultdict(set)   # (project, session) → the models of its replies
 
 
 def scan(start: datetime.datetime, end: datetime.datetime) -> dict[str, Week]:
@@ -109,6 +111,11 @@ def scan(start: datetime.datetime, end: datetime.datetime) -> dict[str, Week]:
             w.sessions[name].add(t.session)
             w.days[name].add(day_of(local))
             w.times.append(local)
+        # the session's own entries by model (sessions.turns leaves subagents out); a tool that writes a reply in several
+        # entries counts each, so the counts compare models, they aren't replies
+        if t.role == "assistant" and t.model:
+            w.models[name][t.model] += 1
+            w.session_models[(name, t.session)].add(t.model)
         for a in t.actions:  # neutral collaboration kinds (runtime_ports.COLLABS); knows no tool's names
             if a.collab == "subagent":
                 w.agents += 1
@@ -145,6 +152,10 @@ def build_stats(label: str, start: datetime.datetime, end: datetime.datetime, we
             "sessions": len(this.sessions[n]), "days": len(this.days[n]),
             "commits": git_count(mirror_for(n), start, end, work_only=True),
             "notes": git_count(MEMORY_COPIES / n, start, end, "--invert-grep", "--grep=^init:", "--", "memory/"),
+            # which models wrote the sessions' own replies, and in how many sessions they came from more than one (a switch
+            # by hand, or the service moving a request): from the tools' files, nothing sent anywhere
+            "models": dict(this.models[n].most_common()),
+            "model_changes": sum(1 for (p, _s), ms in this.session_models.items() if p == n and len(ms) > 1),
         })
     matrix = [[0] * 24 for _day in range(7)]
     for t in this.times:

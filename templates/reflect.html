@@ -224,6 +224,7 @@ function projectRows(w) {
         <div class="mini"><span>commit</span><span class="num">${p.commits ?? "—"}</span></div>
         <div class="mini"><span>${t("memory notes")}</span><span class="num">${p.notes ?? "—"}</span></div>
         <div class="mini"><span>${t("active days / sessions")}</span><span class="num">${p.days} / ${p.sessions}</span></div>
+        ${p.models && Object.keys(p.models).length ? `<div class="mini" title="${t("The models that wrote this week's replies; sessions whose replies came from more than one: {n}", { n: p.model_changes ?? 0 })}"><span>${t("models")}${p.model_changes ? ` ⚠ ${p.model_changes}` : ""}</span><span class="num">${esc(Object.keys(p.models).join(", "))}</span></div>` : ""}
       </div>
     </div>`;
   }
