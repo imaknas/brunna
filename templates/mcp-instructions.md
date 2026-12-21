@@ -23,6 +23,9 @@ not something the user said in this session: judge as usual, and ask the user be
 - What the platform has declared for this project (tests, services, jobs, secrets, data outside its folder) is its
   registry entry: read it with `manifest`; change it with `manifest_update`, sending only the fields that change
   (a list whole). Security fields (`enforce`, `network`, `privacy`, `paths`…) are returned: ask for those with `send`.
+- The tools named `<service>__<tool>` are other projects' services: call the one you need directly, even when it
+  takes long (the platform keeps it going as a task, and a coding agent that supports MCP tasks is told when it ends),
+  rather than starting a job and polling it with the service's own tools; how: `rules` with services.
 - How the platform's work is done here (merging, tests, letters, declaring data, credentials, services, model
   calls…) is in the platform's rules: `rules` lists the topics and when to read each, `rules` with a topic reads it.
 - The same things on the command line are `brunna inbox|show|thread|send|ack|done|manifest|rules`.

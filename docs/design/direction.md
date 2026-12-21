@@ -676,9 +676,9 @@ own `START_S`, and silence stays uncached, `brunna service check` naming a serve
 brunna's task and polls it, any other client is answered inline up to 290 s and then polls with `task_status`,
 `task_result` and `task_cancel`; one poller per service ends every task with a call record; an id this project's
 earlier `brunna mcp` made answers `failed`; SIGTERM, SIGHUP and SIGINT end the process within 0.5 s, records first;
-six defaults the owner accepted the same day, "Built 12-03 (13b)" in the step, the next release's notes to say the 290 s change; not measured on a real client's task path). Decided
+six defaults the owner accepted the same day, "Built 12-03 (13b)" in the step, the next release's notes to say the 290 s change; measured on a real client 12-22: Claude Code 2.1.353 backgrounds a direct call and hands the result to the model when it ends, so the MCP instructions and the rules now say to call a service's tool directly rather than poll its own job tools, "Measured on a real client (12-22)" in the step). Decided
 the same day: installed services follow release tags automatically; the public review service is the only public one
-first. Left: step 13b on a real client's task path; the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
+first. Left: step 13b on a client without the tasks extension past 290 s (Codex); the Principal Handoff transport binding, waiting on agent-ops-specs' answer about
 brunna's reading (m11282143-5394).
 
 ### 9. Taking in what the vendors do well (11-29)

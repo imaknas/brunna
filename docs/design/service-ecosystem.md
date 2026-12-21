@@ -2067,6 +2067,23 @@ and the-crucible through the relay (calling its tools writes into its data; M3 m
 release's notes say the change in a line of their own: a call still running at 290 s, from a client without the
 extension, now gets the text naming the task and polls, where it used to be held up to `CALL_S`.
 
+#### Measured on a real client (12-22)
+
+What was left unmeasured above, measured: Claude Code 2.1.353, interactive, in a consumer's folder of a throwaway
+platform (config, state and secrets of its own), against `brunna mcp` with a copy of the-crucible as the service (its
+scripted models, a placeholder key, all its data in the throwaway folder); logged in with the platform's headless
+token, Haiku. Asked to call `invoke_arena` and write a file while it waits: the call was answered at once with a task,
+Claude Code showed it in the background ("1 MCP task"), and the model wrote the file and ended its turn (24 s). Claude
+Code then asked `tasks/get` every 5 s by itself; the task completed at 81 s, and at 82 s Claude Code handed the result to
+the model as a task notification, which went on with it, no one typing. The native path works end to end.
+
+**What was missing is the agents' choice.** Until then no service call had ever made a task (`calls.jsonl`: no row with
+`ended`): agents used a service's own job tools in its place, here the-crucible's `start_job` and `job_status` with its
+60 s wait, which its own description recommended for long calls, so every wait held the session's turn. The MCP
+instructions and the rules topic `services` now say to call a service's tool directly however long it runs, and the
+service was asked to stop recommending its job tools for that. Not measured: a client without the extension (Codex) on
+a call past 290 s, which gets the text and polls with `task_result`.
+
 ## Steps
 
 Each gets its own blind review before it is built.

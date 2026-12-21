@@ -30,6 +30,12 @@ timeout the service's MCP server may have, so the choice decides cost and reliab
 yet (the platform adds it within a minute, and tells your coding agent), reconnect `brunna mcp`, or ask {{owner}} to
 reopen the session; don't take the CLI instead.
 
+**Call a service's tool directly, however long it runs.** Don't take a service's own way of starting a job and
+asking how it goes (a `start_job` and a `job_status` that waits) in its place: each such wait holds your turn, while a
+direct call is the platform's to keep going. A coding agent that supports MCP tasks (Claude Code) puts the call in the
+background, goes on with other work, and gets the result when it ends; with one that doesn't, the call waits as below.
+Use the service's own job tools only where its tool says there is no other way to get what you need.
+
 **A long service call goes on as a task.** A call still running after about five minutes (290 seconds) is answered with
 a short text naming a task id, and goes on (up to two hours): get its result with `task_result` (it waits a few
 minutes; call it again while it says the task is still working), its state with `task_status`, stop it with
