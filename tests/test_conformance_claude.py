@@ -3,6 +3,7 @@ throwaway world, starts the check's own process, which proves it is isolated, en
 against a stand-in `claude` (no model, no network). Each check reaches an Outcome, the ones the stand-in can satisfy pass,
 and the stand-in's misbehaviour is told apart (fail vs error). Also prepare() and enter(): no token is a refusal, and
 entering keeps the world's pointers."""
+import contextlib
 import json
 import os
 import pathlib
@@ -729,6 +730,34 @@ class SkipReasons(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AGENT_HUB_LANG_UI": "en"}):
             got = conformance_claude.skip_reasons({("json", ""): 1, ("type", "api-request-route"): 2})
         self.assertEqual(got, "type api-request-route ×2, not JSON ×1")
+
+
+class ResumedCost(unittest.TestCase):
+    """A check's resumed run is recorded at its own cost, read from the world's records, never at its cap."""
+
+    def test_a_fork_costs_what_it_added(self):
+        sid = "11111111-2222-3333-4444-555555555555"
+        with tempfile.TemporaryDirectory() as d:
+            folder = pathlib.Path(d) / "projects" / "-p"
+            folder.mkdir(parents=True)
+            out = json.dumps({"type": "result", "subtype": "success", "total_cost_usd": 0.75, "usage": {"input_tokens": 1, "output_tokens": 2}})
+            done = subprocess.CompletedProcess([], 0, out + "\n", "")
+
+            def cost(args):
+                with mock.patch.object(runtime_claude, "on_key", return_value=True), \
+                        mock.patch.object(runtime_claude, "login_passed", side_effect=lambda e: contextlib.nullcontext((e, ()))), \
+                        mock.patch.object(conformance_claude, "login_here", return_value="key"), \
+                        mock.patch.object(conformance_claude.usage_log, "begin", return_value="r"), \
+                        mock.patch.object(conformance_claude.subprocess, "run", return_value=done), \
+                        mock.patch.object(conformance_claude.completion, "record_run") as record:
+                    conformance_claude._counted(["claude", *args], stdin="", cwd=d, timeout=5, env={"CLAUDE_CONFIG_DIR": d})
+                return record.call_args.args[4]
+
+            fork = ["-p", "--resume", sid, "--fork-session"]
+            self.assertIsNone(cost(fork), "no record to read: still unknown, so its cap is what counts")
+            (folder / f"{sid}.jsonl").write_text(json.dumps({"totalCostUSD": 0.5}) + "\n")
+            self.assertEqual(cost(fork), 0.25)
+            self.assertEqual(cost(["-p"]), 0.75)
 
 
 if __name__ == "__main__":

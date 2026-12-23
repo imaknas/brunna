@@ -64,7 +64,7 @@ class Resume(unittest.TestCase):
         self.rt = runtime_claude
         self.has_transcript = False
         self._orig = runtime_claude.transcript
-        runtime_claude.transcript = lambda sid: (self.tmp / "t.jsonl") if self.has_transcript else None
+        runtime_claude.transcript = lambda sid, projects=None: (self.tmp / "t.jsonl") if self.has_transcript else None
 
     def tearDown(self):
         self.rt.transcript = self._orig

@@ -121,6 +121,8 @@ def _counted(argv, *, stdin, cwd, timeout, env, fds=()) -> subprocess.CompletedP
     on_key = model and rc.on_key(e)
     run = usage_log.begin(completion.USAGE, "run", rc.NAME, None, rc.billing(login_here(), e, True),
                           reserved=float(RUN_CAP_USD) if on_key else None) if model else None
+    resumed = rc._resumed(args)   # its total is the whole conversation's: what it stood at is in the world's records, not this home's
+    before = rc.session_cost(resumed, pathlib.Path(e["CLAUDE_CONFIG_DIR"]) / "projects") if model and resumed and e.get("CLAUDE_CONFIG_DIR") else None
     if on_key:
         with rc.login_passed(e) as (handed, fds):
             r = subprocess.run([*argv, "--max-budget-usd", RUN_CAP_USD], input=stdin, cwd=cwd, capture_output=True, text=True, timeout=timeout,
@@ -129,7 +131,7 @@ def _counted(argv, *, stdin, cwd, timeout, env, fds=()) -> subprocess.CompletedP
         r = subprocess.run(argv, input=stdin, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=e, pass_fds=fds)
     if model:
         got = next((o for o in reversed(_events(r)) if o.get("type") == "result"), None)
-        used = rc._used(got, rc._resumed(args), None)
+        used = rc._used(got, resumed, before)
         completion.record_run("run", rc.NAME, None, rc.billing(login_here(), e, True), used.get("cost_usd"),
                               str((got or {}).get("subtype") or ""), None, used.get("input_tokens"), used.get("output_tokens"), run,
                               gated=False, reserved=float(RUN_CAP_USD) if on_key else None,

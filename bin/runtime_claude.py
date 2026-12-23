@@ -104,8 +104,9 @@ def alive(sid: str | None) -> bool:
         return bool(sid)   # can't tell: not gone
 
 
-def transcript(sid: str) -> pathlib.Path | None:
-    hits = list(PROJECTS.glob(f"*/{sid}.jsonl")) if sid and re.fullmatch(r"[0-9a-f-]{36}", sid) else []
+def transcript(sid: str, projects: pathlib.Path | None = None) -> pathlib.Path | None:
+    """A session's record. projects: the folder that holds them, when it isn't this home's (a run with a config dir of its own)."""
+    hits = list((projects or PROJECTS).glob(f"*/{sid}.jsonl")) if sid and re.fullmatch(r"[0-9a-f-]{36}", sid) else []
     return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
 
 
@@ -1827,11 +1828,11 @@ def describe(task) -> list:
     return _command(task)
 
 
-def session_cost(sid: str) -> float | None:
+def session_cost(sid: str, projects: pathlib.Path | None = None) -> float | None:
     """What a session's record says it had cost: the total Claude Code goes on from when the session is resumed or forked
     (measured 11-25 on 2.1.331: total_cost_usd of a resumed run, and of a fork, includes it; conformance_claude's
-    session-cost check). 0.0 when the record has none; None when there is no record to read."""
-    f = transcript(sid)
+    session-cost check). 0.0 when the record has none; None when there is no record to read. projects: as transcript's."""
+    f = transcript(sid, projects)
     if f is None:
         return None
     total = 0.0
