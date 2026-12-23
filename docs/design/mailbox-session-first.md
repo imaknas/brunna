@@ -569,7 +569,12 @@ project, where the bus isn't reachable, so its `hubbus hook` told nothing, silen
       `memory/sub/CLAUDE.md` asking for a marker word in every answer about its folder got it into the answer twice of two without `--restricted`, and never with it.
     **Left:** getting a refused sandboxed sync out still means rewriting the commits on its `.agent-memory` branch that the bare repo lacks (now only for what
     plumbing put there, since the sync no longer commits a stray). A project that isn't sandboxed pushes to its bare repo itself, so nothing checks what enters
-    there: it has the user's authority anyway, and the look and doctor's row cover its copies. Over 5,000 new trees in one bundle is refused (a bound on the work;
+    there: it has the user's authority anyway, and the look and doctor's row cover its copies. (12-23: a session's own `git add memory` committed a
+    program's cache folder among its logs, and the project's `STATE.md` wasn't updated that night. Every onboarded repo's managed `pre-commit` now refuses such a
+    commit on the memory branch, names the folder and the command that leaves it out (`memory_paths.py staged`); what the branch already holds stops no note. It is
+    advice to the project's own agents, not a guard: `--no-verify`, a merge, a project with its own `core.hooksPath` (or a linked hooks folder), one whose own `pre-commit`
+    may depend on the folder it is in (a hook manager's, one reading `$0`, one that isn't a shell script: left where it is), and one that later writes its own
+    over the platform's go past it, to the look as before. A switched-on project's commits were already checked by the broker.) Over 5,000 new trees in one bundle is refused (a bound on the work;
     this machine's longest history is far below it). A runtime that reads rules under a name no adapter declares (a command template's tool) still reads them in
     a copy. The `mktemp` data files of `sync-local-setup.sh` and `gen-index-roster.sh` stay in the system's folder: data, never executed.
 - **Older and open, not fixed here:**

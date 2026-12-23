@@ -14,6 +14,9 @@ only name that starts with a dot.
   unstage_refused(repo) → [entry text]                      after the sync's `git add` of memory/ and STATE.md: what this would refuse
                                                             goes back out of the index, left in the folder, so a stray file never
                                                             commits a project's notes to a refusal
+  staged_refused(repo) → [(what, why, files)]               what the commit being made would add or change against that: the managed
+                                                            pre-commit asks it on the memory branch (render-project-settings
+                                                            pre_commit_hook). What HEAD already holds, and a deletion, are not its to stop
   tree_problems(repo, rev, inert_ok) → [entry text]         a commit's whole tree (repo: one the platform owns)
   new_commit_problems(repo, old, new) → [entry text]        every commit in old..new, each one's whole tree, so a path added and removed
                                                             again counts, and a merge needs no reasoning. What old's own tree holds is
@@ -38,6 +41,7 @@ only name that starts with a dot.
 
 CLI, in the memory checkout: memory_paths.py unstage   (git-sync-memory.sh) prints what it left out, once, on stderr
                              memory_paths.py unfinished   the files, for a message
+                             memory_paths.py staged       (the managed pre-commit) exit 1, saying what is refused and how to go on
 """
 from __future__ import annotations
 
@@ -46,6 +50,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import signal
 import stat
 import subprocess
@@ -155,6 +160,46 @@ def unstage_refused(repo) -> list[str]:
     if bad:
         _git(repo, "reset", "-q", "--", *(p for p, _w in bad))
     return _shown(sorted(_text(p, w) for p, w in bad))
+
+
+def _refused_at(path: str, why: str) -> str:
+    """The folder (or the file) to leave out for this refusal: a whole hidden or misplaced folder once, not each file in it."""
+    parts = path.split("/")
+    if not why.startswith("mode ") and parts[0] == TREE:
+        for i in range(2, len(parts)):
+            if refused("/".join(parts[:i]) + "/x"):
+                return "/".join(parts[:i])
+    return path
+
+
+def staged_refused(repo) -> list[tuple[str, str, int]]:
+    """(what, why, how many files) of the index against HEAD that a memory branch may not hold. In a pre-commit hook that is the index
+    the commit is written from (git names it in the environment). Raises Unreadable when git can't tell."""
+    fields = _git(repo, "diff", "--cached", "--raw", "--no-renames", "--ignore-submodules=none", "-z").split("\0")
+    found: dict[str, tuple[str, int]] = {}
+    for meta, path in zip(fields[::2], fields[1::2]):   # ":<old mode> <new mode> <old> <new> <status>", the path
+        mode, status = meta.split()[1], meta.split()[4]
+        if status != "D" and (why := refused(path, mode)):
+            at = _refused_at(path, why)
+            found[at] = (found.get(at, (why, 0))[0], found.get(at, (why, 0))[1] + 1)
+    return [(at, why, n) for at, (why, n) in sorted(found.items())]
+
+
+def staged_text(bad: list[tuple[str, str, int]]) -> str:
+    """What the refused commit's author is told: each thing, why, and the command that leaves it out."""
+    shown = bad[:MAX_SHOWN]
+    lines = ["the memory branch holds only plain notes (STATE.md and files under memory/), so this commit is refused:"]
+    lines += [f"  {_text(at, why)}" + (f", {n} files" if n > 1 else "") for at, why, n in shown]
+    if len(bad) > len(shown):
+        lines.append(f"  and {len(bad) - len(shown)} more")
+    if any(why == "mode 100755" for _at, why, _n in shown):
+        lines.append("A note that is only executable: chmod -x it and add it again.")
+    names_ = [shlex.quote(at) for at, _w, _n in shown if at.isprintable()]
+    if names_:
+        lines.append("Leave them out (they stay in the folder), then commit again, adding the notes by name:")
+        # said for any folder it is run from, its names as they are, and on a branch with no commit yet (reset, not restore)
+        lines.append(f"  git -C {shlex.quote(os.getcwd())} --literal-pathspecs reset -q -- " + " ".join(names_))
+    return "\n".join(lines)
 
 
 def tree_problems(repo, rev: str, inert_ok: bool = False) -> list[str]:
@@ -381,8 +426,17 @@ def main(argv: list[str]) -> int:
     if argv == ["unfinished"]:
         print(", ".join(_shown(unfinished("."))))
         return 0
+    if argv == ["staged"]:
+        try:
+            bad = staged_refused(".")
+        except Unreadable as e:
+            print(f"the memory branch: what is staged can't be checked, so this commit is refused ({e})", file=sys.stderr)
+            return 1
+        if bad:
+            print(staged_text(bad), file=sys.stderr)
+        return 1 if bad else 0
     if argv != ["unstage"]:
-        print("usage: memory_paths.py unstage|unfinished", file=sys.stderr)
+        print("usage: memory_paths.py unstage|unfinished|staged", file=sys.stderr)
         return 2
     try:
         left = unstage_refused(".")

@@ -599,7 +599,8 @@ memory tracking and runs nothing long-lived (most projects) needs nothing under 
   sandboxed project's new commits holding more, and `llm.py` starts no agent in a copy holding more (`works_in: memory`), whatever the runtime
 - The memory branch is pushed only to the platform's memory repo: every onboarded repo's managed `pre-push` refuses a push
   naming it (`--all`, `--mirror` and deletes included), or sending commits that share its orphan history under another
-  name, to any other URL, chaining to a `pre-push` the project had (kept as `.git/hooks/own/pre-push`); `brunna push`
+  name, to any other URL, chaining to a `pre-push` the project had (kept as `.git/hooks/own/pre-push`), and its managed `pre-commit` refuses, on
+  the memory branch, a commit adding what that branch may not hold (a project's own is kept and run too; one that depends on its folder stays, and the check isn't installed); `brunna push`
   refuses it too
 - The hub machine is never the origin of any project's main branch; memory tracking goes only through the separate
   `.agent-memory` worktree. This safety property must not be relaxed because "this project happens to have no external

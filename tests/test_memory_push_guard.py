@@ -35,6 +35,9 @@ GATE = ("import importlib.machinery, importlib.util, json, sys\n"
         "print(json.dumps(acts))\n")
 
 
+BOTH = [("add", "pre-commit"), ("add", "pre-push")]   # every repo gets both (tests/test_memory_commit_check.py)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="mpg-")).resolve()
@@ -222,9 +225,9 @@ class Gate(Base):
         return self.ws / ".git" / "hooks" / name
 
     def test_every_project_gets_it_once(self):
-        self.assertEqual(self.gate("report")[0], [("add", "pre-push")])
+        self.assertEqual(self.gate("report")[0], BOTH)
         self.assertFalse(self.hook("pre-push").exists(), "report writes nothing")
-        self.assertEqual(self.gate()[0], [("add", "pre-push")])
+        self.assertEqual(self.gate()[0], BOTH)
         self.assertTrue(self.hook("pre-push").read_text().startswith("#!/bin/sh\n" + rps.MARK))
         self.assertEqual(self.gate()[0], [], "a second render changes nothing")
         self.assertEqual(self.gate("report")[0], [])
@@ -233,7 +236,7 @@ class Gate(Base):
         own = "#!/bin/sh\necho mine\n"
         self.install("pre-push", own)
         acts, said = self.gate()
-        self.assertEqual(acts, [("add", "pre-push")])
+        self.assertEqual(acts, BOTH)
         self.assertIn("own/pre-push", said)
         self.assertEqual(self.hook("own/pre-push").read_text(), own)
         self.assertTrue(os.access(self.hook("own/pre-push"), os.X_OK))
@@ -251,7 +254,7 @@ class Gate(Base):
         self.install("pre-push", "#!/bin/sh\nexit 0\n")
         self.install("own/pre-push", "#!/bin/sh\nexit 0\n")
         acts, said = self.gate()
-        self.assertEqual(acts, [])
+        self.assertEqual(acts, [("add", "pre-commit")])
         self.assertIn("not overwriting", said)
         self.assertEqual(self.hook("pre-push").read_text(), "#!/bin/sh\nexit 0\n")
 

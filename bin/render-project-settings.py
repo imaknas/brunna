@@ -1291,23 +1291,24 @@ def wanted_hooks(doc: dict) -> dict[str, tuple[str, str]]:
     commit tiers on a branch and the merge tiers on main through the main checkout's runner (gate code from main,
     docs/design/test-waiting.md A1); commits: conventional checks commit titles; every repo gets a pre-push that keeps
     its memory branch off every remote but the platform's memory repo (pre_push_hook), the platform's own also checking
-    the messages it publishes. One pre-commit serves gate and
-    commit_gate (strict wins on main: no commit there at all)."""
+    the messages it publishes, and a pre-commit that keeps that branch to plain notes (pre_commit_hook). One pre-commit
+    serves that, gate and commit_gate (strict wins on main: no commit there at all)."""
     import shlex
     strict, cg = doc.get("gate") == "strict", doc.get("commit_gate") is True
     py, hub = shlex.quote(str(hubconf.MAIN / "bin" / "py")), hubconf.MAIN / "bin"
-    out = {}
+    out = {"pre-commit": (pre_commit_hook(py, hub), "the memory branch holds only notes")}
     if strict and not cg:
-        out["pre-commit"] = ("#!/bin/sh\n" + gate_hook(), "gate strict")
+        out["pre-commit"] = (pre_commit_hook(py, hub, gate_hook()), "gate strict")
     elif cg:
         refuse = ('  main|master) [ -n "$MERGE_GATE" ] || { echo "' + _(
             "This project has the merge gate on (gate: strict): no direct commits to {branch}. Work in your own "
             "worktree/branch and finish with brunna merge-branch.", branch=BRANCH) + '" >&2; exit 1; } ;;\n') if strict else "  main|master) moment=merge ;;\n"
-        out["pre-commit"] = ("#!/bin/sh\n" + MARK + " (managed; registry commit_gate)\n"
+        out["pre-commit"] = (pre_commit_hook(
+                             py, hub, MARK + " (managed; registry commit_gate)\n"
                              "# a commit on a branch runs the commit tiers, one onto main the merge tiers\n"
                              "b=$(git symbolic-ref --short -q HEAD)\nmoment=commit\ncase \"$b\" in\n" + refuse +
                              "esac\nexec " + py + " " + shlex.quote(str(hub / "test-runner.py")) +
-                             ' --index --when "$moment"\n', "commit_gate")
+                             ' --index --when "$moment"\n'), "commit_gate")
     if strict:
         out["pre-merge-commit"] = ("#!/bin/sh\n" + gate_hook(), "gate strict")
     out["pre-push"] = (pre_push_hook(doc, py, hub), "the platform's own repo" if doc.get("name") == hubconf.hub_project()
@@ -1319,7 +1320,27 @@ def wanted_hooks(doc: dict) -> dict[str, tuple[str, str]]:
 
 
 OWN = "own"   # a hook the project had before the platform's: kept as .git/hooks/own/<hook>, the same name, run after the
-             # platform's checks (a hook manager reads its hook's type from the name it runs under: husky, overcommit)
+             # platform's checks, a pre-commit before them (a hook manager reads its hook's type from the name it runs
+             # under: husky, overcommit)
+ADOPTED = ("pre-commit", "pre-push")   # the platform's text of these runs it; every repo gets them
+
+
+def pre_commit_hook(py: str, hub: pathlib.Path, then: str = "exit 0\n") -> str:
+    """Every onboarded repo's pre-commit, except where the project's own depends on where it is (gate). The project's own
+    first, if it had one (own/pre-commit), under its own name:
+    what it stages is checked with the rest, as the broker does it (bin/git_hooks.py). Then, on the memory branch, what
+    the commit adds must be what that branch may hold (memory_paths.py staged): a stray file added there stops the
+    platform's agents from working on the notes at all, which would otherwise be found only at night. The platform's own
+    syncs filter theirs and run no hooks. A commit on any other branch starts no Python for it. Then the gate, if the
+    registry wants one (then). No message of its own (git_fence compares the text)."""
+    import shlex
+    import memory_paths
+    return ("#!/bin/sh\n" + MARK + " (managed; the memory branch holds only notes)\n"
+            f"own=\"$(dirname \"$0\")/{OWN}/$(basename \"$0\")\"\n"
+            "if [ -x \"$own\" ]; then \"$own\" \"$@\" || exit 1; fi\n"
+            f"if [ \"$(git symbolic-ref -q HEAD)\" = refs/heads/{memory_paths.BRANCH} ]; then\n"
+            f"  {py} {shlex.quote(str(hub / 'memory_paths.py'))} staged || exit 1\n"
+            "fi\n" + then)
 
 
 def pre_push_hook(doc: dict, py: str, hub: pathlib.Path) -> str:
@@ -1379,13 +1400,14 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
     # planted in .git/hooks then reaches only what the project can write itself; the job replaces it rather than
     # writing through it)
     try:
-        st = project_git.data(name, ws, "hooks", ws, *HOOKS, f"{OWN}/pre-push")
+        st = project_git.data(name, ws, "hooks", ws, *HOOKS, *(f"{OWN}/{h}" for h in ADOPTED))
     except project_git.Unavailable as e:
         say(_("{project}: the gate hooks could not be checked ({why})", project=name, why=e))
         return []
     st = st if isinstance(st, dict) else {}
     hp = st.get("hooks_path") if isinstance(st.get("hooks_path"), str) else ""
     texts = st.get("hooks") if isinstance(st.get("hooks"), dict) else {}
+    movable = st.get("movable") if isinstance(st.get("movable"), list) else []
     acts = []
     if name == hubconf.hub_project() and hp and pathlib.Path(ws, hp).resolve() == (hubconf.MAIN / "githooks").resolve():
         # the hub's tracked githooks/ from before its gate moved into its git dir (step 2.3): the platform's own, so
@@ -1402,9 +1424,11 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
     for hook in HOOKS:
         text = texts.get(hook) if isinstance(texts.get(hook), str) else None
         mine = text is not None and any(text.startswith("#!/bin/sh\n" + m) for m in MARKS)
-        # the project's own pre-push is kept and run by the platform's, after its checks (pre_push_hook); the other
-        # hooks of its own stay where they are, the platform's only detecting
-        adopt = hook == "pre-push" and text is not None and not mine and texts.get(f"{OWN}/{hook}") is None
+        # the project's own pre-push and pre-commit are kept and run by the platform's (pre_push_hook, pre_commit_hook);
+        # the other hooks of its own stay where they are, the platform's only detecting. So does a pre-commit that may
+        # depend on its folder (project-git-job movable): moved, it would stop every commit, or drop a check in silence
+        adopt = hook in ADOPTED and text is not None and not mine and texts.get(f"{OWN}/{hook}") is None and \
+            (hook != "pre-commit" or hook in movable)
         if hook in want:
             body, why = want[hook]
             if text is not None and not mine and not adopt:
@@ -1420,7 +1444,7 @@ def gate(name: str, doc: dict, report: bool, quiet: bool = False, remove_all: bo
                     say(_("{project}: {hook} couldn't be written ({why})", project=name, hook=hook,
                           why=(r.stderr or "").strip()[-200:] or r.returncode))
                     continue
-                say(_("{project}: its own {hook} is now {kept}; the platform's {hook} runs it after its checks",
+                say(_("{project}: its own {hook} is now {kept}; the platform's {hook} runs it too",
                       project=name, hook=hook, kept=f".git/hooks/{OWN}/{hook}"))
             if not report:
                 r = project_git.job(name, ws, "hook-write", ws, hook, input=body)

@@ -89,7 +89,8 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           not what src started from (its checkout of <base>; a file not in it: nothing)
                                           is never written over, and then nothing is copied; JSON {copied, refused,
                                           conflicts}
-  hooks <repo> <hook>…                    JSON {hooks_path, hooks: {name: text, "-> target" for a symlink, or null}}
+  hooks <repo> <hook>…                    JSON {hooks_path, hooks: {name: text, "-> target" for a symlink, or null},
+                                          movable: [name]}
                                           for <repo>/.git/hooks (a name may be own/<hook>)
   hook-write <repo> <hook>                stdin → <repo>/.git/hooks/<hook>, replacing a symlink instead of writing
                                           through it
@@ -952,12 +953,31 @@ def hook_file(repo: str, hook: str) -> pathlib.Path:
     return hooks / hook
 
 
+SHELL_LINE = re.compile(rb"#!\s*(\S*/)?(env\s+)?(\S*/)?(ba|da|z|k)?sh(\s|$)")
+PLACE = (b"$0", b"${0", b"BASH_SOURCE")   # how a shell script finds the files beside it
+
+
+def movable(f: pathlib.Path) -> bool:
+    """Whether a hook does the same run from another folder, as far as its text tells: a shell script that never asks where
+    it is. A hook manager's (husky's shim, the pre-commit framework with its pre-commit.legacy) does; in another language, or
+    unreadable, nobody can tell. A link is judged by the script it leads to."""
+    try:
+        data = f.read_bytes()
+    except OSError:
+        return False
+    return SHELL_LINE.match(data) is not None and not any(p in data for p in PLACE)
+
+
 def op_hooks(repo: str, *hooks: str) -> int:
     texts = {}
+    folder = pathlib.Path(repo) / ".git" / "hooks"
     for h in hooks:
         f = hook_file(repo, h)
         texts[h] = f"-> {os.readlink(f)}" if f.is_symlink() else f.read_text(errors="replace") if f.is_file() else None
-    return emit({"hooks_path": out(repo, "config", "core.hooksPath").strip(), "hooks": texts})
+    # a hooks folder that is a link is a folder of the project's, maybe tracked: as its own core.hooksPath, never written in
+    linked = f".git/hooks -> {os.readlink(folder)}" if folder.is_symlink() else ""
+    return emit({"hooks_path": out(repo, "config", "core.hooksPath").strip() or linked, "hooks": texts,
+                 "movable": [h for h, text in texts.items() if text is not None and movable(hook_file(repo, h))]})
 
 
 def op_hook_write(repo: str, hook: str) -> int:
@@ -983,7 +1003,12 @@ def op_hook_move(repo: str, hook: str, to: str) -> int:
     if t.is_symlink() or t.exists() or not (f.is_symlink() or f.exists()):
         return NOTHING
     t.parent.mkdir(exist_ok=True)
-    os.rename(f, t)
+    if f.is_symlink() and not os.path.isabs(os.readlink(f)) and f.parent != t.parent:
+        # a link into the project's scripts, relative to where it was: the same file from where it goes
+        os.symlink(os.path.relpath(os.path.join(f.parent, os.readlink(f)), t.parent), t)
+        f.unlink()
+    else:
+        os.rename(f, t)
     if f.parent.name == OWN_HOOKS and f.parent != t.parent:
         with contextlib.suppress(OSError):   # anything else of the project's left there: kept
             f.parent.rmdir()

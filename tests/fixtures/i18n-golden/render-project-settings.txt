@@ -3,12 +3,12 @@
 + hook:alpha/pre-merge-commit  gate strict
 + hook:alpha/pre-push  the memory branch goes only to the memory repo
 + agent-settings:alpha  sandbox、權限規則、紀錄
++ hook:beta/pre-commit  gate strict
 + hook:beta/pre-merge-commit  gate strict
 + hook:beta/pre-push  the memory branch goes only to the memory repo
 === report
 [exit 0]
 alpha:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/alpha/.claude/settings.local.json
-beta:.git/hooks/pre-commit 已經有專案自己的 hook,不覆蓋(gate 只偵測)
 beta:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/beta/.claude/settings.local.json
 gamma:平台的 hook 沒裝(專案用自己的 core.hooksPath=.husky),只偵測
 gamma:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/gamma/.claude/settings.local.json
@@ -17,12 +17,19 @@ gamma:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 
 alpha:裝了 pre-commit(gate strict)
 alpha:裝了 pre-merge-commit(gate strict)
 alpha:裝了 pre-push(the memory branch goes only to the memory repo)
-beta:.git/hooks/pre-commit 已經有專案自己的 hook,不覆蓋(gate 只偵測)
+beta:它自己的 pre-commit 改名成 .git/hooks/own/pre-commit;平台的 pre-commit 也會跑它
+beta:裝了 pre-commit(gate strict)
 beta:裝了 pre-merge-commit(gate strict)
 beta:裝了 pre-push(the memory branch goes only to the memory repo)
 gamma:平台的 hook 沒裝(專案用自己的 core.hooksPath=.husky),只偵測
 === alpha pre-commit
 #!/bin/sh
+# brunna:gate (managed; the memory branch holds only notes)
+own="$(dirname "$0")/own/$(basename "$0")"
+if [ -x "$own" ]; then "$own" "$@" || exit 1; fi
+if [ "$(git symbolic-ref -q HEAD)" = refs/heads/agent-memory ]; then
+  <HUB>/bin/py <HUB>/bin/memory_paths.py staged || exit 1
+fi
 # brunna:gate (managed; registry gate: strict)
 # No direct commit or merge commit on main/master in the main checkout; merge-branch fast-forwards, which does not run this hook.
 b=$(git symbolic-ref --short -q HEAD)
@@ -86,29 +93,26 @@ exit 1
 [exit 1]
 alpha:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/alpha/.claude/settings.local.json
 ⚠️ alpha 的設定偏移(已(report 模式不)寫回):sandbox 被改過; permissions.deny 少了 1 條(例:Read(/other/**))
-beta:.git/hooks/pre-commit 已經有專案自己的 hook,不覆蓋(gate 只偵測)
 beta:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/beta/.claude/settings.local.json
 gamma:平台的 hook 沒裝(專案用自己的 core.hooksPath=.husky),只偵測
 gamma:會寫 sandbox(allowWrite 2、denyRead 1、網域 3)、deny 2 條、allow 1 條 → <TMP>/ws/gamma/.claude/settings.local.json
 === write, drift
 [exit 1]
 ⚠️ alpha 的設定偏移(已寫回):sandbox 被改過; permissions.deny 少了 1 條(例:Read(/other/**)); alpha:沙盒開著的時候放進它 agent 設定檔的 sandbox.enabled,被沙盒的設定換掉了;留在 <TMP>/state/rendered-settings/saved/alpha/e59ebb1abb3ed414.json
-beta:.git/hooks/pre-commit 已經有專案自己的 hook,不覆蓋(gate 只偵測)
 gamma:平台的 hook 沒裝(專案用自己的 core.hooksPath=.husky),只偵測
 === plan, policy changed
 ~ agent-settings:alpha  權限規則、紀錄
 === only alpha
 [exit 0]
 === plan, enforce and gate off
-- hook:alpha/pre-commit  不再需要
+~ hook:alpha/pre-commit  the memory branch holds only notes
 - hook:alpha/pre-merge-commit  不再需要
 - agent-settings:alpha  enforce 關了:拿掉平台的 sandbox/規則
 === enforce and gate off
 [exit 0]
-alpha:登錄不再要 pre-commit,拿掉了
+alpha:更新了 pre-commit(the memory branch holds only notes)
 alpha:登錄不再要 pre-merge-commit,拿掉了
 alpha:enforce 關了,已拿掉平台的 sandbox/規則
-beta:.git/hooks/pre-commit 已經有專案自己的 hook,不覆蓋(gate 只偵測)
 gamma:平台的 hook 沒裝(專案用自己的 core.hooksPath=.husky),只偵測
 === alpha settings
 {

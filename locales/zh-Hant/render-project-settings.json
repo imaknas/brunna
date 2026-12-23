@@ -88,7 +88,7 @@
  "its sessions' git can't reach the platform's broker: {why}": "它的 session 用的 git 連不到平台的 broker:{why}",
  "the policy names no git broker for it": "政策裡沒有為它指定 git broker",
  "{runtime}: no session files for {project} ({why})": "{runtime}:{project} 沒有 session 設定檔({why})",
- "{project}: its own {hook} is now {kept}; the platform's {hook} runs it after its checks": "{project}:它自己的 {hook} 改名成 {kept};平台的 {hook} 檢查完會接著跑它",
+ "{project}: its own {hook} is now {kept}; the platform's {hook} runs it too": "{project}:它自己的 {hook} 改名成 {kept};平台的 {hook} 也會跑它",
  "{project}: its own {hook} is back from {kept}": "{project}:它自己的 {hook} 從 {kept} 搬回來了",
  "projects no longer registered": "已不在登錄裡的專案",
  "{project}: no longer registered and its folder is gone; what was kept of its settings removed": "{project}:已經不在登錄裡，資料夾也不在了，所以為它保留的設定紀錄已移除"

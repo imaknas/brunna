@@ -114,9 +114,10 @@ class LegacyHooksPath(unittest.TestCase):
     def test_legacy_path_unset_even_when_no_hook_is_wanted(self):
         self.hooks_path("githooks")
         acts, _said, _mark = self.gate(doc={"v": 2, "name": "brunna"})
-        self.assertEqual(acts, [("remove", "core.hooksPath"), ("add", "pre-push")])   # the platform's own repo
+        self.assertEqual(acts, [("remove", "core.hooksPath"), ("add", "pre-commit"), ("add", "pre-push")])
         self.assertEqual(self.hooks_path(), "")
-        self.assertFalse(self.hook("pre-commit").exists())
+        self.assertIn("memory_paths.py", self.hook("pre-commit").read_text(), "only the notes' check, no gate")
+        self.assertNotIn("test-runner.py", self.hook("pre-commit").read_text())
 
 
 if __name__ == "__main__":
