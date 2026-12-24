@@ -408,6 +408,25 @@ def stale(record: dict, latest: dict | None) -> bool:
                                          and record["terms_digest"] != latest["terms_digest"])
 
 
+def _struck(d: Doc, hits: list[Line], writer: Profile) -> str:
+    """The document without these lines; each section that leaves blank gets the placeholder."""
+    gone, emptied = {e.i for e in hits}, sorted({e.section for e in hits})
+    kept = [l for i, l in enumerate(d.lines) if i not in gone]
+    for n in reversed(emptied):
+        start, end = Doc(_join(kept), d.ps).sections[n]
+        if not any(kept[i].strip() for i in range(start, end)):
+            kept.insert(start, writer.placeholder)
+    return _join(kept, d.eol)
+
+
+def strike(doc: str, closed, ps: tuple[Profile, ...], writer: Profile) -> tuple[str, int]:
+    """The project's own task lines (never the principal's) whose text `closed` says is closed, deleted: (document, how
+    many). Not a rule of the binding: a project's own to-dos carry no key (bin/todo.py)."""
+    d = Doc(doc, ps)
+    hits = [] if d.unclosed is not None else [e for e in d.tasks() if e.owner != "principal" and e.key is None and closed(e.text)]
+    return (_struck(d, hits, writer), len(hits)) if hits else (doc, 0)
+
+
 def apply(doc: str, record: dict, ps: tuple[Profile, ...], writer: Profile,
           latest: dict | None = None, bound: set | None = None) -> tuple[str, bool]:
     """Step 1, one record: only the principal side's settled (strike) and reopened (re-add) change the document. A
@@ -427,13 +446,7 @@ def apply(doc: str, record: dict, ps: tuple[Profile, ...], writer: Profile,
                 and (latest is None or norm(e.text) == norm(latest["text"]))]
         if not hits:
             return doc, False
-        gone, emptied = {e.i for e in hits}, sorted({e.section for e in hits})
-        kept = [l for i, l in enumerate(d.lines) if i not in gone]
-        for n in reversed(emptied):   # each section a strike left blank gets the placeholder
-            start, end = Doc(_join(kept), ps).sections[n]
-            if not any(kept[i].strip() for i in range(start, end)):
-                kept.insert(start, writer.placeholder)
-        return _join(kept, d.eol), True
+        return _struck(d, hits, writer), True
     if d.holding(key) or (bound is not None and key not in bound):
         return doc, False   # reopened, and the line is still there; or a key the registrar did not raise
     text = latest["text"] if latest is not None else record.get("restore_text")

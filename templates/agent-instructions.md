@@ -77,6 +77,9 @@ user and loads into every session). brunna's notes and that memory hold differen
 - **When this project starts using a credential, declare it** in the project's registry entry (its name and where
   it lives, never the value), and when one moves or goes, change that entry: `brunna rules credentials` says how.
   The platform checks every day that each declared one is there and backed up; an undeclared one it can't.
+- **When a to-do of this project (a {{tag_agent}} or {{tag_tbd}} line in STATE.md) is done or no longer needed, close it
+  then**: `brunna todo` lists them with their ids, `brunna todo done <id> --note "<evidence>"` closes one. Left open, it
+  stays in the list (`brunna rules todos`).
 - **A {{tag_owner}} line in STATE.md keeps its key, `{{key_pattern}}`, at the end of the line**: never remove, copy
   or move a key. Before any change to a to-do for {{owner}} ({{owner}} says it is done, this project no longer needs
   it, its text, a new one), a question or a review list for {{owner}}, or closing a question {{owner}} answered in

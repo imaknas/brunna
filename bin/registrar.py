@@ -18,11 +18,12 @@ ignored and named in the log, and those of a version brunna does not read are le
 
 For each project (the STATE.md of its memory copy):
   0. Read: a document with an unclosed code fence or HTML comment is left alone (nothing sent, nothing written).
-  1. Apply settled / reopened records from the principal side not yet done (hubbus records --direction in --pending):
-     settled -> strike the owner lines carrying the key, unless the settlement is stale against the latest terms (the
-     terms digest included) or the line was edited since (then, for a bound key, the amendment is sent; nothing is
-     struck); reopened of a bound key -> re-add the line in the first section from the latest terms (restore_text only
-     without them). note and related are the librarian's.
+  1. Apply the principal side's settled / reopened records: every settlement whose key an owner line still carries, and
+     every reopening once, whether or not somebody marked its letter done (docs/design/todo-closing.md). settled ->
+     strike the owner lines carrying the key, unless the settlement is stale against the latest terms (the terms digest
+     included) or the line was edited since (then, for a bound key, the amendment is sent; nothing is struck); reopened of a bound key -> re-add the line in the first section from the latest terms (restore_text only
+     without them). note and related are the librarian's. Then the project's own lines (agent, undecided) that
+     its sessions closed in a note (`brunna todo done`, bin/todo.py) are deleted, each closing used once.
   2. Relink: an active bound key no line mentions, whose latest text equals exactly one keyless (or wrongly keyed, not
      known) owner line of the first section -> that line gets the key back instead of being raised.
   3. Raise: the remaining such lines of the first section -> key task-<project>-<sha1(normalised text)[:10]>,
@@ -66,6 +67,7 @@ import memlock  # noqa: E402
 import memory_paths  # noqa: E402
 import ph_records  # noqa: E402
 import ph_wire  # noqa: E402
+import todo  # noqa: E402
 import todo_tokens  # noqa: E402
 
 _ = i18n.domain(__file__)
@@ -75,6 +77,7 @@ HUB = hubconf.ROOT
 COPIES = hubconf.p("memory_copies")
 HUBBUS = [sys.executable, str(HUB / "bin" / "hubbus")]
 WARNED = hubconf.STATE / "registrar-warned.json"   # keys already warned about (very similar lines): warn only once
+APPLIED = hubconf.STATE / "registrar-applied.json"   # what no `hubbus done` can tell: applied_before()
 REVIEW_LOG = hubconf.data_file("review-log.md")
 TAG = hubconf.owner_tag()
 REGISTRAR = hubconf.party("registrar")
@@ -132,6 +135,7 @@ class Ledger:
                                stderr=r.stderr.strip()[-200:]))
         self.project = project
         self.need, self.settle, self.pending, self.raised_by, self.ignored, self.filed_as = {}, {}, [], {}, [], {}
+        self.reopened: dict[str, bool] = {}   # the principal side's reopened records: id → marked done, by whoever
         self.sent: set[tuple] = set()   # (origin, type, id) of every Acts record this project has sent
         held: dict[str, list[dict]] = {}
         for e in events:
@@ -145,6 +149,8 @@ class Ledger:
                 held.setdefault(str(rec.get("key")), []).append(rec)
                 if e["direction"] == "in" and not e["done"]:
                     self.pending.append(e)
+                if e["direction"] == "in" and rec.get("type") == "reopened":
+                    self.reopened[str(rec.get("id"))] = bool(e["done"])
         cfg = ph_records.config()
         for key, recs in held.items():
             valid, ignored = ph_records.received(recs, cfg)
@@ -282,8 +288,28 @@ def commit(project: str, path: pathlib.Path, msg: str, text: str) -> bool:
 
 # --- one project ---
 
-def run_project(project: str, path: pathlib.Path, warned: set[str]) -> tuple[bool, int]:
-    """Returns (all went well, number of records sent)."""
+def applied_before() -> dict:
+    """{project: {"reopened": [record id], "todo": ["<id> <time>"]}}: the reopenings and the closings in notes
+    (bin/todo.py) this registrar has applied. A settlement needs no such record: applied twice it changes nothing."""
+    try:
+        got = json.loads(APPLIED.read_text())
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def note_closings(path: pathlib.Path) -> set[str]:
+    """Every closing in the project's date notes, "<id> <time>"."""
+    out = set()
+    for f in sorted((path.parent / "memory").glob("[0-9]*.md")):
+        if f.is_file() and not f.is_symlink():
+            out |= {" ".join(c) for c in todo.closings(f.read_text(errors="replace"))}
+    return out
+
+
+def run_project(project: str, path: pathlib.Path, warned: set[str], seen: dict | None = None) -> tuple[bool, int]:
+    """Returns (all went well, number of records sent). seen: this project's part of applied_before(), brought up to date once
+    what it names is committed."""
     led, text, W = Ledger(project), path.read_text(), writer()
     # 0. read
     if (at := acts_md.parse(text, READ)["unclosed"]) is not None:
@@ -296,16 +322,28 @@ def run_project(project: str, path: pathlib.Path, warned: set[str]) -> tuple[boo
         log(_("{project}: record {id} ignored: not a valid Principal Handoff record", project=project,
               id=r.get("id") if isinstance(r, dict) else r))
     active = {k: led.terms(k)[0] or "" for k in led.open() if k in bound}
-    # 1. apply
+    # 1. apply. What is due is read from the records and the document, not from whether a record's letter is marked
+    # done: a project's session is shown it too, and its `done` would otherwise leave the line there for good
+    seen = {} if seen is None else seen
+    fresh_id = {i for i in led.reopened if i not in seen["reopened"]} if "reopened" in seen else \
+        {i for i, done in led.reopened.items() if not done}
     applied, amends = [], []
-    for key in sorted({str(e["record"].get("key")) for e in led.pending}):
+    pending = {str(e["record"].get("key")) for e in led.pending}
+    doc = acts_md.Doc(text, READ)
+    held_settled = {k for e in doc.entries if e.owner == "principal" and (k := doc.carries(e.i)) and led.settled(k) and
+                    (k in bound or k in known and norm(e.text) == norm(led.terms(k)[0] or ""))}
+    for key in sorted(pending | held_settled | {k for k, rs in led.settle.items() if any(r["id"] in fresh_id for r in rs)}):
         cur = current(led.settle.get(key, []))
         if cur is None:   # only invalid records: consumed, nothing applied
             continue
+        if cur["type"] == "reopened" and (cur["id"] not in fresh_id or key not in pending and led.withdrawn(key)):
+            continue   # re-added once: gone since is the project's doing
+        n_amends = len(amends)
         text, changed = acts_md.apply(text, cur, READ, W, led.latest(key), bound)
         if not changed and cur["type"] == "settled" and (key in bound or key in known):
             holding = {norm(e.text) for e in acts_md.Doc(text, READ).holding(key)}
-            if holding and holding != {norm(led.terms(key)[0] or "")}:
+            if holding and holding != {norm(led.terms(key)[0] or "")} and \
+                    (key in pending or not led.withdrawn(key) and len(holding) == 1):   # else said on the first night
                 if key in bound:
                     log(_("{project}: {key} was settled, but its line was changed since; not struck, the change is "
                           "sent as an amendment", project=project, key=key))
@@ -314,7 +352,14 @@ def run_project(project: str, path: pathlib.Path, warned: set[str]) -> tuple[boo
                 else:
                     log(_("{project}: {key} was settled, but the line carrying it asks something else; not struck "
                           "(the item was raised outside STATE.md)", project=project, key=key))
-        log(_("{project}: applied {type} {key}", project=project, type=cur["type"], key=key))
+        if key in pending or changed or len(amends) > n_amends:
+            log(_("{project}: applied {type} {key}", project=project, type=cur["type"], key=key))
+    # the project's own to-dos its sessions closed in a note (bin/todo.py)
+    closings = note_closings(path)
+    ids = {c.split()[0] for c in closings - set(seen.get("todo", []))}
+    text, struck = acts_md.strike(text, lambda t: todo.todo_id(t) in ids, READ, W)
+    if struck:
+        log(_("{project}: {n} of its own {n:to-do|to-dos} closed in its notes, deleted", project=project, n=struck))
     applied += [e["id"] for e in led.pending]
     # 2. relink
     text, relinked = acts_md.relink(text, active, READ, W, bound, known)
@@ -402,6 +447,7 @@ def run_project(project: str, path: pathlib.Path, warned: set[str]) -> tuple[boo
         if not commit(project, path, _("registrar: owner to-dos in step with {assistant}",
                                             assistant=hubconf.assistant_name()), text):
             return False, sent
+    seen.update(reopened=sorted(led.reopened), todo=sorted(closings))
     if applied:
         hubbus("done", *applied, "--note", _("registrar updated the STATE.md to-dos by key") if changed else
                _("registrar: STATE.md was already in this state"))
@@ -413,6 +459,7 @@ def main() -> int:
         warned = set(json.loads(WARNED.read_text()))
     except (OSError, ValueError):
         warned = set()
+    seen = applied_before()
     failed = total = 0
     for project, path in targets():
         # one writer at a time in a memory copy (bin/memlock.py): reading STATE.md to hubbus done
@@ -427,7 +474,11 @@ def main() -> int:
                       project=project, path=path.parent))
                 failed += 1
                 continue
-            ok, sent = run_project(project, path, warned)
+            ok, sent = run_project(project, path, warned, seen.setdefault(project, {}))
+        if not DRY:   # after each project: a later one that fails must not have this one's applied again
+            tmp = APPLIED.with_suffix(".tmp")
+            tmp.write_text(json.dumps(seen, ensure_ascii=False, indent=1) + "\n")
+            tmp.replace(APPLIED)
         failed += not ok
         total += sent
     if not DRY:

@@ -1,0 +1,15 @@
+{
+ "This project's open to-dos; done closes them.": "這個專案還沒做完的待辦;done 把它們結掉。",
+ "close to-dos that are done or no longer needed": "結掉已經做完或不再需要的待辦",
+ "the evidence: what was done and where it shows, or why it is not needed": "依據:做了什麼、從哪裡看得出來，或為什麼不需要了",
+ "no project with memory notes here: run it in the project's folder": "這裡沒有帶記憶筆記的專案:請在專案的資料夾裡執行",
+ "STATE.md can't be read: {e}": "讀不到 STATE.md:{e}",
+ "{project} has no STATE.md yet": "{project} 還沒有 STATE.md",
+ "no open to-dos": "沒有未完成的待辦",
+ "--note needs the evidence": "--note 要寫依據",
+ "{id} is the owner's to-do: report it to the owner side instead (`{cli} rules owner-tasks`)": "{id} 是擁有者的待辦:請改向擁有者那一側回報(`{cli} rules owner-tasks`)",
+ "no open to-do {id}: `{cli} todo` lists them": "沒有 {id} 這項未完成的待辦:`{cli} todo` 會列出全部",
+ "a merge or the like is under way in {path}; nothing written until somebody finishes it": "{path} 有合併之類的動作做到一半;有人完成之前不寫入",
+ "the note was not written: {e}": "筆記沒有寫進去:{e}",
+ "closed {n} {n:to-do|to-dos} in today's note; the line leaves STATE.md tonight": "已在今天的筆記結掉 {n} 項待辦;那幾行今晚會從 STATE.md 刪掉"
+}

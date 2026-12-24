@@ -75,6 +75,9 @@ user and loads into every session). brunna's notes and that memory hold differen
 - **When this project starts using a credential, declare it** in the project's registry entry (its name and where
   it lives, never the value), and when one moves or goes, change that entry: `brunna rules credentials` says how.
   The platform checks every day that each declared one is there and backed up; an undeclared one it can't.
+- **When a to-do of this project (a 〔agent〕 or 〔待定〕 line in STATE.md) is done or no longer needed, close it
+  then**: `brunna todo` lists them with their ids, `brunna todo done <id> --note "<evidence>"` closes one. Left open, it
+  stays in the list (`brunna rules todos`).
 - **A 〔Alex〕 line in STATE.md keeps its key, `(等 Alex:<key>)`, at the end of the line**: never remove, copy
   or move a key. Before any change to a to-do for Alex (Alex says it is done, this project no longer needs
   it, its text, a new one), a question or a review list for Alex, or closing a question Alex answered in
@@ -106,6 +109,7 @@ message that names a topic means: read it now.
 - `brunna rules registry`: before changing this project's registry entry (a manifest.update): its services, jobs, tests, model and agent calls, data or credentials
 - `brunna rules services`: before keeping a program running (a viewer, a webhook, a bot) or running one on a schedule, or using another project's tools
 - `brunna rules tests`: before running this project's tests, or declaring them
+- `brunna rules todos`: when a to-do of this project is done or no longer needed, or before going through its open to-dos
 
 ## Software engineering rules (MUST)
 

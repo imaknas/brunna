@@ -132,6 +132,8 @@ for project sessions (these are what the rules files name; the permission rules 
                         (read-only; = bin/hubbus manifest)
   brunna rules [<topic>]   a procedure of the platform's rules for this project's agents; no topic: the topics and
                         when to read each (= bin/rules.py; docs/design/rules-on-demand.md)
+  brunna todo [done <id>… --note "<evidence>"]
+                        this folder's project's open to-dos; done closes its own (= bin/todo.py)
   brunna merge-branch …    = bin/merge-branch (the merge gate for parallel sessions)
   brunna test [--tier T] [--when M] [--force] [--rev R | --index]
                         = bin/test-runner.py: the project's declared test tiers in an exported tree, a recorded pass
@@ -3599,6 +3601,7 @@ def cmd_push_setup(argv: list[str]) -> int:
 SESSION_COMMANDS = {**{c: ("hubbus", c) for c in ("send", "inbox", "show", "ack", "pass", "done", "thread", "open-questions",
                                                    "review", "manifest", "who")},
                     "merge-branch": ("merge-branch", None), "test": ("test-runner.py", None), "rules": ("rules.py", None),
+                    "todo": ("todo.py", None),
                     "cap-run": ("hub-run", None),
                     "complete": ("hub-run", "--complete"), "agent": ("hub-run", "--agent"), "pdf": ("hub-run", "--pdf")}
 
