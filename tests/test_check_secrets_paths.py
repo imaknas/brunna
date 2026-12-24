@@ -3,7 +3,9 @@
 
     bin/py -m unittest discover -s tests
 """
+import datetime
 import importlib.util
+import os
 import pathlib
 import shutil
 import sys
@@ -47,6 +49,25 @@ class Locate(unittest.TestCase):
     def test_absolute_and_home(self):
         doc = {"name": "p", "paths": {"workspace": str(self.tmp / "ws")}}
         self.assertEqual(check_secrets.locate("p", doc, str(self.tmp / "x")), self.tmp / "x")
+
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_one_that_cannot_be_reached_is_a_problem_of_its_own(self):
+        """A folder of another account's: said for that credential, never the end of the whole check."""
+        shut = self.tmp / "shut"
+        shut.mkdir()
+        (shut / "key").write_text("SECRET")
+        locked = self.tmp / "locked.env"
+        locked.write_text("K=SECRET")
+        locked.chmod(0)
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o700)
+        doc = {"name": "p", "paths": {"workspace": str(self.tmp / "ws")}}
+        for sec in ({"name": "k", "path": str(shut / "key")}, {"name": "k", "path": str(locked), "env_key": "K"}):
+            probs, notes = check_secrets.check("p", doc, sec, datetime.date(2026, 12, 25))
+            self.assertEqual((len(probs), notes), (1, []))
+            self.assertIn("p:k", probs[0])
+            self.assertNotIn("SECRET", probs[0])
 
 
 class WhatIsChecked(unittest.TestCase):

@@ -3,6 +3,7 @@ the project's own folders (bin/backup.py declared_secrets).
 
     bin/py -m unittest tests.test_backup_secrets
 """
+import os
 import pathlib
 import shutil
 import sys
@@ -55,6 +56,18 @@ class DeclaredSecrets(unittest.TestCase):
 
     def test_its_whole_folder_is_never_taken_as_a_secret(self):
         self.assertEqual(self.secrets({"name": "all", "path": str(self.runtimes / "app")}), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_what_cannot_be_reached_is_left_out_and_the_rest_taken(self):
+        shut = self.runtimes / "app" / "shut"
+        (shut / "in").mkdir(parents=True)
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o700)
+        self.assertEqual(self.secrets({"name": "x", "path": "shut/in/key"}, {"name": "k", "path": "secrets/key"}),
+                         [self.runtimes / "app" / "secrets" / "key"])
+        entries = [mock.Mock(path=p, backup=True) for p in (shut / "in", self.tmp / "elsewhere")]
+        with mock.patch.object(backup.project_data, "entries", lambda include: entries):
+            self.assertEqual([e.path for e in backup.declared()], [self.tmp / "elsewhere"])
 
     def test_the_same_path_twice_once(self):
         self.assertEqual(len(self.secrets({"name": "a", "path": "secrets/key"}, {"name": "b", "path": "secrets/key"})), 1)

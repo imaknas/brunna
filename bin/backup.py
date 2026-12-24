@@ -153,11 +153,21 @@ def owner_included() -> list[pathlib.Path]:
     return out
 
 
+def reached(path: pathlib.Path) -> bool:
+    """False for a declared path in a folder this account can't enter: exists() raises there, and one project's
+    declaration must not end everyone's backup. bin/check-data.py and bin/check-secrets.py report it."""
+    try:
+        path.exists()
+    except OSError:
+        return False
+    return True
+
+
 def declared() -> list[project_data.Entry]:
     """The projects' declared data the backup takes (registry data:, docs/design/project-data.md): resolved, each one
     that passes the place rules and doesn't overlap the owner's include or another project's; the rest are skipped
     here and reported by bin/check-data.py."""
-    return [e for e in project_data.entries(include=owner_included()) if e.path and e.backup]
+    return [e for e in project_data.entries(include=owner_included()) if e.path and e.backup and reached(e.path)]
 
 
 def declared_secrets() -> list[pathlib.Path]:
@@ -177,7 +187,7 @@ def declared_secrets() -> list[pathlib.Path]:
                 continue
             raw = str(sec.get("path") or "")
             at = registry.secret_location(name, doc, raw) if raw else None
-            if at is None or not at.exists():
+            if at is None or not reached(at) or not at.exists():
                 continue
             at = at.resolve()
             if at not in out and any(at != base and at.is_relative_to(base) for base in own):

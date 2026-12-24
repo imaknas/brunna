@@ -84,7 +84,17 @@ def check_credential(row: dict) -> tuple[list[str], list[str]]:
 
 
 def check(project: str, doc: dict, sec: dict, today: datetime.date) -> tuple[list[str], list[str]]:
-    """(problems, notes)"""
+    """(problems, notes). One this account can't get at (a folder of another account's) is a problem of its own: it must
+    not end the check of every other credential."""
+    try:
+        return look(project, doc, sec, today)
+    except OSError as e:
+        return [_("{name}: {path} can't be read by the account the platform runs as ({why}), so nothing about it is checked "
+                  "and it isn't backed up", name=f"{project}:{sec['name']}", path=sec["path"], why=e.strerror or e)], []
+
+
+def look(project: str, doc: dict, sec: dict, today: datetime.date) -> tuple[list[str], list[str]]:
+    """check()'s, with what the system refuses raised."""
     name = f"{project}:{sec['name']}"
     path = locate(project, doc, sec["path"])
     # a module's rotate text is in the "modules" catalog; a project's own registry text is shown as written

@@ -170,6 +170,27 @@ class Check(Base):
         pd.size(d, [f"{d}/locked"], unreadable=found)
         self.assertEqual(found, [], "an excluded one is not the backup's problem")
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_folder_that_cannot_be_reached_is_one_problem_and_the_rest_are_checked(self):
+        cd = load_check()
+        for n in ("shut/in", "open"):
+            (self.home / "voice" / n).mkdir(parents=True)
+        shut = self.home / "voice" / "shut"
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o700)
+        projects = {"voice": self.doc(data=[{"path": "~/voice/shut/in", "what": "a"}, {"path": "~/voice/open", "what": "b"}])}
+        got, sizes = [], []
+        with mock.patch.object(cd.hubconf, "projects", return_value=projects), \
+                mock.patch.object(cd.backup, "owner_included", return_value=[]), \
+                mock.patch.object(cd, "STATE", self.tmp / "check-data.json"), \
+                mock.patch.object(cd, "candidates", return_value=[]), \
+                mock.patch.object(cd.project_data, "size", side_effect=lambda p, *a, **k: sizes.append(p) or 1), \
+                mock.patch.object(cd.alert, "once", side_effect=lambda key, probs, *a, **k: got.append((key, probs)) or True):
+            cd.main([])
+        said = [p for _k, probs in got for p in probs if "shut/in" in p]
+        self.assertEqual(len(said), 1)
+        self.assertEqual(sizes, [(self.home / "voice" / "open").resolve()])
+
     def test_a_ballooned_folder_stays_one_problem_until_dealt_with(self):
         """The growth warning carries a stable id (its size changes daily) and the ballooned size never becomes the
         baseline, so it is neither re-sent as new each day nor called fixed a week later (code review, 11-26)."""

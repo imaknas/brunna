@@ -209,7 +209,14 @@ def main(argv: list[str]) -> int:
         if e.problem:
             problem(e.project, f"skipped:{e.raw}", _("{where}: skipped by the backup: {why}", where=where, why=e.problem))
             continue
-        if not e.path.exists():
+        try:
+            there = e.path.exists()
+        except OSError:   # in a folder this account can't enter
+            problem(e.project, f"unreadable:{e.raw}",
+                    _("{where}: {count} {count:path|paths} in it can't be read, so the backup misses them (first: "
+                      "{first}): make them readable, or exclude them", where=where, count=1, first=e.path))
+            continue
+        if not there:
             problem(e.project, f"missing:{e.raw}", _("{where}: missing (moved? change the declaration)", where=where))
             continue
         if not e.backup:
