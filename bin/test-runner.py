@@ -21,7 +21,7 @@ job as the project (isolation.wrap). It never touches the branch: no rebase, no 
      TIER_TREE and TEST_CALLER (the tested tree's id and who called, for what the tier records beside its result:
      bin/run-tests' flaky log; not part of the key either), declared env: and config:
      inputs; nothing else from the caller), worker slots from the machine's budget, the command in its own process
-     group (stopped with TERM, a grace period, then KILL), its complete output in the worktree's git dir
+     group (stopped with TERM, a grace period, then KILL, also past its time limit: tier_limit, longer at night), its complete output in the worktree's git dir
      (brunna/test-output/), the result recorded.
   5. Every tier's outcome, hits included, goes into the repo's run log (tiers.RunLog, beside the store) with its
      seconds and the time since this invocation started, and who called: merge-branch says so in
@@ -80,7 +80,11 @@ from proc_tree import GRACE, descendants, stop, sweep, working_in  # noqa: E402,
 _ = i18n.domain(__file__)
 
 RUNNER_VERSION = 2   # 2: TMPDIR is no longer the system's (a tree that passed there has not passed here)
-TIMEOUT = 1800
+TIMEOUT = 1800       # seconds a tier may run where someone waits for it: a merge, a commit, a deploy, a session
+# the nightly run is started by the scheduler: macOS gives such a job's processes a lower priority than anything the
+# user runs, `nice` or not, so beside other work its tiers take several times as long, and nobody waits for them.
+# Within the job's own limit (registry.nightly_test_jobs, timeout_minutes)
+NIGHTLY_TIMEOUT = 5400
 SLOT_WAIT = 60
 KEEP_OUTPUTS = 50
 INDEX_CAP = 256 << 20   # --index-stdin: the in-flight index the git broker hands over (its own cap)
@@ -598,8 +602,12 @@ def _on_term(_sig, _frame):
     raise Stopped()
 
 
+def tier_limit(when: str) -> int:
+    return NIGHTLY_TIMEOUT if when == "nightly" else TIMEOUT
+
+
 def run_tier(tier: dict, tree: pathlib.Path, env: dict, slots: Slots, log, cache: pathlib.Path | None = None,
-             facts: dict[str, str] | None = None) -> bool:
+             facts: dict[str, str] | None = None, limit: float = TIMEOUT) -> bool:
     decl = tier.get("jobs") or {}
     parallel = "{jobs}" in tier["run"] or decl.get("env")
     cpus = os.cpu_count() or 4
@@ -621,13 +629,13 @@ def run_tier(tier: dict, tree: pathlib.Path, env: dict, slots: Slots, log, cache
         p = subprocess.Popen(["/bin/sh", "-c", cmd], cwd=tree, env=env, stdout=log, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True)
         try:
-            rc = p.wait(timeout=TIMEOUT)
+            rc = p.wait(timeout=limit)
         except (subprocess.TimeoutExpired, KeyboardInterrupt, Stopped):
             # stopped from outside (the scheduler's TERM): a short grace, so the tree is gone before its KILL
             stop(p, grace=min(GRACE, 3))
             p.wait()
             sweep(tree)
-            log.write(_("(stopped: over {minutes} minutes or interrupted)\n", minutes=TIMEOUT // 60).encode())
+            log.write(_("(stopped: over {minutes} minutes or interrupted)\n", minutes=int(limit // 60)).encode())
             return False
         stop(p)   # what the command left running in its group, and below it
         sweep(tree)
@@ -757,7 +765,7 @@ def main(argv: list[str]) -> int:
                         built = environment(tree, run, {**env, **extra}, log)
                     ok = run_tier(tier, tree, built, slots, log,
                                   shared / "tier-cache" / f"{project}-{tier['tier']}",
-                                  {"TIER_TREE": tree_id, "TEST_CALLER": measured["caller"]})
+                                  {"TIER_TREE": tree_id, "TEST_CALLER": measured["caller"]}, tier_limit(a.when))
                 except SetupError as e:
                     log.write(f"{e}\n".encode())
                     ok = False

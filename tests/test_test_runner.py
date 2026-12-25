@@ -380,6 +380,20 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.run_("--tier", "full", "--index").returncode, 0)
         self.assertEqual(self.run_("--tier", "full", "--rev", "HEAD").returncode, 1, "HEAD has no staged file")
 
+    def test_a_nightly_tier_may_run_longer_than_one_somebody_waits_for(self):
+        """The scheduler's processes run in a lower class than the user's, so a nightly tier can take several times as
+        long; the runner's own limits, shortened, on a real run."""
+        self.declare(v=2, tests=[{"tier": "slow", "run": "sleep 3", "when": ["merge", "nightly"]}])
+        short = ("import importlib.machinery, sys; sys.path.insert(0, sys.argv[1]); "
+                 "m = importlib.machinery.SourceFileLoader('runner', sys.argv[2]).load_module(); "
+                 "m.TIMEOUT, m.NIGHTLY_TIMEOUT = 1, 60; sys.exit(m.main(sys.argv[3:]))")
+        for when, code in (("merge", 1), ("nightly", 0)):
+            with self.subTest(when):
+                r = subprocess.run([PY, "-c", short, str(ROOT / "bin"), str(RUNNER), "--when", when, "--tier", "slow", "--force"],
+                                   cwd=self.ws, env=self.env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                self.assertEqual("(stopped: over" in r.stdout, code == 1, r.stdout)
+
     def test_nothing_it_started_outlives_it(self):
         pidfile = self.tmp / "pid"
         self.declare(v=2, inputs=["env:PIDFILE"], tests=[{"tier": "bg", "when": ["merge"],

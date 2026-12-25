@@ -213,6 +213,17 @@
   with a tier that didn't change (lint, static): if they slowed down as much, it is the machine.
 - **Fix**: restart the machine, then run doctor again.
 
+## macOS: a scheduled job runs below everything the user started
+
+- **Symptom**: the nightly tests take two to three times as long as the same tree's merge, or run out of their time
+  limit, with no test failing or hanging, while the CPU check above says every core takes work.
+- **Cause**: launchd starts the scheduler's jobs in a lower class (`ps -o pri` shows 20) than a program started from a
+  terminal or an app (31 and up, even under `nice 19`). On an idle machine there is no difference; beside long
+  computations the job gets what they leave.
+- **What the platform does**: the nightly tiers have a longer limit (`bin/test-runner.py`, `NIGHTLY_TIMEOUT`). The class
+  is left as it is: at night the user's own computations come first.
+- To tell it from slow code, run the tier from a session (`brunna test --tier full --force`) and compare.
+
 ## Transcripts that must not go to the cloud
 
 - Some transcripts (e.g. a work profile) may only be read by a local model. Anything that calls a cloud model (weekly
