@@ -244,7 +244,9 @@ your code or cache. A state folder over 20 GB is left out, and the user is told.
   id the coding agent gives the session (for Claude Code, the name of its transcript and what `claude --resume` takes);
   no title comes with it, since that is the user's text. **It is absent whenever the platform can't tell**, and you then
   count the call under its project only: the user's terminal, jobs and other headless runs, a CLI run from inside a
-  sandbox, and coding agents whose one process runs many sessions (Codex today).
+  sandbox, coding agents whose one process runs many sessions (Codex today), and now and then a call whose session
+  couldn't be looked up. The session is the one the call came from, whichever project's it is: an agent that runs your
+  CLI from another project's folder calls as that project (`BRUNNA_CALLER`), with its own session's id.
 - **Interface versions.** Callers pin your `interface` major. Adding a tool or an optional argument keeps it; removing
   or changing one raises it.
 - **Long work.** A tool call should return quickly. For work that takes minutes (a review), return an id and offer a

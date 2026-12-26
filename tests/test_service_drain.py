@@ -53,6 +53,7 @@ class Fake:
         if self.drained:
             raise mcp_relay.Draining("draining")
         self.calls.append(params["name"])
+        self.session = (params.get("_meta") or {}).get(service_tools.M_CALLER_SESSION)
         return {"content": [{"type": "text", "text": f"from {self.version}"}]}
 
 
@@ -104,6 +105,24 @@ class Swap(Base):
         self.assertEqual(self.told, [], "the same tools: the client isn't told")
         res = self.s.call("svc__a" if "svc__a" in self.s.routes else next(iter(self.s.routes)), {})
         self.assertIn("from c2", res["content"][1]["text"])
+
+    def test_a_call_keeps_its_session_on_every_way_to_the_service(self):
+        """Held as a task or not, straight through or sent again to the new version while the old one drains."""
+        served = next(iter(self.s.routes))
+        for held in (True, False):
+            for draining in (False, True):
+                with self.subTest(held=held, draining=draining):
+                    new, old = Fake("c2"), Fake("c1")
+                    old.drained = draining
+                    lookups = iter([(("svc", "a"), old), (("svc", "a"), new)])
+                    reserve = self.s.tasks.reserve if held else (lambda held: None)
+                    with mock.patch.object(self.s, "_lookup", lambda _t: next(lookups)), \
+                            mock.patch.object(self.s, "_maybe_swap", lambda *a: None), \
+                            mock.patch.object(self.s.tasks, "reserve", reserve), \
+                            mock.patch.object(self.s.session, "id", lambda: "s-1"):
+                        res = self.s.call(served, {})
+                    self.assertFalse(res["isError"], res)
+                    self.assertEqual((new if draining else old).session, "s-1")
 
     def test_other_tools_tell_the_client(self):
         self.update("c2", Fake("c2", tools=("a", "b")))

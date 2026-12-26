@@ -1412,6 +1412,13 @@ class Consumers(Instance):
         self.assertNotIn("session=", who(6))
         p.stdin.close()
 
+    def test_an_unsandboxed_projects_own_service_is_told_too(self):
+        import service_index
+        for sandboxed in (False, True):
+            s = service_index.Service("own", "project", 1, "x", "true", self.ws, None, sandboxed)
+            self.assertEqual(service_index.launch(s, "consumer", ["true"], self.A)[2][svc.CALLER_SESSION_ENV], self.A)
+            self.assertNotIn(svc.CALLER_SESSION_ENV, service_index.launch(s, "consumer", ["true"])[2])
+
     def test_a_cli_run_is_told_its_session(self):
         self.register()
         run = (sys.executable, str(self.tmp / "drive.py"), str(ROOT), "run", "echo-svc", "--", "env")

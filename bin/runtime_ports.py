@@ -2165,13 +2165,25 @@ class SessionAbove:
     def __init__(self, chain=None):
         self.chain, self.process, self.lock = chain, None, threading.Lock()
 
+    def _find(self) -> tuple | None:
+        """(runtime, pid, start) of the session process above; () when there is none; None when a lookup failed (a busy
+        machine's ps), which is asked again at the next call. An ancestor whose command line can't be read may be a
+        session of its own, so nothing past it counts."""
+        chain = list(ancestors()) if self.chain is None else list(self.chain)
+        got = session_ancestor(chain)
+        for pid, command in chain:
+            if not command:
+                return None
+            if got and pid == got[1]:
+                start = process_start(pid)
+                return (*got, start) if start else None
+        return () if chain and chain[-1][0] <= 1 else None
+
     def id(self) -> str | None:
         import hubconf
         with self.lock:
-            if self.process is None:   # looked up once: a process's ancestors stay (one whose session ended is ending)
-                got = session_ancestor(self.chain)
-                start = process_start(got[1]) if got else None
-                self.process = (*got, start) if start else ()
+            if self.process is None:   # once found it stays: a process's ancestors do, until its session ends
+                self.process = self._find()
         if not self.process:
             return None
         try:

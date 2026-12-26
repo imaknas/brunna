@@ -1345,7 +1345,10 @@ def _run_as(caller: str, name: str, rest: list[str], owner: bool, in_runner: boo
     session = None
     if not (owner or in_runner):   # cap-runner's request is the sandbox's own word: it names no session
         import runtime_ports
-        session = runtime_ports.SessionAbove().id()
+        try:
+            session = runtime_ports.SessionAbove().id()
+        except Exception:   # noqa: BLE001 (a session that can't be told is none: never in the way of the call)
+            session = None
     try:
         with svc.lock(name, shared=True):   # no swap or remove under a running CLI
             try:

@@ -57,6 +57,52 @@ class CharacterizeRecord(tcsr.SecretsDir):
         self.assertEqual(json.loads(hubconf.session_file(B, "live").read_text())["cwd"], "/elsewhere")
 
 
+class SessionAbove(tcsr.SecretsDir):
+    """Which session a process runs under, for telling a service who called: the right one or none."""
+    CLAUDE = "/Users/u/.local/share/claude/versions/2.1.354 -p x"
+
+    def setUp(self):
+        super().setUp()
+        self.p = tcsr.session_process(self)
+        runtime_ports.record_session(A, "claude", self.p.pid, str(self.tmp))
+
+    def above(self, *before):
+        return runtime_ports.SessionAbove([*before, (self.p.pid, self.CLAUDE), (1, "init")])
+
+    def test_the_nearest_session_on_record(self):
+        self.assertEqual(self.above((9, "/bin/zsh -c x")).id(), A)
+
+    def test_a_headless_run_inside_a_session_is_not_that_session(self):
+        inner = tcsr.session_process(self)
+        self.assertIsNone(self.above((inner.pid, self.CLAUDE)).id())
+
+    def test_a_reused_pid(self):
+        f = hubconf.session_file(A, "live")
+        f.write_text(json.dumps({**json.loads(f.read_text()), "start": "1"}))
+        self.assertIsNone(self.above().id())
+
+    def test_two_records_of_one_process_name_neither(self):
+        f = hubconf.session_file(A, "live")
+        hubconf.session_file(B, "live").write_text(f.read_text())
+        above = self.above()
+        self.assertIsNone(above.id())
+        f.unlink()
+        self.assertEqual(above.id(), B)
+
+    def test_an_ancestor_that_cant_be_read_may_be_a_session(self):
+        self.assertIsNone(self.above((9, "")).id())
+
+    def test_a_failed_lookup_is_asked_again(self):
+        good = [(self.p.pid, self.CLAUDE), (1, "init")]
+        above = runtime_ports.SessionAbove()
+        with mock.patch.object(runtime_ports, "ancestors", side_effect=[[], [(9, "sh")], good, AssertionError("cached")]):
+            self.assertEqual([above.id() for _ in range(4)], [None, None, A, A])
+        above = self.above()
+        with mock.patch.object(runtime_ports, "process_start", return_value=None):
+            self.assertIsNone(above.id())
+        self.assertEqual(above.id(), A)
+
+
 # which project each folder is in, as hub-event says it
 FOLDERS = {"/ws/alpha": "alpha", "/ws/beta": "beta"}
 
