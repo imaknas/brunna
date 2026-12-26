@@ -49,7 +49,7 @@ class Service:
     drain: bool = False          # its MCP server takes notifications/brunna/drain (manifest v3, step 11), as this
                                  # version's own manifest says
     folder: pathlib.Path | None = None   # a project's: its live folder (cwd is a prepared copy's when copy is set)
-    copy: str | None = None      # the commit of the prepared copy it runs from
+    copy: str | None = None      # the prepared copy it runs from (service_copies)
 
     def cli_words(self) -> list[str]:
         return shlex.split(self.cli)
@@ -101,9 +101,9 @@ def _kind1(name: str, doc: dict) -> Service | None:
     if (got := service_copies.current(name, doc)):
         # at the interface its own manifest says: the registry's is matched when a copy is prepared, so raising it
         # doesn't take the copy in use away before the next one is ready
-        commit, folder = got
-        if (s := of_folder(name, doc, folder, ws, commit)):
-            return s
+        copy, folder = got
+        return of_folder(name, doc, folder, ws, copy)   # never the live folder instead: its packages may be another
+        # version's. One that isn't valid any more is reported by service_copies.prepare
     s = of_folder(name, doc, ws, ws)
     if s is None or str(offer.get("v")) != str(s.interface):
         return None   # what the registry says it provides must be what its manifest says it is

@@ -404,8 +404,10 @@ def main() -> int:
                 print(_("merge-branch: merged, but `brunna land` reported a problem (the index may not match the "
                         "merged code until the next tick):\n{tail}", tail="\n".join(
                             (land.stdout + land.stderr).strip().splitlines()[-15:])), file=sys.stderr)
-        import service_copies
-        service_copies.start(proj, info)   # its own service run from copies: this version's made beside, never waited for
+        if proj != hubconf.hub_project():
+            with contextlib.suppress(Exception):   # imported now: never what loses the records below
+                import service_copies
+                service_copies.start(proj, info)   # its own service run from copies: this version's made beside, never waited for
         # 5. push (only when the registry says so). A sandboxed project's session can't reach a credential: it asks the
         # platform to push the default branch (docs/design/platform-push.md, section 5); whether that lands is the owner's
         # enforce.git_push, and a request still pending ("one in flight") is no failure of the merge

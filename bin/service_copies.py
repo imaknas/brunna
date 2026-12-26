@@ -6,16 +6,17 @@ commit, in which the manifest's setup has passed and the MCP server has started 
 as far, the one before keeps serving. Everything else keeps running from the project's live folder.
 
   <services_root>/.copies/<name>/     (no sandboxed project reads the services root)
-    <commit>/          the code, read-only, and what its setup made
-    ready/<commit>     written last: only a commit named here is a finished copy
-    inuse/<commit>     held (shared) by every server and CLI run in it; a held copy is never removed
-    current.json       {commit, previous, at}
-    failed.json        {commit, why, at, tries, told}: the main branch's commit whose copy couldn't be made
+    <commit>/          the code, read-only, and what its setup made (<commit>-2 and so on: made again with --again)
+    ready/<copy>       written last: only a copy named here is finished
+    inuse/<copy>       held (shared) by every server and CLI run in it; a held copy is never removed
+    current.json       {commit, copy, previous, at}: the copy served, and the one before
+    failed.json        {commit, why, at, tries, told, waits?}: the main branch's commit whose copy couldn't be made
     build.lock, build.log
 
   service_copies.py --all                    the platform job brunna/service-copies
-  service_copies.py prepare <name> [--again]  one service (brunna service prepare; merge-branch starts it): --again tries
-                                             a failed commit now
+  service_copies.py prepare <name> [--again]  one service (brunna service prepare; merge-branch starts it): --again makes
+                                             a new copy now, of a failed commit or of the one served (what
+                                             it uses outside its folder, an interpreter for one, may be gone)
 """
 from __future__ import annotations
 
@@ -50,8 +51,12 @@ class Failed(Exception):
     """This commit's copy can't be made: recorded, and the project told."""
 
 
+class Waiting(Failed):
+    """Its interface isn't the one the registry provides: tried again when the registry's is another."""
+
+
 class NotNow(Exception):
-    """Nothing of the commit's: no copy is made now, and it isn't counted against it."""
+    """Nothing of the commit's: no copy is made now, and it isn't counted against it; the platform's job fails."""
 
 
 def root() -> pathlib.Path:
@@ -85,25 +90,35 @@ def _write(path: pathlib.Path, d: dict) -> None:
     os.replace(tmp, path)
 
 
-def _finished(name: str, commit) -> bool:
-    return isinstance(commit, str) and bool(svc.COMMIT.match(commit)) and (base(name) / "ready" / commit).is_file() \
-        and (base(name) / commit).is_dir()
+def _finished(name: str, copy) -> bool:
+    return isinstance(copy, str) and bool(svc.COPY.match(copy)) and (base(name) / "ready" / copy).is_file() \
+        and (base(name) / copy).is_dir()
+
+
+def _number(copy: str) -> int:
+    return int(copy[41:] or 1)
+
+
+def _ready(name: str, commit: str) -> str | None:
+    """The newest finished copy of this commit."""
+    got = [d.name for d in base(name).iterdir() if d.name[:40] == commit and _finished(name, d.name)]
+    return max(got, key=_number, default=None)
 
 
 def current(name: str, doc: dict) -> tuple[str, pathlib.Path] | None:
-    """(commit, folder) of the copy the service runs from, or None: it runs from its live folder."""
+    """(copy, folder) of the copy the service runs from, or None: it runs from its live folder."""
     if not wanted(doc):
         return None
-    commit = _json(base(name) / "current.json").get("commit")
-    return (commit, base(name) / commit) if _finished(name, commit) else None
+    copy = _json(base(name) / "current.json").get("copy")
+    return (copy, base(name) / copy) if _finished(name, copy) else None
 
 
-def version_of(commit: str) -> str:
-    return f"copy-{commit}"
+def version_of(copy: str) -> str:
+    return f"copy-{copy}"
 
 
-def hold(name: str, commit: str) -> int | None:
-    return svc.hold(name, commit, base(name))
+def hold(name: str, copy: str) -> int | None:
+    return svc.hold(name, copy, base(name))
 
 
 def status(name: str) -> str | None:
@@ -132,16 +147,16 @@ def _remove(path: pathlib.Path) -> None:
     shutil.rmtree(path)
 
 
-def _drop(name: str, commit: str) -> None:
+def _drop(name: str, copy: str) -> None:
     """The marker first, so that a removal cut short leaves nothing that looks finished."""
     with contextlib.suppress(FileNotFoundError):
-        (base(name) / "ready" / commit).unlink()
-    _remove(base(name) / commit)
+        (base(name) / "ready" / copy).unlink()
+    _remove(base(name) / copy)
 
 
 def _prune(name: str, keep: set) -> None:
     for d in list(base(name).iterdir()):
-        if svc.COMMIT.match(d.name) and d.name not in keep and svc.unused(name, d.name, base(name)):
+        if svc.COPY.match(d.name) and d.name not in keep and svc.unused(name, d.name, base(name)):
             _drop(name, d.name)
 
 
@@ -159,7 +174,10 @@ def _building(name: str):
         except BlockingIOError:
             yield None
         else:
-            yield fd
+            try:
+                yield fd
+            finally:   # by name: a process its setup left running may still hold a copy of the descriptor
+                fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
 
@@ -227,14 +245,18 @@ def _start_once(s, log) -> None:
             child.stop()
 
 
-def _make(name: str, doc: dict, ws: pathlib.Path, commit: str, lock: int) -> None:
+def _make(name: str, doc: dict, ws: pathlib.Path, commit: str, lock: int) -> str:
+    """A finished copy of the commit, made beside any it has."""
     import project_git
     import service_index
     import service_manifest
-    folder = base(name) / commit
+    copy = commit
+    while _finished(name, copy):
+        copy = f"{commit}-{_number(copy) + 1}"
+    folder = base(name) / copy
     if shutil.disk_usage(base(name)).free < FREE_MIN:
         raise NotNow(_("{service}: under {gb} GB free, its new version isn't prepared", service=name, gb=FREE_MIN >> 30))
-    _drop(name, commit)   # left by a run that was stopped
+    _drop(name, copy)   # left by a run that was stopped
     folder.mkdir(mode=0o700)
     with open(base(name) / "build.log", "wb") as log:
         try:
@@ -247,20 +269,20 @@ def _make(name: str, doc: dict, ws: pathlib.Path, commit: str, lock: int) -> Non
                 raise Failed(_("its manifest isn't valid: {why}", why="; ".join(errs) or f"name: {(m or {}).get('name')}"))
             offer = service_index.declared(doc) or {}
             if str(offer.get("v")) != str(m["interface"]):
-                raise NotNow(_("{service}: version {commit} is at interface {have} and its registry entry provides "
-                               "{want}: prepared once they agree", service=name, commit=commit[:12],
-                               have=m["interface"], want=offer.get("v")))
+                raise Waiting(_("it is at interface {have} and the registry entry's provides says v: {want}; it is "
+                                "prepared once they agree", have=m["interface"], want=offer.get("v")))
             env = {**service_index.platform_env(), svc.FOLDER_ENV: str(ws)}
             _setup(list(m.get("setup") or []), folder, env, log, lock)
             _read_only(folder, got["manifest"])
-            s = service_index.of_folder(name, doc, folder, ws, commit)
+            s = service_index.of_folder(name, doc, folder, ws, copy)
             if s is None:
                 raise Failed(_("its manifest isn't valid: {why}", why="mcp.run"))
             _start_once(s, log)
         except BaseException:
-            _drop(name, commit)
+            _drop(name, copy)
             raise
-    (base(name) / "ready" / commit).touch(mode=0o600)
+    (base(name) / "ready" / copy).touch(mode=0o600)
+    return copy
 
 
 def _tell(name: str, commit: str, why: str) -> bool:
@@ -279,9 +301,11 @@ def _tell(name: str, commit: str, why: str) -> bool:
           log=base(name) / "build.log", tail=tail))
 
 
-def _due(failed: dict, commit: str) -> bool:
+def _due(failed: dict, commit: str, provides=None) -> bool:
     if failed.get("commit") != commit:
         return True
+    if "waits" in failed:
+        return failed["waits"] != str(provides)
     try:
         since = time.time() - datetime.datetime.fromisoformat(failed["at"]).timestamp()
     except (KeyError, TypeError, ValueError):
@@ -289,11 +313,24 @@ def _due(failed: dict, commit: str) -> bool:
     return since < 0 or since >= (SOON_S if int(failed.get("tries") or 1) < TRIES else LATER_S)
 
 
+def _record(name: str, commit: str, e: Failed, failed: dict, provides) -> None:
+    """The main branch's commit isn't served, and why; its project told once."""
+    same = failed.get("commit") == commit
+    rec = {"commit": commit, "why": str(e), "at": datetime.datetime.now().isoformat(timespec="seconds"),
+           "tries": int(failed.get("tries") or 1) + 1 if same else 1, "told": bool(same and failed.get("told"))}
+    if isinstance(e, Waiting):
+        rec["waits"] = str(provides)
+    rec["told"] = rec["told"] or _tell(name, commit, str(e))
+    _write(base(name) / "failed.json", rec)
+
+
 def prepare(name: str, doc: dict, again: bool = False) -> str:
     """The main branch's commit prepared and made current, unless it is already; what was done, in a line. Raises
     Failed (recorded, the project told) or NotNow."""
     import project_git
+    import service_index
     ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
+    provides = (service_index.declared(doc) or {}).get("v")
     if not ws or not ws.is_dir():
         raise NotNow(_("{service}: its folder isn't there", service=name))
     with _building(name) as lock:
@@ -304,28 +341,36 @@ def prepare(name: str, doc: dict, again: bool = False) -> str:
                 commit = project_git.data(name, ws, "rev", str(ws), "--base", timeout=60)["commit"]
             except (project_git.Unavailable, KeyError, TypeError) as e:
                 raise NotNow(_("{service}: its main branch can't be read ({why})", service=name, why=e)) from None
+            if not svc.COMMIT.match(str(commit)):
+                raise NotNow(_("{service}: its main branch can't be read ({why})", service=name, why=f"commit {commit}"))
             now, failed = _json(base(name) / "current.json"), _json(base(name) / "failed.json")
-            if now.get("commit") == commit and _finished(name, commit):
+            served = now.get("commit") == commit and _finished(name, now.get("copy"))
+            if served and not again:
+                if service_index.of_folder(name, doc, base(name) / now["copy"], ws) is None:
+                    # a newer platform refuses its manifest: no session can start it, and its project must know
+                    if not _due(failed, commit):
+                        return _("{service}: {why}", service=name, why=status(name))
+                    e = Failed(_("its manifest isn't valid: {why}", why="`brunna service check`"))
+                    _record(name, commit, e, failed, provides)
+                    raise e
                 with contextlib.suppress(FileNotFoundError):
                     (base(name) / "failed.json").unlink()
-                _prune(name, {commit, now.get("previous")})
+                _prune(name, {now["copy"], now.get("previous")})
                 return _("{service}: version {commit} is the one served", service=name, commit=commit[:12])
-            if not _finished(name, commit):
-                if not again and not _due(failed, commit):
+            copy = None if again else _ready(name, commit)
+            if copy is None:
+                if not again and not _due(failed, commit, provides):
                     return _("{service}: {why}", service=name, why=status(name))
                 again = False
                 try:
-                    _make(name, doc, ws, commit, lock)
+                    copy = _make(name, doc, ws, commit, lock)
                 except Failed as e:
-                    same = failed.get("commit") == commit
-                    rec = {"commit": commit, "why": str(e), "at": datetime.datetime.now().isoformat(timespec="seconds"),
-                           "tries": int(failed.get("tries") or 1) + 1 if same else 1,
-                           "told": bool(same and failed.get("told"))}
-                    rec["told"] = rec["told"] or _tell(name, commit, str(e))
-                    _write(base(name) / "failed.json", rec)
+                    if not served:   # else the copy served goes on: whoever asked for another is told by this
+                        _record(name, commit, e, failed, provides)
                     raise
             _write(base(name) / "current.json",
-                   {"commit": commit, "previous": now.get("commit") if now.get("commit") != commit else now.get("previous"),
+                   {"commit": commit, "copy": copy,
+                    "previous": now.get("copy") if now.get("copy") != copy else now.get("previous"),
                     "at": datetime.datetime.now().isoformat(timespec="seconds")})
             # once more round: the main branch may have moved meanwhile, and whoever moved it found the lock held
 
@@ -372,7 +417,7 @@ def run_all() -> int:
             print(f"⚠️ {name}: {e}")
         except NotNow as e:
             print(f"⚠️ {e}")
-            rc = 1 if shutil.disk_usage(pathlib.Path.home()).free < FREE_MIN else rc
+            rc = 1
         except Exception as e:   # noqa: BLE001 (one service never stops the others)
             print(f"⚠️ {name}: {type(e).__name__}: {e}", file=sys.stderr)
             rc = 1
@@ -382,7 +427,7 @@ def run_all() -> int:
                 if lock is None:
                     continue
                 _prune(d.name, set())
-                if not any(svc.COMMIT.match(x.name) for x in d.iterdir()):
+                if not any(svc.COPY.match(x.name) for x in d.iterdir()):
                     _remove(d)
     return rc
 

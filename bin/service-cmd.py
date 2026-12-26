@@ -36,7 +36,8 @@ worktree of the hub (bin/owner_terminal.py), since what it grants is the owner's
       secrets); the copy removed after (docs/design/service-ecosystem.md, step 10)
   brunna service prepare <name> [--again]
       one of your projects' own services that runs from prepared copies (its registry entry's provides says copies:
-      true): the merged version prepared now, instead of within 15 minutes; --again tries a failed one now
+      true): the merged version prepared now, instead of within 15 minutes; --again makes a new copy now, of a failed
+      version or of the one served
   brunna service init [<folder>]
       a starting brunna-service.yaml in a repository (only that file is written)
   brunna service check --catalog [<name>…]
@@ -1272,6 +1273,12 @@ def cmd_list(args: list[str]) -> int:
             if (why := service_copies.status(name)):
                 say("    ⚠️ " + why)
         _say_calls(calls.get(name))
+    import service_copies
+    for name, doc in sorted(hubconf.projects().items()):
+        if name not in own and service_copies.wanted(doc):
+            say(_("{name}  your project's service: not served", name=name))
+            if (why := service_copies.status(name)):
+                say("    ⚠️ " + why)
     for p in svc.check():
         err(p)
     return 0

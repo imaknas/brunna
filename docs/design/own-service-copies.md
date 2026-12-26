@@ -58,7 +58,8 @@ backed up unless listed. In it `<commit>/`, `ready/<commit>` (written last: only
    is used again; one that failed waits until it is due.
 3. Under 10 GB free nothing is made: said as the platform's problem (the job fails), not counted against the version.
 4. The commit is exported to its final path (a virtual environment holds absolute paths), its manifest checked. An
-   interface other than the registry's `v` waits for the registry; the copy in use goes on at its own interface.
+   interface other than the registry's `v` waits until the registry's changes, and the project is told; the copy in use
+   goes on at its own interface.
 5. Its `setup` commands, with the environment the service gets and nothing of the caller's, 30 minutes in all, each in a
    process group killed at its end.
 6. The exported files and their folders are made read-only; what setup made isn't touched. A service that writes next to
@@ -68,7 +69,10 @@ backed up unless listed. In it `<commit>/`, `ready/<commit>` (written last: only
 8. `ready/<commit>`, then `current.json`; then copies that are neither current, nor the one before, nor held are removed.
 
 **Failing** in 4 to 7: the copy is removed, the current one stays, and the project gets one `request` per commit with the
-end of the log. Tried again hourly up to three times, then daily, or at once with `--again`; `brunna service list` shows it.
+end of the log. Tried again hourly up to three times, then daily, or at once with `--again`; `brunna service list` shows it. A copy uses things outside itself (an interpreter, a node
+version); when one of them is gone the copy no longer starts, and `--again` makes another of the same commit
+(`<commit>-2`) beside it. A served copy whose manifest a newer platform refuses is reported the same way, and the
+service isn't started from the live folder instead.
 
 **When.** `merge-branch` starts it in a process of its own after main moved (never from inside a sandbox). The platform
 job `brunna/service-copies`, every 15 minutes in the background, takes the rest, and removes the copies of a project that
@@ -83,6 +87,8 @@ too. A server and a CLI run hold their copy. No copy yet: the live folder, as be
 - Uncommitted work and other branches no longer reach consumers.
 - In a copy there is no git repo, and the working folder isn't the project's: `brunna send` needs `--from`, and `brunna
   complete` or `cap-run` must be run from `BRUNNA_SERVICE_FOLDER`.
+- The new version is started twice against the live data before it serves: starting must not change data in a way the
+  version before can't read (as `drain` already asks). Submodules aren't in a copy.
 - Sessions opened before the platform had this go on as before until they are restarted.
 - A new version is served some time after its merge: as long as its setup and two starts take.
 

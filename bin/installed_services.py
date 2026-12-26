@@ -47,6 +47,7 @@ _ = i18n.domain(__file__)
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,47}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+COPY = re.compile(r"[0-9a-f]{40}(-[0-9]+)?\Z")   # a prepared copy: its commit, -2 when it was made again (service_copies)
 SECRET = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 TOP = {"v", "name", "url", "ref", "commit", "interface", "run", "granted", "added", "data", "secrets_required",
        "follow", "tags", "previous", "callers", "what", "keep", "import_what"}
@@ -201,7 +202,7 @@ def hold(name: str, commit: str, base: pathlib.Path | None = None) -> int | None
     service's (service_copies)."""
     import fcntl
     import os
-    if not COMMIT.match(commit or ""):
+    if not (COPY if base else COMMIT).match(commit or ""):
         return None
     base = base or folders(name)["base"]
     if own_folder(base / "inuse", base):

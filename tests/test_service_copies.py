@@ -171,18 +171,68 @@ class Copies(unittest.TestCase):
     def test_low_disk_is_no_failure_of_the_version(self):
         with mock.patch.object(sc, "FREE_MIN", 1 << 62), self.assertRaises(sc.NotNow):
             sc.prepare("own", self.doc)
+        with mock.patch.object(sc, "FREE_MIN", 1 << 62):
+            self.assertEqual(sc.run_all(), 1, "the platform's job says it")
         self.assertEqual((self.told, sc.status("own")), ([], None))
 
     def test_a_new_interface_waits_for_the_registry(self):
         sc.prepare("own", self.doc)
         b = self.commit("two", v=2)
-        with self.assertRaises(sc.NotNow):
+        with self.assertRaises(sc.Waiting):
             sc.prepare("own", self.doc)
+        with mock.patch.object(sc, "_make", side_effect=AssertionError("tried again before the registry changed")):
+            self.assertIn(b[:12], sc.prepare("own", self.doc))
+        self.assertEqual([c for c, _w in self.told], [b])
         self.doc["provides"][0]["v"] = 2
         s = self.service()
         self.assertEqual((s.copy, s.interface), (self.a, 1), "the copy in use stays, at its own interface")
         sc.prepare("own", self.doc)
-        self.assertEqual((self.service().copy, self.service().interface, self.told), (b, 2, []))
+        self.assertEqual((self.service().copy, self.service().interface, sc.status("own")), (b, 2, None))
+
+    def test_a_process_setup_left_behind_blocks_no_later_version(self):
+        """One that left setup's process group still has the lock's descriptor."""
+        pid = self.tmp / "pid"
+        self.commit("two", setup="mkdir -p env && cp lock env/installed && /usr/bin/perl -MPOSIX -e "
+                    f"'if (!fork) {{ POSIX::setsid(); open(F, \">{pid}\"); print F $$; close F; sleep 60 }}'; "
+                    f"while [ ! -s {pid} ]; do sleep 0.05; done")
+        sc.prepare("own", self.doc)
+        self.addCleanup(lambda: os.kill(int(pid.read_text()), signal.SIGKILL))
+        c = self.commit("three")
+        sc.prepare("own", self.doc)
+        self.assertEqual(self.now(), c)
+
+    def test_a_served_copy_that_broke_is_made_again_beside_it(self):
+        sc.prepare("own", self.doc)
+        (self.folder(self.a) / "env" / "installed").unlink()
+        fd = sc.hold("own", self.a)
+        self.addCleanup(os.close, fd)
+        sc.prepare("own", self.doc, again=True)
+        self.assertEqual(self.now(), self.a + "-2")
+        self.assertTrue((self.folder(self.now()) / "env" / "installed").is_file())
+        self.assertTrue(self.folder(self.a).is_dir())
+        held = sc.hold("own", self.now())
+        self.assertIsNotNone(held)
+        os.close(held)
+
+    def test_a_copy_whose_manifest_is_refused_is_told_and_moves_no_session(self):
+        import service_manifest
+        sc.prepare("own", self.doc)
+        s = service_tools.Services("consumer", None)
+        child = mock.Mock(kind="project", version=sc.version_of(self.a))
+        with mock.patch.object(service_manifest, "check", lambda f: (None, ["refused"])):
+            self.assertIsNone(self.service(), "never the live folder instead")
+            self.assertEqual(s._version_now("own", child), child.version)
+            with self.assertRaises(sc.Failed):
+                sc.prepare("own", self.doc)
+            sc.prepare("own", self.doc)
+        self.assertEqual(len(self.told), 1)
+        self.index.write_text("not json")
+        self.assertEqual(s._version_now("own", child), child.version)
+
+    def test_a_commit_of_another_hash_is_refused_at_once(self):
+        import project_git
+        with mock.patch.object(project_git, "data", lambda *a, **k: {"commit": "a" * 64}), self.assertRaises(sc.NotNow):
+            sc.prepare("own", self.doc)
 
     def test_a_held_copy_stays_and_going_back_reuses_it(self):
         sc.prepare("own", self.doc)

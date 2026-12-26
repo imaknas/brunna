@@ -6,7 +6,6 @@
  "{service}: under {gb} GB free, its new version isn't prepared": "{service}:磁碟剩不到 {gb} GB,新版本先不準備",
  "its code can't be exported ({why})": "它的程式匯不出來({why})",
  "its manifest isn't valid: {why}": "它的 manifest 不合格:{why}",
- "{service}: version {commit} is at interface {have} and its registry entry provides {want}: prepared once they agree": "{service}:版本 {commit} 的介面是 {have},登錄檔寫的是 {want};兩邊一致之後才準備",
  "Your service's version {commit} can't be prepared, so the version before keeps serving: {why}.\n\nThe platform tries it again by itself; after a fix, merge it (a new commit is prepared at once), or run `brunna service prepare {name} --again`. The whole log: {log}\n\nIts end:\n{tail}": "你們服務的版本 {commit} 準備不起來,所以繼續用前一版:{why}。\n\n平台會自己再試;修好後合併就好(新的 commit 會馬上準備),或跑 `brunna service prepare {name} --again`。完整 log:{log}\n\n最後一段:\n{tail}",
  "{service}: its folder isn't there": "{service}:找不到它的資料夾",
  "{service}: being prepared already": "{service}:已經在準備了",
@@ -16,5 +15,6 @@
  "the registry's index can't be read: nothing done": "讀不到登錄索引,什麼都沒做",
  "usage: service_copies.py --all | prepare <service> [--again]": "用法:service_copies.py --all | prepare <服務> [--again]",
  "not from inside a sandbox: the platform prepares it within 15 minutes of its merge": "不能在沙盒裡跑:合併後 15 分鐘內平台會準備",
- "{service} isn't a project's service that runs from prepared copies (provides: copies: true)": "{service} 不是從副本執行的專案服務(provides 要有 copies: true)"
+ "{service} isn't a project's service that runs from prepared copies (provides: copies: true)": "{service} 不是從副本執行的專案服務(provides 要有 copies: true)",
+ "it is at interface {have} and the registry entry's provides says v: {want}; it is prepared once they agree": "它的介面是 {have},登錄檔的 provides 寫的是 v: {want};兩邊一致之後才準備"
 }

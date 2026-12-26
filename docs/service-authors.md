@@ -137,7 +137,9 @@ that passed; until then, and when it fails, the version before goes on. Before y
 - write nothing next to your code: a copy's code is read-only, and the copy goes when newer ones have taken its place;
 - `setup` needs no key and asks nothing; name the project in `brunna send --from`, since a copy is no project's folder.
 
-`brunna service prepare <name>` prepares the merged version now; `--again` tries a failed one again.
+`brunna service prepare <name>` prepares the merged version now; `--again` makes a new copy, of a failed version or
+of the one served (when an interpreter it uses was removed, for one). A new version is started against your live data
+before it serves, so starting must leave the data usable by the version before; submodules aren't in a copy.
 
 ## Start and check
 

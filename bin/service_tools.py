@@ -347,7 +347,7 @@ class Services:
         for name, child in running.items():
             if not getattr(child, "drains", False):
                 continue
-            if getattr(child, "kind", None) == "project" and not self._copy_version(name):   # its HEAD, one read at a time
+            if getattr(child, "kind", None) == "project" and not self._copy_version(name, child):   # its HEAD, one read at a time
                 head = self._head(name)
                 if not head:
                     continue
@@ -521,16 +521,26 @@ class Services:
         if getattr(child, "kind", None) == "installed":
             e = svc_entries().get(name)
             return e.get("commit") if e else None
-        return self._copy_version(name) or self.heads.get(name)
+        return self._copy_version(name, child) or self.heads.get(name)
 
-    def _copy_version(self, name: str) -> str | None:
+    def _copy_version(self, name: str, child) -> str | None:
         """The prepared copy a project's own service runs from now, as a version (never equal to a live folder's HEAD, so
-        a session moves from the folder to the copy of the same commit too); None: it runs from its live folder."""
+        a session moves from the folder to the copy of the same commit too); None: it runs from its live folder.
+        What can't be read moves no session off a copy: the child's own version."""
         import service_copies
+        import service_index
+        mine = getattr(child, "version", None)
+        mine = mine if str(mine).startswith(service_copies.version_of("")) else None
         try:
-            got = service_copies.current(name, (self._index() or {}).get(name) or {})
-        except Exception:   # noqa: BLE001 (one that can't be read moves nothing)
-            return None
+            projects = self._index()
+            if projects is None:
+                return mine
+            doc = projects.get(name) or {}
+            got = service_copies.current(name, doc)
+            if got and service_index._kind1(name, doc) is None:
+                return mine
+        except Exception:   # noqa: BLE001
+            return mine
         return service_copies.version_of(got[0]) if got else None
 
     def _maybe_swap(self, name: str, child) -> None:
