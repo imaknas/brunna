@@ -40,6 +40,7 @@ class Version(unittest.TestCase):
 
     def test_untagged_then_tagged(self):
         self.git("init", "-q", "-b", "main")
+        self.git("config", "maintenance.auto", "false")   # no upkeep in the background while the folder is removed
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "chore: a")
         sha = subprocess.run(["git", "-C", str(self.hub), "rev-parse", "--short", "HEAD"], env=self.env,

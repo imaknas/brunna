@@ -161,6 +161,7 @@ class Instance:
                                                                 "new": names.env_names("PYTHON")[1]})
         os.chmod(h / "bin" / "setup-python", 0o755)
         self.git(self.home, "init", "-q", "-b", "main", str(h))
+        self.git(h, "config", "maintenance.auto", "false")   # no upkeep in the background while the folder is removed
         self.git(h, "add", "-A")
         self.git(h, "commit", "-q", "-m", "v0.7")
         self.origin.parent.mkdir(parents=True)

@@ -50,6 +50,7 @@ class BareRunInWorktree(unittest.TestCase):
         (main / "tests" / "test_probe.py").write_text(PROBE)
         (main / ".gitignore").write_text(".state/\n.hub-home\n")
         git("init", "-q", cwd=main)
+        git("config", "maintenance.auto", "false", cwd=main)   # no upkeep in the background while the folder is removed
         git("add", "-A", cwd=main)
         git("commit", "-qm", "hub", cwd=main)
         # the live machine: the main checkout's .state and its instance

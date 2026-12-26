@@ -60,7 +60,9 @@ class FromALinkedWorktree(unittest.TestCase):
         env = {"PATH": "/usr/bin:/bin", "HOME": str(d), "AGENT_HUB_PYTHON": os.path.realpath(sys.executable),
                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
-        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "c"], ["worktree", "add", "-q", str(wt)]):
+        # a commit this big can start git's own upkeep in the background, which still writes while the folder is removed
+        for args in (["init", "-q"], ["config", "maintenance.auto", "false"], ["add", "-A"],
+                     ["commit", "-qm", "c"], ["worktree", "add", "-q", str(wt)]):
             subprocess.run([*git, "-C", str(main), *args], env=env, check=True, capture_output=True)
         (main / ".hub-home").write_text(f"{inst}\n")
         (inst / "config" / "projects").mkdir(parents=True)
