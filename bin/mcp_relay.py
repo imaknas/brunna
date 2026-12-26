@@ -182,7 +182,7 @@ class Child:
         Event): set, the wait ends with Cancelled (a held call cancelled: the child was told; nothing waits for it)."""
         q: queue.Queue = queue.Queue()
         if self.era == "modern":
-            params = {**params, "_meta": self.meta(tasks)}
+            params = {**params, "_meta": {**(params.get("_meta") or {}), **self.meta(tasks)}}
         with self.order:   # drain() takes it too: the drain notice never overtakes a request
             if self.draining:
                 raise Draining(f"{self.name}: draining")

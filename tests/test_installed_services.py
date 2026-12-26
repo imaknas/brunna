@@ -1070,6 +1070,9 @@ while (my $l = <STDIN>) {
     print "not json\n";
     my $peek = "";
     if (open(my $fh, "<", $ENV{PEEK} // "/nonexistent")) { $peek = " peek=read"; close $fh }
+    my $s = ($m->{params}{_meta} // {})->{"brunna/caller-session"};
+    $peek .= " session=$s" if defined $s;
+    $peek .= " env-session=$ENV{BRUNNA_CALLER_SESSION}" if defined $ENV{BRUNNA_CALLER_SESSION};
     out({jsonrpc=>"2.0", id=>$id, result=>{content=>[{type=>"text", text=>"caller=" . ($ENV{BRUNNA_CALLER} // "") . " leak=" . ($ENV{CALLER_SECRET_TOKEN} // "") . $peek},
         {type=>"resource_link", uri=>"file:///etc/passwd", name=>"x"}]}}) }
   elsif (defined $id) { out({jsonrpc=>"2.0", id=>$id, error=>{code=>-32601, message=>"Method not found"}}) }
@@ -1350,6 +1353,78 @@ class Consumers(Instance):
         self.assertEqual((calls[-1]["consumer"], calls[-1]["tool"]), ("consumer", "cli"))
         self.register(consumes=False)
         self.assertNotEqual(self.run_here("env").returncode, 0)
+
+    # ---------- which session calls (the id the hooks recorded for the session's process, never a variable) ----------
+    A, B, FORGED = ("11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666",
+                    "99999999-9999-4999-8999-999999999999")
+
+    def under_a_session(self, *argv) -> subprocess.Popen:
+        """argv as a child of a process that reads as Claude Code's (its command line), with an environment that names
+        a session of its own making."""
+        import runtime_claude
+        exe = self.tmp / "claude"
+        if not exe.exists():
+            exe.symlink_to("/bin/sh")
+        e = {**self.env, "CLAUDE_CODE_SESSION_ID": self.FORGED}
+        e.pop("CLAUDECODE", None)
+        p = subprocess.Popen([str(exe), "-c", '"$@"; exit $?', "sh", *argv], cwd=self.ws, env=e, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertTrue(runtime_claude.session_process(f"{exe} -c"))
+        return p
+
+    def record(self, session: str, pid: int, **kw) -> None:
+        import runtime_ports
+        d = self.tmp / "secrets" / "sessions"
+        d.mkdir(exist_ok=True)
+        for f in d.glob("*.live"):
+            f.unlink()
+        (d / f"{session}.live").write_text(json.dumps(
+            {"runtime": "claude", "pid": pid, "start": runtime_ports.process_start(pid), "cwd": str(self.ws), **kw}))
+
+    def test_an_mcp_call_carries_the_session_of_the_moment(self):
+        self.register()
+        p = self.under_a_session(sys.executable, str(ROOT / "bin" / "mcp_server.py"))
+
+        def ask(i, method, params):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n")
+            p.stdin.flush()
+            for line in p.stdout:
+                m = json.loads(line) if line.strip().startswith("{") else {}
+                if m.get("id") == i:
+                    return m["result"]
+            self.fail("the server ended")
+
+        def who(i):
+            return " ".join(c["text"] for c in ask(i, "tools/call", {
+                "name": "echo-svc__whoami", "arguments": {}, "_meta": {"brunna/caller-session": self.FORGED}})["content"])
+        ask(0, "initialize", {"protocolVersion": "2025-06-18"})
+        ask(1, "tools/list", {})
+        self.assertNotIn("session=", who(2))   # not on record: none, whatever the environment or the client says
+        self.record(self.A, p.pid)
+        self.assertIn(f" session={self.A}", who(3))
+        self.record(self.B, p.pid)   # a /clear: the same process and server, a new session id
+        self.assertIn(f" session={self.B}", who(4))
+        self.assertNotIn("env-session=", who(5))
+        self.record(self.B, p.pid, stale_s=60)   # a process that runs many sessions doesn't say which
+        self.assertNotIn("session=", who(6))
+        p.stdin.close()
+
+    def test_a_cli_run_is_told_its_session(self):
+        self.register()
+        run = (sys.executable, str(self.tmp / "drive.py"), str(ROOT), "run", "echo-svc", "--", "env")
+        for recorded in (False, True):
+            with self.subTest(recorded=recorded):
+                # held until its record is written: the run starts on a line of input
+                p = self.under_a_session("/bin/sh", "-c", 'read x; exec "$@"', "sh", *run)
+                if recorded:
+                    self.record(self.A, p.pid)
+                out = p.communicate("go\n", timeout=120)[0]
+                self.assertIn(f"{svc.CALLER_ENV}=consumer", out)
+                got = [x for x in out.splitlines() if x.startswith(f"{svc.CALLER_SESSION_ENV}=")]
+                self.assertEqual(got, [f"{svc.CALLER_SESSION_ENV}={self.A}"] if recorded else [])
 
     def test_output_is_cut_but_its_own_files_arent(self):
         self.register()

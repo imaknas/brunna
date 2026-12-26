@@ -209,6 +209,15 @@ class Mrtr(Base):
         self.assertEqual(res["content"][0]["text"], "state answered")
         self.assertEqual([m["state"] for m in self.seen()], [None, "s1"])
 
+    def test_the_calling_session_is_in_every_try_beside_the_era_s_own_meta(self):
+        sent, real = [], self.c._send
+        self.c._send = lambda msg: (sent.append(msg), real(msg))
+        service_tools.call_tool(self.c, "svc", "state", {}, session="s-1")
+        service_tools.call_tool(self.c, "svc", "echo", {})
+        metas = [m["params"]["_meta"] for m in sent]
+        self.assertEqual([m.get(service_tools.M_CALLER_SESSION) for m in metas], ["s-1", "s-1", None])
+        self.assertTrue(all(mcp_relay.M_VERSION in m for m in metas))
+
     def test_at_most_three_retries(self):
         res = service_tools.call_tool(self.c, "svc", "loop", {})
         self.assertTrue(res["isError"])

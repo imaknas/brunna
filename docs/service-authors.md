@@ -159,6 +159,7 @@ on a port. Its environment is built from nothing:
 | `XDG_CACHE_HOME`, `UV_CACHE_DIR`, `npm_config_cache`, … | your cache folder (not backed up); downloads go here (Hugging Face follows `XDG_CACHE_HOME`) |
 | `TMPDIR` | a temp folder of your own |
 | `BRUNNA_CALLER` | who called: the calling project's name, or `owner` from the user's terminal; a stable part of the interface |
+| `BRUNNA_CALLER_SESSION` | CLI runs only: the session that called, when the platform knows it ("Which session is calling" below); an MCP server gets it with each call instead |
 | each granted secret | by its name, if the user set it |
 | `PATH`, `LANG` | `uv`, `node`, `/usr/bin`, `/bin` |
 
@@ -235,6 +236,15 @@ your code or cache. A state folder over 20 GB is left out, and the user is told.
   is built, setup will run in a profile of its own, and install scripts will run only if the user allows them.
 - **Who is calling.** Each call carries `BRUNNA_CALLER`, so you can attribute cost or limit use. Never trust a
   caller name sent in a tool's arguments.
+- **Which session is calling.** To attribute cost below the project, read the calling session's id: for an MCP call,
+  `params._meta["brunna/caller-session"]` of that `tools/call` (in both eras; keep it with a task you make); for a CLI
+  run, the variable `BRUNNA_CALLER_SESSION`. Read it on every call and don't keep the first one: a session's id can
+  change while your server runs (Claude Code's `/clear` gives it a new one). The platform fills it from its own record
+  of the session's process, never from the agent, its environment or the client's `_meta`. It is an opaque string, the
+  id the coding agent gives the session (for Claude Code, the name of its transcript and what `claude --resume` takes);
+  no title comes with it, since that is the user's text. **It is absent whenever the platform can't tell**, and you then
+  count the call under its project only: the user's terminal, jobs and other headless runs, a CLI run from inside a
+  sandbox, and coding agents whose one process runs many sessions (Codex today).
 - **Interface versions.** Callers pin your `interface` major. Adding a tool or an optional argument keeps it; removing
   or changing one raises it.
 - **Long work.** A tool call should return quickly. For work that takes minutes (a review), return an id and offer a

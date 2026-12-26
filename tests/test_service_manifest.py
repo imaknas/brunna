@@ -79,7 +79,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(sm.problems(doc), [])
 
     def test_secret_names(self):
-        for name in ("PATH", "HOME", "BRUNNA_CALLER", "AGENTHUB_PROJECT", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
+        for name in ("PATH", "HOME", "BRUNNA_CALLER", "BRUNNA_CALLER_SESSION", "AGENTHUB_PROJECT", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
                      "PYTHONPATH", "NODE_OPTIONS", "HTTPS_PROXY"):
             with self.subTest(name=name):
                 doc = example()

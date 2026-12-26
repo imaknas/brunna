@@ -58,6 +58,8 @@ IDEA = re.compile(r"idea-[0-9]+\Z")
 # what the service gets as its environment names (part of the service contract, docs/service-authors.md)
 STATE_ENV = names.ENV_NEW + "SERVICE_STATE"
 CALLER_ENV = names.ENV_NEW + "CALLER"
+CALLER_SESSION_ENV = names.ENV_NEW + "CALLER_SESSION"   # a CLI run's calling session; an MCP call's is in its _meta
+CALLER_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
 
 
 def fold(name: str) -> str:

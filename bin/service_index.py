@@ -173,16 +173,18 @@ def platform_env() -> dict[str, str]:
     return env
 
 
-def launch(s: Service, caller: str, words: list[str]) -> tuple[list[str], pathlib.Path, dict[str, str]]:
+def launch(s: Service, caller: str, words: list[str], session: str | None = None) -> tuple[list[str], pathlib.Path, dict[str, str]]:
     """(argv, cwd, env) that run these words as the service, told the caller: an installed service through
     sandboxed-run --installed, a sandboxed project's through sandboxed-run --project, an unsandboxed project's in its
-    workspace. The one launch for brunna mcp, brunna service run and cap-runner's service kind."""
+    workspace. The one launch for brunna mcp, brunna service run and cap-runner's service kind. session: the calling
+    session, for a CLI run (one process per call); an MCP server outlives a session's id (a /clear), so each of its calls
+    carries it instead (service_tools)."""
     import sys
     bin_ = pathlib.Path(__file__).resolve().parent
     if s.kind == "installed":
         return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--installed", s.name, "--phase", "run",
-                 "--caller", caller, "--cwd", str(s.cwd), "--", *words], s.cwd, platform_env())
-    env = {**platform_env(), svc.CALLER_ENV: caller}
+                 "--caller", caller, *(["--caller-session", session] if session else []), "--cwd", str(s.cwd), "--", *words], s.cwd, platform_env())
+    env = {**platform_env(), svc.CALLER_ENV: caller, **({svc.CALLER_SESSION_ENV: session} if session else {})}
     if s.sandboxed:
         return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--project", s.name, "--cwd", str(s.cwd),
                  "--", *words], s.cwd, env)

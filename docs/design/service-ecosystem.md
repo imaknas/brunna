@@ -616,7 +616,8 @@ its permission rules let `mcp__<server>__…` tools through or ask for them.
 **Which runtime runs the session.** `runtime_ports.session_runtime()` (new, neutral): walking up from the server's own
 process, the nearest ancestor an installed runtime's `session_process` claims names the runtime (Codex under Claude:
 Codex); none claims one, or the server was reparented to pid 1, = unknown. Not `current_session()`: no session id
-reaches an MCP server's environment. Claude's adapter learns the desktop app's (`~/.claude/remote/ccd-cli/<version>`)
+reached an MCP server's environment (since then Claude Code puts one there, measured 12-26 on 2.1.354, but it goes
+stale: "Which session calls" below). Claude's adapter learns the desktop app's (`~/.claude/remote/ccd-cli/<version>`)
 and the native install's (`~/.local/share/claude/versions/<version>`) command lines, anchored: a loose `/.claude/`
 would claim plugin servers and hooks. A wrong answer only refuses.
 
@@ -657,6 +658,26 @@ default callers; a `brunna mcp` started inside a sandbox profile refused though 
 kind-1 service started in its sandbox with `BRUNNA_CALLER` and none of the server's environment; its manifest as a
 link, a FIFO, over 64 KB and an alias bomb refused, with no content shown; annotations and resource results dropped.
 Then by hand: a session of a sandboxed project calls a service.
+
+## Which session calls (12-26)
+
+A service that spends money could attribute it only to a project (`BRUNNA_CALLER`); with several sessions open in one,
+nobody could say whose a call was. So a call now says which session made it, with the same rule as the caller's: the
+platform fills it, and what it can't tell is absent, never guessed.
+
+- **Where the id comes from.** `runtime_ports.SessionAbove`: the nearest ancestor process that is a session's
+  (`session_ancestor`), then the hooks' record naming that process (pid and start time). Not the environment: a tool
+  shell's is the agent's to set, and a session started inside another's inherits that one's id. No record (a headless
+  run, a session not recorded yet), or a record of a process that runs many sessions (`stale_s`): none.
+- **Why each MCP call carries it** (`_meta`, `brunna/caller-session`) rather than the server's environment. Measured
+  12-26 (Claude Code 2.1.354, stream-json as the desktop app runs it): after `/clear` the session has a new id while its
+  MCP servers run on, unrestarted, with the old one in their environment. The hook of the new session replaces the
+  process's record, so the id read at each call is the current one. A task carries the id of the call that made it.
+- **A CLI run** is one process per call: `BRUNNA_CALLER_SESSION` (`service_index.launch`, `sandboxed-run
+  --caller-session`). One that comes through cap-runner has none: its request is written inside the sandbox.
+- **No title**: it is the owner's text, and an installed service is a stranger's code with a network.
+- **Open:** Codex. Its sessions share one process, so the process doesn't name one; whether its MCP requests name the
+  thread isn't measured.
 
 ## Step 4, in detail
 

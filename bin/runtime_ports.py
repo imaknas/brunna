@@ -250,6 +250,7 @@ import datetime
 import importlib
 import os
 import sys
+import threading
 from typing import NamedTuple
 
 import i18n
@@ -2122,8 +2123,14 @@ def recorded_sessions(runtime: str) -> set[str]:
 def session_runtime(chain=None) -> str | None:
     """Which installed runtime's session this process runs under (docs/design/service-ecosystem.md, step 3b): the
     nearest ancestor that a runtime's session_process claims. None: none claims one, or the process was reparented to
-    pid 1 (its session gone). For a process no session id reaches (an MCP server). chain: (pid, command) pairs, nearest
-    first (tests); the process's own ancestors otherwise."""
+    pid 1 (its session gone). For a process whose environment can't be relied on to name one (an MCP server). chain:
+    (pid, command) pairs, nearest first (tests); the process's own ancestors otherwise."""
+    got = session_ancestor(chain)
+    return got[0] if got else None
+
+
+def session_ancestor(chain=None) -> tuple[str, int] | None:
+    """(runtime, pid) of the session process session_runtime goes by; None as there."""
     chain = list(ancestors()) if chain is None else list(chain)
     if not chain:
         return None
@@ -2141,10 +2148,43 @@ def session_runtime(chain=None) -> str | None:
     for pid, command in chain:
         for name, fn in claims:
             if fn(command or ""):
-                return name if name in have else None
+                return (name, pid) if name in have else None
         if pid <= 1:   # an unclaimed init: the session is gone (reparented), or there was none
             return None
     return None
+
+
+class SessionAbove:
+    """Which recorded session this process runs under, for telling others (a service is told which session called it):
+    the id the hooks recorded for the nearest session process above this one, never one the environment names (a tool
+    shell's can be set by the agent, and a session started inside another's inherits that one's). id() reads the records
+    again each time, since a /clear gives the same process a new id while an MCP server under it runs on with its old
+    environment (measured 12-26, Claude Code 2.1.354). None: no session above, a headless run (it has no record), a
+    record not written yet, or a runtime whose one process runs many sessions (stale_s: the process doesn't say which)."""
+
+    def __init__(self, chain=None):
+        self.chain, self.process, self.lock = chain, None, threading.Lock()
+
+    def id(self) -> str | None:
+        import hubconf
+        with self.lock:
+            if self.process is None:   # looked up once: a process's ancestors stay (one whose session ended is ending)
+                got = session_ancestor(self.chain)
+                start = process_start(got[1]) if got else None
+                self.process = (*got, start) if start else ()
+        if not self.process:
+            return None
+        try:
+            files = list(hubconf.session_addresses_dir().glob(f"*.{SESSION_RECORD}"))
+        except OSError:
+            return None
+        found = set()
+        for f in files:
+            rec = _read_record(f)
+            if rec and (rec["runtime"], rec["pid"], rec["start"]) == self.process and not rec.get("stale_s"):
+                found.add(hubconf.session_of_file(f.name))
+        # two for one process only while a /clear's new record replaces the old one: neither is named then
+        return found.pop() if len(found) == 1 else None
 
 
 def current_session(env=None) -> str | None:

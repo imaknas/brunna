@@ -67,6 +67,7 @@ DRAIN_S = 7200.0    # a draining child is stopped this long after it was told
 SWAP_FLOOR_S = 300.0   # between two swaps of one service
 SWAP_JITTER_S = 10.0   # one update reaches every open session at once: their new starts are spread
 MRTR_TRIES = 3       # a modern child's state-only input_required, retried with its requestState at most this often
+M_CALLER_SESSION = "brunna/caller-session"   # part of the service contract (docs/service-authors.md)
 MAX_DESCRIPTION = 4000
 MAX_SCHEMA = 64 << 10
 SERVER = names.current("cli")   # the name brunna mcp is registered under (a client prefixes tool names with it)
@@ -120,6 +121,14 @@ class Services:
         import service_tasks
         self.tasks = service_tasks.Tasks(project, self)
         self.tasks.record = self._record
+        import runtime_ports
+        self.session = runtime_ports.SessionAbove()   # which session calls, asked at each call (a /clear changes it)
+
+    def _session(self) -> str | None:
+        try:
+            return self.session.id()
+        except Exception:   # noqa: BLE001 (a session that can't be told is none: never in the way of the call)
+            return None
 
     def lock_for(self, name: str) -> threading.Lock:
         with self.lock:
@@ -707,21 +716,22 @@ class Services:
         elif getattr(child, "kind", None) == "installed":
             self._maybe_swap(name, child)   # a newer commit: the swap starts beside this call, which goes on here
         started = time.monotonic()
+        session = self._session()
         tasks = child.serves_tasks()
         res_ = self.tasks.reserve(held=not tasks)
         if res_ is not None and not tasks:
-            return self._held(name, own, served, child, args, client, once, res_, started)
+            return self._held(name, own, served, child, args, client, once, res_, started, session)
         ok = False
         made = None
         try:
             try:
-                res = call_tool(child, name, own, args, client, tasks=res_ is not None)
+                res = call_tool(child, name, own, args, client, tasks=res_ is not None, session=session)
             except mcp_relay.Draining:   # swapped since it was looked up: once more, to the one that took its place
                 route, child = self._lookup(served)
                 if route is None or child is None:
                     return _error(_("{tool} is no longer served", tool=served))
                 declare = res_ is not None and child.serves_tasks()
-                res = call_tool(child, name, route[1], args, client, tasks=declare)
+                res = call_tool(child, name, route[1], args, client, tasks=declare, session=session)
             if res.get("resultType") == "task" and res_ is not None:
                 made = self.tasks.adopt(res_, name, own, child, res, started)
                 if made is None:
@@ -738,7 +748,7 @@ class Services:
                 self._record(name, own, time.monotonic() - started, ok)
         return self.filtered(name, res)
 
-    def _held(self, name, own, served, child, args, client, once, res_, started):
+    def _held(self, name, own, served, child, args, client, once, res_, started, session):
         """A call to a service without tasks, with a TASK_SLOTS place: run on a thread of its own, answered inline if
         it ends within TASK_AFTER_S, else as a held task (its call going on to TASK_MAX_S)."""
         import mcp_relay
@@ -755,13 +765,14 @@ class Services:
             result, why, reason = None, None, None
             try:
                 try:
-                    result = call_tool(child, name, own, args, Hook(), limit=service_tasks.TASK_MAX_S, abort=t.abort)
+                    result = call_tool(child, name, own, args, Hook(), limit=service_tasks.TASK_MAX_S, abort=t.abort,
+                                       session=session)
                 except mcp_relay.Draining:
                     route, again = self._lookup(served)
                     if route is None or again is None:
                         raise mcp_relay.Stopped(_("{tool} is no longer served", tool=served)) from None
                     result = call_tool(again, name, route[1], args, Hook(), limit=service_tasks.TASK_MAX_S,
-                                       abort=t.abort)
+                                       abort=t.abort, session=session)
                 result = self.filtered(name, result)
             except mcp_relay.Cancelled:
                 why, reason = _("the call was cancelled"), "cancelled"
@@ -836,12 +847,15 @@ def asked_for(asks) -> str:
 
 
 def call_tool(child, service: str, own: str, args: dict, client=None, tasks: bool = False,
-              limit: float = CALL_S, abort=None) -> dict:
+              limit: float = CALL_S, abort=None, session: str | None = None) -> dict:
     """One tools/call on child, within limit: a modern child's state-only input_required retried with its
     requestState (at most MRTR_TRIES), one asking for input ended as a tool error; the result as the child gave it.
-    With tasks the call declares the tasks extension and a CreateTaskResult (resultType task) comes back as it is."""
+    With tasks the call declares the tasks extension and a CreateTaskResult (resultType task) comes back as it is.
+    session: the calling session's id, in the call's _meta (both eras); absent when it isn't known."""
     end = time.monotonic() + limit
     params = {"name": own, "arguments": args}
+    if session:
+        params["_meta"] = {M_CALLER_SESSION: session}
     for attempt in range(MRTR_TRIES + 1):
         res = child.request("tools/call", params, max(0.1, end - time.monotonic()),
                             while_waiting=(lambda c, rid: client.between(c, rid)) if client else None, tasks=tasks,
