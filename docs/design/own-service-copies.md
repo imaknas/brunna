@@ -1,8 +1,14 @@
 # A project's own service, run from a prepared copy
 
-Status: r1, 12-26, design. Nothing built. The owner decided the direction on 12-26: a new version of a project's own
-service is taken up only once its setup has passed; a failing one leaves the version before in place and the project is
-told.
+Status: r2, 12-26, built (`bin/service_copies.py`); off until a project sets it. The owner decided the direction on
+12-26: a new version of a project's own service is taken up only once its setup has passed; a failing one leaves the
+version before in place and the project is told.
+
+> r2 follows r1's blind review. Blocking in r1: the copies lay where every sandboxed project could read them; a copy still
+> in use could be taken for a stopped run's and removed; raising the interface took the service away from everyone until
+> the next copy. Also changed: the main branch, not HEAD; holds of their own; the live folder and a copy of the same
+> commit are two versions; a killed preparer's setup keeps the lock; low disk isn't the version's failure; no relay
+> starts a preparation.
 
 ## What went wrong
 
@@ -32,69 +38,56 @@ where the live folder is.
 
 It is in the registry, not the manifest: it says how the owner's own project is run here, nothing an installer of the
 service needs. It is no security field: the project's code already runs with the owner's rights from its live folder,
-and `setup` is that same project's committed command. Without it, everything is as today. A sandboxed project's
-`copies` is refused by the registry check with the reason (its setup would have to run in its sandbox and write
-outside its folder; no such service exists).
+and `setup` is that same project's committed command. Without it, everything is as before. On a sandboxed project the
+registry refuses it (its setup would have to write outside its folders; no such service exists).
 
-**What the service is told.** `BRUNNA_SERVICE_FOLDER`: the project's live folder, set for every own service, copy or
-not (setup too). Settings, keys and data are found there. A service sets `copies` only once its committed code reads
-that variable for all of them.
+**What the service is told.** `BRUNNA_SERVICE_FOLDER`: the project's live folder, set for every own service, copy or not
+(its setup too). Settings, keys and data are found there; when the variable is absent (a session opened before the
+platform knew it) the service uses its own folder, as before. A project sets `copies` only once its committed code does
+this for everything it reads or keeps outside git.
 
-**Where.** `~/.local/share/brunna/service-copies/<name>/` (`hubconf`, a setting can move it; not under `.state`, which
-is backed up: a copy can always be made again). In it: `<commit>/` (the code and what setup made), `inuse/<commit>`
-(shared locks, as installed code has), `current.json` `{commit, at}`, `failed.json` `{commit, why, at, tries, told}`,
-`build.lock`, `build.log`.
+**Where.** `<services_root>/.copies/<name>/`: the services root is denied to every sandbox already, and nothing in it is
+backed up unless listed. In it `<commit>/`, `ready/<commit>` (written last: only a commit named here is a finished copy),
+`inuse/<commit>` (shared locks), `current.json` `{commit, previous, at}`, `failed.json`, `build.lock`, `build.log`.
 
-**Preparing a version**: `brunna service prepare <name>` (platform code, `bin/service_copies.py`):
+**Preparing** (`service_copies.prepare`; `brunna service prepare <name>`):
 
-1. Takes `build.lock` without waiting; held: exits, the holder finishes and then looks at HEAD again.
-2. Reads the live folder's HEAD through `project_git` (`rev`). It is `current`, or it failed and isn't due: done.
-3. Refuses under 10 GB free (counted as a failure).
-4. Exports that commit (`project_git` `export`) into `<commit>/`, at its final path, since a virtual environment holds
-   absolute paths. A folder with no `current` naming it, left by a stopped run, is removed first.
-5. Reads the manifest **from the copy** and checks it: name and interface as the registry says.
-6. Runs its `setup` commands in the copy, with the environment the service itself gets (`service_index.platform_env`),
-   its own process group, 30 minutes in all; output to `build.log`.
-7. Makes the exported files and folders read-only. What setup made is left alone (a package installer may hard-link
-   its cache there). A service that would write its data next to its code fails visibly instead of losing it later.
-8. Starts the MCP server once from the copy and completes the handshake within `START_S`, then stops it.
-9. Writes `current.json` in one step (a temporary file renamed), removes `failed.json`.
-10. Removes copies that are neither current, nor the one before, nor held.
+1. `build.lock`, without waiting; held: the holder looks at the main branch again when it is done. The setup inherits the
+   descriptor, so a preparer killed outright leaves the lock held until its setup has ended.
+2. The commit of the project's main branch (`project_git` `rev --base`), whatever is checked out. A finished copy of it
+   is used again; one that failed waits until it is due.
+3. Under 10 GB free nothing is made: said as the platform's problem (the job fails), not counted against the version.
+4. The commit is exported to its final path (a virtual environment holds absolute paths), its manifest checked. An
+   interface other than the registry's `v` waits for the registry; the copy in use goes on at its own interface.
+5. Its `setup` commands, with the environment the service gets and nothing of the caller's, 30 minutes in all, each in a
+   process group killed at its end.
+6. The exported files and their folders are made read-only; what setup made isn't touched. A service that writes next to
+   its code fails visibly instead of losing it with the copy.
+7. Its MCP server is started twice, once with a minute (nothing of a new environment is in the disk's cache), once within
+   the time a session gives it.
+8. `ready/<commit>`, then `current.json`; then copies that are neither current, nor the one before, nor held are removed.
 
-**Failing** at any of 3 to 8: the copy is removed, `failed.json` is written, `current` is untouched, and the project
-gets one `request` per commit with the step and the end of the log. The nightly-length causes (network, disk) are given
-another go: at most 3 tries for one commit, an hour apart; then not until HEAD moves or somebody runs `prepare --again`.
+**Failing** in 4 to 7: the copy is removed, the current one stays, and the project gets one `request` per commit with the
+end of the log. Tried again hourly up to three times, then daily, or at once with `--again`; `brunna service list` shows it.
 
-**When.** The one command, started detached from three places, so that none has to be reliable:
-- `merge-branch`, after main moved, for a project whose service has `copies`;
-- a relay whose timer reads a HEAD that is not `current` (it reads it every minute already for a draining service);
-- a platform job `brunna/service-copies` every 15 minutes, for a commit made another way with no session open.
+**When.** `merge-branch` starts it in a process of its own after main moved (never from inside a sandbox). The platform
+job `brunna/service-copies`, every 15 minutes in the background, takes the rest, and removes the copies of a project that
+no longer wants them. An open session's relay starts nothing: it reads `current.json` once a minute.
 
-**Running.** `service_index.services()` gives such a service `cwd` = its current copy, and takes its words, tools'
-interface and `drain` from the copy's manifest. The relay's version of it is `current`'s commit, never HEAD, so a swap
-happens when a copy is ready and not before. Its child holds the copy (`hold`), as an installed one's does;
-`brunna service run` holds it for as long as the command runs. No copy ready yet (the first time, or the first one
-failed): the live folder, as today, and `brunna service list` says so.
+**Running.** The service's folder, words, interface and `drain` come from the current copy. The relay's version of it is
+the copy's, so a session moves when a copy is ready and not before; from the live folder to the copy of the same commit
+too. A server and a CLI run hold their copy. No copy yet: the live folder, as before, and `service list` says so.
 
-**Uncommitted work** in the live folder no longer reaches consumers. That is wanted; `brunna service check` in the live
-folder is how an author tries it.
+## What changes for the project
 
-## What a service promises when it sets `copies`
-
-In `docs/service-authors.md`: everything it reads or keeps outside git is found through `BRUNNA_SERVICE_FOLDER`; nothing
-is written next to its code; `setup` needs no key and no question answered; two versions may run at once on the same
-data (already promised by `drain`).
-
-## Tests
-
-A fixture project with a lock-like file its setup turns into an environment: the new version served only once prepared;
-a failing setup keeps the old one, one letter; a server that doesn't start counts as a failure; two `prepare` at once
-make one copy; a run killed in setup leaves nothing taken for ready; a held copy isn't removed; the variable names the
-live folder; without `copies` nothing changes; no copy yet runs live; a sandboxed project is refused; the current
-version's manifest decides the words.
+- Uncommitted work and other branches no longer reach consumers.
+- In a copy there is no git repo, and the working folder isn't the project's: `brunna send` needs `--from`, and `brunna
+  complete` or `cap-run` must be run from `BRUNNA_SERVICE_FOLDER`.
+- Sessions opened before the platform had this go on as before until they are restarted.
+- A new version is served some time after its merge: as long as its setup and two starts take.
 
 ## Order
 
-1. Build, with `copies` off everywhere.
+1. Built, `copies` off everywhere.
 2. The project that asked reads `BRUNNA_SERVICE_FOLDER`, then sets `copies: true` by manifest.update.
 3. The other own service when its project wants it.

@@ -285,6 +285,14 @@ jobs:
   max_attempts_per_day: 1
   run: bin/py bin/service-cmd.py update --all
   found_exit: true
+# a project's own service that runs from prepared copies (docs/design/own-service-copies.md): a merged version not yet
+# prepared (merge-branch starts it at once; this catches the rest), a failed one tried again, copies nobody uses removed
+- name: service-copies
+  every: 15m
+  cwd: hub
+  background: true
+  timeout: 90m
+  run: bin/py bin/service_copies.py --all
 # merged, clean worktrees: idle ≥ 2 days, delete rebuildable dependencies; removed only at ≥ 14 days with nobody using
 # them (branch kept)
 - name: prune-worktrees

@@ -3,7 +3,8 @@
   installed   every installed service (bin/installed_services.py): runs in its own sandbox
   project     a registered project of the owner's whose entry provides {contract: service, v: <major>} and whose
               working tree holds a valid brunna-service.yaml: runs in its workspace, with the owner's rights when the
-              project is unsandboxed, in the project's own sandbox when it is (step 3b)
+              project is unsandboxed, in the project's own sandbox when it is (step 3b). One whose provides says
+              copies: true runs from its prepared copy instead (service_copies.py), once there is one
 
 A consumer may call a service when its entry consumes {contract: service, from: <service>, v: <major>} at the service's
 current interface major and it is among the service's callers (not set: every registered project, never another
@@ -47,6 +48,8 @@ class Service:
     blocked: str | None = None   # why it doesn't run: withdrawn as unsafe (service_withdrawn.blocks); never served
     drain: bool = False          # its MCP server takes notifications/brunna/drain (manifest v3, step 11), as this
                                  # version's own manifest says
+    folder: pathlib.Path | None = None   # a project's: its live folder (cwd is a prepared copy's when copy is set)
+    copy: str | None = None      # the commit of the prepared copy it runs from
 
     def cli_words(self) -> list[str]:
         return shlex.split(self.cli)
@@ -66,27 +69,45 @@ def _installed_drain(code: pathlib.Path) -> bool:
     return not errs and drain_of(m)
 
 
-def _kind1(name: str, doc: dict) -> Service | None:
+def declared(doc: dict) -> dict | None:
+    """The provides item of a registry entry that offers a service."""
+    return next((p for p in doc.get("provides") or [] if isinstance(p, dict) and p.get("contract") == CONTRACT), None)
+
+
+def of_folder(name: str, doc: dict, folder: pathlib.Path, ws: pathlib.Path, copy: str | None = None) -> Service | None:
+    """The project's service as the manifest in folder says it (its live folder, or the prepared copy of a commit)."""
     import service_manifest
-    if "__" in name:
-        return None   # a name holding __ wouldn't split from its tools' names
-    declared = [p for p in doc.get("provides") or [] if isinstance(p, dict) and p.get("contract") == CONTRACT]
-    if not declared:
-        return None
-    ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
-    if not ws or not ws.is_dir():
-        return None
-    m, errs = service_manifest.check(ws)
+    m, errs = service_manifest.check(folder)
     if errs or not isinstance(m, dict) or m.get("name") != name:
         return None
-    if str(declared[0].get("v")) != str(m.get("interface")):
-        return None   # what the registry says it provides must be what its manifest says it is
     try:
         words = shlex.split(m["mcp"]["run"])
     except ValueError:
         return None
-    return Service(name, "project", m["interface"], m["what"], words, ws, doc.get("callers"), _sandboxed(doc),
-                   m["cli"]["run"], drain=drain_of(m))
+    return Service(name, "project", m["interface"], m["what"], words, folder, doc.get("callers"), _sandboxed(doc),
+                   m["cli"]["run"], drain=drain_of(m), folder=ws, copy=copy)
+
+
+def _kind1(name: str, doc: dict) -> Service | None:
+    if "__" in name:
+        return None   # a name holding __ wouldn't split from its tools' names
+    offer = declared(doc)
+    if not offer:
+        return None
+    ws = hubconf.path((doc.get("paths") or {}).get("workspace"))
+    if not ws or not ws.is_dir():
+        return None
+    import service_copies
+    if (got := service_copies.current(name, doc)):
+        # at the interface its own manifest says: the registry's is matched when a copy is prepared, so raising it
+        # doesn't take the copy in use away before the next one is ready
+        commit, folder = got
+        if (s := of_folder(name, doc, folder, ws, commit)):
+            return s
+    s = of_folder(name, doc, ws, ws)
+    if s is None or str(offer.get("v")) != str(s.interface):
+        return None   # what the registry says it provides must be what its manifest says it is
+    return s
 
 
 def _sandboxed(doc: dict) -> bool:
@@ -184,7 +205,7 @@ def launch(s: Service, caller: str, words: list[str], session: str | None = None
     if s.kind == "installed":
         return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--installed", s.name, "--phase", "run",
                  "--caller", caller, *(["--caller-session", session] if session else []), "--cwd", str(s.cwd), "--", *words], s.cwd, platform_env())
-    env = {**platform_env(), svc.CALLER_ENV: caller, **({svc.CALLER_SESSION_ENV: session} if session else {})}
+    env = {**platform_env(), svc.CALLER_ENV: caller, svc.FOLDER_ENV: str(s.folder or s.cwd), **({svc.CALLER_SESSION_ENV: session} if session else {})}
     if s.sandboxed:
         return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--project", s.name, "--cwd", str(s.cwd),
                  "--", *words], s.cwd, env)

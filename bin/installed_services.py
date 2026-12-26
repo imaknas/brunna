@@ -59,6 +59,9 @@ IDEA = re.compile(r"idea-[0-9]+\Z")
 STATE_ENV = names.ENV_NEW + "SERVICE_STATE"
 CALLER_ENV = names.ENV_NEW + "CALLER"
 CALLER_SESSION_ENV = names.ENV_NEW + "CALLER_SESSION"   # a CLI run's calling session; an MCP call's is in its _meta
+# a project's own service: the project's live folder, where its settings, keys and data are (its code may be a prepared
+# copy elsewhere: service_copies.py, docs/design/own-service-copies.md)
+FOLDER_ENV = names.ENV_NEW + "SERVICE_FOLDER"
 CALLER_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
 
 
@@ -191,19 +194,20 @@ def own_folder(d: pathlib.Path, base: pathlib.Path, make: bool = True) -> str | 
     return None
 
 
-def hold(name: str, commit: str) -> int | None:
+def hold(name: str, commit: str, base: pathlib.Path | None = None) -> int | None:
     """A shared lock on this commit's code for as long as the descriptor is open (a service's server, kept by brunna
     mcp for the whole session): an update removes only code nobody holds (unused). None when it can't be taken (the
-    code is then kept by previous alone, as before)."""
+    code is then kept by previous alone, as before). base: the folder holding inuse/, when it isn't an installed
+    service's (service_copies)."""
     import fcntl
     import os
     if not COMMIT.match(commit or ""):
         return None
-    f = folders(name)
-    if own_folder(f["base"] / "inuse", f["base"]):
+    base = base or folders(name)["base"]
+    if own_folder(base / "inuse", base):
         return None
     try:
-        fd = os.open(f["base"] / "inuse" / commit, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        fd = os.open(base / "inuse" / commit, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     except OSError:
         return None
     try:
@@ -214,11 +218,11 @@ def hold(name: str, commit: str) -> int | None:
     return fd
 
 
-def unused(name: str, commit: str) -> bool:
+def unused(name: str, commit: str, base: pathlib.Path | None = None) -> bool:
     """Whether no running server holds this commit's code (hold), so an update may remove it."""
     import fcntl
     import os
-    p = folders(name)["base"] / "inuse" / commit
+    p = (base or folders(name)["base"]) / "inuse" / commit
     try:
         fd = os.open(p, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:

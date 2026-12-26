@@ -310,5 +310,7 @@
  "tests.{tier}: {field}: {why}": "tests.{tier}:{field}:{why}",
  "tests.{tier}: writes: {folder} holds the harness file {file}": "tests.{tier}:writes:{folder} 裡有 harness 檔案 {file}",
  "runtime_preset.{key} is the text asked of the owner": "runtime_preset.{key} 是要問使用者的文字",
- "agent job {job} declares no allow:, and this runtime has nothing else to hold it to: it doesn't run until it does": "agent job {job} 沒有宣告 allow:,而這個 runtime 沒有別的東西能限制它,所以宣告之前不會執行"
+ "agent job {job} declares no allow:, and this runtime has nothing else to hold it to: it doesn't run until it does": "agent job {job} 沒有宣告 allow:,而這個 runtime 沒有別的東西能限制它,所以宣告之前不會執行",
+ "{key}[{i}]: copies is true or false, on a service": "{key}[{i}]:copies 只能是 true 或 false,而且只用在 service",
+ "{key}[{i}]: a sandboxed project's service can't run from prepared copies (its setup would have to write outside its own folders)": "{key}[{i}]:沙盒專案的服務不能從副本執行(它的 setup 得寫到自己資料夾以外)"
 }

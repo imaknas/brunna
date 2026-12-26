@@ -162,7 +162,8 @@ class Services:
     def _child(self, s):
         import mcp_relay
         import service_index
-        if s.kind == "project" and s.drain:   # read before it starts: a commit in between is a newer version
+        copy = getattr(s, "copy", None)
+        if s.kind == "project" and s.drain and not copy:   # read before it starts: a commit in between is a newer version
             head = self._head(s.name, START_READ_S)
             if head:
                 self.heads[s.name] = head
@@ -174,6 +175,10 @@ class Services:
             import installed_services
             child.commit = child.version = pathlib.Path(s.cwd).name
             child.held = installed_services.hold(s.name, child.commit)
+        elif copy:   # no commit recorded: that is an installed one's, asked of the withdrawals at every call
+            import service_copies
+            child.version = service_copies.version_of(copy)
+            child.held = service_copies.hold(s.name, copy)
         else:
             child.version = self.heads.get(s.name)
         child.era_file = era_file(s.name, child.version)
@@ -342,7 +347,7 @@ class Services:
         for name, child in running.items():
             if not getattr(child, "drains", False):
                 continue
-            if getattr(child, "kind", None) == "project":   # its HEAD, one read at a time
+            if getattr(child, "kind", None) == "project" and not self._copy_version(name):   # its HEAD, one read at a time
                 head = self._head(name)
                 if not head:
                     continue
@@ -516,7 +521,17 @@ class Services:
         if getattr(child, "kind", None) == "installed":
             e = svc_entries().get(name)
             return e.get("commit") if e else None
-        return self.heads.get(name)
+        return self._copy_version(name) or self.heads.get(name)
+
+    def _copy_version(self, name: str) -> str | None:
+        """The prepared copy a project's own service runs from now, as a version (never equal to a live folder's HEAD, so
+        a session moves from the folder to the copy of the same commit too); None: it runs from its live folder."""
+        import service_copies
+        try:
+            got = service_copies.current(name, (self._index() or {}).get(name) or {})
+        except Exception:   # noqa: BLE001 (one that can't be read moves nothing)
+            return None
+        return service_copies.version_of(got[0]) if got else None
 
     def _maybe_swap(self, name: str, child) -> None:
         """Start the swap on a thread when the running child drains and its service has moved on; never waits."""

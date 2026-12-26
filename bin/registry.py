@@ -28,7 +28,9 @@ schema v1 (contracts/project.v1.md has the full description):
                             templates/rules/conventional-commits.md. Not set = no check
   mailbox: {escalate: true}   # and wake: false: a letter never wakes or is routed to this project's sessions (owner-only, PLATFORM_OWNED_NESTED)
   publishes: [{kind, path, contract, v}]
-  provides:  [{contract, v, schema}]           schema relative to workspace
+  provides:  [{contract, v, schema}]           schema relative to workspace; a service's is {contract: service, v,
+                                  copies?}: copies: true runs it from a prepared copy of the merged version, its
+                                  setup passed (docs/design/own-service-copies.md)
   services:  [{name, run, label?, keepalive?, interval_s?, throttle_s?, env?, cwd?, log?, expose?}]
                                   (bin/render-services.py). A name and a label are letters, digits, . _ -, unique in the
                                   registry whatever their case, and never one of the platform's own. A sandboxed project
@@ -1002,6 +1004,12 @@ def list_problems(doc: dict) -> list[str]:
                 [f for f in ("v",) if isinstance(item.get(f), (dict, list))]
             if bad:
                 errs.append(_("{key}[{i}]: {fields} must be text", key=key, i=i, fields=", ".join(bad)))
+            if key == "provides" and isinstance(item, dict) and "copies" in item:   # docs/design/own-service-copies.md
+                if item.get("contract") != SERVICE_CONTRACT or not isinstance(item["copies"], bool):
+                    errs.append(_("{key}[{i}]: copies is true or false, on a service", key=key, i=i))
+                elif item["copies"] and (doc.get("enforce") if isinstance(doc.get("enforce"), dict) else {}).get("sandbox") is True:
+                    errs.append(_("{key}[{i}]: a sandboxed project's service can't run from prepared copies (its setup "
+                                  "would have to write outside its own folders)", key=key, i=i))
     return errs
 
 

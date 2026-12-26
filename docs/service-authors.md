@@ -125,6 +125,20 @@ the notice. `brunna service check` sends it to an idle server, which must exit w
 v0.27.0 refuses a `v: 3` manifest. The schema is
 [contracts/service-manifest.v3.schema.json](../contracts/service-manifest.v3.schema.json).
 
+### Your own project's service on your own machine
+
+A registered project's own service runs from the project's live folder. When a merge changes its packages, the platform
+can run `setup` first: set `copies: true` on the service's `provides` item in the registry entry, and each version of the
+main branch is prepared in a copy of its own (exported, `setup` run, the server started once) and served only when all
+that passed; until then, and when it fails, the version before goes on. Before you set it:
+
+- find everything outside git (settings, `.env`, databases, uploads) through `BRUNNA_SERVICE_FOLDER`, the project's live
+  folder, and fall back to your own folder when it isn't set;
+- write nothing next to your code: a copy's code is read-only, and the copy goes when newer ones have taken its place;
+- `setup` needs no key and asks nothing; name the project in `brunna send --from`, since a copy is no project's folder.
+
+`brunna service prepare <name>` prepares the merged version now; `--again` tries a failed one again.
+
 ## Start and check
 
 ```bash

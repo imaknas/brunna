@@ -1213,10 +1213,17 @@ def op_head(ws: str) -> int:
     return emit({"branch": b.stdout.strip() if b.returncode == 0 else None, "dirty": bool(s.stdout.strip())})
 
 
-def op_rev(ws: str) -> int:
+def op_rev(ws: str, *flags: str) -> int:
     """JSON {commit}: the commit HEAD names (a project's own service's version, docs/design/service-ecosystem.md step
-    11); a git that fails is an error, never a version."""
-    r = git(ws, "rev-parse", "--verify", "-q", "HEAD")
+    11), or with --base its main branch's, whatever is checked out (own-service-copies.md); a git that fails is an
+    error, never a version."""
+    ref = "HEAD"
+    if flags == ("--base",):
+        if not (base := base_branch(ws)):
+            sys.stderr.write("rev: no main or master branch\n")
+            return 1
+        ref = f"refs/heads/{base}"
+    r = git(ws, "rev-parse", "--verify", "-q", ref)
     if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", r.stdout.strip()):
         sys.stderr.write(f"git rev-parse: {r.stderr.strip()[-300:]}\n")
         return 1

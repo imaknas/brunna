@@ -54,7 +54,7 @@
     "commits": {"enum": ["conventional"], "description": "commit titles follow Conventional Commits, checked by the merge gate; absent = not checked"},
     "mailbox": {"type": "object", "properties": {"escalate": {"type": "boolean"}, "wake": {"type": "boolean", "description": "false: a letter never wakes or is routed to this project's sessions (docs/design/mailbox-session-first.md). Owner-only: manifest.update can't change it. Default on"}}},
     "publishes": {"type": "array", "items": {"type": "object", "required": ["kind", "path"]}},
-    "provides": {"type": "array", "items": {"type": "object", "required": ["contract"], "if": {"properties": {"contract": {"const": "service"}}, "required": ["contract"]}, "then": {"required": ["contract", "v"]}, "else": {"required": ["contract", "v", "schema"]}}},
+    "provides": {"type": "array", "items": {"type": "object", "required": ["contract"], "properties": {"copies": {"type": "boolean", "description": "a service run from a prepared copy of the merged version (docs/design/own-service-copies.md)"}}, "if": {"properties": {"contract": {"const": "service"}}, "required": ["contract"]}, "then": {"required": ["contract", "v"]}, "else": {"required": ["contract", "v", "schema"]}}},
     "consumes": {"type": "array", "items": {"type": "object", "required": ["contract"], "if": {"properties": {"contract": {"const": "service"}}, "required": ["contract"]}, "then": {"required": ["contract", "from", "v"]}, "else": {"required": ["contract", "v", "copy"]}}},
     "services": {"type": "array", "items": {"type": "object", "required": ["name", "run"]}},
     "jobs": {"type": "array", "items": {"type": "object", "required": ["name"], "properties": {

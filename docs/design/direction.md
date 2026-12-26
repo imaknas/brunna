@@ -656,6 +656,10 @@ Built: steps 0–2 and step 4, the waiting report. Left:
 
 ### 8. Services: brunna as the centre of an ecosystem (`service-ecosystem.md`)
 
+A project's own service run from a prepared copy, a new version served only once its setup passed
+(`own-service-copies.md`; the owner, 12-26): built 12-26, off until a project sets `copies: true`. Left: the project that
+asked reads `BRUNNA_SERVICE_FOLDER` and turns it on; the other own service when its project wants it.
+
 Decided with the owner 11-28: projects can be services other projects call (a CLI and an MCP server plus a committed
 `brunna-service.yaml`); others can install them (`brunna service add`) and make their own; calls go through the
 platform's MCP server as the service, never as letters between agents; Principal Handoff is how a service asks the
