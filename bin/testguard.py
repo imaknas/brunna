@@ -34,6 +34,7 @@ import plistlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,28 @@ TREE = pathlib.Path(__file__).resolve().parents[1]
 MARK = "TEST_GUARD"   # set for a guarded run's child (bin/run-tests sets TEST_RUNNER): its own imports start nothing again
 TIER_VARS = ("TEST_DURATIONS", "TEST_FLAKY")   # bin/run-tests' files, given by the tier's run line
 TIER_PLATFORM_VARS = ("TIER_CACHE", "TIER_TREE", "TEST_CALLER")   # the runner's, through names (both spellings)
+
+
+def contents(folder: pathlib.Path, most: int = 8) -> str:
+    """What a left temp folder holds and when it was made and last changed: its random name says nothing about whose it
+    is. Never raises: whatever left it may still be writing or removing it."""
+    try:
+        st = folder.lstat()
+        made = getattr(st, "st_birthtime", st.st_mtime)
+        when = f"made {time.strftime('%H:%M:%S', time.localtime(made))}, changed {time.strftime('%H:%M:%S', time.localtime(st.st_mtime))}"
+        if not stat.S_ISDIR(st.st_mode):
+            return f" (a file, {when})"
+        inside = []
+        for root, dirs, files in os.walk(folder):   # follows no links; an unreadable folder is passed over
+            rel = pathlib.Path(root).relative_to(folder)
+            inside += [str(rel / f) for f in sorted(files)] + ([] if dirs or files else [f"{rel}/"])
+            dirs.sort()
+            if len(inside) > most:
+                break
+        held = "empty" if inside == ["./"] else ", ".join(inside[:most]) + (", …" if len(inside) > most else "")
+        return f" ({when}; holds: {held})"
+    except OSError as e:
+        return f" (gone or unreadable: {e.strerror or e})"
 
 
 class Guard:
@@ -106,7 +129,7 @@ class Guard:
         try:
             out = [f"HOME: {p.relative_to(self.home)}" for p in self.home.rglob("*") if not p.is_dir()]
             out += [f"private temp: {p.name}" for p in (self.secrets / "tmp").glob("*")]
-            out += [f"temp folder: {p.name}" for p in sorted(self.tmp.iterdir())]
+            out += [f"temp folder: {p.name}{contents(p)}" for p in sorted(self.tmp.iterdir())]
         except OSError as e:
             out = [f"the leak check could not run: {e}"]
         if DARWIN:

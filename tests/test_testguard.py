@@ -12,6 +12,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 import names  # noqa: E402
+import testguard  # noqa: E402
 
 PROBE = '''import os, pathlib, sys, tempfile, unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "bin"))
@@ -98,12 +99,29 @@ class BareRunInWorktree(unittest.TestCase):
 
     def test_a_runner_s_run_is_left_alone(self):
         """bin/run-tests (TEST_RUNNER) and a guarded child set things up themselves: no second run."""
-        import testguard
         env = names.env_set({**os.environ}, "TEST_GUARD", "1")
         r = subprocess.run([sys.executable, "-c", "import sys, testguard; sys.exit(0 if testguard.guarded() else 3)"],
                            env={**env, "PYTHONPATH": str(ROOT / "bin")}, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(testguard.guarded())   # this process: run-tests' or a guard's child, whichever started it
+
+
+class Contents(unittest.TestCase):
+    """A left folder's random name says nothing about the test that made it; what it holds does."""
+
+    def test_says_what_a_left_folder_holds(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            for name in ("empty", "deep/state/x", "many"):
+                (d / name).mkdir(parents=True)
+            (d / "deep" / "state" / "x" / "bus.db").write_text("")
+            for n in range(12):
+                (d / "many" / f"f{n:02}").write_text("")
+            self.assertIn("holds: empty)", testguard.contents(d / "empty"))
+            self.assertRegex(testguard.contents(d / "deep"), r"made \d\d:\d\d:\d\d.*holds: state/x/bus\.db\)")
+            self.assertIn("f07, …)", testguard.contents(d / "many"))
+            self.assertIn("(a file,", testguard.contents(d / "many" / "f00"))
+            self.assertIn("gone", testguard.contents(d / "removed meanwhile"))
 
 
 if __name__ == "__main__":
