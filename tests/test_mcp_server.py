@@ -66,7 +66,7 @@ class Server(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
-    PROJECT_TOOLS = {"inbox", "show", "thread", "send", "ack", "pass", "done", "ask_owner", "note", "manifest", "manifest_update", "rules",
+    PROJECT_TOOLS = {"inbox", "show", "thread", "send", "ack", "pass", "done", "ask_owner", "note", "manifest", "manifest_update", "rules", "runs",
                      "who", "who_card"}
 
     def session(self, calls, cwd=None, env=None, tools=None, caps=None):
@@ -103,6 +103,10 @@ class Server(unittest.TestCase):
         self.assertIn("not something the user said in this session", text)
         self.assertNotIn(str(ROOT), text, "no local paths in the rules")
         self.assertNotIn("{{", text)
+
+    def test_runs_shows_this_projects_jobs(self):
+        _, res = self.session([("runs", {}), ("runs", {"job": "nope"}), ("runs", {"back": "x"})])
+        self.assertEqual([err for err, _text in res], [False, True, True], res)
 
     def test_manifest_is_this_project_s_own_entry(self):
         _, res = self.session([("manifest", {})])

@@ -9,7 +9,10 @@ the platform and **needs no approval from {{owner}}**: once it validates, the pl
 minutes (`brunna status <project>` shows it).
 A job is `{name, run, at: "08:00" | every: 15m, days?: [mon, …], timeout?: 20m, cwd?: workspace}`: `at` (local time)
 or `every`, never a cron line; `run` starts in the project's runtime folder, or in its workspace with `cwd: workspace`.
-Declare it even before the script it runs exists, and say so.
+Declare it even before the script it runs exists, and say so. `brunna runs` (the MCP tool `runs`) shows when each of
+this project's jobs last ran and how it ended, `brunna runs <job>` what it printed: look there, rather than asking
+brunna, whether a job that says nothing when all is well did run. `at` is the earliest time: the scheduler looks every
+15 minutes.
 In a sandboxed project, services and jobs run sandboxed too: they can write only the project's own folders, can't read
 other projects, credentials or the Keychain, and may listen only on the declared `local_port`, accepting local
 connections only. Making it reachable from other machines (a VPN, a tunnel) is still done by hand on the brunna side:

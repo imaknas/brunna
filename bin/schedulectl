@@ -32,6 +32,7 @@ Usage:
                                   default); state = the single-project STATE.md points, index = the cross-project index.md
                                   and the weekly report, consolidate = the cleanup pass
 """
+import contextlib
 import datetime
 import json
 import os
@@ -260,17 +261,36 @@ def cmd_run(name):
     # recorded before it starts: if the state can't be written (a tick holds it), nothing runs twice; taken back if
     # the start fails, so the day's scheduled run isn't lost
     prev = _mark_ran_today(name)
+    rid = recorded_run(name)
     try:
         if hubconf.service_manager() is None:
-            return run_here(name, job, env)
-        start(name, job, env)
+            return run_here(name, job, env, rid)
+        start(name, job, env, rid)
     except BaseException as e:
+        if rid:
+            with contextlib.suppress(Exception):
+                import job_runs
+                job_runs.drop(HUB / ".state", name, rid)
         try:
             edit_state(lambda state: state.pop(name, None) if prev is None else state.__setitem__(name, prev))
         except SystemExit as held:   # the mark stays; say so without hiding why the start failed
             print(_("{name} did not start ({error!r}), and its mark as run today could not be taken back: {why}",
                     name=name, error=e, why=held), file=sys.stderr)
         raise
+    if rid:
+        with contextlib.suppress(Exception):
+            import job_runs
+            job_runs.replaced(HUB / ".state", name, rid)
+
+
+def recorded_run(name) -> str | None:
+    """The run in the project's own record of its jobs (bin/job_runs.py); scheduler.record_run writes its end."""
+    try:
+        import job_runs
+        return job_runs.begin(HUB / ".state", name, job_log(name), by="hand")
+    except Exception as e:   # the run itself matters more than its record
+        print(_("{name}: its run could not be recorded ({error!r})", name=name, error=e), file=sys.stderr)
+        return None
 
 
 def job_log(name):
@@ -285,7 +305,7 @@ def after_run(job) -> str:
     return _("today's schedule won't run it again")
 
 
-def run_here(name, job, env) -> int:
+def run_here(name, job, env, rid=None) -> int:
     """No service manager (a container, macOS with --no-launchd): run the job in this terminal, the way the scheduler
     would (its login shell, its environment), showing the output and appending it to the job's log too. Returns the
     job's exit code."""
@@ -300,7 +320,7 @@ def run_here(name, job, env) -> int:
             f.write(line)
         code = p.wait()
     sched = scheduler_module()
-    sched.record_run(name, code)   # clears or sets its failing mark, as a scheduled run's would
+    sched.record_run(name, code, rid)   # clears or sets its failing mark, as a scheduled run's would
     if code and sched.completed(job, code):   # a check's FOUND: it ran, and what it found was sent
         print(_("{name} finished: problems found and sent (exit {code}); {after}",
                 name=name, code=code, after=after_run(job)))
@@ -309,16 +329,16 @@ def run_here(name, job, env) -> int:
     return code
 
 
-def recorded(name, job) -> str:
+def recorded(name, job, rid=None) -> str:
     """The job's command as a manual run starts it: when it ends, its exit code clears or sets the job's failing mark
     (scheduler.py --record-run), as a scheduled run's would; the job's own exit code is kept."""
     import shlex
-    rec = f'{hubconf.sh_py(HUB / "bin" / "scheduler.py")} --record-run {shlex.quote(name)} "$rc"'
+    rec = f'{hubconf.sh_py(HUB / "bin" / "scheduler.py")} --record-run {shlex.quote(name)} "$rc" {rid or ""}'.rstrip()
     # the job in a subshell: a command that runs `exit` itself still leaves the shell to record it
     return f'(\n{hubconf.job_command(job["command"])}\n)\nrc=$?; {rec} >/dev/null 2>&1; exit "$rc"'
 
 
-def start(name, job, env):
+def start(name, job, env, rid=None):
     uid = subprocess.check_output(["id", "-u"]).decode().strip()
     label = names.unit_label(f"-run-now.{name.replace('/', '.')}")
     log = job_log(name)
@@ -327,14 +347,14 @@ def start(name, job, env):
         subprocess.run(["systemd-run", "--user", "--collect", f"--unit={label}",
                         f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
                         *[f"--setenv={k}={v}" for k, v in env.items()], "/bin/sh", "-lc",
-                        recorded(name, job)], check=True)
+                        recorded(name, job, rid)], check=True)
         print(_("Started {name}; its output goes to {log} ({after})", name=name, log=log, after=after_run(job)))
         return
     plist = hubconf.private_tmp() / f"{label}.plist"   # launchd runs what it says, as the user
     import plistlib
     plist.write_bytes(plistlib.dumps({
         "Label": label,
-        "ProgramArguments": [hubconf.login_shell(), "-lc", recorded(name, job)],
+        "ProgramArguments": [hubconf.login_shell(), "-lc", recorded(name, job, rid)],
         "EnvironmentVariables": env,
         "RunAtLoad": True,
         "StandardOutPath": str(log),

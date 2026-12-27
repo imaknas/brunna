@@ -17,6 +17,7 @@ that agent opens in a project folder can:
 | `who` | Which projects likely know about a question that crosses projects: their own cards, matched by the platform, the owner as a last resort (= `brunna who`; `wait` picks up a late answer) |
 | `who_card` | Declare this project's card for `who`, or decline to be findable (= `brunna who --card/--decline`) |
 | `manifest_update` | Change it: the fields that change, as YAML, sent to the platform as a `manifest.update` (= `brunna send --type manifest.update`); the platform's reply comes by letter |
+| `runs` | When this project's scheduled jobs last ran, how each run ended and what it printed (= `brunna runs`) |
 
 It is the same implementation as the command line `brunna inbox|show|thread|send|ack|pass|done|manifest`
 (`bin/hubbus`). The platform's own runs (mail handlers, agent jobs) get neither `manifest` nor `manifest_update`. On

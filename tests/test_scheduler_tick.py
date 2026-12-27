@@ -54,6 +54,8 @@ class Tick:
             if "hubbus" in str(cmd[1]):
                 self.bus.append({"argv": cmd[2:], "env": kw.get("env")})
             return CP(cmd, 0, "", "")
+        if cmd[0] == "ps":   # process_mark of the run's own process: not a job
+            return CP(cmd, 0, "", "")
         command = cmd[-1]
         self.ran.append({"command": command, "env": kw.get("env")})
         if command.startswith("exit "):

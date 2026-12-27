@@ -742,6 +742,26 @@ def run_bounded(command: str, job_log, minutes: float, env: dict | None = None) 
         return TIMED_OUT
 
 
+def run_begins(name: str, job_log_path: pathlib.Path, minutes: float) -> str | None:
+    """The run in the project's own record of its jobs (bin/job_runs.py); failing to write doesn't affect scheduling."""
+    try:
+        import job_runs
+        return job_runs.begin(RUNS_DIR.parent, name, job_log_path, minutes, proc=process_mark(os.getpid()))
+    except Exception as e:
+        log(f"job '{name}': its run could not be recorded ({e!r})")
+        return None
+
+
+def run_ends(name: str, rid: str | None, code: int, ok: bool) -> None:
+    if rid is None:
+        return
+    try:
+        import job_runs
+        job_runs.end(RUNS_DIR.parent, name, rid, code, ok)
+    except Exception as e:
+        log(f"job '{name}': its run's end could not be recorded ({e!r})")
+
+
 def timeout_of(job: dict) -> float:
     return float(job.get("timeout_minutes") or (BACKGROUND_TIMEOUT_MIN if job.get("background")
                                                 else FOREGROUND_TIMEOUT_MIN))
@@ -772,8 +792,10 @@ def spawn_background(name: str, command: str, job_log_path: pathlib.Path,
         write_json(run_file, rec)
         devnull = os.open(os.devnull, os.O_RDONLY)
         os.dup2(devnull, 0)
+        rid = run_begins(name, job_log_path, minutes)
         with open(job_log_path, "a") as job_log:
             rc = run_bounded(command, job_log, minutes, env)
+        run_ends(name, rid, rc, completed(rec, rc))
         rec.update(exit=rc, finished=datetime.datetime.now().isoformat(timespec="seconds"))
         write_json(run_file, rec)
         log(finished_line(name, rc) if completed(rec, rc) else
@@ -1173,8 +1195,10 @@ def run_job(job: dict, batch: dict | None, state: dict, running: set[str], now: 
         running.add(name)  # jobs with after: on it in the same tick must wait too
         return
     log(f"running job '{name}': {job['command']}")
+    rid = run_begins(name, job_log_path, timeout_of(job))
     with open(job_log_path, "a") as job_log:
         rc = run_bounded(job["command"], job_log, timeout_of(job), env)
+    run_ends(name, rid, rc, completed(job, rc))
     if not completed(job, rc):
         log(f"job '{name}' FAILED (exit {rc}), will retry next tick")
         job_failed(name, rc, f"log:.logs/{job_log_path.name}", job.get("project"), chain, depth)
@@ -1253,21 +1277,22 @@ def tick() -> None:
     alert_broken(broken)
 
 
-def record_run(name: str, code: int) -> None:
+def record_run(name: str, code: int, rid: str | None = None) -> None:
     """A manual run's result (`schedulectl run`, which starts the job outside a tick): it clears or sets the job's
     failing mark as a scheduled run's would, so a job fixed and run by hand doesn't stay "failing" until its next
-    scheduled day (a monthly job: weeks of daily alerts). Only the mark; the day's run mark is schedulectl's. A job
-    that declares found_exit is looked up, so its FOUND counts as completed here too."""
+    scheduled day (a monthly job: weeks of daily alerts), and ends the run's record (rid, job_runs). The day's run mark
+    is schedulectl's. A job that declares found_exit is looked up, so its FOUND counts as completed here too."""
     job = next((j for j in all_jobs()[0] if j.get("name") == name), {}) if code == FOUND else {}
     mark_job(name, not completed(job, code), f"exit {code} (run by hand)")
+    run_ends(name, rid, code, completed(job, code))
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--record-run"] and len(sys.argv) == 4:
+    if sys.argv[1:2] == ["--record-run"] and len(sys.argv) in (4, 5):
         if hubconf.worktree_lookup():
             sys.exit(_("scheduler: {root} is a linked worktree of the hub; nothing recorded", root=hubconf.ROOT))
         try:
-            record_run(sys.argv[2], int(sys.argv[3]))
+            record_run(sys.argv[2], int(sys.argv[3]), *sys.argv[4:])
         except ValueError:
             sys.exit(_("scheduler --record-run <job> <exit code>"))
         sys.exit(0)

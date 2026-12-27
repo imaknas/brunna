@@ -10,8 +10,8 @@ Tools: inbox, show, thread, send, ack, pass, done (same names and meanings as `b
 (ask the owner), note (written into this project's memory notes), manifest (= `brunna manifest`: this project's registry
 entry, read-only; never a confined run's; hubbus takes the project from the folder it runs in, so the server runs
 it only in its project's own folder), manifest_update (a manifest.update letter to the platform from this project,
-as `brunna send --type manifest.update`; never a confined run's: hubbus refuses one there too). Everything is handed to
-bin/hubbus (the same
+as `brunna send --type manifest.update`; never a confined run's: hubbus refuses one there too), runs (= `brunna runs`,
+bin/job_runs.py). The mail is handed to bin/hubbus (the same
 implementation); the server only decides which project: environment variable AGENTHUB_PROJECT > working directory
 (hubbus.project_of: worktrees and .agent-memory count as the main project), the variable only in a folder outside every
 project: named to one project in another's folder, the server serves none (that folder's session would otherwise send,
@@ -578,6 +578,11 @@ TOOLS = [
                                      "test, write letters, declare data, credentials, services, model calls…). With no "
                                      "topic: the topics and when to read each. Read-only.",
      "inputSchema": {"type": "object", "properties": {"topic": _str("the topic's name; leave out for the list")}}},
+    {"name": "runs", "description": "When this project's scheduled jobs (its registry entry's jobs:) last ran, how each "
+                                    "run ended and what it printed. With no job: every job's last run. Read-only.",
+     "inputSchema": {"type": "object", "properties": {
+         "job": _str("the job's name: its last runs, and the newest one's output"),
+         "back": {"type": "integer", "description": "with job: the output of the run this many before the newest"}}}},
 ]
 
 
@@ -1198,6 +1203,15 @@ def rules_answer(args: dict) -> tuple[bool, str]:
     return True, text
 
 
+def runs_answer(project: str, args: dict) -> tuple[bool, str]:
+    """The runs tool: `brunna runs` for this server's project (bin/job_runs.py)."""
+    import job_runs
+    back = args.get("back") or 0
+    if not isinstance(back, int) or isinstance(back, bool):
+        raise BadArgs(_("back must be a whole number"))
+    return job_runs.report(project, _text(args, "job", required=False) or None, back)
+
+
 def run_call(run: Run, name: str, args: dict, check=check_signal) -> tuple[bool, str]:
     """A confined run's call: its file read and checked at start; its project the file's, its folder checked again; its
     tools the file's (ack, pass and open-questions are never among them)."""
@@ -1265,6 +1279,8 @@ def call(project: str | None, why: str, name: str, args: dict, client: "Client |
             return write_note(project, _text(args, "text"))
         if name == "rules":
             return rules_answer(args)
+        if name == "runs":
+            return runs_answer(project, args)
         cmd = mail_args(project, name, args)
     except BadArgs as e:
         return False, _("wrong arguments: {e}", e=e)

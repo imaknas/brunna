@@ -3756,6 +3756,17 @@ def write_views(c) -> None:
     for proj, ws in projects().items():
         if outboxed(proj) and ws.is_dir():
             write_view(c, proj, ws, live)
+            write_job_runs(proj, ws)
+
+
+def write_job_runs(proj: str, ws: pathlib.Path) -> None:
+    """What `brunna runs` shows a sandboxed project of its own scheduled jobs (bin/job_runs.py)."""
+    try:
+        import job_runs
+        job_runs.write_view(proj, ws)
+        log_once(f"job-runs-{proj}", "")
+    except Exception as e:   # never in the way of its mail
+        log_once(f"job-runs-{proj}", _("{project}: cannot write the record of its jobs' runs: {e}", project=proj, e=e))
 
 
 def write_view(c, proj: str, ws: pathlib.Path, live=None) -> None:

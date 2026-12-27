@@ -85,5 +85,6 @@
  "{service} is still working on this after {s} seconds; it goes on as the task {id}. Its result: task_result with task_id {id} (it waits up to {w} seconds); its state: task_status; to stop it: task_cancel.": "{service} 過了 {s} 秒還在處理，所以這個呼叫改成在背景繼續，成為 task {id}。要拿結果，用 task_result 並帶 task_id {id}(它最多等 {w} 秒);要看狀態用 task_status;要停掉用 task_cancel。",
  "no task {id} in this project": "這個專案沒有 task {id}",
  "the task {id} couldn't be cancelled": "task {id} 沒能取消",
- "too many task_result calls waiting at once; try again when one has finished": "同時在等的 task_result 太多了;等其中一個結束後再試"
+ "too many task_result calls waiting at once; try again when one has finished": "同時在等的 task_result 太多了;等其中一個結束後再試",
+ "back must be a whole number": "back 必須是整數"
 }
