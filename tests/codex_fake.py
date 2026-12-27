@@ -88,7 +88,7 @@ if args[:1] == ["exec"]:
             "text": conf.get("agents_text", "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nThe previously provided AGENTS.md "
                                             "instructions no longer apply.\n</INSTRUCTIONS>")}}]}}}})
     world = {{"top_level_tools": {{"functions": "a", "functions.exec": "b", "functions.wait": "c",
-                                  **({{"collaboration": "d"}} if fork else {{}})}}}}
+                                  **({{"collaboration": None}} if fork else {{}})}}}}   # gone from the parent's (measured 12-28)
     lines = [{{"type": "session_meta", "payload": meta}},
              {{"type": "response_item", "payload": tools}}, *said,
              {{"type": "world_state", "payload": {{"full": False, "state": world}} if fork else {{"state": world}}}},

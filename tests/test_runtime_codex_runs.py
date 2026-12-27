@@ -2,6 +2,7 @@
 a run home of each run's own, the tools checked before and after a run, the judgment points and folders Codex may run,
 the login shared by a link; and that with Codex only installed for sessions nothing new happens. A stand-in codex
 (tests/codex_fake.py) and temp folders only: never ~/.codex, the live store or a login."""
+import datetime
 import json
 import os
 import pathlib
@@ -338,6 +339,128 @@ class Shape(Temp):
         self.assertTrue(rx.shape_problems(padded), "context checked after leading blanks (review nit)")
         later = self.items() + [{"type": "additional_tools", "tools": [{"name": "collaboration", "tools": [{"name": "x"}]}]}]
         self.assertTrue(rx.shape_problems(later), "every additional_tools item, not the first (review S2)")
+
+    def test_a_tool_with_no_switch_that_reaches_nothing_may_be_there_and_no_other(self):
+        def tools(*names):
+            return [{"type": "additional_tools", "tools": [{"name": "functions", "tools": [{"name": n} for n in names]}]}]
+        self.assertEqual(rx.shape_problems(tools("exec", "send_message_to_user_async", "wait")), [])
+        self.assertTrue(rx.shape_problems(tools("exec", "send_message_to_user_async")), "wait is still pinned")
+        self.assertTrue(rx.shape_problems(tools("exec", "wait", "request_user_input")))
+
+
+class Worlds(unittest.TestCase):
+    """world_state's tools in the form to 0.179 (flat) and from 0.180 (tools, exec, exec_helpers), and its deltas."""
+    TOP = {"functions": "a", "functions.exec": "b", "functions.wait": "c"}
+    EXEC = {"Tool: tools.apply_patch": "d", "Tool: tools.clock__curr_time": "e", "Namespace instructions: clock": "f"}
+
+    def new(self, tools=None, reach=None, **more):
+        return {"top_level_tools": {"tools": {**self.TOP, **(tools or {})}, "exec": {**self.EXEC, **(reach or {})},
+                                    "exec_helpers": "g", **more}}
+
+    def test_both_forms_of_the_pinned_tools_pass(self):
+        self.assertEqual(rx.world_problems({"top_level_tools": self.TOP}), [])
+        self.assertEqual(rx.world_problems(self.new()), [])
+        self.assertEqual(rx.world_problems(self.new(reach={"Tool: tools.exec_command": "x"}), shell=True), [])
+        self.assertEqual(rx.world_problems(self.new(reach={"Tool: tools.web__run": "x", "Namespace instructions: web": "y"}),
+                                           web=True), [])
+        self.assertEqual(rx.world_problems({**self.new(), "tools": {"mcp__brunna_run": ""}}, servers=("brunna-run",)), [])
+
+    def test_anything_more_is_a_problem_wherever_it_is_said(self):
+        for what, world in (("top-level", self.new(tools={"collaboration.spawn_agent": "x"})),
+                            ("a command", self.new(reach={"Tool: tools.exec_command": "x"})),
+                            ("a namespace note", self.new(reach={"Namespace instructions: image_gen": "x"})),
+                            ("an entry of no known kind", self.new(reach={"Other: y": "x"})),
+                            ("a part of no known name", self.new(more={"z": "x"})),
+                            ("not an object at all", {"top_level_tools": ["functions.shell"]}),
+                            ("a text", {"top_level_tools": "functions.shell"}),
+                            ("helpers not a hash", {"top_level_tools": {**self.new()["top_level_tools"], "exec_helpers": {"x": "y"}}}),
+                            ("tools not an object", {"top_level_tools": {"tools": "x", "exec": {}}}),
+                            ("deferred", {**self.new(), "tools": {"goals": "x"}}),
+                            ("deferred, unreadable", {**self.new(), "tools": ["goals"]})):
+            with self.subTest(what):
+                self.assertTrue(rx.world_problems(world, servers=("brunna-run",)))
+
+    def test_a_delta_lies_on_what_was_there(self):
+        full = {"full": True, "state": self.new()}
+        worse = {"full": False, "state": {"top_level_tools": {"exec": {"Tool: tools.exec_command": "x"}}}}
+        gone = {"full": False, "state": {"top_level_tools": {"exec": {"Tool: tools.exec_command": None}}}}
+        first, second, third = rx._worlds([full, worse, gone])
+        self.assertEqual(first, third)
+        self.assertTrue(rx.world_problems(second))
+        self.assertEqual(rx._worlds([gone]), [None], "a delta on nothing known")
+
+    def test_offered_names_reads_both_forms(self):
+        want = ["functions.exec", "functions.wait"]
+        self.assertEqual(rx.offered_names(world=self.TOP), want)
+        self.assertEqual(rx.offered_names(world=self.new()["top_level_tools"]), want)
+
+
+class ForkWorld(Temp):
+    """A fork from 0.180 lists no tools of its own, only what went: judged on the world its parent's rollout ends in."""
+    PARENT = {"top_level_tools": {"tools": {**Worlds.TOP, "clock.sleep": "x"},
+                                  "exec": {**Worlds.EXEC, "Tool: tools.exec_command": "x"}, "exec_helpers": "g"},
+              "tools": {"goals": "x"}}
+    GONE = {"top_level_tools": {"tools": {"clock.sleep": None}, "exec": {"Tool: tools.exec_command": None}},
+            "tools": {"goals": None, "mcp__brunna_run": ""}}
+
+    def problems(self, delta, parent=(("world_state", {"full": True, "state": PARENT}),), items=()):
+        def write(name, rows):
+            f = self.tmp / name
+            f.write_text("".join(json.dumps({"type": t, "payload": p}) + "\n" for t, p in rows))
+            return f
+        fork = write("fork.jsonl", [("session_meta", {"forked_from_id": "P"}), *(("response_item", i) for i in items),
+                                    ("world_state", {"full": False, "state": delta})])
+        got = rx.rollout_problems(fork, False, {}, self.tmp, servers=("brunna-run",), fork="P", parent=write("parent.jsonl", parent))
+        return [w for w in got if "tool" in w]
+
+    def test_what_is_left_in_force_is_judged(self):
+        self.assertEqual(self.problems(self.GONE), [])
+        kept = {**self.GONE, "top_level_tools": {"tools": {"clock.sleep": None}}}
+        self.assertTrue(self.problems(kept), "the parent's shell stays")
+        self.assertTrue(self.problems({**self.GONE, "tools": {"mcp__brunna_run": ""}}), "the parent's deferred tools stay")
+
+    def test_a_world_that_doesnt_say_what_exec_reaches_needs_the_list(self):
+        flat = (("world_state", {"full": True, "state": {"top_level_tools": Worlds.TOP}}),)
+        self.assertTrue(self.problems({"top_level_tools": {"tools": {"functions.exec": "z"}}}, parent=flat))
+
+    def test_what_a_delta_adds_is_judged_on_an_unknown_parent_too(self):
+        tools = {"type": "additional_tools", "tools": [{"name": "functions", "tools": [{"name": "exec"}]}]}
+        self.assertEqual(self.problems(self.GONE, parent=(), items=(tools,)), [])
+        adds = {"top_level_tools": {"exec": {"Tool: tools.exec_command": "x"}}}
+        self.assertTrue(self.problems(adds, parent=(), items=(tools,)))
+
+    def test_a_state_that_isnt_an_object_is_refused(self):
+        self.assertTrue(self.problems(["x"]))
+
+    def test_a_parent_that_cant_be_told_is_refused(self):
+        for parent in ((), (("world_state", {"full": False, "state": self.PARENT}),)):
+            with self.subTest(parent):
+                self.assertTrue(self.problems(self.GONE, parent=parent))
+
+
+class Models(Temp):
+    def pick(self, listed, version, text=None, at=None):
+        (self.tmp / "ch").mkdir(exist_ok=True)
+        (self.tmp / "ch" / rx.MODELS_CACHE).write_text(text if text is not None else json.dumps(
+            {"fetched_at": at or datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+             "models": [{"slug": s, "visibility": v} for s, v in listed]}))
+        with mock.patch.object(rx, "codex_home", lambda: self.tmp / "ch"), \
+                mock.patch.object(rx, "_runs_version", lambda: version):
+            return rx.models()
+
+    def test_a_group_takes_what_the_account_lists_and_the_version_knows(self):
+        plus = [("gpt-6.3-astra", "list"), ("gpt-6.2-astra", "list"), ("gpt-6.2-sol", "list"), ("gpt-6-luna", "list")]
+        self.assertEqual(self.pick(plus, "0.180.0"),
+                         {"fast": "gpt-6-luna", "standard": "gpt-6.2-sol", "strong": "gpt-6.3-astra"})
+        for version in ("0.172.0", None):
+            self.assertEqual(self.pick(plus, version)["strong"], "gpt-6.2-astra", version)
+
+    def test_an_account_that_lists_none_or_no_catalog_keeps_the_floor(self):
+        self.assertEqual(self.pick([("gpt-6-luna", "list"), ("gpt-6.2-sol", "hide")], "0.180.0"), rx.MODELS)
+        self.assertEqual(self.pick([("gpt-6.2-sol", "list")], "0.180.0", at="2026-01-01T00:00:00Z"), rx.MODELS, "too old")
+        for text in ("", "{", "[]", '{"models": {}}', '{"models": [1, {"slug": 2}]}'):
+            with self.subTest(text):
+                self.assertEqual(self.pick([], "0.180.0", text=text), rx.MODELS)
 
 
 class Completion(Temp):

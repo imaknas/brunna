@@ -1220,10 +1220,12 @@ def capabilities(name: str | None = None) -> set[str]:
 
 
 def models(name: str | None = None) -> dict:
-    """This runtime's group → model (`MODELS`; a judgment point's model_group is fast/standard/strong). A group not
+    """This runtime's group → model (its `models()`, where what an account is served differs, else `MODELS`; a judgment point's model_group is fast/standard/strong). A group not
     listed = no model given, the tool's own default. Model names are written only in adapters (AGENTS.md, Tool
     neutrality)."""
-    return dict(getattr(_module(name or default_name()), "MODELS", None) or {})
+    m = _module(name or default_name())
+    own = getattr(m, "models", None)
+    return dict((own() if callable(own) else getattr(m, "MODELS", None)) or {})
 
 
 def default_name() -> str:

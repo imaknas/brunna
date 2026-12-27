@@ -77,12 +77,20 @@ import i18n
 
 _ = i18n.domain(__file__)
 NAME = "codex"   # this runtime's name in runtime_ports.RUNTIMES: the hooks say whose they are
-# a judgment point's model_group → model (runtime_ports.models). Measured with the owner's login (11-14, 0.169): a ChatGPT
-# account's live catalog lists only gpt-6-luna ("fast and affordable"), gpt-5.6-terra ("balanced") and gpt-5.6-luna, and
-# the server refuses the bundled catalog's others ("not supported when using Codex with a ChatGPT account"). So strong is
-# the best the plan serves, not the frontier model; agent-models checks each against the account's catalog. Each is
-# code_mode_only, so its tools are seen before a run; sub-agents go with the run home's `[agents] enabled = false`
+# a judgment point's model_group → model (runtime_ports.models, through models() below). What an account is served depends
+# on its plan: measured 11-14 (0.169), a ChatGPT account with no subscription lists only gpt-6-luna, gpt-5.6-terra and
+# gpt-5.6-luna, and the server refuses the others ("not supported when using Codex with a ChatGPT account"); measured 12-28,
+# a Plus one lists the newer ones and hides terra. So a group takes the first of PREFERRED the account's catalog lists, and
+# MODELS, what every plan has served, when none is or there is no catalog. agent-models checks each against the account.
+# Each is code_mode_only, so its tools are seen before a run; sub-agents go with the run home's `[agents] enabled = false`
 MODELS = {"fast": "gpt-6-luna", "standard": "gpt-5.6-terra", "strong": "gpt-5.6-terra"}
+PREFERRED = {"fast": ("gpt-6-luna",), "standard": ("gpt-6.2-sol", "gpt-6.1-sol"), "strong": ("gpt-6.3-astra", "gpt-6.2-astra")}
+# a model a version doesn't know yet (not in its bundled catalog) runs with its tools unseen, so it is refused: the first
+# version measured to know it (12-28: 0.172 doesn't, 0.180 does)
+MODEL_FROM = {"gpt-6.3-astra": "0.180.0"}
+MODELS_CACHE = "models_cache.json"   # in the user's Codex home: the account's catalog as Codex last fetched it
+MODELS_CACHE_MAX = 16 << 20
+MODELS_CACHE_DAYS = 30   # nothing of the platform's refreshes it: past this a plan may have ended, and the floor is taken
 # how long its client waits on an MCP tool call (docs/design/service-ecosystem.md M2, measured in 0.172.0): its
 # tool_timeout_sec default. Read only to bound brunna mcp's TASK_AFTER_S (step 13b)
 MCP_CALL_TIMEOUT_S = 300
@@ -1508,7 +1516,8 @@ def offered_names(tools=None, world=None) -> list[str]:
                     and isinstance(x.get("name"), str)]
         else:
             out.append(f"functions.{t['name']}")
-    out += [k for k in (world or {}) if isinstance(k, str) and "." in k]
+    tools, _reach = top_level({"top_level_tools": world})
+    out += [k for k, v in tools.items() if isinstance(k, str) and "." in k and v is not None]
     return sorted(set(out))
 
 
@@ -4882,6 +4891,7 @@ sleep_tool = false
 memories = false
 hooks = false
 shell_snapshot = false
+image_generation = false
 
 [agents]
 enabled = false
@@ -4900,6 +4910,48 @@ RUN_HOME_MAX_AGE_S = 86400
 GRACE_S = 10   # SIGTERM, then this long before SIGKILL: a run killed mid-refresh may still write the new login (r2 S5)
 TEMP_ROOTS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
 PROFILE = "brunna-run"
+
+
+def _listed_models() -> set[str]:
+    """The models the owner's account lists (visibility "list"), from the catalog Codex keeps in the user's Codex home;
+    empty when there is none to read or it is older than MODELS_CACHE_DAYS. Names only: nothing of the login is in it."""
+    import datetime
+    text = _read_regular(codex_home() / MODELS_CACHE, MODELS_CACHE_MAX)
+    try:
+        got = json.loads(text) if text else None
+        at = datetime.datetime.fromisoformat(got["fetched_at"]) if isinstance(got, dict) else None
+        if at is None or datetime.datetime.now(datetime.timezone.utc) - at > datetime.timedelta(days=MODELS_CACHE_DAYS):
+            return set()
+    except (ValueError, KeyError, TypeError):   # half written, not UTF-8, or no date that can be read
+        return set()
+    rows = got.get("models")
+    return {m["slug"] for m in (rows if isinstance(rows, list) else []) if isinstance(m, dict)
+            and isinstance(m.get("slug"), str) and m.get("visibility") == "list"}
+
+
+def _runs_version() -> str | None:
+    """The version platform runs are on: the store's current copy, or the one under check. None: no copy."""
+    if _CHECKED:
+        return version_of(_CHECKED)
+    import runtime_store
+    try:
+        e = runtime_store.current(NAME)
+    except (OSError, ValueError):   # the store can't be read: the run itself says so
+        return None
+    return e.version if e else None
+
+
+def models() -> dict[str, str]:
+    """group → model for the account logged in here and the version its runs are on (see MODELS)."""
+    listed = _listed_models()
+    if not listed:
+        return dict(MODELS)
+    version = _runs_version()
+
+    def known(m):
+        since = MODEL_FROM.get(m)
+        return since is None or (version is not None and _vnum(version) >= _vnum(since))
+    return {g: next((m for m in PREFERRED.get(g, ()) if m in listed and known(m)), floor) for g, floor in MODELS.items()}
 
 
 def user_auth_file() -> pathlib.Path:
@@ -5040,6 +5092,9 @@ PINNED_NESTED = frozenset({"apply_patch", "list_mcp_resource_templates", "list_m
 SHELL_NESTED = frozenset({"exec_command", "write_stdin"})
 WEB_NESTED = frozenset({"web__run"})   # all web_search="live" adds, on both tiers' models (measured 12-20, 0.172 and 0.179)
 PINNED_NAMESPACES = {"functions": ["exec", "wait"]}
+# a tool some models get beside them, with no switch (their catalog entry's experimental tools: gpt-6.2 and 6.3, measured
+# 12-28 on 0.172 and 0.180). It puts a text of the model's in the run's own output and reaches nothing else
+MAY_HAVE = frozenset({"send_message_to_user_async"})
 # developer and user messages that would mean more than the run asked for: deferred tools, skills, sub-agents, AGENTS.md
 FORBIDDEN_CONTEXT = ("<tools>", "<skills_instructions>", "<multi_agent_role>", "<multi_agent_mode>", "# AGENTS.md instructions")
 _DECLARED = re.compile(r"declare const tools: \{\s*([A-Za-z_][A-Za-z0-9_]*)\(")
@@ -5110,16 +5165,20 @@ def _skills_listed(text: str) -> bool:
     return any(line.lstrip().startswith("- ") for line in text.splitlines())
 
 
-def shape_problems(items, shell: bool = False, servers=(), fork: bool = False, web: bool = False) -> list[str]:
+def shape_problems(items, shell: bool = False, servers=(), fork: bool = False, web: bool = False, told: bool = False) -> list[str]:
     """What in a run's input (prompt-input's list, or the rollout's response items) is more than the pinned shape.
     servers: the platform's tool servers the run was given (their namespaces may be announced as deferred tools, and
     nothing else may). web: the run was given the web (prompt-input never shows its tool; the rollout does). fork: the items are a fork's own turn (runtime-codex.md, Step 3 r4): its tools are a delta, each
     within the pinned ones, and what it says of the parent's context (a retraction of its AGENTS.md, a skills update
-    listing none) is allowed."""
+    listing none) is allowed. told: the fork's own world says every tool in force, exec's included, and is judged by
+    world_problems, so a fork that adds none (from 0.180 it then lists only what went, measured 12-28) needs no list."""
     got = tools_shape(items)
+    if got is None and fork and told:
+        got = {}, set()
     if got is None:
         return [_("no tool list to check: the model's tools aren't shown before the run")]
     spaces, nested = got
+    spaces = {ns: [x for x in tools if ns != "functions" or x not in MAY_HAVE] for ns, tools in spaces.items()}
     out = []
     within = all(ns in PINNED_NAMESPACES and set(tools) <= set(PINNED_NAMESPACES[ns]) for ns, tools in spaces.items())
     if (spaces != PINNED_NAMESPACES) if not fork else not within:
@@ -5142,6 +5201,97 @@ def shape_problems(items, shell: bool = False, servers=(), fork: bool = False, w
     return out
 
 
+_EXEC_TOOL, _EXEC_NOTE = "Tool: tools.", "Namespace instructions: "
+
+
+def _merged(base, delta):
+    """A world_state's delta laid on what it changes: a key set to null goes, an object merges, anything else replaces."""
+    if not isinstance(delta, dict):
+        return delta
+    out = dict(base) if isinstance(base, dict) else {}
+    for k, v in delta.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = _merged(out.get(k), v)
+    return out
+
+
+def _worlds(payloads, base: dict | None = None) -> list[dict | None]:
+    """What each world_state of a rollout leaves in force, in order: a full one replaces what was there, any other is a
+    delta on it. None: a delta on a world that isn't known (base: the one before the first, a fork's parent's), or a
+    state that isn't an object."""
+    out, cur = [], base
+    for p in payloads:
+        state = p.get("state")
+        if not isinstance(state, dict):
+            cur = None
+        elif p.get("full") is not False:
+            cur = _merged(None, state)
+        else:
+            cur = None if cur is None else _merged(cur, state)
+        out.append(cur)
+    return out
+
+
+def top_level(world) -> tuple[dict, dict | None]:
+    """A world's top_level_tools as (its tools by `namespace.name`, what code mode's exec reaches), whichever form the
+    version writes: the tools themselves (to 0.179; exec's are None, it doesn't say), or from 0.180 `tools`, `exec` and
+    `exec_helpers`, a hash (measured 12-28). What is in neither form stays among the tools, so a pin on them refuses it;
+    exec's are None unless `exec` itself is there."""
+    got = (world or {}).get("top_level_tools")
+    if got is None:
+        return {}, None
+    if not isinstance(got, dict):
+        return {"?": ""}, None
+    if not any(isinstance(got.get(k), dict) for k in ("tools", "exec")):
+        return got, None
+    tools, reach = got.get("tools", {}), got.get("exec")
+    flat = {k: v for k, v in got.items() if not (k in ("tools", "exec") and isinstance(v, dict)
+                                                 or k == "exec_helpers" and isinstance(v, str))}
+    return {**(tools if isinstance(tools, dict) else {}), **flat}, reach if isinstance(reach, dict) else None
+
+
+def world_problems(world, shell: bool = False, servers=(), web: bool = False) -> list[str]:
+    """What tools a world_state leaves in force beyond the pinned ones: its top-level tools, what exec reaches where the
+    version says it (each entry a pinned nested tool, or a pinned one's namespace note), and the deferred namespaces."""
+    out = []
+    spaces = {server_namespace(i) for i in servers}
+    tools, reach = top_level(world)
+    if not set(tools) <= {"functions", "functions.exec", "functions.wait", *(f"functions.{x}" for x in MAY_HAVE)} | spaces:
+        out.append(_("top-level tools {got}", got=", ".join(sorted(tools))))
+    nested = PINNED_NESTED | (SHELL_NESTED if shell else frozenset()) | (WEB_NESTED if web else frozenset())
+    notes = {n.split("__")[0] for n in nested if "__" in n}
+    extra = [k for k in reach or {} if not (k.startswith(_EXEC_TOOL) and k[len(_EXEC_TOOL):] in nested
+                                           or k.startswith(_EXEC_NOTE) and k[len(_EXEC_NOTE):] in notes)]
+    if extra:
+        out.append(_("nested tools beyond the pinned ones: {tools}", tools=", ".join(
+            sorted(k.removeprefix(_EXEC_TOOL) for k in extra)[:8])))
+    deferred = (world or {}).get("tools")
+    if deferred and not (isinstance(deferred, dict) and set(deferred) <= spaces):
+        out.append(_("deferred tools {got}", got=", ".join(sorted(deferred)[:8]) if isinstance(deferred, dict) else "?"))
+    return out
+
+
+def _world_after(path) -> dict | None:
+    """The world a session's rollout ends in, or None when it can't be told (none recorded, or only deltas)."""
+    try:
+        with open(path) as f:
+            rows = [e["payload"] for e in map(_json_line, f) if e and e.get("type") == "world_state"]
+    except (OSError, UnicodeDecodeError):
+        return None
+    return (_worlds(rows) or [None])[-1]
+
+
+def _json_line(line: str) -> dict | None:
+    """A rollout line with an object as its payload, else None."""
+    try:
+        e = json.loads(line)
+    except ValueError:
+        return None
+    return e if isinstance(e, dict) and isinstance(e.get("payload"), dict) else None
+
+
 def _entries_of(profile) -> set:
     out = set()
     for e in ((profile or {}).get("file_system") or {}).get("entries") or []:
@@ -5152,13 +5302,14 @@ def _entries_of(profile) -> set:
 
 
 def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: str | None = None, servers=(),
-                     fork: str | None = None, web: bool = False) -> list[str]:
+                     fork: str | None = None, web: bool = False, parent=None) -> list[str]:
     """What the rollout of a run says it was sent beyond the pinned shape: its additional_tools and context, each turn's
     settings (the model asked for, approval never, sub-agents disabled, the network restricted, the run's own profile with
     exactly the rendered entries, beside the root read and Codex's own read of its arg0 folder in the run's home), and
     every world_state's top-level tools. fork: the parent's id, for a fork's rollout (Step 3 r4): it holds only the fork's
-    own lines (measured 12-01), its session_meta names that parent, its tools are a delta (shape_problems fork), and a
-    world_state that isn't full (the parent's world plus the delta) isn't read."""
+    own lines (measured 12-01), its session_meta names that parent, its tools are a delta (shape_problems fork), and so is
+    its world_state, on the world parent (that session's rollout) ends in; where that can't be told, only what the
+    delta adds is judged, and the tools must then be in the fork's own list."""
     items, turns, worlds, metas = [], [], [], []
     try:
         with open(path) as f:
@@ -5175,13 +5326,14 @@ def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: st
                 elif e.get("type") == "turn_context":
                     turns.append(p)
                 elif e.get("type") == "world_state":
-                    if not (fork and p.get("full") is False):
-                        worlds.append(p.get("state") or {})
+                    worlds.append(p)
                 elif e.get("type") == "session_meta":
                     metas.append(p)
     except OSError as e:
         return [_("the run's rollout can't be read: {error}", error=e.strerror or e)]
-    out = shape_problems(items, shell, servers, fork=bool(fork), web=web)
+    known = _worlds(worlds, _world_after(parent) if fork and parent else None)
+    told = bool(known) and all(w is not None and top_level(w)[1] is not None for w in known)
+    out = shape_problems(items, shell, servers, fork=bool(fork), web=web, told=told)
     if fork and (len(metas) != 1 or metas[0].get("forked_from_id") != fork):
         out.append(_("the rollout isn't a fork of the session asked for"))
     if not turns:
@@ -5207,10 +5359,13 @@ def rollout_problems(path, shell: bool, entries: dict[str, str], home, model: st
         if got != want:
             out.append(_("permission entries differ from the rendered ones: {extra}",
                          extra=", ".join(f"{a} {p}" for p, a in sorted(got ^ want))[:300]))
-    tops = {"functions", "functions.exec", "functions.wait"} | {server_namespace(i) for i in servers}
-    for world in worlds:
-        if not set(world.get("top_level_tools") or {}) <= tops:
-            out.append(_("top-level tools {got}", got=", ".join(sorted(world.get("top_level_tools") or {}))))
+    for p, world in zip(worlds, known):
+        if world is None and not isinstance(p.get("state"), dict):
+            out.append(_("a record of the tools that can't be read"))
+        elif world is None and not fork:
+            out.append(_("a change of tools whose start isn't in the rollout"))
+        else:   # on a start that isn't known, at least what the change itself adds
+            out += world_problems(_merged(None, p["state"]) if world is None else world, shell, servers, web)
     return list(dict.fromkeys(out))
 
 
@@ -5446,7 +5601,7 @@ def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s
     tokens = _usage(events)
     rollout = _rollout(home, parent)
     models = answered_by(rollout) if rollout else ()
-    why = rollout_problems(rollout, shell, entries, home, model, servers, fork, web) if rollout \
+    why = rollout_problems(rollout, shell, entries, home, model, servers, fork, web, parent) if rollout \
         else [_("the run left no single rollout to check")]
     # what the run was sent was more than pinned (whatever became of it), or can't be told of a run that answered: refused
     if (why and rollout) or (why and code == 0):

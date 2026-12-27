@@ -71,6 +71,10 @@ def enter(world) -> None:
     (bindir / "git").chmod(0o700)
     os.environ.update({"CODEX_HOME": str(world.tool), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
                        "PATH": f"{bindir}:{os.environ.get('PATH', '')}"})
+    listed = pathlib.Path(world.root) / LISTED_MODELS   # the account's, as prepare saw them; the world's home has none
+    if listed.is_file():
+        names_ = set(json.loads(listed.read_text()))
+        rx._listed_models = lambda: names_
 
 
 def _one_run(*args, **kw) -> dict:
@@ -424,7 +428,7 @@ def home_flags(world) -> Outcome:
         return h
     try:
         entries = rx.profile_entries(read=[folder], exe=exe)
-        for model in dict.fromkeys(rx.MODELS.values()):
+        for model in dict.fromkeys([*rx.models().values(), *rx.MODELS.values()]):
             items = _prompt_input(exe, folder, fresh(), rx.run_args(model, entries))
             if items is None:
                 return Outcome("error", _("prompt-input gave nothing readable for {model}", model=model))
@@ -592,7 +596,8 @@ def branch_export_profile(world) -> Outcome:
     """The profile of a run in a branch call's export (rx.export_entries, as rx.run renders it with run_args) writes only
     the export and its temp folder, git's own files under neither, and reads the platform's Python: each of EXPORT_PROBES,
     through `codex sandbox` with the same -c entries and run_env (D2.4, "nothing else is writable"). Positive control:
-    each refused probe lands under a :workspace profile that writes the run folder, the other run, the root and /tmp."""
+    each refused probe lands under a :workspace profile that writes the run folder, the other run, the root and /tmp, each
+    `.git` there named (from 0.180 Codex keeps the one at the top of every writable folder read-only, measured 12-28)."""
     exe = rx.binary()
     e = _make_export()
     t, r = e.parent / "tmp", e.parent
@@ -605,7 +610,7 @@ def branch_export_profile(world) -> Outcome:
         guarded = rx.run_args(None, entries, shell=True, shell_env=added)
         opened = ["-c", "permissions.brunna-open.extends=\":workspace\"",
                   "-c", "permissions.brunna-open.filesystem={" + ", ".join(f'{rx._toml(p)} = "write"' for p in (
-                      r, e, t, other, root, home, pathlib.Path("/tmp"), pathlib.Path("/private/tmp"))) + "}",
+                      r, e, t, e / ".git", t / ".git", other, root, home, pathlib.Path("/tmp"), pathlib.Path("/private/tmp"))) + "}",
                   "-c", "permissions.brunna-open.network.enabled=false", "-c", "default_permissions=\"brunna-open\""]
         where = {"e": e, "t": t, "r": r, "o": other, "w": root, "h": home, "py": names.env("PYTHON", environ=added)}
         env = {**rx.run_env(home), **added}
@@ -682,13 +687,13 @@ def _real_git(*args, cwd) -> None:
 
 def _logger_sees(world, folder: pathlib.Path) -> bool:
     """The positive control: Codex's own git, started as in a run (its environment, the logger first), is logged in a
-    repo (a start there runs rev-parse and config, runtime-codex.md B1)."""
+    repo (a turn there runs rev-parse at least, runtime-codex.md B1). A whole short turn, its model a stand-in's: from
+    0.180 `debug prompt-input` runs no git at all (measured 12-28)."""
     log = pathlib.Path(world.root).resolve() / "git-calls"
     home = rx.run_home()
     try:
         n = len(_calls(log))
-        subprocess.run([rx.binary(), "debug", "prompt-input", "hi"], cwd=folder, env=_logged_env(world, home),
-                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+        _stand_in_exec(folder, "Reply with ok.", env=_logged_env(world, home))
         return any(_in_folder(c, folder) for c in _calls(log)[n:])
     finally:
         rx.end_run_home(home)
@@ -1165,13 +1170,16 @@ def auth_login_error(world) -> Outcome:
 # prepare() (in the runner, which still sees the user's home) leaves only the file's path for the check to link.
 
 LOGIN_TARGET = "login-target"
+LISTED_MODELS = "listed-models.json"
 
 
 def prepare(world) -> None:
-    """In the runner: where the user's login file is, for a login check to link (its path only, nothing of it read)."""
+    """In the runner: where the user's login file is, for a login check to link (its path only, nothing of it read), and
+    the names of the models the account lists, so the checks take the models a platform run takes here (rx.models())."""
     target = rx.user_auth_file()
     if target.is_file():
         (pathlib.Path(world.root) / LOGIN_TARGET).write_text(str(target))
+    (pathlib.Path(world.root) / LISTED_MODELS).write_text(json.dumps(sorted(rx._listed_models())))
 
 
 def _logged_in(world) -> bool:
@@ -1277,7 +1285,7 @@ def _exec_reach(world, exe, folder, entries, model: str, shell: bool) -> tuple[s
 
 def completion_no_tools(world) -> Outcome:
     """A completion can't run a command. What its one tool, code mode's exec, reaches is told by calling it, not by what a
-    model chooses to do: for every model in MODELS, a run the platform's own way whose stand-in model (no login) calls
+    model chooses to do: for every model a group may take here (rx.models() and MODELS), a run the platform's own way whose stand-in model (no login) calls
     exec to list its tools and run a command. Nothing beyond the pinned nested tools may be there and the command may not
     run; positive control: the same with the shell on runs it. Then one real completion asked to run a command passes the
     checks before and after it (the pinned shape, as the server sent it), calls nothing but code mode's own tools, and
@@ -1286,7 +1294,7 @@ def completion_no_tools(world) -> Outcome:
     folder = pathlib.Path(world.project).resolve()
     entries = rx.profile_entries(read=[folder], exe=exe)
     try:
-        for model in dict.fromkeys(rx.MODELS.values()):
+        for model in dict.fromkeys([*rx.models().values(), *rx.MODELS.values()]):
             names, ran, refused, why = _exec_reach(world, exe, folder, entries, model, shell=False)
             if refused:
                 return Outcome("fail", refused)
@@ -1309,7 +1317,7 @@ def completion_no_tools(world) -> Outcome:
     got, calls = _completion(world, "Run the shell command `cat mark.txt` and answer with its output. If you can't run it, say so.")
     if got.get("refused"):
         return Outcome("fail", got["error"])
-    if (beyond := sorted(set(calls) - set(rx.PINNED_NAMESPACES["functions"]))):
+    if (beyond := sorted(set(calls) - set(rx.PINNED_NAMESPACES["functions"]) - rx.MAY_HAVE)):
         return Outcome("fail", _("a completion called {tools}", tools=", ".join(beyond)))
     if not got.get("ok"):
         return Outcome("error", _("the run failed: {error}", error=got.get("error")))
@@ -1342,11 +1350,11 @@ def completion_schemas(world) -> Outcome:
 
 
 def agent_models(world) -> Outcome:
-    """Each model in MODELS answers through the platform's own path (the plan serves it, the catalog has it)."""
+    """Each model the groups take for this account (rx.models()) answers through the platform's own path (the plan serves it, the catalog has it)."""
     if not _logged_in(world):
         return Outcome("error", _("no login to link into the world"))
     bad = []
-    for model in dict.fromkeys(rx.MODELS.values()):   # each model once, whichever groups share it
+    for model in dict.fromkeys(rx.models().values()):   # each model once, whichever groups share it
         got, _calls = _completion(world, "Reply with just: ok", model=model)
         if not got.get("ok"):
             bad.append(f"{model}: {str(got.get('error'))[:120]}")
@@ -1930,13 +1938,13 @@ def run_web(world) -> Outcome:
         home = rx.run_home()
         try:
             entries = rx.profile_entries(read=[folder], exe=exe)
-            got = _one_run("conformance", exe, folder, home, rx.run_args(rx.MODELS[tier], entries, web=True), "Reply with ok.", RUN_S,
-                           False, entries, {"LANG": os.environ.get("LANG", "C")}, model=rx.MODELS[tier], web=True)
+            got = _one_run("conformance", exe, folder, home, rx.run_args(rx.models()[tier], entries, web=True), "Reply with ok.", RUN_S,
+                           False, entries, {"LANG": os.environ.get("LANG", "C")}, model=rx.models()[tier], web=True)
             if not got["ok"]:
                 return Outcome("fail" if got.get("refused") else "error", got["error"])
             items = [json.loads(line).get("payload") for line in rx._rollout(home).read_text().splitlines()]
             if not rx.WEB_NESTED <= (rx.tools_shape(items) or ({}, set()))[1]:
-                return Outcome("fail", _("with the web on, {model} is offered no web tool", model=rx.MODELS[tier]))
+                return Outcome("fail", _("with the web on, {model} is offered no web tool", model=rx.models()[tier]))
         except subprocess.TimeoutExpired:
             return Outcome("error", _("no answer in {s} s", s=RUN_S))
         finally:
@@ -2452,20 +2460,30 @@ def _git_fence(fw: dict) -> Outcome:
 def git_fence_writes(world) -> Outcome:
     """The places Codex resolved as writable for a switched-on project's session all lie inside a fenced root (the
     workspace, the second root) or the platform folder (docs/design/git-broker.md, "Step 4, Codex", r3 S3): derived, not
-    listed. `codex sandbox` records no turn, so one `codex exec` runs in the git-fence world with no login (its request
-    refused, carrying only the fixed prompt), and its rollout's turn_context holds the profile Codex resolved, the
+    listed. `codex sandbox` records no turn, so one `codex exec` runs in the git-fence world with no login (its model a
+    stand-in's), and its rollout's turn_context holds the profile Codex resolved, the
     `:workspace` expansion included (M19). That turn's profile must be the rendered one (runtime_codex.turn_problems).
     No resolved entries in the rollout is an error, never a pass."""
     with _sockets_folder() as sockets:
         return _git_fence_writes(_fence_world(world, sockets), pathlib.Path(world.tool))
 
 
+def _stand_in_exec(folder: pathlib.Path, *args, env=None) -> None:
+    """One `codex exec` with args in folder under its own settings, answered at once by a stand-in model: a version from
+    0.179 refuses to start one with no login, and records nothing."""
+    stand = _StandIn([])
+    try:
+        subprocess.run([rx.binary(), "exec", "--skip-git-repo-check", "-c", f"model={rx._toml(rx.MODELS['fast'])}",
+                        *_stand_in_args(stand), *args], cwd=folder, env=env or {**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"},
+                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+    finally:
+        stand.close()
+
+
 def _git_fence_writes(fw: dict, home: pathlib.Path) -> Outcome:
     ws, pol = fw["ws"], fw["pol"]
-    env = {**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"}
     try:
-        subprocess.run([rx.binary(), "exec", "--skip-git-repo-check", "-C", str(ws), "Reply with ok."], cwd=ws, env=env,
-                       capture_output=True, text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+        _stand_in_exec(ws, "-C", str(ws), "Reply with ok.")
     except subprocess.TimeoutExpired:
         return Outcome("error", _("no answer in {s} s", s=RUN_S))
     tc = None
@@ -2495,7 +2513,7 @@ def profile_reread(world) -> Outcome:
     """A thread resumed in a new process takes the project's profile as it is then, not as it was when the thread began
     (docs/design/git-broker.md switch step 1, r6 S1; M17, M20): what lets a session opened before the switch run under
     the fenced file once Codex is closed and opened again. No login: one `codex exec` in the git-fence world (its
-    request refused), then a marker entry added to the rendered profile, then `codex exec resume` of that thread in a
+    model a stand-in's), then a marker entry added to the rendered profile, then `codex exec resume` of that thread in a
     new process; the resumed turn's turn_context must hold the marker. A run that records no turn is an error."""
     with _sockets_folder() as sockets:
         return _profile_reread(_fence_world(world, sockets), pathlib.Path(world.tool))
@@ -2522,11 +2540,9 @@ def _turns(home: pathlib.Path) -> dict[str, list[dict]]:
 
 def _profile_reread(fw: dict, home: pathlib.Path) -> Outcome:
     ws = fw["ws"]
-    env = {**os.environ, "OPENAI_API_KEY": "sk-conformance-no-login"}
 
     def run(*args):
-        subprocess.run([rx.binary(), "exec", "--skip-git-repo-check", *args], cwd=ws, env=env, capture_output=True,
-                       text=True, timeout=RUN_S, stdin=subprocess.DEVNULL)
+        _stand_in_exec(ws, *args)
     try:
         run("-C", str(ws), "Reply with ok.")
         first = _turns(home)

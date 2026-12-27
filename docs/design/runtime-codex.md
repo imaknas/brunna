@@ -2682,6 +2682,31 @@ needs the owner's app), nor over SSH, nor with remote control on. Not built.
   message naming only its deferred namespace (`mcp__brunna_run`); `mcp_servers.<id>.tools.<tool>.approval_mode="approve"`
   and `enabled_tools` pass `--strict-config`, and the run's call returned the server's answer.
 
+### Measured 12-28 on a ChatGPT Plus login (codex-cli 0.172.0 and 0.180.0)
+
+- **A subscription changes what a run is given.** The account gets `image_gen__imagegen` in code mode, on 0.172 as well, so
+  every platform run on Codex was refused (`completion-no-tools`, `agent-result`, `agent-models`, `run-web`, a fork). The
+  run home sets `image_generation = false`, and they pass.
+- **The catalog changes too.** Plus lists gpt-6.3-astra, 6.2-astra, 6.2-sol and more, and hides gpt-5.6-terra (still
+  served). `models()` takes the best the account lists (`models_cache.json` in the user's Codex home, names only, at most 30
+  days old) that the version knows: 0.172 has no entry for 6.3-astra and shows no tools for it. Otherwise `MODELS`, as before.
+- **gpt-6.2 and 6.3 get `send_message_to_user_async`** with no switch found (features, `tools.*`). It puts a text in the
+  run's own output, so it may be there (`MAY_HAVE`).
+- **0.180's `world_state.top_level_tools`** is `{tools, exec, exec_helpers}`, `exec` naming what code mode reaches. A fork
+  that adds no tool lists none, only what went (null in a delta): it is judged on its parent's last world with the delta laid on.
+- **Checks that measured nothing on 0.180, rebuilt:** `git-fence-writes` and `profile-reread` (no turn without a login: a
+  stand-in model now), the git logger's control (`debug prompt-input` runs no git: a whole short turn now),
+  `branch-export-profile`'s control (Codex keeps the `.git` at the top of every writable folder read-only: named now).
+- **On 0.180 every check that can run passes, but two that hold sandboxed projects' sessions:** `session-turn-git` (B1 still holds: all four
+  drivers ran) and `session-folder-git`. A turn's record is the same with the network proxy on and off, so
+  `TURN_SHOWS_PROXY` stays `False`.
+- **An interactive session on the owner's own setup** (0.172, `codex app-server`, approval `on-request`, the brunna repo): the
+  hooks ran, the model knew the rules and the open letters, and brunna's `inbox` asked first, offering "session" and
+  "always". So a session a person watches can read its mail with no approval mode set; `codex exec` can't.
+- **Left:** a result doesn't record which models it covered, and nothing runs the checks again when the account's list
+  changes (each run's own check still refuses more than the pinned tools). One 0.172 session forked by 0.180 wrote no note
+  in one of three tries, the model not doing as asked.
+
 ### Measured 11-14 for Step 1 (no login)
 
 **Setup.**
