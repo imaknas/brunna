@@ -82,8 +82,8 @@ schema v1 (contracts/project.v1.md has the full description):
                                   export of one commit and the platform commits what it changed under paths: (patterns
                                   inside the repo, the whole boundary of what comes back) on a new branch; review: a
                                   models: entry, required (someone other than the author reads every change); no allow:
-                                  (its boundary is the export). Not for a sandboxed project, and refused until
-                                  cap-runner runs its whole chain (delegated-branches.md step 7)
+                                  (its boundary is the export). Not for a sandboxed project; it runs where the owner
+                                  pins it to a runtime that runs in an export (llm.points.<project>/<name>.runtime)
   agents_per_day: <minutes>       lowers this project's daily minutes of agent calls (cap_runner
                                   .agent_minutes_per_project), never raises them
   network: [domains]              what the sandbox needs to reach beyond the platform defaults

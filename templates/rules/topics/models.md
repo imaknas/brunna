@@ -25,3 +25,4 @@ checkout. The job id comes first on stderr; when a tool call times out, reattach
 command job that calls it needs `background: true` and a `timeout:` longer than the agent's timeout plus its time in
 the queue. One call per project at a time, within daily minutes (`agents_per_day` can lower this project's share): a
 call the platform refuses exits 126 with the reason on stderr, a run that refused or failed exits 1 with `llm_error`.
+For an agent that gives back a tested, reviewed branch instead of editing this folder: `brunna rules delegate`.

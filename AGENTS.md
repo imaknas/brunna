@@ -101,7 +101,8 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   cmd_manifest`), `brunna runs [<job>]` (when the folder's project's own scheduled jobs last ran, how each ended and what it
   printed: the scheduler records each run, `bin/job_runs.py`; a sandboxed project's as a view in its folder),
   `brunna merge-branch`, `brunna cap-run`, `brunna complete`,
-  `brunna agent` (a project's declared confined agent call, docs/design/project-agent-calls.md), `brunna pdf` (a
+  `brunna agent` (a project's declared confined agent call, docs/design/project-agent-calls.md, or one that gives back a tested,
+  reviewed branch, `bin/delegate_chain.py`, docs/design/delegated-branches.md), `brunna pdf` (a
   sandboxed project's page printed to PDF by the platform's headless browser, capability `pdf`, `bin/pdf_renderer.py`,
   docs/design/capabilities.md "pdf"), `brunna push` (a
   sandboxed project's push, which the platform checks and makes with its own per-repo key: `bin/git_remote.py`,

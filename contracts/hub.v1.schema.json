@@ -335,7 +335,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "fix_rounds": {"type": "integer", "minimum": 0, "description": "the fix rounds a branch call's failing result gets (default 1; 0 for none): each runs the call once more on the result, with the failing tests' output, and grades the new commit against the call's base (docs/design/delegated-branches.md D4)"}
+        "fix_rounds": {"type": "integer", "minimum": 0, "description": "the fix rounds a branch call's failing result gets (default 1; 0 for none): each runs the call once more on the result, with the failing tests' output, and grades the new commit against the call's base (docs/design/delegated-branches.md D4)"},
+        "branch_per_project": {"type": "integer", "minimum": 1, "description": "branch calls of one project running at once (default 2; cap_runner.branch_concurrency, default 2, is the most across projects)"},
+        "branch_minutes_per_project": {"type": "integer", "minimum": 1, "description": "minutes of branch calls' agent runs a project has a day (default 240; cap_runner.branch_minutes_per_day, default 480, across projects)"}
       },
       "description": "the owner's limits for projects' agent calls (docs/design/delegated-branches.md)"
     },

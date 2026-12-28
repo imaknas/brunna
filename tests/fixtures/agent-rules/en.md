@@ -102,6 +102,7 @@ message that names a topic means: read it now.
 - `brunna rules capabilities`: when the sandbox blocks a program (a GPU renderer, printing a page to PDF)
 - `brunna rules credentials`: before adding, moving or removing a credential (API key, token, password) this project uses
 - `brunna rules data`: before keeping data outside this project's folder, or in an ignored folder inside it
+- `brunna rules delegate`: before handing a task to another agent that gives back a tested, reviewed branch, and before reading its result
 - `brunna rules mailbox`: before writing to another project, or handling a letter sent to this one
 - `brunna rules merge`: before merging a worktree into main, pushing, a tag or a release, or rewriting history
 - `brunna rules models`: before code that calls a model, or work that needs an agent reading and editing this project's files

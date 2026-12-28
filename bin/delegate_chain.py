@@ -1,0 +1,399 @@
+#!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
+"""A branch call's whole chain, neutral (docs/design/delegated-branches.md D6): one cap-runner job, whose process this is.
+The platform runs each step itself, in order: the base's tests before the task, the export and the agent's run, the
+commit, the graded tests, the fix rounds, the review. No step is an agent calling an agent.
+
+  delegate_chain.py run <folder>     the chain of the call kept in <folder>, from its first unfinished step; stdout is
+                                     the result's JSON, stderr what it is doing. Exit 0: a commit stands on the call's
+                                     branch (its tests or its review may still say no: the result does); 1: none
+
+  refusal(project, name) → str|None  why this project's branch call can't run at all, asked before anything is queued
+  create(project, id, …) → folder    the call kept in platform state (<state>/cap-runner/<project>/<id>.branch), where no
+                                     project writes; Exists when the id has run
+  agent_seconds(folder)              what its agent runs took, a cut one's included: what its minutes are settled with
+  clean(folder)                      what a run that was killed left: processes working in its exports, the exports
+  prune(days)                        finished calls older than days: the branch, when it is still at the commit the
+                                     platform made and nobody has it checked out, then the record
+
+A restarted runner starts the same folder again. state.json holds the steps done and what they gave; an agent run a restart
+cut runs again in a fresh export, its time counted once more, and a commit already on the branch is taken from there. The
+call's paths:, tier and review are read from the registry once, when it is taken: a letter that changes them meanwhile
+changes the next call.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+BIN = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import delegate  # noqa: E402
+import delegate_baseline  # noqa: E402
+import delegate_fix  # noqa: E402
+import delegate_review  # noqa: E402
+import delegate_tests  # noqa: E402
+import hubconf  # noqa: E402
+import i18n  # noqa: E402
+import proc_tree  # noqa: E402
+
+_ = i18n.domain(__file__)
+
+DIR = hubconf.STATE / "cap-runner"
+SUFFIX = ".branch"
+POINT = "project-branch"
+STEPS = ("prepare", "implement", "grade", "fix", "review")
+RUN_MARGIN_S = 120        # past the declared timeout, for llm.py to end the run itself
+KEEP_DAYS = 14            # a branch nobody merged, and its record (D5, Cleanup)
+MAX_STARTS = 4            # a chain that keeps being cut is given up
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)(test_[^/]*|conftest\.py|[^/]*[._-](test|spec)\.[^/]+)$")
+
+
+class Exists(Exception):
+    """This id has already run."""
+
+
+class Failed(Exception):
+    """The call ends with no commit, with the reason, for people."""
+
+
+class Stopped(BaseException):
+    """The runner ended the chain (its deadline). Not an Exception: no step's own handling takes it for its failure."""
+
+
+# ---------- what the runner asks ----------
+
+def refusal(project: str, name: str) -> str | None:
+    """Why this branch call can't run here, whatever its brief: the project is sandboxed, or the runtime the owner's pin
+    gives it doesn't run in an export."""
+    import llm
+    import registry
+    import runtime_ports
+    doc = hubconf.projects().get(project) or {}
+    if registry.sandbox_enforced(doc):
+        return _("{project} is sandboxed: branch calls run only for projects that aren't", project=project)
+    spec = llm.points()["points"][POINT]
+    rt = llm.call_runtime(POINT, spec, f"{project}/{name}") or runtime_ports.default_name()
+    if (why := llm.unknown_runtime(rt)):
+        return why
+    return runtime_ports.works_in_refusal(rt, POINT, spec)
+
+
+def folder_of(project: str, job_id: str) -> pathlib.Path:
+    return DIR / project / f"{job_id}{SUFFIX}"
+
+
+def load(folder) -> dict | None:
+    try:
+        got = json.loads((pathlib.Path(folder) / "state.json").read_text())
+        return got if isinstance(got, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def create(project: str, job_id: str, name: str, brief: str, base: str, decl: dict, ledger: str = "") -> pathlib.Path:
+    folder = folder_of(project, job_id)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.mkdir(mode=0o700)
+    except FileExistsError:
+        raise Exists(job_id) from None
+    s = {"v": 1, "project": project, "id": job_id, "call": name, "brief": brief, "ref": base, "ledger": ledger,
+         "decl": {k: decl.get(k) for k in ("tier", "paths", "review", "timeout")}, "at": time.time(), "starts": 0,
+         "done": [], "ended": None, "exports": [], "agent_s": 0, "agent_at": None}
+    hubconf.write_atomic(folder / "state.json", json.dumps(s, ensure_ascii=False))
+    return folder
+
+
+def end(folder, how: str) -> None:
+    """The call is over without its own process saying so (refused, lost)."""
+    s = load(folder)
+    if s is not None and not s.get("ended"):
+        s["ended"] = {"at": time.time(), "how": how}
+        hubconf.write_atomic(pathlib.Path(folder) / "state.json", json.dumps(s, ensure_ascii=False))
+
+
+def _cut_s(s: dict) -> float:
+    """The time of an agent run that was under way when its process went, at most what it may take."""
+    import registry
+    at = s.get("agent_at")
+    return min(max(0.0, time.time() - at), registry.agent_timeout_s(s["decl"]) + RUN_MARGIN_S) if at else 0.0
+
+
+def agent_seconds(folder) -> float:
+    s = load(folder) or {}
+    return float(s.get("agent_s") or 0) + (_cut_s(s) if s else 0.0)
+
+
+def clean(folder) -> None:
+    """The exports a killed run left, and what still works in them. Only folders delegate_copy made are touched."""
+    for p in (load(folder) or {}).get("exports") or []:
+        if hubconf.is_delegate_copy(p) and os.path.isdir(os.path.dirname(p)):
+            proc_tree.sweep(pathlib.Path(p).parent)
+            delegate.remove(p)
+
+
+def prune(days: int = KEEP_DAYS) -> list[str]:
+    """Finished calls older than days (D5, Cleanup); the ids removed. A branch someone built on, moved or has checked out
+    is theirs and stays; its record goes."""
+    import project_git
+    gone, cutoff = [], time.time() - days * 86400
+    for f in sorted(DIR.glob(f"*/*{SUFFIX}")):
+        s = load(f)
+        ended = (s or {}).get("ended")
+        if not ended or ended["at"] > cutoff:
+            continue
+        repo = hubconf.workspace(s["project"])
+        if s.get("commit") and repo and pathlib.Path(repo).is_dir():
+            try:
+                project_git.data(s["project"], repo, "branch-drop", repo, f"refs/heads/{_branch(s)}", s["commit"])
+            except project_git.Unavailable:
+                continue   # its repo can't be asked now: the next round
+        shutil.rmtree(f, ignore_errors=True)
+        gone.append(s["id"])
+    return gone
+
+
+def _branch(s: dict) -> str:
+    return f"agent/{s['call']}/{s['id']}"
+
+
+# ---------- the chain ----------
+
+class Chain:
+    def __init__(self, folder: pathlib.Path):
+        self.folder = pathlib.Path(folder)
+        self.s = load(folder)
+        if self.s is None:
+            raise Failed(_("the call's record can't be read"))
+        self.project, self.call = self.s["project"], self.s["call"]
+        self.repo = hubconf.workspace(self.project)
+        self.logs = self.folder / "logs"
+
+    def save(self) -> None:
+        hubconf.write_atomic(self.folder / "state.json", json.dumps(self.s, ensure_ascii=False))
+
+    def say(self, text: str) -> None:
+        print(f"{time.strftime('%H:%M:%S')} {text}", file=sys.stderr, flush=True)
+
+    def note_export(self, path) -> None:
+        """Every export a step makes, written down before anything runs in it, so a run that is killed can be cleaned."""
+        self.s["exports"] = [p for p in self.s["exports"] if os.path.isdir(os.path.dirname(p))] + [str(path)]
+        self.save()
+
+    def run(self) -> dict:
+        self.s["starts"] += 1
+        if (cut := _cut_s(self.s)):
+            self.s["agent_s"] += cut
+            self.s["agent_at"] = None
+        self.save()
+        clean(self.folder)
+        if self.repo is None:
+            raise Failed(_("{project} has no workspace folder here", project=self.project))
+        for step in STEPS:
+            if step not in self.s["done"]:
+                getattr(self, step)()
+                self.s["done"].append(step)
+                self.save()
+        return self.result()
+
+    # ---- the steps
+
+    def prepare(self) -> None:
+        import llm
+        import runtime_ports
+        if (why := refusal(self.project, self.call)):
+            raise Failed(why)
+        self.s["runtime"] = llm.call_runtime(POINT, llm.points()["points"][POINT], f"{self.project}/{self.call}") \
+            or runtime_ports.default_name()
+        self.s["base"] = delegate.base(self.project, self.repo, self.s["ref"])["commit"]
+
+    def tip(self) -> str | None:
+        """The commit the call's branch is at, or None when there is no such branch."""
+        try:
+            return delegate.base(self.project, self.repo, f"refs/heads/{_branch(self.s)}")["commit"]
+        except delegate.Refused:
+            return None
+
+    def agent(self, x: delegate.Export, prompt: str, _round: int) -> str:
+        """One agent run in x (llm.py branch): its text, or RunFailed. What it left running is stopped before x is read."""
+        import registry
+        request = self.folder / "request.json"
+        request.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False))
+        limit = registry.agent_timeout_s(self.s["decl"])
+        began = self.s["agent_at"] = time.time()
+        self.save()
+        p = subprocess.Popen([*hubconf.launch(hubconf.ROOT / "bin" / "llm.py"), "branch", self.project, self.call,
+                              "--request", str(request), "--cwd", str(x.path), "--timeout", str(limit)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env={**os.environ, "HUB_DELEGATE_EXPORT": str(x.path)}, cwd=self.folder,
+                             start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=limit + RUN_MARGIN_S)
+        except subprocess.TimeoutExpired:
+            raise delegate_fix.RunFailed(_("the agent's run went over {minutes} minutes", minutes=limit // 60)) from None
+        finally:
+            if p.poll() is None:
+                proc_tree.stop(p, grace=2)
+                p.wait()
+            proc_tree.sweep(x.path.parent)
+            self.s["agent_s"] += time.time() - began
+            self.s["agent_at"] = None
+            self.save()
+        try:
+            got = json.loads(out.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            got = None
+        if not isinstance(got, dict) or got.get("is_error"):
+            raise delegate_fix.RunFailed(str((got or {}).get("llm_error") or err.strip()[-300:]
+                                             or _("the agent's run gave no answer")))
+        self.s["model"] = got.get("llm_model") or self.s.get("model")
+        return str(got.get("result") or "")
+
+    def implement(self) -> None:
+        s = self.s
+        if s.get("first") and (tip := self.tip()):   # cut between the commit and its record: the commit stands
+            s["commit"] = tip
+            return
+        self.say(_("the base's tests, before the task"))
+        base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"])
+        x = delegate.make(self.project, self.repo, s["base"])
+        try:
+            self.say(_("the agent works in an export of {base} ({runtime})", base=s["base"][:12], runtime=s["runtime"]))
+            text = delegate_baseline.preamble(self.project, s["decl"]["paths"], base) + "\nThe task:\n\n" + s["brief"]
+            try:
+                summary = self.agent(x, text, 0)
+            except delegate_fix.RunFailed as e:
+                raise Failed(str(e)) from None
+            got = delegate.read_back(x, s["decl"]["paths"], delegate.ignored_by(self.project, self.repo, s["base"]))
+            s["first"] = {"summary": summary, "refused": got.refused, "ignored": got.ignored,
+                          "files": sorted([*got.taken, *got.removed]), "instructions_changed": got.instructions_changed}
+            self.save()   # before the commit: a cut right after it finds the branch and this
+            s["commit"] = delegate.commit(self.project, self.repo, x, got, self.call, s["id"], s["runtime"], summary,
+                                          self.conventional())["commit"]
+            self.say(_("committed on {branch}", branch=_branch(s)))
+        finally:
+            delegate.remove(x.path)
+
+    def conventional(self) -> bool:
+        return (hubconf.projects().get(self.project) or {}).get("commits") == "conventional"
+
+    def graded(self, commit: str, logs: pathlib.Path) -> dict:
+        try:
+            return delegate_tests.grade(self.project, self.repo, self.s["base"], commit, logs)
+        except Exception as e:   # the commit stands, not graded
+            return {"tested": False, "why": str(e), "passed": False, "tiers": [], "harness_changed": []}
+
+    def grade(self) -> None:
+        self.say(_("the project's tests, against the base's"))
+        self.s["graded"] = self.graded(self.s["commit"], self.logs / "first")
+
+    def tree(self, commit: str) -> dict:
+        x = delegate.make(self.project, self.repo, commit)
+        delegate.remove(x.path)
+        return x.tree
+
+    def fix(self) -> None:
+        s, first = self.s, self.s["first"]
+        s["final"] = {"commit": s["commit"], "refused": first["refused"], "ignored": first["ignored"], "rounds": [],
+                      "files": first["files"], "instructions_changed": first["instructions_changed"]}
+        if not s["graded"].get("tested") or s["graded"].get("passed") or not delegate_fix.rounds():
+            return
+        tip = self.tip()
+        if tip and tip != s["commit"]:   # a round committed and was cut before it was recorded: graded as it stands
+            self.say(_("the project's tests, against the base's"))
+            import runtime_ports
+            was, now = self.tree(s["base"]), self.tree(tip)
+            rules = {r.casefold() for r in runtime_ports.rules_file_names()}
+            files = delegate_tests.changed(was, now)
+            s["graded"] = self.graded(tip, self.logs / "fix-resumed")
+            s["commit"] = tip
+            s["final"].update(commit=tip, files=files, rounds=[{
+                "round": 1, "commit": tip, "summary": None, "passed": bool(s["graded"].get("passed")),
+                "why": _("the platform's runner restarted during this round: what it refused or dropped is not known")}],
+                instructions_changed=[f for f in files if f.rsplit("/", 1)[-1].casefold() in rules])
+            return
+        self.say(_("tests fail that the base passes: a fix round"))
+        call = delegate_fix.Call(self.project, self.repo, s["base"], self.call, s["id"], s["runtime"],
+                                 s["decl"]["paths"], self.conventional())
+        got = delegate_fix.fix(call, {**first, "commit": s["commit"]}, s["graded"], s["brief"], self.agent, self.logs,
+                               base_tree=self.tree(s["base"]),
+                               ignored=delegate.ignored_by(self.project, self.repo, s["base"]))
+        s["graded"] = got.pop("graded")
+        s["commit"] = got["commit"]
+        s["final"] = got
+
+    def lists(self) -> dict:
+        return {"tests_changed": [f for f in self.s["final"]["files"] if TEST_FILE.search(f)],
+                "harness_changed": self.s["graded"].get("harness_changed") or [],
+                "instructions_changed": self.s["final"]["instructions_changed"]}
+
+    def review(self) -> None:
+        self.say(_("the review"))
+        self.s["review"] = delegate_review.review(
+            self.project, self.repo, self.s["base"], self.s["commit"], self.s["decl"]["review"], self.s["brief"],
+            self.s["graded"], self.lists(), self.s["runtime"], self.folder, dict(os.environ))
+
+    # ---- what comes back (D3)
+
+    def result(self, why: str | None = None) -> dict:
+        """The result as far as the chain came; why: what ended it early."""
+        s = self.s
+        final = s.get("final") or {**(s.get("first") or {}), "rounds": []}
+        out = {"type": "result", "is_error": not s.get("commit") or bool(why), "run": s["id"],
+               "branch": _branch(s) if s.get("commit") else None, "commit": s.get("commit"), "base": s.get("base"),
+               "files": final.get("files") or [], "refused": final.get("refused") or [],
+               "ignored": delegate.shown(final.get("ignored") or [])}
+        if s.get("final") and s.get("graded"):
+            out.update(self.lists())
+        out.update(summary=(s.get("first") or {}).get("summary"),
+                   tests=s.get("graded") or {"tested": False, "why": why, "passed": False, "tiers": []},
+                   rounds=final["rounds"],
+                   review=s.get("review") or {"done": False, "findings": [], "why": why},
+                   runtime=s.get("runtime"), model=s.get("model"), agent_minutes=round(s["agent_s"] / 60, 1),
+                   logs=str(self.logs))
+        if why:
+            out["llm_error"] = why
+        return out
+
+
+def run(folder) -> int:
+    folder = pathlib.Path(folder)
+    chain = Chain(folder)
+
+    def stop(_sig, _frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        for pid in proc_tree.descendants(os.getpid()):   # the agent or a test run, whatever its group
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+        raise Stopped
+    signal.signal(signal.SIGTERM, stop)
+    delegate.on_make = chain.note_export
+    try:
+        out = chain.run()
+    except (Failed, delegate.Refused) as e:
+        out = chain.result(str(e))
+    except Stopped:
+        out = chain.result(_("the platform stopped the call at its limit; what it had finished stands"))
+    except Exception as e:   # said in the result: the caller reads it there
+        out = chain.result(_("the chain failed: {error!r}", error=e))
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    chain.s["ended"] = {"at": time.time(), "how": out.get("llm_error") or "done"}
+    chain.save()
+    hubconf.write_atomic(folder / "result.json", json.dumps(out, ensure_ascii=False))
+    print(json.dumps(out, ensure_ascii=False), flush=True)
+    clean(folder)
+    return 0 if out["commit"] else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "run":
+        sys.exit("usage: delegate_chain.py run <folder>")
+    sys.exit(run(sys.argv[2]))

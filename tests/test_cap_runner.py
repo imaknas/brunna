@@ -328,7 +328,7 @@ class SwappedJobs(unittest.TestCase):
     def test_recover_writes_through_the_fd_it_read(self):
         (self.jobs / "victim" / "state.json").write_text(json.dumps({"state": "running"}))
         runner = object.__new__(cr.Runner)
-        runner.minutes = mock.Mock()
+        runner.minutes, runner.branch_minutes, runner.queue = mock.Mock(), mock.Mock(), []
         with mock.patch.object(cr, "ACTIVE", self.tmp / "state" / "active.json"), self.swap_after_the_read():
             runner.recover()
         self.assertEqual(json.loads((self.outside / "state.json").read_text())["state"], "running", "outside untouched")

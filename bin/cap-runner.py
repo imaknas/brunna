@@ -34,6 +34,15 @@ the project served least recently first; one agent call per project at a time (a
 agents_per_day; cap_runner.agent_minutes_per_day, default 480, across projects): a call reserves its declared timeout
 when taken, replaced by the minutes it ran when it ends, however it ends; one that wouldn't fit is refused with the
 numbers. The deadline is the declared timeout plus a minute; a call queued longer than its timeout is refused.
+A branch call (the same request, for an agents: entry with output: branch, with "base": the commit it starts from;
+docs/design/delegated-branches.md D6): its whole chain is one job, bin/delegate_chain.py, kept in
+.state/cap-runner/<project>/<id>.branch. Its own pool (cap_runner.branch_concurrency, default 2; agents.branch_per_project,
+default 2 per project) and minutes of its own, .state/cap-runner/branch-minutes.json (cap_runner.branch_minutes_per_day,
+default 480; agents.branch_minutes_per_project, default 240): a call reserves its agent runs' timeouts (the first and
+each fix round's) and is settled with what they took; its tests and review aren't counted. The whole chain has
+cap_runner.branch_max_s (default 4 hours). A restart doesn't lose one: queued or cut, it goes on from its first
+unfinished step. While this service waits to restart (new code, or a unit change render-services holds back), no new
+chain starts. A finished call's branch and record go after 14 days (delegate_chain.prune).
 Checks (failing one → rejected + reason):
   .hub-run/, requests/ and jobs/ must not be symlinks (everything goes through O_NOFOLLOW directory fds, so results
   can't be redirected into another project); the request is a regular file, ≤ 64 KB, within 10 minutes; id is a
@@ -66,6 +75,7 @@ Usage: cap-runner.py            long-running (launchd)
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import os
@@ -91,6 +101,10 @@ DIR = hubconf.STATE / "cap-runner"
 LOG = DIR / "log.jsonl"
 ACTIVE = DIR / "active.json"   # {pid, jobs}: running + queued, while this runs (render-services waits on it)
 MINUTES = DIR / "agent-minutes.json"   # agent calls' minutes today: platform state, never the project's folder
+BRANCH_MINUTES = DIR / "branch-minutes.json"   # branch calls' own
+RESTART_WAITS = hubconf.STATE / "render-services-waiting.json"   # render-services' record of units it holds back until idle
+RESTART_WAIT_MAX_S = 4 * 3600   # older than render-services ever waits: a record nobody keeps any more
+BRANCH_STOP_S = 60   # past a chain's limit, for it to stop its runs and print what it had finished
 AGENT_GRACE_S = 60   # past the declared timeout, the runner's deadline (llm.py stops the run at the timeout itself)
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_REQ = 512 * 1024      # a model call's prompt can be long; a cap request is still argv only
@@ -98,7 +112,8 @@ STALE_S = 600
 # platform modules this file imports inside functions: imported at start (code_watch.preload; docs/design/service-code.md
 # D4)
 PRELOAD = ("pdf_renderer", "policy", "project_git", "question_check", "registry", "seatbelt", "service_index",
-           "installed_services", "service_manifest", "isolation", "landlock")
+           "installed_services", "service_manifest", "isolation", "landlock", "delegate_chain", "delegate_fix",
+           "llm")
 KEEP_S = 7 * 86400
 DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 TERMINAL = ("done", "rejected", "lost")
@@ -275,7 +290,7 @@ def check(req, stem: str, ws: pathlib.Path, caps: list[str], models: dict | None
     if kind == "complete":
         return check_complete(req, models or {})
     if kind == "agent":
-        return check_agent(req, agents or {}, ws)
+        return check_agent(req, agents or {}, ws, project)
     if kind == "pdf":
         return check_pdf(req, ws, caps)
     if kind == "service":
@@ -388,7 +403,30 @@ def check_complete(req: dict, models: dict) -> tuple[str, dict]:
                 "timeout_s": conf("timeout_s", 600)}
 
 
-def check_agent(req: dict, agents: dict, ws: pathlib.Path) -> tuple[str, dict]:
+def check_branch(req: dict, name: str, decl: dict, project: str | None) -> tuple[str, dict]:
+    """A branch call (delegated-branches.md D1, D2): the brief and the commit it starts from; everything else is the
+    registry's and the owner's pin."""
+    import delegate_chain
+    import delegate_fix
+    import registry
+    if not isinstance(req.get("prompt"), str) or not req["prompt"].strip():
+        return _("prompt must be a non-empty string"), {}
+    if req.get("schema") is not None:
+        return _("agents.{name} is a branch call: its result has a fixed shape, so it takes no schema", name=name), {}
+    base = req.get("base", "HEAD")
+    if not isinstance(base, str) or not base or len(base) > 250 or base.startswith("-") or not base.isprintable():
+        return _("base must be a branch, a tag or a commit"), {}
+    timeout = registry.agent_timeout_s(decl)
+    if timeout > conf("agent_max_timeout_s", 3600):
+        return _("agents.{name} declares a timeout of {minutes} minutes; the most is {max}", name=name,
+                 minutes=timeout // 60, max=conf("agent_max_timeout_s", 3600) // 60), {}
+    if (why := delegate_chain.refusal(project or "", name)):
+        return why, {}
+    return "", {"kind": "branch", "name": name, "prompt": req["prompt"], "base": base, "decl": decl,
+                "reserve_s": timeout * (1 + delegate_fix.rounds()), "timeout_s": conf("branch_max_s", 4 * 3600)}
+
+
+def check_agent(req: dict, agents: dict, ws: pathlib.Path, project: str | None = None) -> tuple[str, dict]:
     """An agent call (brunna agent): the name must be in the registry's agents:; its rules, tier and timeout are the
     registry's (llm.py agent reads them again), the folder is the one the request was found in."""
     import registry
@@ -397,10 +435,10 @@ def check_agent(req: dict, agents: dict, ws: pathlib.Path) -> tuple[str, dict]:
         return _("This project has not declared the agent call {name!r} (its registry entry's agents: {have})",
                  name=name, have=", ".join(sorted(agents)) or _("none")), {}
     if isinstance(agents[name], dict) and agents[name].get("output") == "branch":
-        # refused before anything is reserved or queued (llm.py agent refuses it too): its chain isn't run yet
-        # (docs/design/delegated-branches.md D6, step 7)
-        return _("agents.{name} is a branch call; this runner doesn't run a branch call's chain (export, implement, "
-                 "tests, review) yet, so it is refused rather than run without its tests and review", name=name), {}
+        return check_branch(req, name, agents[name], project)
+    if req.get("base") is not None:
+        return _("agents.{name} works in the project's folder: only a branch call (output: branch) takes a base",
+                 name=name), {}
     if not isinstance(req.get("prompt"), str) or not req["prompt"].strip():
         return _("prompt must be a non-empty string"), {}
     if req.get("schema") is not None and not isinstance(req["schema"], dict):
@@ -421,8 +459,15 @@ class Minutes:
     """Agent calls' minutes today (A5): {"day", "jobs": {"<project>/<id>": {"project", "reserved", "used", "at"}}}, in
     platform state. A call reserves its declared timeout when taken; settle() puts the minutes it ran in its place."""
 
-    def __init__(self, path: pathlib.Path | None = None):
-        self.path = path or MINUTES   # read when made (tests move it)
+    def __init__(self, path: pathlib.Path | None = None, branch: bool = False):
+        self.path = path or (BRANCH_MINUTES if branch else MINUTES)   # read when made (tests move it)
+        self.branch = branch
+
+    def limits(self) -> tuple[int, int]:
+        """(a project's minutes a day, the platform's)"""
+        if self.branch:
+            return int(hubconf.get("agents.branch_minutes_per_project", 240)), conf("branch_minutes_per_day", 480)
+        return conf("agent_minutes_per_project", 90), conf("agent_minutes_per_day", 480)
 
     def load(self) -> dict:
         today = datetime.date.today().isoformat()
@@ -446,13 +491,14 @@ class Minutes:
         """('', the reservation's key) when it fits (and is reserved), else (why not, with the numbers, ''). The key is
         the runner's own: the request's id is the project's to choose, and could otherwise replace an earlier entry."""
         d, want = self.load(), _minutes(seconds)
-        mine, cap = self.spent(d, project), conf("agent_minutes_per_project", 90)
+        cap, total = self.limits()
+        mine = self.spent(d, project)
         if isinstance(per_day, int) and not isinstance(per_day, bool) and per_day > 0:
             cap = min(cap, per_day)   # the registry's agents_per_day lowers the share, never raises it
         if mine + want > cap:
             return _("{project} has {spent} of its {cap} agent minutes today, and this call reserves {want}",
                      project=project, spent=mine, cap=cap, want=want), ""
-        everyone, total = self.spent(d), conf("agent_minutes_per_day", 480)
+        everyone = self.spent(d)
         if everyone + want > total:
             return _("agent calls have {spent} of the platform's {cap} minutes today, and this call reserves {want}",
                      spent=everyone, cap=total, want=want), ""
@@ -472,12 +518,12 @@ class Minutes:
             j["used"] = min(j.get("reserved", 0), _minutes(seconds))
             self.save(d)
 
-    def settle_orphans(self) -> None:
+    def settle_orphans(self, but: set | None = None) -> None:
         """At start: calls still reserved belong to a runner that is gone; each counts the minutes up to now, at most
-        its reservation."""
+        its reservation. but: keys of calls that go on."""
         d, changed = self.load(), False
-        for j in d["jobs"].values():
-            if j.get("used") is None:
+        for k, j in d["jobs"].items():
+            if j.get("used") is None and k not in (but or ()):
                 j["used"] = min(j.get("reserved", 0), _minutes(time.time() - float(j.get("at") or time.time())))
                 changed = True
         if changed:
@@ -540,11 +586,12 @@ class Job:
         self.queued = time.time()
         self.scratch: pathlib.Path | None = None   # a pdf job's platform-owned scratch folder
         self.tmp: pathlib.Path | None = None       # a platform run's own temp folder, removed when it ends
+        self.chain: pathlib.Path | None = None     # a branch call's record (delegate_chain)
 
     @property
     def pool(self) -> str:
         kind = self.req.get("kind")
-        return "agent" if kind == "agent" else "service" if kind == "service" else "other"
+        return kind if kind in ("agent", "service", "branch") else "other"
 
 
 class Runner:
@@ -555,6 +602,8 @@ class Runner:
         self.noted: int | None = None
         self.last_prune = 0.0
         self.minutes = Minutes()
+        self.branch_minutes = Minutes(branch=True)
+        self.leaving = False   # this service is about to restart on new code: no new chain (main sets it)
         self.served: dict[tuple[str, str], float] = {}   # (pool, project) → when its last job started
         self.threads: list = []    # questions being checked (answer_question)
         self.qbusy: set = set()    # projects with a question being checked: one at a time each
@@ -628,6 +677,8 @@ class Runner:
             reason = _("Request too old (nobody took it within 10 minutes)")
         if not reason and clean.get("kind") == "agent":
             reason = self.admit_agent(project, stem, clean, per_day)
+        if not reason and clean.get("kind") == "branch":
+            reason = self.admit_branch(project, stem, clean)
         if reason:
             try:
                 write_state(job_fd, state="rejected", reason=reason)
@@ -639,9 +690,13 @@ class Runner:
             write_state(job_fd, state="queued")
         except OSError:
             os.close(job_fd)
-            self.minutes.settle(clean.get("ledger", ""), 0)   # never queued: nothing was spent
+            (self.branch_minutes if clean.get("kind") == "branch" else self.minutes).settle(clean.get("ledger", ""), 0)
+            if clean.get("chain"):   # never queued: nothing was spent
+                shutil.rmtree(clean["chain"], ignore_errors=True)
             raise
-        self.queue.append(Job(project, stem, job_fd, clean))
+        job = Job(project, stem, job_fd, clean)
+        job.chain = clean.get("chain")
+        self.queue.append(job)
 
     def question(self, project: str, stem: str, job_fd: int, req: dict, st) -> None:
         """A sandboxed project's question for the owner, checked on a thread of its own (no job slot). One in flight per
@@ -720,6 +775,35 @@ class Runner:
         why, clean["ledger"] = self.minutes.reserve(project, job_id, clean["timeout_s"], per_day)
         return why
 
+    def admit_branch(self, project: str, job_id: str, clean: dict) -> str:
+        """Its agent runs' minutes reserved and the call kept in platform state; '' when admitted. Several of a project
+        may wait or run: each has exports and a branch of its own."""
+        import delegate_chain
+        why, key = self.branch_minutes.reserve(project, job_id, clean["reserve_s"], None)
+        if why:
+            return why
+        try:
+            clean["chain"] = delegate_chain.create(project, job_id, clean["name"], clean["prompt"], clean["base"],
+                                                   clean["decl"], key)
+        except (delegate_chain.Exists, OSError) as e:
+            self.branch_minutes.settle(key, 0)
+            return _("This id has already run") if isinstance(e, delegate_chain.Exists) else \
+                _("the call can't be kept in the platform's state: {err}", err=e)
+        clean["ledger"] = key
+        return ""
+
+    def holds_chains(self) -> bool:
+        """Whether no new chain starts now: this service is leaving for new code, or render-services holds its unit's
+        change back until it is idle (D6, Restarts). The waiting ones go on after the restart."""
+        if self.leaving:
+            return True
+        try:
+            waits = json.loads(RESTART_WAITS.read_text())
+            return any(str(label).endswith("cap-runner") and time.time() - float(at) < RESTART_WAIT_MAX_S
+                       for label, at in waits.items())
+        except (OSError, ValueError, AttributeError, TypeError):
+            return False
+
     # ---------- running ----------
 
     def start_ready(self) -> None:
@@ -730,17 +814,19 @@ class Runner:
             log(project=job.project, id=job.id, event="rejected", detail="queued past its timeout")
         # a service's CLI has a pool of its own: a 15-minute call never holds up a project's cap-run, complete or pdf
         limits = {"agent": conf("agent_concurrency", 1), "other": conf("concurrency", 2),
-                  "service": conf("service_concurrency", 2)}
-        busy = {(j.pool, j.project) for j in self.running}
+                  "service": conf("service_concurrency", 2), "branch": conf("branch_concurrency", 2)}
+        each = {"branch": int(hubconf.get("agents.branch_per_project", 2))}   # else one per project per pool
+        busy = [(j.pool, j.project) for j in self.running]
+        held = any(j.pool == "branch" for j in self.queue) and self.holds_chains()
         # within a pool, the project served least recently first; then the order they came in
         order = sorted(enumerate(self.queue), key=lambda e: (self.served.get((e[1].pool, e[1].project), 0.0), e[0]))
         for _i, job in order:
             if sum(1 for j in self.running if j.pool == job.pool) >= limits[job.pool]:
                 continue
-            if (job.pool, job.project) in busy:
+            if busy.count((job.pool, job.project)) >= each.get(job.pool, 1) or (job.pool == "branch" and held):
                 continue
             self.queue.remove(job)
-            busy.add((job.pool, job.project))
+            busy.append((job.pool, job.project))
             self.served[(job.pool, job.project)] = t
             self.start(job)
 
@@ -749,11 +835,16 @@ class Runner:
         out = err = None
         try:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            if r.get("resumed"):   # a chain a restart cut: its files made afresh, never written through what is there
+                for n in ("stdout", "stderr"):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(n, dir_fd=job.fd)
+                shutil.rmtree(DIR / job.project / f"{job.id}.tmp", ignore_errors=True)
             out = os.open("stdout", flags, 0o644, dir_fd=job.fd)
             err = os.open("stderr", flags, 0o644, dir_fd=job.fd)
             env = {"PATH": hubconf.LAUNCHD_PATH, "HOME": str(pathlib.Path.home()),
                    "LANG": os.environ.get("LANG", "en_US.UTF-8")}
-            if r.get("kind") in ("complete", "agent", "service"):
+            if r.get("kind") in ("complete", "agent", "service", "branch"):
                 # the platform's own runs get a temp folder of their own in platform state, which no sandbox reaches
                 # (as their .in.json), removed when they end; a capability job one its sandbox lets it write (below), a
                 # print its scratch
@@ -779,6 +870,11 @@ class Runner:
                 inp.write_text(json.dumps({"prompt": r["prompt"], "schema": r["schema"]}, ensure_ascii=False))
                 argv = [*hubconf.launch(hubconf.ROOT / "bin" / "llm.py"), "agent", job.project, r["name"],
                         "--request", str(inp), "--cwd", str(r["cwd"])]
+                env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
+                cwd = DIR
+            elif r.get("kind") == "branch":
+                # the chain, outside any sandbox: it confines the agent's run and the tests itself (delegate_chain.py)
+                argv = [*hubconf.launch(hubconf.ROOT / "bin" / "delegate_chain.py"), "run", str(job.chain)]
                 env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
                 cwd = DIR
             elif r.get("kind") == "service":
@@ -849,8 +945,8 @@ class Runner:
         job.started = time.time()
         job.deadline = job.started + r["timeout_s"] + (AGENT_GRACE_S if job.pool == "agent" else 0)
         try:
-            if r.get("kind") == "agent":
-                write_state(job.fd, state="running", pid=job.proc.pid, kind="agent")
+            if r.get("kind") in ("agent", "branch"):
+                write_state(job.fd, state="running", pid=job.proc.pid, kind=r["kind"])
             elif r.get("kind") in ("complete", "pdf", "service"):
                 write_state(job.fd, state="running", pid=job.proc.pid, kind=r["kind"])
             else:
@@ -861,8 +957,8 @@ class Runner:
             log(project=job.project, id=job.id, event="state_error", detail=str(e)[:300])
             self.finish(job, 0)
             return
-        if r.get("kind") == "agent":
-            log(project=job.project, id=job.id, event="started", kind="agent", name=r["name"], pid=job.proc.pid)
+        if r.get("kind") in ("agent", "branch"):
+            log(project=job.project, id=job.id, event="started", kind=r["kind"], name=r["name"], pid=job.proc.pid)
         elif r.get("kind") == "complete":
             log(project=job.project, id=job.id, event="started", kind="complete", point=r["point"], pid=job.proc.pid)
         elif r.get("kind") == "pdf":
@@ -889,10 +985,25 @@ class Runner:
             pass
         if job.pool == "agent":
             self.minutes.settle(job.req.get("ledger", ""), seconds)
+        if job.pool == "branch":
+            self.end_chain(job)
         if job.req.get("kind") == "pdf":
             self.end_pdf(job)
         if job.tmp is not None:
             shutil.rmtree(job.tmp, ignore_errors=True)
+
+    def end_chain(self, job: Job) -> None:
+        """After a chain, however it ended: what a killed one left is stopped and removed, its minutes settled with what
+        its agent runs took, its record closed."""
+        import delegate_chain
+        try:
+            spent = delegate_chain.agent_seconds(job.chain)
+            delegate_chain.clean(job.chain)
+            delegate_chain.end(job.chain, "ended without its result")
+        except Exception as e:   # its record can't be read: what it reserved stands
+            log(project=job.project, id=job.id, event="chain_error", detail=repr(e)[:300])
+            return
+        self.branch_minutes.settle(job.req.get("ledger", ""), spent)
 
     def end_pdf(self, job: Job) -> None:
         """After a print: its scratch removed (rmtree walks with fds, never following a link the renderer left), and
@@ -912,7 +1023,7 @@ class Runner:
                 if t > job.deadline and not job.timed_out:
                     job.timed_out, job.killed_at = True, t
                     self.kill(job.proc.pid, signal.SIGTERM)
-                elif job.timed_out and t - job.killed_at > 5:
+                elif job.timed_out and t - job.killed_at > (BRANCH_STOP_S if job.pool == "branch" else 5):
                     self.kill(job.proc.pid, signal.SIGKILL)
                 continue
             # the main process ended; reap child processes left in the background too
@@ -920,7 +1031,7 @@ class Runner:
             code = 124 if job.timed_out else (128 - rc if rc < 0 else rc)
             self.running.remove(job)
             self.finish(job, t - job.started, state="done", exit=code, timed_out=job.timed_out,
-                        **({"kind": "agent"} if job.pool == "agent" else {}))
+                        **({"kind": job.pool} if job.pool in ("agent", "branch") else {}))
             log(project=job.project, id=job.id, event="done", exit=code, timed_out=job.timed_out,
                 seconds=round(t - job.started, 1))
 
@@ -971,6 +1082,8 @@ class Runner:
             st = job_state_at(job_fd)
             if not isinstance(st, dict) or st.get("state") not in ("queued", "running"):
                 continue
+            if self.resume_chain(project, job_id, job_fd):
+                continue
             try:   # through the fd the state was read from: never the path again
                 write_state(job_fd, state="lost", reason=_("The platform runner restarted and this job did not finish "
                                                            "(result unknown); run it again"))
@@ -978,6 +1091,49 @@ class Runner:
                 log(project=project, id=job_id, event="recover_error", detail=str(e)[:300])
                 continue
             log(project=project, id=job_id, event="lost")
+        self.drop_chains()
+
+    def resume_chain(self, project: str, job_id: str, job_fd: int) -> bool:
+        """A branch call the last runner had queued or running goes on from its first unfinished step (D6, Restarts):
+        queued again with its reservation. What it is comes from the platform's own record, never from the job folder."""
+        import delegate_chain
+        folder = delegate_chain.folder_of(project, job_id)
+        s = delegate_chain.load(folder)
+        if s is None or s.get("ended") or s.get("starts", 0) >= delegate_chain.MAX_STARTS:
+            return False
+        try:
+            fd = os.dup(job_fd)
+        except OSError:
+            return False
+        try:
+            write_state(fd, state="queued")
+        except OSError as e:
+            os.close(fd)
+            log(project=project, id=job_id, event="recover_error", detail=str(e)[:300])
+            return False
+        job = Job(project, job_id, fd, {"kind": "branch", "name": s["call"], "ledger": s.get("ledger") or "",
+                                        "resumed": True, "timeout_s": conf("branch_max_s", 4 * 3600)})
+        job.chain = folder
+        self.queue.append(job)
+        log(project=project, id=job_id, event="resumed", done=s.get("done"))
+        return True
+
+    def drop_chains(self) -> None:
+        """The calls that don't go on (their job folder is gone, or they were cut too often): cleaned up and closed;
+        then the minutes nobody holds any more."""
+        import delegate_chain
+        going = {j.chain for j in self.queue if j.chain}
+        for folder in DIR.glob(f"*/*{delegate_chain.SUFFIX}"):
+            s = delegate_chain.load(folder)
+            if folder in going or s is None or s.get("ended"):
+                continue
+            try:
+                self.branch_minutes.settle(s.get("ledger") or "", delegate_chain.agent_seconds(folder))
+                delegate_chain.clean(folder)
+                delegate_chain.end(folder, "lost")
+            except Exception as e:
+                log(event="chain_error", detail=repr(e)[:300])
+        self.branch_minutes.settle_orphans(but={j.req.get("ledger") for j in self.queue if j.chain})
 
     def prune(self) -> None:
         cutoff = time.time() - KEEP_S
@@ -993,11 +1149,14 @@ class Runner:
         for p in DIR.glob("*/*.tmp"):   # a platform run's temp folder its end didn't remove (a restart)
             if p.is_dir() and not p.is_symlink() and p.stat().st_mtime < cutoff:
                 shutil.rmtree(p, ignore_errors=True)
+        import delegate_chain
+        delegate_chain.prune()
 
     def note_active(self) -> None:
         """ACTIVE when the number of jobs in flight changed: a restart now would mark them lost (render-services
         changes this service's unit only while it is 0)."""
-        n = len(self.running) + len(self.queue) + sum(1 for t in getattr(self, "threads", []) if t.is_alive())
+        # a branch call that only waits isn't lost by a restart: it doesn't hold one back
+        n = len(self.running) + sum(1 for j in self.queue if j.pool != "branch") + sum(1 for t in getattr(self, "threads", []) if t.is_alive())
         procs = sorted([j.proc.pid, j.started] for j in self.running if j.proc is not None)
         if (n, procs) != self.noted:
             hubconf.write_atomic(ACTIVE, json.dumps({"pid": os.getpid(), "jobs": n, "procs": procs}))
@@ -1039,7 +1198,8 @@ def main() -> int:
         # manager starts the new code. It keeps taking requests meanwhile: one left waiting 10 minutes is refused as too
         # old, and an agent call may run an hour
         if watch.stale():
-            if not r.running and not r.queue and not any(t.is_alive() for t in getattr(r, "threads", [])):
+            r.leaving = True
+            if not r.running and all(getattr(j, "pool", "") == "branch" for j in r.queue) and not any(t.is_alive() for t in getattr(r, "threads", [])):
                 log(event="code_changed_restart")
                 return 0
             watch.draining(_("jobs running or queued"))

@@ -1,0 +1,8 @@
+{
+ "no file of the diff is small enough to show the reviewer": "diff 裡沒有任何檔案小到可以給審查者看",
+ "the review gave no answer": "審查沒有給出回答",
+ "the review ran over {minutes} minutes": "審查超過 {minutes} 分鐘",
+ "the review's answer isn't findings": "審查的回答不是問題清單的格式",
+ "{project}: branch-diff answered something else": "{project}：branch-diff 回傳了別的內容",
+ "{project}: the result's diff couldn't be made: {why}": "{project}：沒辦法產生結果的 diff：{why}"
+}

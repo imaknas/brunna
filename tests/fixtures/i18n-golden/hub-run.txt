@@ -2,7 +2,7 @@
 exit 0
 --- stdout
 usage: hub-run [-h] [--cap CAP] [--timeout TIMEOUT] [--wait ID] [--complete POINT] [--agent NAME]
-               [--pdf PAGE OUT] [--schema FILE]
+               [--pdf PAGE OUT] [--schema FILE] [--base REF]
                ...
 
 在平台的 profile 底下跑需要能力的程式
@@ -19,6 +19,7 @@ options:
   --agent NAME       這個專案宣告的受限 agent 呼叫(登錄的 agents:):prompt 從 stdin 給,JSON 結果在 stdout
   --pdf PAGE OUT     把這個專案裡的頁面印成專案裡的 PDF(登錄 enforce.capabilities 要有 pdf)
   --schema FILE      跟 --complete 或 --agent 一起用:回答必須符合的 JSON schema
+  --base REF         搭配 --agent 的 branch 呼叫：從哪個 commit 開始(預設 HEAD)
 --- stderr
 === not in a project
 exit 2

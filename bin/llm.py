@@ -278,6 +278,7 @@ def project_call(project: str, point: str, request: pathlib.Path) -> int:
 
 
 AGENT_POINT = "project-agent"
+BRANCH_POINT = "project-branch"
 
 
 def project_agent(project: str, name: str, request: pathlib.Path, cwd: str) -> int:
@@ -294,16 +295,10 @@ def project_agent(project: str, name: str, request: pathlib.Path, cwd: str) -> i
         return fail(key, spec, _("{project} is not in the registry", project=project))
     decl = (doc.get("agents") or {}).get(name)
     if isinstance(decl, dict) and decl.get("output") == "branch":
-        # a branch call is a chain (export, implement, commit, tests, review) cap-runner runs step by step
-        # (docs/design/delegated-branches.md D6); until it does, the call is refused whole, never run without its tests
-        # and review
-        import registry as _registry
-        if _registry.sandbox_enforced(doc):
-            return fail(key, spec, _("{key} is a branch call, and {project} is sandboxed: branch calls run only for a "
-                                     "project that isn't", key=key, project=project))
-        return fail(key, spec, _("{key} is a branch call; cap-runner doesn't run a branch call's chain (export, "
-                                 "implement, tests, review) yet, so it is refused rather than run without its tests "
-                                 "and review", key=key))
+        # a branch call is a chain (export, implement, commit, tests, review; delegate_chain.py): never its agent alone
+        # in the project's folder, without its tests and review
+        return fail(key, spec, _("{key} is a branch call: it runs only as its whole chain (brunna agent, through "
+                                 "cap-runner), never in place", key=key))
     if not isinstance(decl, dict) or not decl.get("allow"):
         return fail(key, spec, _("{project} has not declared the agent call {name} (registry agents:)", project=project,
                                  name=name))
@@ -404,6 +399,30 @@ def session_run(point: str, session: str) -> tuple[str | None, tuple, str | None
         return name, tuple(sessions.resume_args(session)), None
     except runtime_ports.Unsupported as e:
         return None, (), str(e)
+
+
+def branch_agent(project: str, name: str, request: pathlib.Path, cwd: str, timeout: int) -> int:
+    """The agent run of a branch call's chain (delegate_chain.py → here; docs/design/delegated-branches.md D1): point
+    project-branch in the export the chain made, under the name <project>/<name>. request is {"prompt"}, in platform
+    state. run() checks the export's mark (HUB_DELEGATE_EXPORT), the runtime and that the project isn't sandboxed."""
+    import registry
+    key = f"{project}/{name}"
+    spec = points()["points"][BRANCH_POINT]
+    decl = ((hubconf.projects().get(project) or {}).get("agents") or {}).get(name)
+    if not isinstance(decl, dict) or decl.get("output") != "branch":
+        return fail(key, spec, _("{project} has not declared the branch call {name} (registry agents:)", project=project,
+                                 name=name))
+    if decl.get("tier") not in registry.TIERS:
+        return fail(key, spec, _("{key} declares no tier (one of {tiers})", key=key, tiers=", ".join(registry.TIERS)))
+    try:
+        prompt = json.loads(request.read_text())["prompt"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return fail(key, spec, _("cannot read the request: {err}", err=e))
+    for var in ("AGENT_JOB_MAIL", "LLM_AUTH", "AGENT_JOB_ALLOW"):   # nothing of the caller's environment chooses how it runs
+        os.environ.pop(var, None)
+    os.environ.update({"AGENT_JOB_PROJECT": project, "AGENT_JOB_TIER": decl["tier"]})
+    return run(argparse.Namespace(cmd="run", point=BRANCH_POINT, cwd=cwd, model=None, prompt_file=None, extra=[],
+                                  dry_run=False, key=key, prompt=prompt, schema=None, timeout_s=timeout))
 
 
 def run(a) -> int:
@@ -1055,6 +1074,12 @@ def main() -> int:
     ag.add_argument("name")
     ag.add_argument("--request", required=True)
     ag.add_argument("--cwd", required=True)
+    br = sub.add_parser("branch", help=_("the agent run of a branch call's chain (run by delegate_chain.py)"))
+    br.add_argument("project")
+    br.add_argument("name")
+    br.add_argument("--request", required=True)
+    br.add_argument("--cwd", required=True)
+    br.add_argument("--timeout", type=int, required=True)
     sub.add_parser("lint")
     sub.add_parser("health", help=_("whether each provider in {settings} llm works (key, connection, model there)"))
     a = ap.parse_args()
@@ -1066,6 +1091,8 @@ def main() -> int:
         return project_call(a.project, a.point, pathlib.Path(a.request))
     if a.cmd == "agent":
         return project_agent(a.project, a.name, pathlib.Path(a.request), a.cwd)
+    if a.cmd == "branch":
+        return branch_agent(a.project, a.name, pathlib.Path(a.request), a.cwd, a.timeout)
     if a.cmd == "health":
         import completion
         rows = completion.health_all()

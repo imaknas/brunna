@@ -321,21 +321,14 @@ class Call(unittest.TestCase):
         self.assertEqual(self.fake._ran, [])
         self.assertEqual(len(self.failed), len(cases))
 
-    def test_a_branch_call_is_refused_until_its_chain_runs(self):
-        """delegated-branches.md D6: cap-runner runs a branch call's chain; until it does, never a commit with no tests
-        or review. A sandboxed project's is refused for that"""
+    def test_a_branch_call_never_runs_in_place(self):
+        """delegated-branches.md D6: it runs only as its chain, never its agent alone, without tests or review."""
         self.doc["agents"]["implement"] = {"output": "branch", "tier": "standard", "paths": ["bin/**"],
                                            "review": "review"}
         self.doc["models"] = {"review": {"tier": "standard"}}
-        said = []
-        for sandboxed in (False, True):
-            with self.subTest(sandboxed=sandboxed):
-                self.doc["enforce"] = {"sandbox": sandboxed}
-                rc, out = self.call({"prompt": "do it"}, name="implement")
-                self.assertEqual(rc, 1)
-                self.assertIn("p/implement", out["llm_error"])
-                said.append(out["llm_error"])
-        self.assertNotEqual(*said)   # a sandboxed project is told that, not that the chain isn't built
+        rc, out = self.call({"prompt": "do it"}, name="implement")
+        self.assertEqual(rc, 1)
+        self.assertIn("p/implement", out["llm_error"])
         self.assertEqual(self.fake._ran, [])
 
     def test_the_billing_gate(self):
@@ -497,10 +490,9 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.ledger()["p/a1"]["reserved"], 45)
 
     def test_refused_by_the_runner(self):
-        self.agents["implement"] = {"output": "branch", "tier": "standard", "paths": ["bin/**"], "review": "m"}
         cases = {"b1": {"name": "other", "prompt": "x"}, "b2": {"name": "research", "prompt": " "},
                  "b3": {"name": "research", "prompt": "x", "schema": "no"},
-                 "b5": {"name": "implement", "prompt": "x"}}   # a branch call: refused before any minute is reserved
+                 "b6": {"name": "research", "prompt": "x", "base": "main"}}   # only a branch call takes a base
         for job_id, req in cases.items():
             self.put(job_id, **req)
         self.conf["agent_max_timeout_s"] = 1800
@@ -701,6 +693,130 @@ class Runner(unittest.TestCase):
             out = cr.eligible()
         self.assertEqual(out["a"]["dirs"], [self.ws, rt])
         self.assertEqual(out["a"]["agents"], self.agents)
+
+
+class Branch(Runner):
+    """A branch call's job (docs/design/delegated-branches.md D6): its pool, its minutes, restarts. Runner's own tests run
+    again here with one declared beside them."""
+
+    def setUp(self):
+        super().setUp()
+        import delegate_chain
+        self.dc = delegate_chain
+        self.agents["implement"] = {"output": "branch", "tier": "strong", "paths": ["bin/**"], "review": "m",
+                                    "timeout": "45m"}
+        self.refused, self.hub = None, {}
+        real = hubconf.get
+        for target, attr, value in (
+                (delegate_chain, "DIR", self.state), (delegate_chain, "refusal", lambda p, n: self.refused),
+                (delegate_chain, "clean", lambda f: None), (self.cr, "BRANCH_MINUTES", self.state / "branch.json"),
+                (self.cr, "RESTART_WAITS", self.state / "waits.json"),
+                (hubconf, "get", lambda k, d=None: self.hub[k] if k in self.hub else
+                 d if k.startswith("agents.") else real(k, d))):
+            p = mock.patch.object(target, attr, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def ask(self, job_id, **req):
+        self.put(job_id, name="implement", prompt="do it", base="abc", **req)
+
+    def branch_ledger(self):
+        f = self.state / "branch.json"
+        return {k.split("/")[1]: v for k, v in json.loads(f.read_text())["jobs"].items()} if f.exists() else {}
+
+    def test_its_chain_is_started_from_platform_state(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        [(argv, _kw, proc)] = self.started
+        folder = self.dc.folder_of("p", "i1")
+        self.assertEqual(argv[-2:], ["run", str(folder)])
+        s = self.dc.load(folder)
+        self.assertEqual((s["brief"], s["ref"], s["decl"]["paths"]), ("do it", "abc", ["bin/**"]))
+        self.assertEqual(self.branch_ledger()["i1"]["reserved"], 90, "the first run and one fix round")
+        self.assertEqual(self.ledger(), {}, "not counted with in-place calls")
+        (folder / "state.json").write_text(json.dumps({**s, "agent_s": 200}))
+        proc.rc = 0
+        r.poll()
+        self.assertEqual(self.branch_ledger()["i1"]["used"], 4, "what its agent runs took")
+        self.assertEqual((self.state_of("i1")["kind"], self.state_of("i1")["exit"]), ("branch", 0))
+        self.assertTrue(self.dc.load(folder)["ended"])
+
+    def test_refused_before_anything_is_kept(self):
+        self.ask("i1", schema={"type": "object"})
+        self.put("i2", name="implement", prompt="x", base="--upload-pack=x")
+        r = self.cr.Runner()
+        r.scan()
+        self.refused = "no runtime runs it"
+        self.ask("i3")
+        r.scan()
+        self.refused, self.hub = None, {"agents.branch_minutes_per_project": 60}
+        self.ask("i4")
+        r.scan()
+        for i in ("i1", "i2", "i3", "i4"):
+            self.assertEqual(self.state_of(i)["state"], "rejected", i)
+        self.assertIn("no runtime runs it", self.state_of("i3")["reason"])
+        self.assertEqual(self.branch_ledger(), {})
+        self.assertEqual(list(self.state.glob("p/*.branch")), [])
+
+    def test_two_of_a_project_beside_an_in_place_call(self):
+        self.hub = {"agents.branch_minutes_per_project": 900}
+        self.conf.update(branch_minutes_per_day=900, branch_concurrency=3)
+        self.put("q1", name="quick", prompt="x")
+        for i in ("i1", "i2", "i3"):
+            self.ask(i)
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        self.assertEqual(sorted(j.id for j in r.running), ["i1", "i2", "q1"])
+
+    def test_no_new_chain_while_a_restart_waits(self):
+        import time
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        waits = self.state / "waits.json"
+        waits.write_text(json.dumps({"local.brunna.cap-runner": time.time() - 60}))
+        r.start_ready()
+        r.note_active()
+        self.assertEqual((r.running, len(r.queue)), ([], 1))
+        self.assertEqual(json.loads((self.state / "active.json").read_text())["jobs"], 0, "it holds no restart back")
+        waits.write_text(json.dumps({"local.brunna.cap-runner": time.time() - 5 * 3600, "local.x": time.time()}))
+        r.leaving = True
+        r.start_ready()
+        self.assertEqual(r.running, [])
+        r.leaving = False   # a record render-services no longer keeps doesn't hold it for good
+        r.start_ready()
+        self.assertEqual([j.id for j in r.running], ["i1"])
+
+    def test_a_restart_goes_on_with_it(self):
+        self.ask("i1")
+        self.ask("i2")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        gone = self.dc.folder_of("p", "i2")
+        shutil.rmtree(self.ws / ".hub-run" / "jobs" / "i2")   # its asker's folder is gone: nobody reads the result
+        again = self.cr.Runner()
+        again.recover()
+        self.assertEqual([j.id for j in again.queue], ["i1"])
+        self.assertEqual(self.state_of("i1")["state"], "queued")
+        self.assertIsNone(self.branch_ledger()["i1"]["used"], "its reservation stands")
+        self.assertEqual(self.branch_ledger()["i2"]["used"], 0)
+        self.assertTrue(self.dc.load(gone)["ended"])
+        again.start_ready()
+        self.assertEqual(self.state_of("i1")["state"], "running")
+
+    def test_one_that_is_cut_again_and_again_is_given_up(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        f = self.dc.folder_of("p", "i1") / "state.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "starts": self.dc.MAX_STARTS}))
+        again = self.cr.Runner()
+        again.recover()
+        self.assertEqual((again.queue, self.state_of("i1")["state"]), ([], "lost"))
 
 
 if __name__ == "__main__":

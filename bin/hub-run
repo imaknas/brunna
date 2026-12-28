@@ -14,6 +14,13 @@
                                job id comes first on stderr; stdout = the JSON result, exit 1 = the run refused or
                                failed (llm_error says why), 124 = stopped at its deadline (the declared timeout plus a
                                minute). docs/design/project-agent-calls.md A
+  hub-run --agent <name> [--base <ref>] < brief
+                               a branch call (registry agents: with output: branch): the agent works in an export of the
+                               base commit (default: this folder's HEAD, a linked worktree's its own), the platform
+                               commits what it changed on agent/<name>/<job id>, runs the project's tests on it and has
+                               it reviewed; nothing in this folder changes. stdout = the result's JSON; exit 0 = a
+                               commit stands there (tests and review are in the result), 1 = none (llm_error). It can
+                               take hours: run it in the background, or reattach. docs/design/delegated-branches.md
   hub-run --pdf <page.html> <out.pdf>
                                the page printed to PDF by the platform's renderer (brunna pdf; the registry's
                                enforce.capabilities has pdf): both inside the project folder, no network, nothing
@@ -44,6 +51,7 @@ import json
 import os
 import pathlib
 import secrets
+import subprocess
 import sys
 import time
 
@@ -103,12 +111,33 @@ def submit_pdf(ws: pathlib.Path, html: str, pdf: str) -> str:
     return job_id
 
 
-def submit_complete(ws: pathlib.Path, point: str, prompt: str, schema: dict | None, kind: str = "complete") -> str:
+def branch_call(name: str) -> bool:
+    """Whether the project this runs in declares name as a branch call (the runner decides; this only picks the words)."""
+    ws = find_workspace()
+    for proj, doc in hubconf.projects().items():
+        if ws and any(p and p.resolve() == ws for p in (hubconf.workspace(proj), hubconf.runtime_dir(proj, doc))):
+            decl = (doc.get("agents") or {}).get(name)
+            return isinstance(decl, dict) and decl.get("output") == "branch"
+    return False
+
+
+def base_commit(ref: str | None) -> str | None:
+    """The commit a branch call starts from, as this folder's git reads ref (HEAD in a linked worktree is that
+    worktree's); None when it names none."""
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref or 'HEAD'}^{{commit}}"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def submit_complete(ws: pathlib.Path, point: str, prompt: str, schema: dict | None, kind: str = "complete",
+                    base: str | None = None) -> str:
     """A model call (kind complete: point = the models: name) or an agent call (kind agent: the agents: name)."""
     job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
     req = {"v": 1, "id": job_id, "kind": kind, "point" if kind == "complete" else "name": point, "prompt": prompt}
     if schema is not None:
         req["schema"] = schema
+    if base is not None:
+        req["base"] = base
     d = ws / ".hub-run" / "requests"
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f".{job_id}.tmp"
@@ -136,6 +165,8 @@ class Tail:
     def pump(self) -> None:
         try:
             with self.path.open("rb") as f:
+                if os.fstat(f.fileno()).st_size < self.pos:   # made afresh: a branch call that went on after a restart
+                    self.pos = 0
                 f.seek(self.pos)
                 data = f.read()
         except FileNotFoundError:
@@ -185,7 +216,10 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
         if state == "done":
             for t in tails:
                 t.pump()
-            if st.get("timed_out") and (agent or st.get("kind") == "agent"):
+            if st.get("timed_out") and st.get("kind") == "branch":
+                say(_("the branch call reached the platform's limit for a whole call and was stopped; its result says how "
+                      "far it came ({settings} cap_runner.branch_max_s)"))
+            elif st.get("timed_out") and (agent or st.get("kind") == "agent"):
                 say(_("the agent call ran past its deadline (its declared timeout plus a minute) and was stopped; the "
                       "registry's agents.<name>.timeout sets it"))
             elif st.get("timed_out"):
@@ -216,6 +250,7 @@ def main() -> int:
     ap.add_argument("--pdf", nargs=2, metavar=("PAGE", "OUT"),
                     help=_("print a page in this project to a PDF in it (registry enforce.capabilities: pdf)"))
     ap.add_argument("--schema", metavar="FILE", help=_("with --complete or --agent: JSON schema the answer must match"))
+    ap.add_argument("--base", metavar="REF", help=_("with --agent, a branch call: the commit it starts from (default HEAD)"))
     ap.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)   # a wrapper's: no job line of its own
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
@@ -240,7 +275,12 @@ def main() -> int:
             return 2
         if a.complete:
             return follow(ws, submit_complete(ws, a.complete, prompt, schema), pickup=True, topics=("models",))
-        job_id = submit_complete(ws, a.agent, prompt, schema, kind="agent")
+        base = None
+        if a.base or branch_call(a.agent):
+            if not (base := base_commit(a.base)):
+                say(_("{ref} is not a commit in this folder's repo", ref=a.base or "HEAD"))
+                return 2
+        job_id = submit_complete(ws, a.agent, prompt, schema, kind="agent", base=base)
         say(_("job {job_id} (agent {name}); if this call is interrupted, the agent keeps running: reattach with "
               "`{cli} cap-run --wait {job_id}`", job_id=job_id, name=a.agent, cli=names.current("cli")))
         return follow(ws, job_id, pickup=True, agent=True, topics=("models",))

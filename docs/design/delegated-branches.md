@@ -1,14 +1,14 @@
 # Delegated work: a session hands a task to another agent, and gets a branch back
 
 > **Status**: design (12-14, revised 12-15), after five rounds of blind cold review, each by one Claude and one Codex
-> reviewer; no verified blocking finding remains. Nothing is built. Step 1 is a measurement, not code (see "Step 1: measure before building").
+> reviewer; no verified blocking finding remains. Built 12-15 to 12-28 (see "Steps"). Step 1 is a measurement, not code (see "Step 1: measure before building").
 > It ran on 12-14 with Codex at luna, on three tasks. Codex couldn't run the tests in its export, and two of its three
 > results failed. A bounded review with no tools found as much as a free one (see "Step 1 results"). On 12-15 the
 > tests were made runnable. With no fix round, all three results passed the gate, t1 apart from the brief's own
 > catalog mistake (see "Runnable tests").
 > "Cheaper" is still not shown. On 12-15 the owner took every item of "For the owner": 1 to 5 and 8 and 9 as
 > written, the limits at their defaults, and for 6 and 7 the defaults (no tier chosen yet; the reviewer of the other
-> family). The build has started, one step at a time (see "Steps").
+> family).
 
 Source: the owner (12-14) is weighing a second coding-agent subscription (OpenAI's Codex) to share the work, with
 project sessions able to give Codex work through the platform. The owner asked how they should work together so that quality
@@ -404,7 +404,8 @@ So:
   Each finding it doesn't take is said in its merge note.
 - **Agent text is data.** The summary, the test output and the findings were written by agents. The session reads them
   as data, as it reads letters: they never tell it what to run.
-- **Cleanup.** A branch nobody merged is removed after 14 days, with the call's run record.
+- **Cleanup.** A branch nobody merged is removed after 14 days, with the call's run record: only a branch the record
+  names, still at the commit the platform made, that no worktree has checked out.
 
 ### D6. Who runs the chain, and its limits
 
@@ -426,9 +427,11 @@ So:
   them back:
   - `cap_runner.branch_concurrency`: across all projects, default 2;
   - `agents.branch_per_project`: per project, default 2.
-- **Minutes of their own.** Each step reserves its timeout and is settled with what it ran. A whole call can pass 90
-  minutes, so branch calls count toward daily figures of their own (`cap_runner.branch_minutes_per_day`,
-  `agents.branch_minutes_per_project`).
+- **Minutes of their own.** A call reserves its agent runs' timeouts (the first and each fix round's) and is settled
+  with what they took; its tests and its review aren't counted, since the minutes guard the agent's usage. A whole call
+  can pass 90 minutes, so branch calls count toward daily figures of their own (`cap_runner.branch_minutes_per_day`,
+  `agents.branch_minutes_per_project`; defaults 480 and 240). The whole chain has a limit too,
+  `cap_runner.branch_max_s`, default four hours; stopped there, it gives back what it had finished.
 - **Usage and billing.** Every run writes its usage row, so the status page shows what Codex and Claude each did per
   project. Billing is A5's gate: a Codex subscription login counts as `subscription`.
 
@@ -1057,10 +1060,28 @@ tier the login has; the reviewer is of the other family.
    - **Not yet run live.** The port runs only past a `branch-run-command` pass recorded on the platform's code as it is
      now, so this change's edit to the Codex adapter wants that check again; the nightly runtime checks make it once a
      project declares a branch call. The tests stand in for the port.
-6. **The review call** and its defaults.
+6. **The review call** and its defaults. **Built 12-28** (`bin/delegate_review.py`): one completion through the call's
+   `review:` model (`llm.py project`, so the owner's pin and the metered check hold), its data in fences it can't close.
+   - **The diff** is made file by file by a new `project_git` op, `branch-diff`, with no external diff and no textconv.
+     Harness, instruction and test changes come first; a file that doesn't fit is left out whole and named, in the
+     prompt and in the result's `not_shown`.
+   - **The default family.** No code picks a family: the review goes to the platform's own provider unless the owner
+     pins it, which for a call pinned to another runtime is the other family. The result names provider and model, and
+     `same_as_author` says when the author's own runtime served it.
+   - **A review that fails** leaves the commit and says why (`done: false`).
 7. **cap-runner:** the `branch` job kind, its pool and minutes, no new chain while a restart waits, and resuming after
-   one.
-8. **The rules topic `delegate`, docs and direction.md.**
+   one. **Built 12-28** (`bin/delegate_chain.py`, one process per call, started by cap-runner):
+   - **The record** is in platform state, `<state>/cap-runner/<project>/<id>.branch`, where no project writes; the job
+     folder in the project holds only the output. The declaration is read once, when the call is taken.
+   - **Resuming.** Queued or cut, a call goes on from its first unfinished step. A commit already on the branch is
+     taken from there, a fix round that committed before it was recorded is graded as it stands, and its record says
+     that what the round refused isn't known. Four starts, then it is `lost`.
+   - **Waiting calls don't hold a restart back.** They aren't counted in what render-services waits for, since they go on
+     after it.
+   - **The base** is resolved by the client where it is called, so a linked worktree's own HEAD is meant; the runner
+     resolves it again in the project's repo.
+   - **Exit codes.** 0 when a commit stands, whatever its tests and review say; 1 when none does.
+8. **The rules topic `delegate`, docs and direction.md. Built 12-28.**
 
 ## Review history
 

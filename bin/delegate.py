@@ -48,6 +48,10 @@ TITLE_MAX = 72
 SHOWN = 100               # ignored paths listed in a result, the rest counted
 
 
+on_make = None            # called with each export's path before anything is written there (the chain's: a killed run is
+                          # cleaned up by it)
+
+
 class Refused(Exception):
     """The export or its result can't be used, with the reason, for people."""
 
@@ -170,6 +174,8 @@ def make(project: str, repo, commit: str) -> Export:
     path = hubconf.delegate_copy(project)
     tmp = path.parent / hubconf.DELEGATE_TMP
     try:
+        if on_make is not None:
+            on_make(path)
         path.mkdir(mode=0o700)
         tmp.mkdir(mode=0o700)
         try:

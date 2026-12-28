@@ -1,13 +1,14 @@
 $ llm.py --help    # help
 [exit 0]
 --- stdout
-usage: llm.py [-h] {run,exec,project,agent,lint,health} ...
+usage: llm.py [-h] {run,exec,project,agent,branch,lint,health} ...
 
 positional arguments:
-  {run,exec,project,agent,lint,health}
+  {run,exec,project,agent,branch,lint,health}
     exec                長駐串流 session:照宣告組旗標後 exec 成 claude(stdin/stdout 是 stream-json)
     project             專案自己宣告的模型呼叫(由 cap-runner 執行)
     agent               專案自己宣告的 agent 呼叫(由 cap-runner 執行)
+    branch              branch 呼叫流程裡的那次 agent 執行(由 delegate_chain.py 啟動)
     health              brunna.json llm 的每一家 provider 能不能用(key、連線、模型在不在)
 
 options:

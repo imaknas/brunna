@@ -791,10 +791,11 @@ Claude usage and cost cut, more work done at once, and quality held.
   50 strict failing test names per tier, as data. Kept by a key two exports of one commit share (Codex's new
   `command_key` port). Not yet run live: the port runs only past a `branch-run-command` pass on the platform's code as
   it is now, which the nightly checks make once a project declares a branch call.
-- **Next: steps 6 to 8** (the review call, cap-runner's
-  branch job, the rules topic),
-  each reviewed blind and merged on its own. At the top tier, once
-  subscribed, the measurement is repeated.
+- **Steps 6 to 8 built (12-28):** the bounded review (`bin/delegate_review.py`), the whole chain as one cap-runner job
+  that goes on after a restart (`bin/delegate_chain.py`), `brunna agent <name> --base <ref>`, and the rules topic
+  `delegate`. A project declares the call; the owner pins its runtime (`llm.points.<project>/<name>.runtime`).
+- **What is left:** the measurement repeated at the top tier, now that the owner is subscribed; "cheaper" is still not
+  shown. Sandboxed projects, a runtime other than Codex, and Linux's test profile are not covered.
 
 ## Design docs whose status line was behind the code (11-13)
 

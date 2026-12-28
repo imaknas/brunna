@@ -192,7 +192,7 @@ class WaitForIdle(Base):
             r = cap_runner.Runner()
             r.note_active()
             self.assertEqual(json.loads(active.read_text()), {"pid": os.getpid(), "jobs": 0, "procs": []})
-            r.queue.append(object())
+            r.queue.append(mock.Mock(pool="other"))
             r.note_active()
             self.assertEqual(json.loads(active.read_text())["jobs"], 1)
             active.unlink()

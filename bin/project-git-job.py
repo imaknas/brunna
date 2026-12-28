@@ -76,6 +76,12 @@ readable. Nothing here decides anything for the platform; the caller treats the 
   ignored-new <repo> <commit> <scratch>   stdin: NUL-separated paths; JSON [those the commit's own .gitignore files
                                           ignore], matched by git in a scratch repo holding only those files (never
                                           this repo's info/exclude, worktree or the user's rules), made in <scratch>
+  branch-diff <repo> <base> <commit>      JSON {files: [[path, its diff text, or null past DIFF_LIMIT in all]]}: a branch
+                                          call's result against its base, for its review (D5); no external diff, no
+                                          textconv
+  branch-drop <repo> <ref> <commit>       JSON {dropped, why}: a branch call's branch (refs/heads/agent/… only) deleted,
+                                          only while it is still at <commit> and no worktree has it checked out (D5,
+                                          Cleanup)
   commit-files <repo> <base> <ref> <scratch> [--advance]
                                           stdin: JSON {files: {path: {mode 100644|100755, data (base64)}}, removed: [path], message,
                                           name, email}; one commit on <base> of exactly those bytes, made in a
@@ -938,6 +944,39 @@ def op_commit_files(repo: str, base: str, ref: str, scratch: str, *flags: str) -
     return emit({"commit": commit, "tree": tree})
 
 
+DIFF_LIMIT = 4 << 20   # bytes of a branch call's diff read here; its review shows less
+
+
+def op_branch_diff(repo: str, base: str, commit: str) -> int:
+    if not OID.fullmatch(base) or not OID.fullmatch(commit):
+        sys.stderr.write("branch-diff: the base and the commit are commit ids\n")
+        return 1
+    # no external diff, no textconv: nothing the repo's config names runs or rewrites what the reviewer reads
+    how = ("diff-tree", "-r", "--no-renames", "--no-ext-diff", "--no-textconv")
+    files, left = [], DIFF_LIMIT
+    for rel in _z(git(repo, *how, "--name-only", "-z", base, commit, "--", check=True, text=False)):
+        data = b""
+        if left > 0:
+            data = git(repo, "--literal-pathspecs", *how, "-p", "--no-color", base, commit, "--", rel, check=True,
+                       text=False).stdout
+        files.append([rel, data.decode("utf-8", "replace") if 0 < len(data) <= left else None])
+        left -= len(data)
+    return emit({"files": files})
+
+
+def op_branch_drop(repo: str, ref: str, commit: str) -> int:
+    if not ref.startswith("refs/heads/agent/") or git(repo, "check-ref-format", ref).returncode != 0 \
+            or not OID.fullmatch(commit):
+        sys.stderr.write(f"branch-drop: {ref!r} is not a branch call's ref (refs/heads/agent/…) at a commit id\n")
+        return 1
+    if out(repo, "rev-parse", "--verify", "--quiet", ref).strip() != commit:
+        return emit({"dropped": False, "why": "gone or moved on"})
+    if f"branch {ref}" in out(repo, "worktree", "list", "--porcelain").splitlines():
+        return emit({"dropped": False, "why": "checked out"})
+    r = git(repo, "update-ref", "--no-deref", "-d", ref, commit)   # only from that commit: a move meanwhile keeps it
+    return emit({"dropped": r.returncode == 0, "why": (r.stderr or "").strip()[-200:]})
+
+
 OWN_HOOKS = "own"   # .git/hooks/own/<hook>: a hook the project had, kept by the platform's (render-project-settings OWN)
 
 
@@ -1419,7 +1458,7 @@ OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_se
        "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "origin-urls": op_origin_urls,
        "repoint-origin": op_repoint_origin, "tracked": op_tracked,
        "set-identity": op_set_identity, "drivers": op_drivers, "resolve-base": op_resolve_base, "export": op_export,
-       "ignored-new": op_ignored_new, "commit-files": op_commit_files}
+       "ignored-new": op_ignored_new, "commit-files": op_commit_files, "branch-diff": op_branch_diff, "branch-drop": op_branch_drop}
 
 
 if __name__ == "__main__":

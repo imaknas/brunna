@@ -41,5 +41,8 @@
  "{project} isn't served the service {name}": "{project} 沒有被提供服務 {name}",
  "The capability {cap} can't run on this machine: {why}": "能力 {cap} 無法在這台機器上執行:{why}",
  "The capability {cap} runs only {program}": "能力 {cap} 只執行 {program}",
- "agents.{name} is a branch call; this runner doesn't run a branch call's chain (export, implement, tests, review) yet, so it is refused rather than run without its tests and review": "agents.{name} 是 branch 呼叫;這個 runner 還不會跑 branch 呼叫的整條流程(export、實作、測試、審查),所以先拒絕，不會在沒有測試和審查的情況下跑"
+ "agents.{name} is a branch call: its result has a fixed shape, so it takes no schema": "agents.{name} 是 branch 呼叫：它的結果格式是固定的，所以不接受 schema",
+ "agents.{name} works in the project's folder: only a branch call (output: branch) takes a base": "agents.{name} 直接在專案的資料夾裡工作：只有 branch 呼叫(output: branch)才能指定 base",
+ "base must be a branch, a tag or a commit": "base 必須是分支、tag 或 commit",
+ "the call can't be kept in the platform's state: {err}": "這個呼叫沒辦法存進平台的狀態資料夾：{err}"
 }

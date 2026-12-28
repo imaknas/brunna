@@ -19,5 +19,8 @@
  "with --complete or --agent: JSON schema the answer must match": "跟 --complete 或 --agent 一起用:回答必須符合的 JSON schema",
  "the agent call ran past its deadline (its declared timeout plus a minute) and was stopped; the registry's agents.<name>.timeout sets it": "agent 呼叫超過期限(宣告的時限再加一分鐘),已經停掉;時限由登錄的 agents.<name>.timeout 決定",
  "job {job_id} (agent {name}); if this call is interrupted, the agent keeps running: reattach with `{cli} cap-run --wait {job_id}`": "工作 {job_id}(agent {name});這個呼叫被中斷的話,agent 會繼續跑:用 `{cli} cap-run --wait {job_id}` 接回來",
- "print a page in this project to a PDF in it (registry enforce.capabilities: pdf)": "把這個專案裡的頁面印成專案裡的 PDF(登錄 enforce.capabilities 要有 pdf)"
+ "print a page in this project to a PDF in it (registry enforce.capabilities: pdf)": "把這個專案裡的頁面印成專案裡的 PDF(登錄 enforce.capabilities 要有 pdf)",
+ "the branch call reached the platform's limit for a whole call and was stopped; its result says how far it came ({settings} cap_runner.branch_max_s)": "這個 branch 呼叫到了平台給整個呼叫的時間上限，所以被停下來；結果裡有寫它做到哪裡({settings} 的 cap_runner.branch_max_s)",
+ "with --agent, a branch call: the commit it starts from (default HEAD)": "搭配 --agent 的 branch 呼叫：從哪個 commit 開始(預設 HEAD)",
+ "{ref} is not a commit in this folder's repo": "{ref} 不是這個資料夾的 repo 裡的 commit"
 }
