@@ -250,9 +250,10 @@ def purge_paths() -> list[pathlib.Path]:
                   hubconf.p("memory_copies", "~/.memory-copies") / name):
             if p.is_dir() and p not in out:
                 out.append(p)
-    uv = hubconf.uv_cache_base()   # each switched-on project's uv root (a cache the platform made)
-    if uv.is_dir() and not uv.is_symlink():
-        out.append(uv)
+    # each switched-on project's uv root, and the packages lent to branch calls (caches the platform made)
+    for cache in (hubconf.uv_cache_base(), hubconf.test_setup_base()):
+        if cache.is_dir() and not cache.is_symlink():
+            out.append(cache)
     home = hubconf.instance_home()
     if hubconf.BUS_DIR.is_dir() and not goes_with(home, hubconf.BUS_DIR):
         out.append(hubconf.BUS_DIR)

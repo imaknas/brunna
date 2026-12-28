@@ -79,15 +79,18 @@ def shadows(held: list[str], base_files, result_files) -> list[str]:
     return out
 
 
+def _words(run: str) -> list[str]:
+    try:
+        return shlex.split(run, comments=False)
+    except ValueError:
+        return run.split()
+
+
 def harness(tier: dict, files) -> list[str]:
     """What runs and judges the tier: its harness: list, and every word of its run: that is a file of the tree (the
     runner, the interpreter's wrapper), in order, once each."""
     out = list(tier.get("harness") or [])
-    try:
-        words = shlex.split(tier.get("run") or "", comments=False)
-    except ValueError:
-        words = (tier.get("run") or "").split()
-    for w in words:
+    for w in _words(tier.get("run") or ""):
         w = w.split("=", 1)[1] if "=" in w and not w.startswith(("/", ".")) else w
         if w in files and w not in out:
             out.append(w)
@@ -195,7 +198,7 @@ def run_tier(project: str, repo, commit: str, tier: dict, held: list[str], base_
         prof = run_dir / f"profile{suffix}"
         prof.write_text(text)
         env = isolation.test_env(spec)
-        if "--frozen" in tier["run"]:   # the tier's own choice, as at the merge gate; uv refuses the two together
+        if "--frozen" in _words(tier["run"]):   # the tier's own choice, as at the merge gate; uv refuses the two together
             env.pop("UV_LOCKED", None)
         env.update(LANG=os.environ.get("LANG") or "en_US.UTF-8", PYTHONDONTWRITEBYTECODE="1",
                    GIT_CEILING_DIRECTORIES=str(run_dir))

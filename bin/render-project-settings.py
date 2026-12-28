@@ -1049,17 +1049,18 @@ def session_wrappers_unsupported(name: str, doc: dict, index: dict) -> list[str]
 
 
 def uv_renamed(old: str, new: str) -> None:
-    """A renamed project's uv root goes with it (hubconf.uv_cache_root); one the new name already has is a cache, so the
-    old one is removed instead. A link there is removed, never followed."""
-    src, dst = hubconf.uv_cache_root(old), hubconf.uv_cache_root(new)
+    """A renamed project's uv root goes with it (hubconf.uv_cache_root), and the packages its branch calls are lent; one
+    the new name already has is a cache, so the old one is removed instead. A link there is removed, never followed."""
     try:
-        if src.is_symlink():
-            src.unlink()
-        elif src.is_dir():
-            if os.path.lexists(dst):
-                shutil.rmtree(src)
-            else:
-                os.rename(src, dst)
+        for src, dst in ((hubconf.uv_cache_root(old), hubconf.uv_cache_root(new)),
+                         (hubconf.test_setup_base() / old, hubconf.test_setup_base() / new)):
+            if src.is_symlink():
+                src.unlink()
+            elif src.is_dir():
+                if os.path.lexists(dst):
+                    shutil.rmtree(src)
+                else:
+                    os.rename(src, dst)
     except OSError as e:
         print(_("{project}: its uv cache folder could not be moved ({why})", project=new, why=e), file=sys.stderr)
 

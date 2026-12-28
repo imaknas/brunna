@@ -1118,16 +1118,17 @@ main's tree), never from a call's base (`base_doc`), which an agent may have wri
 with the network, the tools' caches (`policy.CACHE_ENV`) pointing into a new folder, `uv` limited to interpreters it
 manages itself, and its environment thrown away with the export. Never on the base or the result: those may be code no
 one has read. The folder is in the user's cache folder, since all of it can be fetched again.
-- **Its key**: the command, the name and content of every tracked `pyproject.toml`, `uv.lock`, `uv.toml` and
-  `.python-version(s)` on main, the uv binary, and the machine's system. The project doesn't list its files, so it can't
-  forget one.
+- **Its key**: the command, the name and content of every tracked file on main that the command names or that usually
+  says which packages there are (`pyproject.toml`, `uv.lock`, `uv.toml`, `.python-version(s)`, `requirements*.txt`,
+  `setup.py`, `setup.cfg`), the uv binary, and the machine's system. A file a script reads on its own isn't seen.
 - **Made fit to lend**: absolute links made relative, uv's empty `.git` markers removed, then the same scan an export
   gets (`delegate.findings`); a git dependency's repo in it refuses it.
 - **Complete once it has its name**: written as `.part-*`, everything the command started stopped, then renamed. One
   build at a time per project; the command inherits the lock, so one outliving a killed chain still holds it. 30 minutes
-  at most, not under 10 GB free. The two newest are kept, and any a call holds.
+  at most, not under 10 GB free. The two newest are kept, and any a call holds; a project that declares none any more
+  loses its own.
 
-**P3. One call, one setup.** The commit of main and the folder are in the call's record: the baseline, the agent, the
+**P3. One call, one setup.** The commit of main, the command and the folder are in the call's record: the baseline, the agent, the
 grading and the fix rounds use the same, after a restart too. A folder gone meanwhile is made again from that commit.
 
 **P4. Each run gets a copy of its own, in its temp folder** (`clonefile`: 0.5 s for 1.1 GB and 46,000 files; a plain copy
@@ -1141,15 +1142,18 @@ reads the prepared folder, and nothing a run writes reaches another's copy.
   profile refuses with the home folder, and that profile has no way to show a folder without its contents. So the
   platform runs the same `test_setup` once more on the run's export, offline and under the test profile, and the shell
   finds that environment first on PATH, with a `uv` whose `run <command>` runs the command in it and which refuses the
-  rest. Groups and extras are then all that the setup installs.
+  rest, every option it doesn't know too. Groups and extras are then all that the setup installs. The export's build
+  code runs in that step and can leave a link anywhere in the temp folder, so the platform's own process writes
+  and removes nothing there afterwards: the caches go and the links are made relative inside the same profile.
 - **After the run**, once its processes are stopped, the copy and the environment are removed before the export and its
   temp folder are scanned and read back.
 
 **P5. What it can't do is said.** Packages that can't be had don't end the call: its result's `setup` says why, and no
-test outcome of that call is kept for another. A tier not used because it fails on the base shows the end of its
+test outcome of that call is kept for another. When only the agent's own environment can't be built, `setup` is ready
+with a `why`: the agent worked without it, and the tests were still graded. A tier not used because it fails on the base shows the end of its
 output. A result that needs a package main doesn't have fails its tests. A project whose build writes into its source
-(setuptools' egg-info) can't be installed from the read-only export unless the tier's `writes:` names that folder. Only
-uv is lent; npm and others are not covered.
+(setuptools' egg-info) can't be installed from the read-only export: its agent works without the environment, and its
+tiers are graded only if `writes:` can name that folder (not tried). Only uv is lent; npm and others are not covered.
 
 **The report by name.** `TEST_REPORT` is `/dev/fd/<n>`, and the test profile refused a runner that opens it as a file, as
 pytest's `--junitxml` does. The profile now allows that path: it gives a process only descriptors it already holds, each
@@ -1255,3 +1259,10 @@ in the temp folder trips the scan for repos, before the run and after it. Also t
 `UV_LOCKED` instead of frozen, the key without a declared file list, the lock inherited, failed setups never cached, and
 the command from the registry alone. Not taken: a conformance check of its own for the lent copy (Codex's profile is
 unchanged). Building it found two more: uv can't run in Codex's profile at all, and the report's name was refused.
+
+**The code, 12-28** (one Claude, one Codex, blind). Both found the same blocking one: `ready` wrote and removed in the
+temp folder after the export's build code had run there, so a link left in place of the copy took the platform's own
+removal outside (reproduced; now a test). Also taken: an environment that can't be built no longer ends the call, the
+command kept in the record, two folders kept and not three, unknown options refused by the shim, the key's files, and
+the folders of renamed, removed and changed projects. Not taken: a supervisor for a setup that outlives a killed chain
+outside its export: the command is main's, and what works in the export is stopped at the restart.

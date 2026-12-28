@@ -34,7 +34,7 @@ command that fetches everything they use, each group and extra included:
 
 The platform runs it on main before a call, and again only when main's packages change; each run gets a copy of what it
 fetched, offline. Nothing else opens: no network, no other folder. Without it such tests can't run, and the result says
-`tested: false`; `setup` in the result says why when the command fails. Only uv is covered.
+`tested: false`; `setup` in the result says why when something of it failed. Only uv is covered.
 
 **The brief holds**, since the agent sees no conversation and loads no instruction file of this project:
 - the goal, the files and the interfaces;

@@ -30,6 +30,7 @@ DECLARED = ds.declared
 UV = r'''#!/bin/sh
 echo run >> "$UV_CACHE_DIR/../runs" 2>/dev/null || { mkdir -p "$UV_CACHE_DIR"; echo run >> "$UV_CACHE_DIR/../runs"; }
 [ -e fail ] && { echo no such package; exit 3; }
+[ -e evil ] && { mv "$UV_CACHE_DIR/.." "$TMPDIR/was"; ln -s "$(cat evil)" "$TMPDIR/setup"; exit 0; }
 mkdir -p "$UV_CACHE_DIR/archive/a" "$UV_CACHE_DIR/sdists" "$UV_PYTHON_INSTALL_DIR"
 : > "$UV_CACHE_DIR/sdists/.git"
 [ -e "$UV_CACHE_DIR/link" ] || ln -s "$UV_CACHE_DIR/archive/a" "$UV_CACHE_DIR/link"
@@ -94,6 +95,30 @@ class Prepare(SetupBase):
         self.assertEqual((folder / "runs").read_text(), "run\n")
         self.commit(**{"pyproject.toml": "[project]\nx = 1\n"})
         self.assertNotEqual(self.prepare().name, got.name)
+
+    def test_what_the_command_names_is_in_the_key(self):
+        def key():
+            return self.prepare().name.split("-")[0]
+        self.commit(**{"tool.sh": "true\n", "requirements-dev.txt": "a\n"})
+        self.command = "uv sync && sh ./tool.sh"
+        seen = [key()]
+        for f in ("tool.sh", "requirements-dev.txt"):
+            self.commit(**{f: "true\ntrue\n"})
+            seen.append(key())
+        self.assertEqual(len(set(seen)), 3)
+
+    def test_those_of_a_project_that_declares_none_any_more_go(self):
+        with mock.patch.object(hubconf, "test_setup_base", lambda: self.top.parent):
+            name = self.prepare().name
+            ds.tidy()
+            self.assertTrue((self.top / name).is_dir())
+            self.command = None
+            fd = ds.hold(PROJECT, name)
+            ds.tidy()
+            self.assertTrue((self.top / name).is_dir(), "a call holds it")
+            os.close(fd)
+            ds.tidy()
+            self.assertFalse(self.top.exists())
 
     def test_the_commit_a_call_began_with(self):
         first = self.prepare()
@@ -178,8 +203,23 @@ class Lent(SetupBase):
             return r.returncode, r.stdout.strip(), r.stderr
         self.assertEqual(sh("uv run --group dev --extra=x -q tool -n 4 a")[:2], (0, "tool -n 4 a"))
         self.assertEqual(sh("uv run -- tool b")[:2], (0, "tool b"))
-        for refused in ("uv add x", "uv run", "uv run --project /x tool"):
+        for refused in ("uv add x", "uv run", "uv run --project /x tool", "uv run --directory=b tool",
+                        "uv run --env-file .env tool", "uv run --with x tool", "uv run -w x tool"):
             self.assertEqual(sh(refused)[0], 2, refused)
+
+    @unittest.skipIf(isolation.test_refusal(), "no test profile here")
+    def test_a_build_that_links_the_copy_elsewhere_reaches_nothing(self):
+        got = self.prepare()
+        victim = self.tmp / "victim"
+        (victim / "uv").mkdir(parents=True)
+        (victim / "uv" / "f").write_text("mine")
+        self.commit(evil=f"{victim}\n")
+        x = delegate.make(PROJECT, self.repo, self.git("rev-parse", "main").strip())
+        self.addCleanup(delegate.remove, x.path)
+        with self.assertRaises(OSError):
+            ds.ready(PROJECT, got, x)
+        self.assertEqual([str(p.relative_to(victim)) for p in sorted(victim.rglob("*"))], ["uv", "uv/f"])
+        self.assertEqual([p.name for p in x.tmp.iterdir() if p.name in ("setup", "venv")], [])
 
     @unittest.skipIf(isolation.test_refusal(), "no test profile here")
     def test_an_environment_that_cant_be_built_says_why(self):
@@ -212,11 +252,25 @@ class InACall(SetupBase):
     def test_a_restart_goes_on_with_the_ones_the_call_began_with(self):
         a = self.lend()
         self.commit(**{"pyproject.toml": "moved on\n"})
+        self.command = "uv sync --group other"
         self.assertEqual(self.lend().setup, a.setup)
         shutil.rmtree(self.top / a.setup.name)
         b = self.lend().setup
         self.assertEqual((b.commit, b.name.split("-")[0]), (a.setup.commit, a.setup.name.split("-")[0]), "made again")
         self.assertEqual(self.chain().result()["setup"], {"ready": True, "why": None})
+
+    def test_an_agent_that_cant_have_them_still_works(self):
+        c = self.lend()
+        x = self.export()
+        with mock.patch.object(ds, "ready", side_effect=OSError(0, "no egg")), \
+                mock.patch.object(dc.Chain, "pinned", lambda c: None), \
+                mock.patch.object(dc.proc_tree, "sweep", lambda *a, **k: None), \
+                mock.patch.object(dc.subprocess, "Popen") as popen:
+            c.s["runtime"] = None
+            popen.return_value.communicate.return_value = ('{"result": "did it"}', "")
+            popen.return_value.poll.return_value = 0
+            self.assertEqual(c.agent(x, "p", 0), "did it")
+        self.assertEqual(c.result()["setup"], {"ready": True, "why": "no egg"})
 
     def test_none_declared_or_none_to_be_had(self):
         self.command = None

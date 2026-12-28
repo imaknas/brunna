@@ -287,6 +287,12 @@ def uv_cache_root(project: str) -> pathlib.Path:
     return uv_cache_base() / project
 
 
+def test_setup_base() -> pathlib.Path:
+    """<user cache>/<product>/test-setup: each project's packages for its branch calls (bin/delegate_setup.py), all of it
+    downloads made again; purged with the platform, and moved with a renamed project."""
+    return user_cache_dir() / names.current("product") / "test-setup"
+
+
 def private_tmp() -> pathlib.Path:
     """A temp folder for what the platform runs, loads or trusts as the user. The system's isn't one: every sandboxed project's own
     processes can write it (the same uid, whatever its mode). This is under the secrets directory, which every sandbox is denied

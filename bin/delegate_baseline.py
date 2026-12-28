@@ -122,6 +122,7 @@ def _tier(project: str, repo, base: str, runtime: str, tier: dict, timeout_s: in
         keep = setup is None or setup.name is not None   # as the grading's (delegate_tests._grade_tier)
         try:
             delegate_setup.ready(project, setup, x)
+            row["lent"] = bool(setup and setup.name)
             key = _key(project, runtime, x.tree, tier, command_key(runtime, x.path, env), setup)
         except Exception as e:   # the port's refusal, whatever the adapter raised: a line, never the task's end
             row["why"] = getattr(e, "strerror", None) or str(e)
@@ -193,7 +194,7 @@ def baseline(project: str, repo, base: str, runtime: str, doc: dict | None = Non
                          "why": _("it couldn't run here: {error}", error=e)})
     ran = [r for r in rows if r["status"] != "unrun"]
     why = None if ran else "; ".join(f"{_shown_tier(r)}: {r['why']}" for r in rows if r["why"]) or None
-    return {"ran": bool(ran), "why": why, "tiers": rows, "packages": bool(setup and setup.name)}
+    return {"ran": bool(ran), "why": why, "tiers": rows, "packages": any(r.get("lent") for r in rows)}
 
 
 # ---------- the preamble (D2.6), the agent's: fixed text in English, its data marked ----------

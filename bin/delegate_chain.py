@@ -198,6 +198,7 @@ def prune(days: int = KEEP_DAYS) -> list[str]:
                 continue   # its repo can't be asked now: the next round
         shutil.rmtree(f, ignore_errors=True)
         gone.append(s["id"])
+    delegate_setup.tidy()
     return gone
 
 
@@ -232,11 +233,11 @@ class Chain:
             if (fd := delegate_setup.hold(self.project, self.setup.name)) is not None:
                 self.setup_fd = fd
                 return
-        self.setup = delegate_setup.prepare(self.project, self.repo, self.say, got["commit"] if got else None)
+        self.setup = delegate_setup.prepare(self.project, self.repo, self.say, *((got["commit"], got["command"]) if got else ()))
         if self.setup is not None and self.setup.name is not None:
             self.setup_fd = delegate_setup.hold(self.project, self.setup.name)
             if self.setup_fd is None:
-                self.setup = delegate_setup.Setup(None, self.setup.commit, _("they were removed while this call began"))
+                self.setup = self.setup._replace(name=None, why=_("they were removed while this call began"))
         self.s["setup"] = self.setup._asdict() if self.setup else {}
         self.save()
 
@@ -336,8 +337,8 @@ class Chain:
             raise delegate_fix.RunFailed(_("the runtime this call is pinned to changed while it ran"))
         try:
             delegate_setup.ready(self.project, self.setup, x)
-        except OSError as e:
-            raise delegate_fix.RunFailed(_("the project's packages: {why}", why=e.strerror or e)) from None
+        except OSError as e:   # the agent works without them; the tests are still the platform's to run
+            self.s["agent_setup"] = str(e.strerror or e)
         request = self.folder / "request.json"
         request.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False))
         limit = registry.agent_timeout_s(self.s["decl"])
@@ -470,7 +471,7 @@ class Chain:
                    tests=s.get("graded") or {"tested": False, "why": why, "passed": False, "tiers": []},
                    rounds=final["rounds"],
                    review=s.get("review") or {"done": False, "findings": [], "why": why},
-                   setup=({"ready": bool(s["setup"]["name"]), "why": s["setup"]["why"]} if s.get("setup") else None),
+                   setup=({"ready": bool(s["setup"]["name"]), "why": s["setup"]["why"] or s.get("agent_setup")} if s.get("setup") else None),
                    runtime=s.get("runtime"), model=s.get("model"), agent_minutes=round(s["agent_s"] / 60, 1),
                    logs=str(self.logs))
         if why:

@@ -25,11 +25,14 @@ import ctypes
 import errno
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 import pathlib
 import platform
+import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -42,6 +45,7 @@ import delegate  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import isolation  # noqa: E402
+import names  # noqa: E402
 import policy  # noqa: E402
 import proc_tree  # noqa: E402
 
@@ -53,8 +57,9 @@ FREE_MIN = 10 << 30       # under this, nothing is prepared
 BUILD_S = 600             # the environment built offline for one run
 KEEP = 2                  # the newest kept per project, and any a call holds
 LOG_TAIL = 600
-# the tracked files that say which packages a project has, wherever they are in it: another content, another setup
-INPUTS = ("pyproject.toml", "uv.lock", "uv.toml", ".python-version", ".python-versions")
+# the tracked files that say which packages a project has, wherever they are in it, beside any the command names: another
+# content, another setup
+INPUTS = re.compile(r"pyproject\.toml|uv\.lock|uv\.toml|\.python-versions?|setup\.(?:py|cfg)|requirements.*\.(?:txt|in)")
 
 
 class Setup(NamedTuple):
@@ -63,6 +68,7 @@ class Setup(NamedTuple):
     name: str | None
     commit: str | None = None
     why: str | None = None
+    command: str | None = None   # as it was when the call began, whatever the registry says since
 
 
 class Failed(Exception):
@@ -76,7 +82,7 @@ def declared(project: str) -> str | None:
 
 
 def root(project: str) -> pathlib.Path:
-    return hubconf.uv_cache_base().parent / "test-setup" / project
+    return hubconf.test_setup_base() / project
 
 
 def _uv() -> pathlib.Path:
@@ -87,7 +93,11 @@ def _uv() -> pathlib.Path:
 
 
 def _key(command: str, tree: dict, uv: pathlib.Path) -> str:
-    inputs = sorted((p, sig) for p, sig in tree.items() if p.rsplit("/", 1)[-1] in INPUTS)
+    try:
+        named = {w.removeprefix("./") for w in shlex.split(command)}
+    except ValueError:
+        named = set()
+    inputs = sorted((p, sig) for p, sig in tree.items() if p in named or INPUTS.fullmatch(p.rsplit("/", 1)[-1]))
     blob = [FORMAT, command, inputs, hashlib.sha256(uv.read_bytes()).hexdigest(), platform.system(),
             platform.machine(), platform.release()]
     return hashlib.sha256(json.dumps(blob).encode()).hexdigest()[:32]
@@ -123,12 +133,12 @@ def hold(project: str, name: str) -> int | None:
     return None
 
 
-def _prune(project: str) -> None:
-    """Under the build lock: all but the newest KEEP that no call holds, and what a stopped build left."""
+def _prune(project: str, keep: int = KEEP) -> None:
+    """Under the build lock: all but the newest keep that no call holds, and what a stopped build left."""
     top = root(project)
     for p in top.glob(".part-*"):
         shutil.rmtree(p, ignore_errors=True)
-    for name in _names(project)[KEEP:]:
+    for name in _names(project)[keep:]:
         fd = os.open(top / "inuse" / name, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -180,10 +190,13 @@ def _env(part: pathlib.Path, uv: pathlib.Path, tmp: pathlib.Path) -> dict:
             "UV_PROJECT_ENVIRONMENT": str(tmp / policy.SETUP_VENV), "UV_PYTHON_PREFERENCE": "only-managed"}
 
 
-def _portable(part: pathlib.Path) -> None:
-    """The folder made fit to be cloned anywhere, and to pass the scan an export's temp folder gets (delegate.findings):
-    its absolute links relative, uv's empty .git markers gone. A link out of it, or a real repo, refuses it."""
-    real = os.path.realpath(part)
+def _relink(real, spent=()):
+    # self-contained: also run as text inside a sandbox (ready). Absolute links inside real made relative, uv's empty .git
+    # markers gone, and the folders spent (names under real) removed
+    import os
+    import shutil
+    for name in spent:
+        shutil.rmtree(os.path.join(real, name), ignore_errors=True)
     for d, dirs, files in os.walk(real):
         for n in [*dirs, *files]:
             p = os.path.join(d, n)
@@ -196,13 +209,20 @@ def _portable(part: pathlib.Path) -> None:
                         os.symlink(os.path.relpath(full, d), p)
             elif n == ".git" and os.path.isfile(p) and os.path.getsize(p) == 0:
                 os.unlink(p)
+
+
+def _portable(part: pathlib.Path) -> None:
+    """The prepared folder (main's own command wrote it) made fit to be cloned anywhere, and to pass the scan an export's
+    temp folder gets (delegate.findings). A link out of it, or a real repo, refuses it."""
+    real = os.path.realpath(part)
+    _relink(real)
     if (bad := delegate.problems(real)):
-        raise OSError(0, _("what was fetched can't be lent: {what}", what="; ".join(bad[:5])))
+        raise Failed(_("what was fetched can't be lent: {what}", what="; ".join(bad[:5])))
 
 
 def _build(project: str, command: str, key: str, x, uv: pathlib.Path, lock: int) -> str:
     top = root(project)
-    _prune(project)
+    _prune(project, KEEP - 1)   # the new one is the last of KEEP
     if shutil.disk_usage(top).free < FREE_MIN:
         raise Failed(_("under {gb} GB free on the disk", gb=FREE_MIN >> 30))
     nonce = secrets.token_hex(4)
@@ -241,11 +261,12 @@ def _build(project: str, command: str, key: str, x, uv: pathlib.Path, lock: int)
         raise
 
 
-def prepare(project: str, repo, say=lambda _t: None, commit: str | None = None) -> Setup | None:
+def prepare(project: str, repo, say=lambda _t: None, commit: str | None = None,
+            command: str | None = None) -> Setup | None:
     """What this call's runs are lent, or None when the project declares no test_setup. Never raises: what can't be
-    prepared is a Setup that says why. commit: main's commit an earlier start of the call took (its folder is gone)."""
+    prepared is a Setup that says why. commit, command: what an earlier start of the call took (its folder is gone)."""
     try:
-        if not (command := declared(project)):
+        if not (command := command or declared(project)):
             return None
         import project_git
         if commit is None:
@@ -262,11 +283,11 @@ def prepare(project: str, repo, say=lambda _t: None, commit: str | None = None) 
                     if (name := _find(project, key)) is None:   # else another call made it while this one waited
                         say(_("fetching the packages its tests need"))
                         name = _build(project, command, key, x, uv, lock)
-            return Setup(name, commit)
+            return Setup(name, commit, None, command)
         finally:
             delegate.remove(x.path)
     except Exception as e:   # the call goes on without them, and its result says so
-        return Setup(None, commit, getattr(e, "strerror", None) or str(e))
+        return Setup(None, commit, getattr(e, "strerror", None) or str(e), command)
 
 
 def _clone(src: pathlib.Path, dst: pathlib.Path) -> None:
@@ -289,7 +310,8 @@ def lay(project: str, setup: Setup | None, tmp: pathlib.Path) -> None:
 
 
 # uv as the agent's shell finds it: `uv run [options] command` runs the command in the environment that is there. Its
-# choice of groups and extras is the setup's (all it installs), and nothing can be added
+# choice of groups and extras is the setup's (all it installs), and nothing can be added. An option it doesn't know is
+# refused, never skipped: its value would be taken for the command
 SHIM = """#!/bin/sh
 # made by the platform: runs a command in the environment built for this task (offline, nothing can be added)
 if [ "$1" != run ]; then
@@ -301,10 +323,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --) shift; break ;;
     -m|--module) shift; exec python -m "$@" ;;
-    --directory|--project) echo "uv run $1 doesn't work here" >&2; exit 2 ;;
-    --group|--no-group|--only-group|--extra|--no-extra|--with|--with-editable|--with-requirements|--python|-p|\\
-    --package|--env-file|--index|--default-index|--link-mode|--resolution|--prerelease) shift; [ $# -gt 0 ] && shift ;;
-    -*) shift ;;
+    --group|--no-group|--only-group|--extra|--no-extra) shift; [ $# -gt 0 ] && shift ;;
+    --group=*|--no-group=*|--only-group=*|--extra=*|--no-extra=*) shift ;;
+    -q|--quiet|-v|--verbose|--frozen|--locked|--offline|--no-sync|--exact|--dev|--no-dev|--only-dev) shift ;;
+    --all-extras|--all-groups|--no-default-groups|--no-progress) shift ;;
+    -*) echo "uv run $1 isn't supported here; the environment is built already: run the command without it" >&2; exit 2 ;;
     *) break ;;
   esac
 done
@@ -317,12 +340,17 @@ exec "$@"
 def ready(project: str, setup: Setup | None, x) -> None:
     """The run's copy with the project's environment built in it, for a shell uv itself can't run in (policy.setup_env,
     built): the project's test_setup command run once more, offline, on this export and under the profile its tests run
-    in, since the export may hold code no one has read. OSError with the reason when it can't be."""
+    in, since the export may hold code no one has read. That code can put anything in the temp folder, a link out of it
+    too, so the platform writes and removes nothing there afterwards: what is left to do is done inside the same
+    profile. OSError with the reason, and no copy left, when it can't be."""
     if setup is None or setup.name is None:
         return
     lay(project, setup, x.tmp)
     try:
-        command = declared(project) or ""
+        shim = x.tmp / policy.SETUP_DIR / policy.SETUP_SHIM   # before any code of the export has run
+        shim.mkdir()
+        (shim / "uv").write_text(SHIM)
+        (shim / "uv").chmod(0o755)
         spec = policy.test_profile(x.path, x.tmp)
         suffix, text = isolation.test_render(spec)
         prof = x.path.parent / f"profile-setup{suffix}"
@@ -330,30 +358,28 @@ def ready(project: str, setup: Setup | None, x) -> None:
         log = x.path.parent / "setup.log"
         env = isolation.test_env(spec)
         env.pop("UV_LOCKED", None)   # the command may say --frozen, which uv refuses beside it
-        with open(log, "wb") as out:
-            p = subprocess.Popen(isolation.test_argv(prof, ["/bin/sh", "-c", command]), cwd=x.path,
-                                 env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                 start_new_session=True)
-            try:
-                rc = p.wait(timeout=BUILD_S)
-            except subprocess.TimeoutExpired:
-                rc = None
-            finally:
-                proc_tree.stop(p, grace=2)
-                p.wait()
-                proc_tree.sweep(x.path.parent)
-        if rc != 0:
-            raise OSError(0, _("their environment can't be built offline: {tail}",
-                               tail=log.read_bytes()[-LOG_TAIL:].decode(errors="replace").strip()))
-        for p in (x.path.parent / f"profile-setup{suffix}", log):
-            p.unlink()
-        shim = x.tmp / policy.SETUP_DIR / policy.SETUP_SHIM
-        shim.mkdir()
-        (shim / "uv").write_text(SHIM)
-        (shim / "uv").chmod(0o755)
-        # the caches have done their work; what is left is the interpreter, and nothing the scan before a run refuses
-        shutil.rmtree(x.tmp / policy.SETUP_DIR / policy.CACHE_ENV["UV_CACHE_DIR"], ignore_errors=True)
-        _portable(x.tmp)
+        # then the caches go, their work done, and the links are made to pass the scan before a run
+        tidy = (f"{inspect.getsource(_relink)}\n_relink({os.path.realpath(x.tmp)!r}, "
+                f"[{policy.SETUP_DIR + '/' + policy.CACHE_ENV['UV_CACHE_DIR']!r}])\n")
+        for argv in (["/bin/sh", "-c", setup.command or ""], [names.env("PYTHON", environ=env), "-I", "-c", tidy]):
+            with open(log, "wb") as out:
+                p = subprocess.Popen(isolation.test_argv(prof, argv), cwd=x.path, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=out, stderr=out, start_new_session=True)
+                try:
+                    rc = p.wait(timeout=BUILD_S)
+                except subprocess.TimeoutExpired:
+                    rc = None
+                finally:
+                    proc_tree.stop(p, grace=2)
+                    p.wait()
+                    proc_tree.sweep(x.path.parent)
+            if rc != 0:
+                raise OSError(0, _("their environment can't be built offline: {tail}",
+                                   tail=log.read_bytes()[-LOG_TAIL:].decode(errors="replace").strip()))
+        prof.unlink()
+        log.unlink()
+        if (bad := delegate.problems(x.tmp)):
+            raise OSError(0, _("what was fetched can't be lent: {what}", what="; ".join(bad[:5])))
     except BaseException:
         drop(x.tmp)
         raise
@@ -366,10 +392,25 @@ def drop(tmp: pathlib.Path) -> None:
         p = pathlib.Path(tmp) / name
         if p.is_symlink() or p.is_file():
             p.unlink()
-        elif p.is_dir():
+            continue
+        shutil.rmtree(p, ignore_errors=True)
+        if p.is_dir():   # a folder the run left unwritable: opened up as delegate.remove does
             for d, dirs, _files in os.walk(p):
                 for n in dirs:
                     if not os.path.islink(os.path.join(d, n)):
                         with contextlib.suppress(OSError):
                             os.chmod(os.path.join(d, n), 0o700)
             shutil.rmtree(p, ignore_errors=True)
+
+
+def tidy() -> None:
+    """The prepared folders of projects that declare no test_setup any more (or are gone), but for one a call holds."""
+    try:
+        kept = [p.name for p in hubconf.test_setup_base().iterdir() if p.is_dir() and not p.is_symlink()]
+    except OSError:
+        return
+    for project in kept:
+        if declared(project) is None:
+            _prune(project, 0)
+            if not _names(project):
+                shutil.rmtree(root(project), ignore_errors=True)
