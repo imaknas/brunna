@@ -663,6 +663,10 @@ A project's own service run from a prepared copy, a new version served only once
 turned it on. Left: an open session moving to a new version by itself, seen at a real package upgrade; the other own
 service when its project wants it.
 
+Memory per open session (the owner, 12-28): a service's server nobody called for 30 minutes is let go until its next
+call, when its version declares drain (step 14, built 12-28). Tools set for every session cost each one a server of their
+own: they belong in the projects that use them.
+
 Decided with the owner 11-28: projects can be services other projects call (a CLI and an MCP server plus a committed
 `brunna-service.yaml`); others can install them (`brunna service add`) and make their own; calls go through the
 platform's MCP server as the service, never as letters between agents; Principal Handoff is how a service asks the

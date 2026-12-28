@@ -2144,6 +2144,11 @@ Each gets its own blind review before it is built.
     MCP Tasks ended at both sides, with brunna's own task tools for clients without the extension. Design r4 12-01,
     after five blind reviews, the last with nothing blocking; a service's tasks end with their session (the owner). 13a
     built 12-03; 13b built 12-03.
+14. **An idle server let go until its next call**: built 12-28. Measured that day, 23 open sessions each kept one
+    server of the same service, 5.4 GB in all, most of them idle for half a day. A server whose version declares drain,
+    not called for 30 minutes and with no task under way, gets step 11's drain notice; its tools stay listed and the
+    next call starts one again (1.3 s for that service). One that doesn't declare drain is left alone: brunna can't
+    tell whether it still works on something. A session already open takes this up when its `brunna mcp` next starts.
 
 ## Decided by the owner (11-28), and open
 

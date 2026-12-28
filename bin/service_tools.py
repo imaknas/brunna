@@ -19,8 +19,8 @@ withdrawal at its own commit; a service whose entry is gone is stopped, both chi
 A server nobody has called for IDLE_S is parked (12-28: each open session kept one of its own, used or not): only one
 whose version declares drain, since the notice is what lets it finish work it still holds before it exits. A Parked
 stands in for it with its tools, so the client's list stays as it was, and the next call starts a server again as a
-stopped one is (_revive). It leaves through the draining place, with PARK_DRAIN_S to finish. A new version is taken up
-over a parked one too (its tools may differ, and the client's list would go stale), and is parked in its turn.
+stopped one is (_revive). It leaves through the draining place, with DRAIN_S to finish. A new version is taken up over
+a parked one too (its tools may differ, and the client's list would go stale), and is parked at the next tick.
 
 What the project consumes, taken up while the session runs (step 12): every VERSION_S the registry's index is read
 again. A service it may now call (a consumes entry added, or its callers came to name the project) is started on a
@@ -71,7 +71,6 @@ VERSION_READ_S = 15.0   # one read's limit: a hung git leaves the version as it 
 START_READ_S = 5.0      # the read before a start, out of its START_S
 DRAIN_S = 7200.0    # a draining child is stopped this long after it was told
 IDLE_S = 1800.0      # a server that drains, not called for this long, is parked
-PARK_DRAIN_S = 86400.0   # a parked one's time to finish: no version waits on it, and its work may be long
 SWAP_FLOOR_S = 300.0   # between two swaps of one service
 SWAP_JITTER_S = 10.0   # one update reaches every open session at once: their new starts are spread
 MRTR_TRIES = 3       # a modern child's state-only input_required, retried with its requestState at most this often
@@ -401,7 +400,7 @@ class Services:
                     return False
                 self.children[name] = Parked(child)
                 self.draining[name] = {"child": child, "held": self.held.pop(name, None),
-                                       "commit": self.commits.get(name), "deadline": time.monotonic() + PARK_DRAIN_S}
+                                       "commit": self.commits.get(name), "deadline": time.monotonic() + DRAIN_S}
         finally:
             lock.release()
         # a call that took the child just before is either sent before the notice, and finished, or refused as draining
@@ -643,6 +642,8 @@ class Services:
                     return
                 self.draining[name] = {"child": old, "held": self.held.pop(name, None),
                                        "commit": self.commits.get(name), "deadline": time.monotonic() + DRAIN_S}
+                if isinstance(old, Parked):   # started for its tool list alone: no call has asked for it
+                    new.used -= IDLE_S
                 changed = self._replace_routes(name, new)
                 self._adopt(name, new)
                 self.wanted[name] = fresh

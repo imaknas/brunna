@@ -28,10 +28,10 @@ class Fake:
         self.drain_seen = __import__("threading").Event()
         self.calls = []
         self.log = "x"
-        self.idle = 0.0
+        self.idle = self.used = 0.0
 
     def idle_s(self):
-        return self.idle
+        return self.idle - self.used
 
     def start(self):
         if self.start_fails:
@@ -372,6 +372,10 @@ class Park(Base):
         while self.s.children["svc"] is not new and time.monotonic() < end:
             time.sleep(0.01)
         self.assertIs(self.s.children["svc"], new)
+        self.assertTrue(any(n.endswith("__b") for n in self.s.routes))
+        self.s._tick(False)   # started for its tool list alone: it doesn't stay for half an hour
+        self.assertIsInstance(self.s.children["svc"], service_tools.Parked)
+        self.assertTrue(new.drain_seen.wait(5))
 
     def test_the_session_ends_and_a_removal_with_one_parked(self):
         self.s._tick(False)
