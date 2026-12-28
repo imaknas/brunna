@@ -2,7 +2,7 @@
 exit 0
 --- stdout
 usage: hub-run [-h] [--cap CAP] [--timeout TIMEOUT] [--wait ID] [--complete POINT] [--agent NAME]
-               [--pdf PAGE OUT] [--schema FILE]
+               [--pdf PAGE OUT] [--schema FILE] [--base REF]
                ...
 
 Run a program that needs a capability under the platform's profile
@@ -22,6 +22,7 @@ options:
   --pdf PAGE OUT     print a page in this project to a PDF in it (registry enforce.capabilities:
                      pdf)
   --schema FILE      with --complete or --agent: JSON schema the answer must match
+  --base REF         with --agent, a branch call: the commit it starts from (default HEAD)
 --- stderr
 === not in a project
 exit 2

@@ -1,14 +1,15 @@
 $ llm.py --help    # help
 [exit 0]
 --- stdout
-usage: llm.py [-h] {run,exec,project,agent,lint,health} ...
+usage: llm.py [-h] {run,exec,project,agent,branch,lint,health} ...
 
 positional arguments:
-  {run,exec,project,agent,lint,health}
+  {run,exec,project,agent,branch,lint,health}
     exec                long-running streaming session: build the flags from the declaration, then
                         exec claude (stdin/stdout are stream-json)
     project             a project's own declared model call (run by cap-runner)
     agent               a project's own declared agent call (run by cap-runner)
+    branch              the agent run of a branch call's chain (run by delegate_chain.py)
     health              whether each provider in brunna.json llm works (key, connection, model
                         there)
 
