@@ -46,7 +46,22 @@ def working_in(tree: pathlib.Path) -> list[int]:
 def sweep(tree: pathlib.Path, below: bool = False) -> None:
     """KILL what still works in the tree after its tier is done (the tree is about to be removed). below: what those
     processes started too, wherever it works."""
-    pids = working_in(tree)
+    kill(working_in(tree), below)
+
+
+def naming(folder: str) -> list[int]:
+    """The platform's own programs (bin/*.py) run with this folder, or a file in it, as an argument: never a shell or an
+    editor somebody opened there."""
+    try:
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = (line.split(None, 1) for line in out.splitlines())
+    return [int(r[0]) for r in rows if len(r) == 2 and folder in r[1]
+            and any(f"{hubconf.ROOT}/bin/{f}" in r[1] for f in ("delegate_chain.py", "llm.py"))]
+
+
+def kill(pids: list[int], below: bool = True) -> None:
     if below:
         pids = list(dict.fromkeys([*pids, *(c for p in pids for c in descendants(p) if c != os.getpid())]))
     for pid in pids:

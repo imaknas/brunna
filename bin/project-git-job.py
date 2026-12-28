@@ -953,8 +953,8 @@ def op_branch_set(repo: str, ref: str, commit: str, old: str = "") -> int:
     return emit({"commit": commit})
 
 
-DIFF_FILE = 1 << 20    # bytes of one file's diff in a branch call's result; its review shows less
-DIFF_LIMIT = 24 << 20  # and of all of them
+DIFF_FILE = 800_000    # bytes of one file's diff in a branch call's result; its review shows less
+DIFF_LIMIT = 12 << 20  # and of all of them (as JSON, six times that at worst: the reader's cap)
 
 
 def op_branch_diff(repo: str, base: str, commit: str) -> int:

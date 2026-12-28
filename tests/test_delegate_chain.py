@@ -330,6 +330,21 @@ class Chain(Base):
         self.assertEqual((rc, got["commit"], got["rounds"][0]["commit"]), (0, self.tip(), self.tip()))
         self.assertFalse(got["tests"]["tested"])
 
+    def test_stopped_before_the_branch_is_at_its_first_commit(self):
+        folder = self.make()
+        chain = self.chain(folder)
+        chain.s.update(base=self.base, first={"summary": "s", "refused": [], "ignored": []},
+                       made=[{"commit": "a" * 40, "files": []}])
+        got = chain.stopped("limit")
+        self.assertEqual((got["commit"], got["is_error"], got["llm_error"]), (None, True, "limit"))
+
+    def test_a_cut_run_isnt_charged_for_the_wait_after_it(self):
+        folder = self.make()
+        (folder / "state.json").write_text(json.dumps({**dc.load(folder), "agent_at": time.time() - 60}))
+        dc.cut(folder)
+        with mock.patch.object(dc.time, "time", lambda now=time.time(): now + 600):
+            self.assertAlmostEqual(dc.agent_seconds(folder), 60, delta=5)
+
     def test_any_other_stop_leaves_it_to_go_on_with(self):
         folder = self.make()
         with mock.patch.object(dc.delegate_review, "review", self.stop_at(False)), \
@@ -397,16 +412,21 @@ class Agent(Base):
         self.assertEqual(got, "a\u2028b")
 
     def test_what_a_killed_call_left_running_is_stopped(self):
-        """The processes work in the call's own folder; one they started works elsewhere, in a session of its own."""
+        """Found by the platform's program and the call's folder on their command line; one they started works elsewhere, in
+        a session of its own. A shell somebody opened in the folder is theirs."""
         with mock.patch.object(dc, "DIR", self.tmp / "state"):
             f = dc.create(PROJECT, "r1", "implement", "b", self.base, DECL, "")
         child = "import subprocess,sys;print(subprocess.Popen(['sleep','60'],cwd='/',start_new_session=True).pid,flush=True);" \
                 "import time;time.sleep(60)"
-        p = subprocess.Popen([sys.executable, "-c", child], cwd=f, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        mine = subprocess.Popen(["sleep", "60"], cwd=f)
+        self.addCleanup(mine.wait)
+        self.addCleanup(mine.kill)
+        p = subprocess.Popen([sys.executable, "-c", child, f"{ROOT}/bin/llm.py", f"{f}/request.json"], cwd=f, stdout=subprocess.PIPE, text=True, start_new_session=True)
         self.addCleanup(p.stdout.close)
         below = int(p.stdout.readline())
         dc.clean(f)
         self.assertEqual(p.wait(timeout=10), -signal.SIGKILL)
+        self.assertIsNone(mine.poll())
         time.sleep(0.2)
         self.assertNotEqual(subprocess.run(["ps", "-p", str(below)], capture_output=True).returncode, 0)
 

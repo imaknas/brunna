@@ -878,7 +878,7 @@ class Runner:
                 # the chain, outside any sandbox: it confines the agent's run and the tests itself (delegate_chain.py)
                 argv = [*hubconf.launch(hubconf.ROOT / "bin" / "delegate_chain.py"), "run", str(job.chain)]
                 env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
-                cwd = job.chain   # its own folder: what a killed runner leaves is found by it (delegate_chain.clean)
+                cwd = job.chain   # its own folder, not the state everyone shares
                 (job.chain / "stop").unlink(missing_ok=True)
             elif r.get("kind") == "service":
                 # the service's CLI as the service (brunna service run's own runner, which checks again, records the
@@ -946,6 +946,9 @@ class Runner:
             self.finish(job, 0, state="rejected", reason=_("Failed to start: {err!r}", err=e)[:500])
             return
         job.started = time.time()
+        if job.pool == "branch":   # its limit counts from its first start, whatever restarts it had
+            import delegate_chain
+            r["timeout_s"] = max(0, r["timeout_s"] - delegate_chain.ran_s(job.chain))
         job.deadline = job.started + r["timeout_s"] + (AGENT_GRACE_S if job.pool == "agent" else 0)
         try:
             if r.get("kind") in ("agent", "branch"):
@@ -977,6 +980,8 @@ class Runner:
     def finish(self, job: Job, seconds: float, **state) -> None:
         """A job's end, whatever happens to its folder: its state written when it can be (else logged), its folder
         closed, its agent minutes settled. The caller has taken it off the queue or running list."""
+        if job.pool == "branch":   # before its state says it is over: a runner that dies in between does it again
+            self.end_chain(job)
         if state:
             try:
                 write_state(job.fd, **state)
@@ -988,8 +993,6 @@ class Runner:
             pass
         if job.pool == "agent":
             self.minutes.settle(job.req.get("ledger", ""), seconds)
-        if job.pool == "branch":
-            self.end_chain(job)
         if job.req.get("kind") == "pdf":
             self.end_pdf(job)
         if job.tmp is not None:
@@ -1115,6 +1118,7 @@ class Runner:
             return False
         try:   # now, not when it gets its turn: the cut agent's usage goes on otherwise
             delegate_chain.clean(folder)
+            delegate_chain.cut(folder)
         except Exception as e:
             log(project=project, id=job_id, event="chain_error", detail=repr(e)[:300])
         try:
@@ -1128,9 +1132,7 @@ class Runner:
             log(project=project, id=job_id, event="recover_error", detail=str(e)[:300])
             return False
         job = Job(project, job_id, fd, {"kind": "branch", "name": s["call"], "ledger": s.get("ledger") or "",
-                                        "resumed": True,
-                                        # its limit is one, whatever restarts it had
-                                        "timeout_s": max(60, conf("branch_max_s", 4 * 3600) - delegate_chain.ran_s(folder))})
+                                        "resumed": True, "timeout_s": conf("branch_max_s", 4 * 3600)})
         job.chain = folder
         self.queue.append(job)
         log(project=project, id=job_id, event="resumed", done=s.get("done"))

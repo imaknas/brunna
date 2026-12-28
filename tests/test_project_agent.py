@@ -838,9 +838,9 @@ class Branch(Runner):
         again.leaving = True   # it may wait long for its turn
         again.recover()
         self.assertEqual(self.cleaned, ["i1.branch"])
-        self.assertAlmostEqual(again.queue[0].req["timeout_s"], 3600, delta=5)
         again.leaving = False
         again.start_ready()
+        self.assertAlmostEqual(again.running[0].deadline - time.time(), 3600, delta=5)
         again.running[0].proc.rc = 0
         again.poll()
         self.assertEqual(self.branch_ledger()["i1"]["used"], 120, "past the 90 reserved")

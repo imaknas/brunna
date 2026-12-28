@@ -83,7 +83,7 @@ def diff(project: str, repo, base: str, commit: str) -> list[tuple[str, str | No
     """The result's diff, file by file; Refused when the project's job can't make it."""
     try:
         got = project_git.data(project, repo, "branch-diff", repo, base, commit, timeout=project_git.BUNDLE_TIMEOUT_S,
-                               cap=32 << 20)
+                               cap=80 << 20)
     except project_git.Unavailable as e:
         raise delegate.Refused(_("{project}: the result's diff couldn't be made: {why}", project=project, why=e)) from None
     rows = got.get("files") if isinstance(got, dict) else None

@@ -138,6 +138,14 @@ def agent_seconds(folder) -> float:
     return float(s.get("agent_s") or 0) + (_cut_s(s) if s else 0.0)
 
 
+def cut(folder) -> None:
+    """After clean: the agent run it ended is counted up to now, not for as long as the call waits for its turn."""
+    s = load(folder)
+    if s and s.get("agent_at"):
+        s["agent_s"], s["agent_at"] = float(s.get("agent_s") or 0) + _cut_s(s), None
+        hubconf.write_atomic(pathlib.Path(folder) / "state.json", json.dumps(s, ensure_ascii=False))
+
+
 def ran_s(folder) -> float:
     """How long ago the call first started: its limit counts from there, whatever restarts it had."""
     at = (load(folder) or {}).get("began")
@@ -153,10 +161,10 @@ def result_kept(folder) -> dict | None:
 
 
 def clean(folder) -> None:
-    """What a killed run left: its processes (each works in the call's own folder: the chain, its agent's and its
-    review's llm.py) with what they started, then the exports and what still works in them. Only folders delegate_copy
+    """What a killed run left: its processes (each names the call's folder: the chain, its agent's and its review's
+    llm.py) with what they started, then the exports and what still works in them. Only folders delegate_copy
     made are removed."""
-    proc_tree.sweep(pathlib.Path(folder), below=True)
+    proc_tree.kill([p for p in proc_tree.naming(str(folder)) if p != os.getpid()])
     for p in (load(folder) or {}).get("exports") or []:
         if hubconf.is_delegate_copy(p) and os.path.isdir(os.path.dirname(p)):
             proc_tree.sweep(pathlib.Path(p).parent, below=True)
@@ -247,9 +255,9 @@ class Chain:
         """The result of a call stopped on the way: a fix round's commit the branch already moved to is said, not graded."""
         if self.s["made"] and "fix" not in self.s["done"]:
             tip = self.tip()
-            if not self.s.get("commit") and self.ours(tip):
-                self.s["commit"] = tip
-            if tip != self.s["commit"] and self.ours(tip):
+            if not self.s.get("commit"):   # None: made, and the branch not at it yet
+                self.s["commit"] = tip if self.ours(tip) else None
+            elif tip != self.s["commit"] and self.ours(tip):
                 self.adopt(tip, {"tested": False, "why": why, "passed": False, "tiers": [], "harness_changed": []}, why)
         return self.result(why)
 
