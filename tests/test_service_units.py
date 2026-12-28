@@ -791,12 +791,12 @@ class Hostile(World):
                 with self.subTest(odd=odd, listed=listed):
                     self.project("box", {"name": "web", "run": "bin/serve.sh"})
                     for label in ("local.box.web", "com.chosen.once"):
-                        self.old_unit(label, "box", {"PYTHONPATH": f"lib{odd}"})
+                        self.old_unit(label, "box", {"PYTHONPATH": f"old-unit-lib{odd}"})
                     if listed:
                         self.list_rendered("local.box.web", "com.chosen.once")
                     self.assertEqual(self.apply(), [("remove", "com.chosen.once"), ("update", "local.box.web")])
                     self.assertEqual(sorted(self.loaded), ["local.box.web"])
-                    self.assertNotIn("lib", self.unit("local.box.web").read_text())
+                    self.assertNotIn("old-unit-lib", self.unit("local.box.web").read_text())
                     self.rs.units_record().unlink()
                     self.rs.RENDERED.unlink()
 
