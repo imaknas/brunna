@@ -16,5 +16,6 @@
  "the runtime this call is pinned to changed while it ran": "這個呼叫執行到一半時，它 pin 的 runtime 被改了",
  "{branch} is at a commit that isn't the platform's: left as it is": "{branch} 指到的 commit 不是平台做的，所以維持原狀",
  "{branch} was moved or removed meanwhile: no fix round": "{branch} 在這段期間被移動或刪除了，所以不進行修正",
- "the platform's runner restarted during this round: its commit was graded afterwards": "平台的執行服務在這一輪中途重新啟動，所以這個 commit 是之後才評分的"
+ "the platform's runner restarted during this round: its commit was graded afterwards": "平台的執行服務在這一輪中途重新啟動，所以這個 commit 是之後才評分的",
+ "its review can't run: {why}": "它的審查沒辦法執行：{why}"
 }

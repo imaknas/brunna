@@ -78,7 +78,7 @@ class Stopped(BaseException):
 
 def refusal(project: str, name: str) -> str | None:
     """Why this branch call can't run here, whatever its brief: the project is sandboxed, or the runtime the owner's pin
-    gives it doesn't run in an export."""
+    gives it doesn't run in an export, or its review has no model it may use (said before the agent's run, not after)."""
     import llm
     import registry
     import runtime_ports
@@ -89,7 +89,11 @@ def refusal(project: str, name: str) -> str | None:
     rt = llm.call_runtime(POINT, spec, f"{project}/{name}") or runtime_ports.default_name()
     if (why := llm.unknown_runtime(rt)):
         return why
-    return runtime_ports.works_in_refusal(rt, POINT, spec)
+    if (why := runtime_ports.works_in_refusal(rt, POINT, spec)):
+        return why
+    if (why := llm.project_call_refusal(project, ((doc.get("agents") or {}).get(name) or {}).get("review"))):
+        return _("its review can't run: {why}", why=why)
+    return None
 
 
 def folder_of(project: str, job_id: str) -> pathlib.Path:
@@ -346,7 +350,8 @@ class Chain:
         x = delegate.make(self.project, self.repo, s["base"])
         try:
             self.say(_("the agent works in an export of {base} ({runtime})", base=s["base"][:12], runtime=s["runtime"]))
-            text = delegate_baseline.preamble(self.project, s["decl"]["paths"], base) + "\nThe task:\n\n" + s["brief"]
+            text = delegate_baseline.preamble(self.project, s["decl"]["paths"], base,
+                                              self.conventional()) + "\nThe task:\n\n" + s["brief"]
             try:
                 summary = self.agent(x, text, 0)
             except delegate_fix.RunFailed as e:

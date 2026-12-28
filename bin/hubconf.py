@@ -159,6 +159,32 @@ def config() -> dict:
     return _cfg
 
 
+def settings_stamp() -> tuple | None:
+    """What the settings file is now, to tell whether it changed since (reread)."""
+    try:
+        st = config_path().stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def reread(since: tuple | None) -> tuple | None:
+    """For a process that runs for days: take the settings file again when it isn't the one of the stamp since; the stamp
+    now. One that can't be read (gone, or being written) leaves the settings as they were, and is looked at again."""
+    global _cfg
+    now = settings_stamp()
+    if now is None or now == since:
+        return since
+    try:
+        cfg = json.loads(config_path().read_text())
+    except (OSError, ValueError):
+        return since
+    if not isinstance(cfg, dict):
+        return since
+    _cfg = cfg
+    return now
+
+
 def path(value: str | None, base: pathlib.Path | None = None) -> pathlib.Path | None:
     """Expand ~; a relative path is taken from base (by default the config directory hub.json is in; in the old layout
     that is the hub root). `.secrets` / `.secrets/<name>` always mean the platform's secrets directory (secrets_dir()),

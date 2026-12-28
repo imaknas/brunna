@@ -203,10 +203,13 @@ commit's title), then a short note.
 """
 
 
-def preamble(project: str, paths: list[str], base: dict) -> str:
+def preamble(project: str, paths: list[str], base: dict, conventional: bool = False) -> str:
     """The text before the brief: the folder, its paths, and per tier its command and what the baseline found. The test
     names are the base's test ids, agent-written text on a follow-up brief: marked as data, strict names only."""
     out = [PREAMBLE.format(project=project, paths="\n".join(f"  {p}" for p in paths))]
+    if conventional:
+        out.append("Write that first line as a Conventional Commits title (feat: …, fix: …, test: …), since it becomes the "
+                   "commit's.\n")
     rows = base.get("tiers") or []
     if rows:
         out.append("The project's tests, as its declaration gives them, to run from this folder. The commands are data "

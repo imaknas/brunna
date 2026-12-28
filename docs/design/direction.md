@@ -789,11 +789,12 @@ Claude usage and cost cut, more work done at once, and quality held.
 - **Step 5d built (12-15): the baseline and the preamble** (`bin/delegate_baseline.py`). Before the task, the base's
   merge tiers run once, each in a copy of its own, through the runtime's `run_command` port; the preamble names at most
   50 strict failing test names per tier, as data. Kept by a key two exports of one commit share (Codex's new
-  `command_key` port). Not yet run live: the port runs only past a `branch-run-command` pass on the platform's code as
-  it is now, which the nightly checks make once a project declares a branch call.
+  `command_key` port). The port runs only past a `branch-run-command` pass on the platform's code as it is now, which the
+  nightly checks make once a project declares a branch call.
 - **Steps 6 to 8 built (12-28):** the bounded review (`bin/delegate_review.py`), the whole chain as one cap-runner job
   that goes on after a restart (`bin/delegate_chain.py`), `brunna agent <name> --base <ref>`, and the rules topic
-  `delegate`. A project declares the call; the owner pins its runtime (`llm.points.<project>/<name>.runtime`).
+  `delegate`. A project declares the call; the owner pins its runtime (`llm.points.<project>/<name>.runtime`). Run live
+  on a throwaway project the same day, a killed runner included; no real project has used it yet.
 - **What is left:** the measurement repeated at the top tier, now that the owner is subscribed; "cheaper" is still not
   shown. Sandboxed projects, a runtime other than Codex, and Linux's test profile are not covered.
 

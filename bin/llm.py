@@ -236,6 +236,29 @@ def answer(point: str, prompt: str):
 PROJECT_CALL_MARGIN_S = 30   # of cap-runner's timeout, kept for the refusal's job.failed and the usage row
 
 
+def metered_refusal(project: str, target: dict) -> str | None:
+    """Why the owner's say on pay-per-use providers (registry metered_models) stops this project's call to target."""
+    import completion
+    if completion.metered(target) and (hubconf.projects().get(project) or {}).get("metered_models") is not True:
+        return _("{provider}/{model} is pay-per-use and the owner has not allowed metered models for "
+                 "{project} (registry metered_models); not sent", provider=target["provider"],
+                 model=target["model"], project=project)
+    return None
+
+
+def project_call_refusal(project: str, point: str) -> str | None:
+    """Why project_call would send nothing whatever the prompt, for a caller that has other work before it."""
+    import completion
+    decl = ((hubconf.projects().get(project) or {}).get("models") or {}).get(point)
+    if not decl:
+        return _("{project} has not declared the model call {point} (registry models:)", project=project, point=point)
+    try:
+        return metered_refusal(project, completion_target(f"{project}/{point}", {"shape": "completion",
+                                                                                 "model_group": decl["tier"]}))
+    except completion.Refused as e:
+        return str(e)
+
+
 def project_call(project: str, point: str, request: pathlib.Path) -> int:
     """A project's own model call (agenthub complete → cap-runner → here, outside the project's sandbox): request is
     {"prompt", "schema"?} written by cap-runner in platform state (never read from the project's folder). Checked
@@ -266,10 +289,8 @@ def project_call(project: str, point: str, request: pathlib.Path) -> int:
         return fail(name, spec, _("cannot read the request: {err}", err=e))
     try:
         target = completion_target(name, spec)   # the owner's pin llm.points.<project>/<point> may name a provider
-        if completion.metered(target) and doc.get("metered_models") is not True:
-            return fail(name, spec, _("{provider}/{model} is pay-per-use and the owner has not allowed metered models for "
-                                      "{project} (registry metered_models); not sent", provider=target["provider"],
-                                      model=target["model"], project=project))
+        if (why := metered_refusal(project, target)):
+            return fail(name, spec, why)
         out = completion.run(name, spec, prompt, schema, target=target, project=project)
     except completion.Refused as e:
         return fail(name, spec, str(e))

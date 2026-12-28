@@ -1193,6 +1193,7 @@ class Runner:
 
 
 def main() -> int:
+    settings = hubconf.settings_stamp()
     r = Runner()
     r.recover()
     if "--once" in sys.argv:
@@ -1208,6 +1209,8 @@ def main() -> int:
     watch = code_watch.Watch("cap-runner", on_error=lambda e: log(event="code_check_error", detail=repr(e)[:300]))
     code_watch.preload(PRELOAD)
     while True:
+        # the owner's change (a runtime or provider pinned for a call, a limit) counts from the next request, no restart
+        settings = hubconf.reread(settings)
         try:
             r.tick()
         # one project's odd data must not bring down the whole service (launchd would restart it, but running jobs

@@ -1057,9 +1057,8 @@ tier the login has; the reviewer is of the other family.
      agent-written on a follow-up brief, so the commands go in a `<test-commands>` block and the names in a
      `<test-names>` block, each saying it is data; no `<`, `>` or backtick of the declaration's is carried, and a tier
      name that isn't a strict name shows as `tier`.
-   - **Not yet run live.** The port runs only past a `branch-run-command` pass recorded on the platform's code as it is
-     now, so this change's edit to the Codex adapter wants that check again; the nightly runtime checks make it once a
-     project declares a branch call. The tests stand in for the port.
+   - **Run live 12-28** (step 8's trial), past a `branch-run-command` pass recorded on the platform's code as it was.
+     The nightly runtime checks make that pass once a project declares a branch call.
 6. **The review call** and its defaults. **Built 12-28** (`bin/delegate_review.py`): one completion through the call's
    `review:` model (`llm.py project`, so the owner's pin and the metered check hold), its data in fences it can't close.
    - **The diff** is made file by file by a new `project_git` op, `branch-diff`, with no external diff and no textconv.
@@ -1087,6 +1086,15 @@ tier the login has; the reviewer is of the other family.
      resolves it again in the project's repo.
    - **Exit codes.** 0 when a commit stands, whatever its tests and review say, at the time limit too; 1 when none does.
 8. **The rules topic `delegate`, docs and direction.md. Built 12-28.**
+   - **Run live the same day** on a throwaway platform and a small repo, Codex 0.180 at the top tier: a function and its
+     tests asked for, back in about 40 seconds as a commit with the project's tier passing before and after. In a second
+     run cap-runner was killed (SIGKILL) while the agent worked: the next one stopped what was left, went on after the
+     baseline and gave the result to the client still waiting, its review done by Codex's standard tier.
+   - **What it found, fixed:** a client could say "no such job" of a request the runner had taken and was still
+     checking; a review the project may not have (a metered provider) was only said after the agent's run, and is now
+     said before; the runner kept the settings it started with, so an owner's new pin wanted a restart; a commit's title
+     was the neutral one, since nothing told the agent the project's titles are conventional.
+   - **Not covered by it:** a fix round, a real project's size, and a project whose review goes to the other family.
 
 ## Review history
 

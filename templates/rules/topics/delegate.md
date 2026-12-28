@@ -19,6 +19,9 @@ ask {{owner}} for that with `brunna send --to {{owner_alias}} --type task`):
     models:
       review: {tier: standard}
 
+The review goes to the platform's own model unless {{owner}} pins it; one billed per use needs {{owner}}'s
+`metered_models` for this project, and without it the call is refused before it starts.
+
 `paths:` is what it may change; the rest is refused and listed. The tests it is graded by are the `tests:` tiers declared
 for `merge`; one with `report:` is graded test by test against the base, so tests that already failed don't count.
 

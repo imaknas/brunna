@@ -21,6 +21,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
+import hubconf  # noqa: E402
 
 
 def load(name, file):
@@ -212,6 +213,43 @@ class CapRunner(unittest.TestCase):
             job = hr.submit(self.a, "gpu", ["/usr/bin/true"], None)
             self.assertEqual(hr.follow(self.a, job, pickup=True), 125)
         self.assertEqual(list((self.a / ".hub-run" / "requests").glob("*.json")), [])
+
+
+class SettingsReread(unittest.TestCase):
+    def test_a_changed_file_is_taken_and_a_broken_one_leaves_what_was(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        f = d / "brunna.json"
+        f.write_text('{"n": 1}')
+        with mock.patch.object(hubconf, "config_path", lambda: f), mock.patch.object(hubconf, "_cfg", None):
+            stamp = hubconf.settings_stamp()
+            self.assertEqual(hubconf.get("n"), 1)
+            self.assertEqual(hubconf.reread(stamp), stamp)
+            f.write_text('{"n": 22')
+            self.assertEqual(hubconf.reread(stamp), stamp)
+            self.assertEqual(hubconf.get("n"), 1)
+            f.write_text('{"n": 333}')
+            self.assertNotEqual(hubconf.reread(stamp), stamp)
+            self.assertEqual(hubconf.get("n"), 333)
+            f.unlink()
+            hubconf.reread(stamp)
+            self.assertEqual(hubconf.get("n"), 333)
+
+
+class TakenNotAnswered(unittest.TestCase):
+    def test_a_request_being_checked_is_not_a_job_that_is_gone(self):
+        """The runner takes the request away before it writes the job's first state: the client waits in between."""
+        ws = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, ws, ignore_errors=True)
+        job = ws / ".hub-run" / "jobs" / "j1"
+        job.mkdir(parents=True)
+        answer = threading.Timer(0.5, lambda: (job / "state.json").write_text(json.dumps({"state": "done", "exit": 3})))
+        answer.start()
+        self.addCleanup(answer.join)
+        self.assertEqual(hr.follow(ws, "j1", pickup=True), 3)
+        with mock.patch.object(sys, "stderr", io.TextIOWrapper(io.BytesIO())):
+            self.assertEqual(hr.follow(ws, "j2", pickup=True), 2)
+
 
 
 class SwappedRequest(unittest.TestCase):

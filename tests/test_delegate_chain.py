@@ -381,6 +381,24 @@ class Chain(Base):
         self.assertTrue(dc.folder_of(PROJECT, "new").exists())
 
 
+class Refusal(unittest.TestCase):
+    def test_a_review_that_may_not_run_refuses_the_call_before_any_work(self):
+        import completion
+        import llm
+        import runtime_ports
+        doc = {"agents": {"implement": DECL}, "models": {"review": {"tier": "standard"}}}
+        target = {"provider": "claude", "model": "m"}
+        with mock.patch.object(hubconf, "projects", lambda: {"p": doc}), \
+                mock.patch.object(runtime_ports, "works_in_refusal", lambda *a: None), \
+                mock.patch.object(llm, "completion_target", lambda k, s: target), \
+                mock.patch.object(completion, "metered", lambda t: True):
+            self.assertIn("metered_models", dc.refusal("p", "implement"))
+            doc["metered_models"] = True
+            self.assertIsNone(dc.refusal("p", "implement"))
+            doc["models"] = {}
+            self.assertTrue(dc.refusal("p", "implement"))
+
+
 class Agent(Base):
     """The agent run's own process: what it prints, its failure, its limit."""
 

@@ -193,6 +193,10 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
             st = None
         if st is None:
             if not req.exists():
+                # taken, and not answered yet: the runner checks a request before it writes the job's first state
+                if (job.is_dir() or (job / "state.json").exists()) and time.time() - t0 < PICKUP_S:
+                    time.sleep(0.1)
+                    continue
                 say(_("no such job: {job_id}", job_id=job_id))
                 return 2
             if pickup and time.time() - t0 > PICKUP_S:
