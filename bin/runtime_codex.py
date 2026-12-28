@@ -6188,7 +6188,7 @@ def _export_plan(cwd, env, exe, what: str) -> tuple:
 # What a `codex exec` turn's shell gets beside the run's own environment (measured on 0.172, 12-15; the turn's own ids,
 # CODEX_THREAD_ID and the like, left out): the run_command port gives its command the same. branch-run-command compares
 # the two each version
-EXEC_SHELL_ENV = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat",
+EXEC_SHELL_ENV = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "LC_CTYPE": "C.UTF-8", "TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat",
                   "GIT_PAGER": "cat", "GH_PAGER": "cat", "COLORTERM": "", "CODEX_CI": "1"}
 RUN_COMMAND_CHECK = "branch-run-command"   # the port runs on a binary only past this one
 COMMAND_TAIL = 64 << 10
