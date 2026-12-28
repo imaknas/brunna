@@ -364,6 +364,11 @@ class Tasks:
         return t.done.wait(limit)
 
     # ---------- polling a service's tasks ----------
+    def open_for(self, service: str) -> bool:
+        """Whether a task of this service is still under way."""
+        with self.lock:
+            return any(t.service == service and t.status == "working" for t in self.tasks.values())
+
     def _ensure_poller(self, service: str) -> None:
         with self.lock:
             if self.stopped or service in self.pollers:

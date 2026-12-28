@@ -91,6 +91,12 @@ class Child:
         self.how = None         # how the era was found: probed, cached, exited, silent
         self.probe_s = None     # how long the probe's answer took (None: not probed)
         self.era_file: pathlib.Path | None = None
+        self.used = time.monotonic()   # when a request to it last began or ended
+
+    def idle_s(self) -> float:
+        """How long nothing has been asked of it; 0 while a request waits."""
+        with self.lock:
+            return 0.0 if self.waiting else time.monotonic() - self.used
 
     # ---------- process ----------
     def start(self) -> None:
@@ -192,6 +198,7 @@ class Child:
                 self.next_id += 1
                 rid = f"brunna-{self.next_id}"
                 self.waiting[rid] = q
+                self.used = time.monotonic()
             try:
                 self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
             except ChildError:
@@ -222,6 +229,7 @@ class Child:
         finally:
             with self.lock:
                 self.waiting.pop(rid, None)
+                self.used = time.monotonic()
 
     def drain(self) -> None:
         """No more requests to it; then notifications/brunna/drain (v1): it finishes what it holds and exits."""

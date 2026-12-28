@@ -120,6 +120,11 @@ contract). On it your server:
   migration that breaks it while an older server runs), and a job one server started must be answerable by another
   (keep jobs where every server reads them, with a heartbeat that tells a lost one).
 
+A server that declares drain is also sent the notice when its session hasn't called it for 30 minutes, so that open
+sessions don't each keep an idle one; it has a day to finish what it holds, and the session's next call starts a new
+server, which must answer for jobs the last one started. A service without `drain` keeps its server until the session
+ends.
+
 The drain your *running* version's manifest declares decides: an older version that never declared it is never sent
 the notice. `brunna service check` sends it to an idle server, which must exit within 30 seconds. A brunna before
 v0.27.0 refuses a `v: 3` manifest. The schema is

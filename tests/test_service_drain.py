@@ -28,6 +28,10 @@ class Fake:
         self.drain_seen = __import__("threading").Event()
         self.calls = []
         self.log = "x"
+        self.idle = 0.0
+
+    def idle_s(self):
+        return self.idle
 
     def start(self):
         if self.start_fails:
@@ -282,6 +286,104 @@ class Drain(Base):
         self.assertTrue(self.old.stopped)
 
 
+class Park(Base):
+    def setUp(self):
+        super().setUp()
+        for name in ("_reconsume", "_head"):
+            p = mock.patch.object(self.s, name, lambda *a: None)
+            p.start()
+            self.addCleanup(p.stop)
+        self.old.idle = service_tools.IDLE_S + 1
+        self.served = next(iter(self.s.routes))
+
+    def test_an_idle_server_is_told_to_drain_and_its_tools_stay_listed(self):
+        before = self.s.tools()
+        self.s._tick(False)
+        self.assertTrue(self.old.drain_seen.wait(5))
+        self.assertFalse(self.old.stopped, "it exits by itself, once it has finished")
+        self.assertEqual(self.s.tools(), before)
+        self.assertEqual(self.told, [])
+        self.old.dead = True
+        self.s._tick(False)
+        self.assertNotIn("svc", self.s.draining)
+        self.assertIsInstance(self.s.children["svc"], service_tools.Parked)
+
+    def test_the_next_call_starts_one(self):
+        self.s._tick(False)
+        self.next.append(Fake("c1"))
+        for held in (True, False):
+            with self.subTest(held=held), mock.patch.object(
+                    self.s.tasks, "reserve", self.s.tasks.reserve if held else (lambda held: None)):
+                res = self.s.call(self.served, {})
+                self.assertIn("from c1", res["content"][1]["text"])
+        self.assertEqual(self.next, [], "one start serves both")
+        self.assertEqual(self.old.calls, [])
+
+    def test_a_call_that_took_it_just_before_goes_to_a_new_one(self):
+        for held in (True, False):
+            with self.subTest(held=held):
+                old, new = Fake("c1"), Fake("c1")
+                old.drained = True
+                self.s.children["svc"] = service_tools.Parked(old)
+                self.next.append(new)
+                first = iter([(("svc", "a"), old)])
+                real = self.s._lookup
+                with mock.patch.object(self.s, "_lookup", lambda t: next(first, None) or real(t)), \
+                        mock.patch.object(self.s.tasks, "reserve",
+                                          self.s.tasks.reserve if held else (lambda held: None)):
+                    res = self.s.call(self.served, {})
+                self.assertFalse(res["isError"], res)
+                self.assertEqual(new.calls, ["a"])
+
+    def test_not_parked_while_used_or_without_drain_or_with_a_task_or_one_leaving(self):
+        def stays():
+            self.s._tick(False)
+            self.assertIs(self.s.children["svc"], self.old)
+        self.old.idle = 5
+        stays()
+        self.old.idle = service_tools.IDLE_S + 1
+        self.old.drains = False
+        stays()
+        self.old.drains = True
+        with mock.patch.object(self.s.tasks, "open_for", lambda n: True):
+            stays()
+        self.s.draining["svc"] = {"child": Fake("c0"), "held": None, "commit": "c0", "deadline": time.monotonic() + 99}
+        stays()
+
+    def test_its_hold_moves_and_is_closed_once(self):
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        self.s.held["svc"] = r
+        self.s._tick(False)
+        self.assertEqual(self.s.held, {})
+        os.fstat(r)
+        self.old.dead = True
+        self.s._tick(False)
+        with self.assertRaises(OSError):
+            os.fstat(r)
+
+    def test_a_new_version_is_taken_up_over_a_parked_one(self):
+        self.s._tick(False)
+        self.old.dead = True
+        new = Fake("c2", tools=("a", "b"))
+        self.update("c2", new)
+        self.s._tick(False)
+        end = time.monotonic() + 5
+        while self.s.children["svc"] is not new and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertIs(self.s.children["svc"], new)
+
+    def test_the_session_ends_and_a_removal_with_one_parked(self):
+        self.s._tick(False)
+        self.entry = None
+        (self.dir / "svc.yaml").unlink()
+        self.s._recheck_once()
+        self.assertTrue(self.old.stopped)
+        self.assertNotIn("svc", self.s.children)
+        self.s.children["svc"] = service_tools.Parked(self.old)
+        self.s.stop()
+
+
 class Now:
     """threading.Thread that runs its target at start(): an admission's thread, in the test's own."""
     def __init__(self, target, args=(), daemon=None):
@@ -436,6 +538,24 @@ class Manifests(unittest.TestCase):
 
 
 class Child(unittest.TestCase):
+    def test_idle_counts_from_the_last_request_and_not_while_one_waits(self):
+        import threading
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        code = ("import sys, json, time\nfor l in sys.stdin:\n m = json.loads(l)\n time.sleep(0.6)\n"
+                " print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {}}), flush=True)\n")
+        c = mcp_relay.Child("x", [sys.executable, "-c", code], d, {}, d / "log")
+        c.start()
+        self.addCleanup(c.stop)
+        c.used -= 100
+        self.assertGreater(c.idle_s(), 99)
+        t = threading.Thread(target=c.request, args=("ping", {}, 10))
+        t.start()
+        time.sleep(0.2)
+        self.assertEqual(c.idle_s(), 0.0)
+        t.join()
+        self.assertLess(c.idle_s(), 5)
+
     def test_no_request_after_the_drain_notice(self):
         c = mcp_relay.Child("x", ["true"], pathlib.Path("/"), {}, pathlib.Path("/dev/null"))
         sent = []

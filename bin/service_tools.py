@@ -16,6 +16,12 @@ or DRAIN_S passes. At most one draining child per service, SWAP_FLOOR_S between 
 start is not tried again and the old keeps serving. A draining child keeps its hold on its code and is checked for
 withdrawal at its own commit; a service whose entry is gone is stopped, both children.
 
+A server nobody has called for IDLE_S is parked (12-28: each open session kept one of its own, used or not): only one
+whose version declares drain, since the notice is what lets it finish work it still holds before it exits. A Parked
+stands in for it with its tools, so the client's list stays as it was, and the next call starts a server again as a
+stopped one is (_revive). It leaves through the draining place, with PARK_DRAIN_S to finish. A new version is taken up
+over a parked one too (its tools may differ, and the client's list would go stale), and is parked in its turn.
+
 What the project consumes, taken up while the session runs (step 12): every VERSION_S the registry's index is read
 again. A service it may now call (a consumes entry added, or its callers came to name the project) is started on a
 thread of its own and its tools added; one it may no longer call is stopped, but only on what the index says outright
@@ -64,6 +70,8 @@ VERSION_S = 60.0    # how often a project's own service's HEAD is read (only for
 VERSION_READ_S = 15.0   # one read's limit: a hung git leaves the version as it was
 START_READ_S = 5.0      # the read before a start, out of its START_S
 DRAIN_S = 7200.0    # a draining child is stopped this long after it was told
+IDLE_S = 1800.0      # a server that drains, not called for this long, is parked
+PARK_DRAIN_S = 86400.0   # a parked one's time to finish: no version waits on it, and its work may be long
 SWAP_FLOOR_S = 300.0   # between two swaps of one service
 SWAP_JITTER_S = 10.0   # one update reaches every open session at once: their new starts are spread
 MRTR_TRIES = 3       # a modern child's state-only input_required, retried with its requestState at most this often
@@ -92,6 +100,26 @@ def _let_go(child) -> None:
     if getattr(child, "held", None) is not None:
         os.close(child.held)
         child.held = None
+
+
+class Parked:
+    """In the place of a server parked for being idle: what is known of it, and no process. Never alive, so a call
+    starts a server again; stopping or draining it does nothing."""
+    p = held = None
+
+    def __init__(self, child):
+        self.kind, self.drains = getattr(child, "kind", None), getattr(child, "drains", False)
+        self.version, self.commit = getattr(child, "version", None), getattr(child, "commit", None)
+        self.tools = child.tools
+
+    def alive(self) -> bool:
+        return False
+
+    def stop(self, wait: float = 5) -> None:
+        pass
+
+    def drain(self) -> None:
+        pass
 
 
 class Services:
@@ -347,6 +375,8 @@ class Services:
         for name, child in running.items():
             if not getattr(child, "drains", False):
                 continue
+            if self._park(name, child):
+                continue
             if getattr(child, "kind", None) == "project" and not self._copy_version(name, child):   # its HEAD, one read at a time
                 head = self._head(name)
                 if not head:
@@ -357,6 +387,27 @@ class Services:
                     child.version = head
                     continue
             self._maybe_swap(name, child)   # an installed one too: an idle session takes the new commit up
+
+    def _park(self, name: str, child) -> bool:
+        """Let an idle server go (the class docstring's "parked"); whether it was."""
+        if not child.alive() or child.idle_s() < IDLE_S or self.tasks.open_for(name):
+            return False
+        lock = self.lock_for(name)
+        if not lock.acquire(blocking=False):   # a restart or a swap is at it
+            return False
+        try:
+            with self.lock:
+                if self.stopped or self.children.get(name) is not child or name in self.draining:
+                    return False
+                self.children[name] = Parked(child)
+                self.draining[name] = {"child": child, "held": self.held.pop(name, None),
+                                       "commit": self.commits.get(name), "deadline": time.monotonic() + PARK_DRAIN_S}
+        finally:
+            lock.release()
+        # a call that took the child just before is either sent before the notice, and finished, or refused as draining
+        # and sent to a new one (_after_drain)
+        threading.Thread(target=child.drain, daemon=True).start()
+        return True
 
     def _recheck_once(self) -> None:
         for name in list(self.children):
@@ -651,6 +702,20 @@ class Services:
             route = self.routes.get(served)
             return route, (self.children.get(route[0]) if route else None)
 
+    def _after_drain(self, served: str):
+        """(its own tool name, the child) for a call refused because its server was told to drain: the one that took
+        its place, started when that one was parked; or (None, why)."""
+        route, child = self._lookup(served)
+        if route is not None and child is not None and not child.alive():
+            with self.lock_for(route[0]):
+                child = self._revive(route[0], child)
+            if isinstance(child, str):
+                return None, child
+            route, child = self._lookup(served)
+        if route is None or child is None:
+            return None, _("{tool} is no longer served", tool=served)
+        return route[1], child
+
     def _revive(self, name: str, child):
         """A dead child started again (the caller holds lock_for(name)), as the service is now: after an update its
         code is another commit's folder, and the launcher refuses a folder that isn't the current one's. The new child,
@@ -752,11 +817,11 @@ class Services:
             try:
                 res = call_tool(child, name, own, args, client, tasks=res_ is not None, session=session)
             except mcp_relay.Draining:   # swapped since it was looked up: once more, to the one that took its place
-                route, child = self._lookup(served)
-                if route is None or child is None:
-                    return _error(_("{tool} is no longer served", tool=served))
+                own2, child = self._after_drain(served)
+                if own2 is None:
+                    return _error(child)
                 declare = res_ is not None and child.serves_tasks()
-                res = call_tool(child, name, route[1], args, client, tasks=declare, session=session)
+                res = call_tool(child, name, own2, args, client, tasks=declare, session=session)
             if res.get("resultType") == "task" and res_ is not None:
                 made = self.tasks.adopt(res_, name, own, child, res, started)
                 if made is None:
@@ -793,10 +858,10 @@ class Services:
                     result = call_tool(child, name, own, args, Hook(), limit=service_tasks.TASK_MAX_S, abort=t.abort,
                                        session=session)
                 except mcp_relay.Draining:
-                    route, again = self._lookup(served)
-                    if route is None or again is None:
-                        raise mcp_relay.Stopped(_("{tool} is no longer served", tool=served)) from None
-                    result = call_tool(again, name, route[1], args, Hook(), limit=service_tasks.TASK_MAX_S,
+                    own2, again = self._after_drain(served)
+                    if own2 is None:
+                        raise mcp_relay.Stopped(again) from None
+                    result = call_tool(again, name, own2, args, Hook(), limit=service_tasks.TASK_MAX_S,
                                        abort=t.abort, session=session)
                 result = self.filtered(name, result)
             except mcp_relay.Cancelled:
