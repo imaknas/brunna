@@ -89,7 +89,7 @@ class Review(Base):
             self.assertFalse(got["done"])
             self.assertTrue(got["why"])
 
-    def test_the_repos_config_runs_nothing_and_a_drop_takes_only_its_own_commit(self):
+    def test_the_repos_config_runs_nothing(self):
         ran = self.tmp / "ran"
         tool = self.tmp / "tool"
         tool.write_text(f"#!/bin/sh\ntouch {ran}\n")
@@ -117,7 +117,9 @@ class Chain(Base):
                 (hubconf, "workspace", lambda p: self.repo), (dc, "refusal", lambda p, n: None),
                 (dc.delegate_baseline, "baseline", lambda *a, **k: {"ran": False, "why": "x", "tiers": []}),
                 (dc.delegate_tests, "grade", self.grade), (dc.delegate_review, "review", self.review),
-                (dc.Chain, "agent", self.agent), (dc.proc_tree, "sweep", lambda p: None), (delegate, "on_make", None)):
+                (dc.Chain, "agent", self.agent), (dc.Chain, "pinned", lambda c: "codex"),
+                (dc.proc_tree, "sweep", lambda p, below=False: None), (delegate, "on_make", None),
+                (delegate, "on_commit", None)):
             p = mock.patch.object(target, attr, value)
             p.start()
             self.addCleanup(p.stop)
@@ -133,7 +135,10 @@ class Chain(Base):
 
     def grade(self, project, repo, base, commit, logs):
         self.grades.append((base, commit))
-        return self.verdicts[min(len(self.grades), len(self.verdicts)) - 1]
+        got = self.verdicts[min(len(self.grades), len(self.verdicts)) - 1]
+        if isinstance(got, BaseException):
+            raise got
+        return got
 
     def review(self, *a, **k):
         self.reviewed = a
@@ -197,7 +202,7 @@ class Chain(Base):
         """The chain killed as step begins: what the state file holds then is what a restart finds."""
         with mock.patch.object(dc.Chain, step, mock.Mock(side_effect=KeyboardInterrupt)), \
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
-            dc.Chain(folder).run()
+            self.chain(folder).run()
 
     def test_a_restart_goes_on_from_the_first_unfinished_step(self):
         folder = self.make()
@@ -216,20 +221,78 @@ class Chain(Base):
         rc, got = self.run_it(folder)
         self.assertEqual((rc, got["commit"], len(self.runs), got["files"]), (0, want, 1, ["bin/a.py"]))
 
-    def test_a_fix_round_cut_after_its_commit_is_graded_as_it_stands(self):
-        self.verdicts = [FAILED, PASSED]
+    def cut_fix(self, commits: bool):
+        """A call killed in its fix round: after the round's commit (whose branch has moved), or before the round began."""
+        self.verdicts = [FAILED, KeyboardInterrupt() if commits else FAILED, PASSED]
         folder = self.make()
-        with mock.patch.object(dc.delegate_fix, "fix", side_effect=KeyboardInterrupt), \
-                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
-            dc.Chain(folder).run()
-        x = delegate.make(PROJECT, self.repo, self.tip())
-        self.addCleanup(delegate.remove, x.path)
-        (x.path / "bin" / "b.py").write_text("b = 2\n")
-        delegate.commit(PROJECT, self.repo, x, self.read(x), "implement", "r1", "codex", "fix: b", True, advance=True)
+        fix = dc.delegate_fix.fix
+
+        def cut(*a, **k):
+            if commits:
+                fix(*a, **k)
+            raise KeyboardInterrupt
+        with mock.patch.object(dc.delegate_fix, "fix", cut), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(KeyboardInterrupt):
+            dc.Chain.run(self.chain(folder))
+        return folder
+
+    def chain(self, folder):
+        c = dc.Chain(folder)
+        delegate.on_make, delegate.on_commit = c.note_export, c.note_commit
+        return c
+
+    def test_a_fix_round_cut_after_its_commit_is_graded_as_it_stands(self):
+        def change(x, n):
+            (x.path / "bin" / ("b.py" if n else "a.py")).write_text(f"x = {n + 2}\n")
+            if n:
+                (x.path / "top.txt").write_text("no\n")
+        self.change = change
+        folder = self.cut_fix(commits=True)
+        self.assertNotEqual(dc.load(folder)["commit"], self.tip())
         rc, got = self.run_it(folder)
-        self.assertEqual((rc, got["commit"], len(self.runs)), (0, self.tip(), 1))
+        self.assertEqual((rc, got["commit"], len(self.runs)), (0, self.tip(), 2))
         self.assertEqual(got["files"], ["bin/a.py", "bin/b.py"])
+        self.assertEqual([(r["path"], r["round"]) for r in got["refused"]], [("top.txt", 1)])
         self.assertTrue(got["tests"]["passed"] and got["rounds"][0]["why"])
+
+    def test_a_commit_of_someone_elses_is_never_the_calls(self):
+        folder = self.cut_fix(commits=False)
+        mine = self.git("commit-tree", "-p", self.tip(), "-m", "my own", f"{self.tip()}^{{tree}}").strip()
+        first = self.tip()
+        self.git("update-ref", "refs/heads/agent/implement/r1", mine)
+        rc, got = self.run_it(folder)
+        self.assertEqual((got["commit"], got["rounds"], len(self.runs)), (first, [], 1))
+        s = dc.load(folder)
+        s["ended"]["at"] -= 15 * 86400
+        (folder / "state.json").write_text(json.dumps(s))
+        self.assertEqual(dc.prune(), ["r1"])
+        self.assertEqual(self.tip(), mine)
+
+    def test_someone_elses_branch_of_that_name_ends_the_call(self):
+        folder = self.make()
+        self.cut_at(folder, "grade")
+        s = dc.load(folder)
+        s.pop("commit")
+        s["done"] = ["prepare"]
+        (folder / "state.json").write_text(json.dumps(s))
+        self.git("update-ref", "refs/heads/agent/implement/r1", self.base)
+        rc, got = self.run_it(folder)
+        self.assertEqual((rc, got["commit"], self.tip(), len(self.runs)), (1, None, self.base, 1))
+
+    def test_a_finished_call_hands_over_the_result_it_kept(self):
+        folder = self.make()
+        rc, got = self.run_it(folder)
+        self.assertEqual(self.run_it(folder), (rc, got))
+        self.assertEqual((len(self.runs), dc.load(folder)["starts"]), (1, 1))
+
+    def test_one_process_has_a_call_at_a_time(self):
+        folder = self.make()
+        held = dc._hold(folder)
+        with mock.patch.object(dc, "LOCK_WAIT_S", 0), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(dc.run(folder), 1)
+        self.assertEqual((self.runs, dc.load(folder)["ended"]), ([], None))
+        held.close()
+        self.assertEqual(self.run_it(folder)[0], 0)
 
     def test_what_a_cut_agent_run_took_is_counted_once_more(self):
         folder = self.make()
@@ -239,16 +302,43 @@ class Chain(Base):
         self.run_it(folder)
         self.assertAlmostEqual(dc.agent_seconds(folder), 180, delta=5)
 
-    def test_stopped_at_its_limit_it_prints_what_it_had(self):
+    def stop_at(self, limit: bool):
         def stop(*a, **k):
+            if limit:
+                (dc.folder_of(PROJECT, "r1") / dc.STOP).touch()
             os.kill(os.getpid(), signal.SIGTERM)
             time.sleep(5)
-        with mock.patch.object(dc.delegate_review, "review", stop), \
+        return stop
+
+    def test_stopped_at_its_limit_it_prints_what_it_had(self):
+        with mock.patch.object(dc.delegate_review, "review", self.stop_at(True)), \
                 mock.patch.object(dc.proc_tree, "descendants", lambda pid: []):
             rc, got = self.run_it(self.make())
         self.assertEqual((rc, got["commit"], got["is_error"]), (0, self.tip(), True))
         self.assertTrue(got["tests"]["passed"])
         self.assertFalse(got["review"]["done"])
+
+    def test_stopped_while_a_fix_is_graded_it_names_the_fixs_commit(self):
+        stop, n = self.stop_at(True), []
+
+        def grade(*a, **k):
+            n.append(1)
+            return FAILED if len(n) == 1 else stop()
+        with mock.patch.object(dc.delegate_tests, "grade", grade), \
+                mock.patch.object(dc.proc_tree, "descendants", lambda pid: []):
+            rc, got = self.run_it(self.make())
+        self.assertEqual((rc, got["commit"], got["rounds"][0]["commit"]), (0, self.tip(), self.tip()))
+        self.assertFalse(got["tests"]["tested"])
+
+    def test_any_other_stop_leaves_it_to_go_on_with(self):
+        folder = self.make()
+        with mock.patch.object(dc.delegate_review, "review", self.stop_at(False)), \
+                mock.patch.object(dc.proc_tree, "descendants", lambda pid: []), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(dc.run(folder), 143)
+        self.assertIsNone(dc.load(folder)["ended"])
+        self.assertEqual(self.run_it(folder)[0], 0)
+        self.assertEqual(len(self.runs), 1)
 
     def test_clean_removes_only_exports(self):
         folder = self.make()
@@ -285,9 +375,11 @@ class Agent(Base):
         (fake / "llm.py").write_text("import json, os, sys, time\n" + script)
         x = self.export()
         with mock.patch.object(dc, "DIR", self.tmp / "state"), mock.patch.object(hubconf, "ROOT", self.tmp / "hub"), \
-                mock.patch.object(hubconf, "launch", lambda f: [sys.executable, str(f)]):
+                mock.patch.object(hubconf, "launch", lambda f: [sys.executable, str(f)]), \
+                mock.patch.object(dc.Chain, "pinned", lambda c: "codex"):
             f = dc.create(PROJECT, "r1", "implement", "b", self.base, {**DECL, "timeout": timeout}, "")
             chain = dc.Chain(f)
+            chain.s["runtime"] = "codex"
             try:
                 return chain.agent(x, "the prompt", 0), chain
             finally:
@@ -299,6 +391,24 @@ class Agent(Base):
             "assert os.environ['HUB_DELEGATE_EXPORT'] == a[a.index('--cwd') + 1]\n"
             "print(json.dumps({'result': r['prompt'].upper(), 'is_error': False, 'llm_model': 'm'}))\n")
         self.assertEqual((got, chain.s["model"], chain.s["agent_at"]), ("THE PROMPT", "m", None))
+
+    def test_a_line_separator_inside_its_text(self):
+        got, _chain = self.run_agent("print(json.dumps({'result': 'a\\u2028b', 'is_error': False}, ensure_ascii=False))\n")
+        self.assertEqual(got, "a\u2028b")
+
+    def test_what_a_killed_call_left_running_is_stopped(self):
+        """The processes work in the call's own folder; one they started works elsewhere, in a session of its own."""
+        with mock.patch.object(dc, "DIR", self.tmp / "state"):
+            f = dc.create(PROJECT, "r1", "implement", "b", self.base, DECL, "")
+        child = "import subprocess,sys;print(subprocess.Popen(['sleep','60'],cwd='/',start_new_session=True).pid,flush=True);" \
+                "import time;time.sleep(60)"
+        p = subprocess.Popen([sys.executable, "-c", child], cwd=f, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(p.stdout.close)
+        below = int(p.stdout.readline())
+        dc.clean(f)
+        self.assertEqual(p.wait(timeout=10), -signal.SIGKILL)
+        time.sleep(0.2)
+        self.assertNotEqual(subprocess.run(["ps", "-p", str(below)], capture_output=True).returncode, 0)
 
     def test_its_refusal_or_no_answer(self):
         with self.assertRaisesRegex(delegate_fix.RunFailed, "why not"):

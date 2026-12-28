@@ -428,7 +428,7 @@ So:
   - `cap_runner.branch_concurrency`: across all projects, default 2;
   - `agents.branch_per_project`: per project, default 2.
 - **Minutes of their own.** A call reserves its agent runs' timeouts (the first and each fix round's) and is settled
-  with what they took; its tests and its review aren't counted, since the minutes guard the agent's usage. A whole call
+  with what they took, a run a restart cut included; its tests and its review aren't counted, since the minutes guard the agent's usage. A whole call
   can pass 90 minutes, so branch calls count toward daily figures of their own (`cap_runner.branch_minutes_per_day`,
   `agents.branch_minutes_per_project`; defaults 480 and 240). The whole chain has a limit too,
   `cap_runner.branch_max_s`, default four hours; stopped there, it gives back what it had finished.
@@ -1021,7 +1021,7 @@ tier the login has; the reviewer is of the other family.
      and the output's last lines, within 24,000 characters (the names first). It goes in a fence one backtick longer
      than any run in it, every character that isn't printable made `?`, and the text before it says it is test output.
    - **The commit.** A fresh export of the result, the agent's run, D3's read-back; the platform's commit goes on top
-     of the result. `commit-files --advance` moves `agent/<call>/<run>` only from the commit it fixed, so the branch
+     of the result. `branch-set` moves `agent/<call>/<run>` only from the commit it fixed, so the branch
      holds the result and the fix.
    - **The grade.** Each round's commit is graded against the call's base, never the commit it fixed: that one's
      failures would read as the base's own.
@@ -1063,8 +1063,8 @@ tier the login has; the reviewer is of the other family.
 6. **The review call** and its defaults. **Built 12-28** (`bin/delegate_review.py`): one completion through the call's
    `review:` model (`llm.py project`, so the owner's pin and the metered check hold), its data in fences it can't close.
    - **The diff** is made file by file by a new `project_git` op, `branch-diff`, with no external diff and no textconv.
-     Harness, instruction and test changes come first; a file that doesn't fit is left out whole and named, in the
-     prompt and in the result's `not_shown`.
+     Harness, instruction and test changes come first; a file that doesn't fit is left out whole, takes nothing from
+     the others, and is named in the result's `not_shown` (the prompt names the first 100).
    - **The default family.** No code picks a family: the review goes to the platform's own provider unless the owner
      pins it, which for a call pinned to another runtime is the other family. The result names provider and model, and
      `same_as_author` says when the author's own runtime served it.
@@ -1073,14 +1073,19 @@ tier the login has; the reviewer is of the other family.
    one. **Built 12-28** (`bin/delegate_chain.py`, one process per call, started by cap-runner):
    - **The record** is in platform state, `<state>/cap-runner/<project>/<id>.branch`, where no project writes; the job
      folder in the project holds only the output. The declaration is read once, when the call is taken.
-   - **Resuming.** Queued or cut, a call goes on from its first unfinished step. A commit already on the branch is
-     taken from there, a fix round that committed before it was recorded is graded as it stands, and its record says
-     that what the round refused isn't known. Four starts, then it is `lost`.
+   - **Resuming.** Queued or cut, a call goes on from its first unfinished step, under the limit of its first start. The
+     runner stops what the cut one left running before it queues it, and a lock lets one process have a call. One that
+     finished while no runner ran hands over the result it kept. Four starts, then it is `lost`.
+   - **Whose commit.** `commit-files` makes the commit at no ref; the chain records it, and `branch-set` then puts the
+     branch there. So a cut chain knows its own commits: it takes a recorded tip as its result, and never grades,
+     returns or removes one somebody else put on the branch.
+   - **The base's declaration** is read from the base for the hub's own project, which a follow-up's agent may have
+     written: a harness or `writes:` path that leaves the export is refused before anything is laid out.
    - **Waiting calls don't hold a restart back.** They aren't counted in what render-services waits for, since they go on
      after it.
    - **The base** is resolved by the client where it is called, so a linked worktree's own HEAD is meant; the runner
      resolves it again in the project's repo.
-   - **Exit codes.** 0 when a commit stands, whatever its tests and review say; 1 when none does.
+   - **Exit codes.** 0 when a commit stands, whatever its tests and review say, at the time limit too; 1 when none does.
 8. **The rules topic `delegate`, docs and direction.md. Built 12-28.**
 
 ## Review history

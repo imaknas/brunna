@@ -35,7 +35,8 @@ export):
     brunna agent implement --base agent/implement/<id> < next.md   # a follow-up on top of a result
 
 It can take hours, so run it in the background; the job id comes first on stderr, and `brunna cap-run --wait <id>` picks it up
-again. Exit 0 means a commit stands, not that it is good: read the JSON. Exit 1 means none (`llm_error`), 126 a refusal.
+again. Exit 0 means a commit stands, not that it is good: read the JSON. Exit 1 means none (`llm_error`), 126 a refusal, 125 that
+the platform lost it.
 Two calls of a project run at once, within daily minutes.
 
 **Read the result** before anything is merged:

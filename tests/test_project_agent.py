@@ -705,11 +705,11 @@ class Branch(Runner):
         self.dc = delegate_chain
         self.agents["implement"] = {"output": "branch", "tier": "strong", "paths": ["bin/**"], "review": "m",
                                     "timeout": "45m"}
-        self.refused, self.hub = None, {}
+        self.refused, self.hub, self.cleaned = None, {}, []
         real = hubconf.get
         for target, attr, value in (
                 (delegate_chain, "DIR", self.state), (delegate_chain, "refusal", lambda p, n: self.refused),
-                (delegate_chain, "clean", lambda f: None), (self.cr, "BRANCH_MINUTES", self.state / "branch.json"),
+                (delegate_chain, "clean", lambda f: self.cleaned.append(f.name)), (self.cr, "BRANCH_MINUTES", self.state / "branch.json"),
                 (self.cr, "RESTART_WAITS", self.state / "waits.json"),
                 (hubconf, "get", lambda k, d=None: self.hub[k] if k in self.hub else
                  d if k.startswith("agents.") else real(k, d))):
@@ -807,6 +807,67 @@ class Branch(Runner):
         self.assertTrue(self.dc.load(gone)["ended"])
         again.start_ready()
         self.assertEqual(self.state_of("i1")["state"], "running")
+
+    def test_one_that_finished_with_no_runner_is_handed_over(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        folder = self.dc.folder_of("p", "i1")
+        s = json.loads((folder / "state.json").read_text())
+        (folder / "state.json").write_text(json.dumps({**s, "agent_s": 120, "ended": {"at": 1, "how": "done"}}))
+        (folder / "result.json").write_text("{}")
+        again = self.cr.Runner()
+        again.recover()
+        again.start_ready()
+        self.assertEqual([j.id for j in again.running], ["i1"], "started again, to print it")
+        again.running[0].proc.rc = 0
+        again.poll()
+        self.assertEqual((self.state_of("i1")["state"], self.state_of("i1")["exit"]), ("done", 0))
+        self.assertEqual(self.branch_ledger()["i1"]["used"], 2, "what its agent took, not the time since")
+
+    def test_a_restart_stops_the_cut_one_now_keeps_its_limit_and_counts_it_all(self):
+        import time
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        f = self.dc.folder_of("p", "i1") / "state.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "began": time.time() - 3 * 3600, "agent_s": 120 * 60}))
+        again = self.cr.Runner()
+        again.leaving = True   # it may wait long for its turn
+        again.recover()
+        self.assertEqual(self.cleaned, ["i1.branch"])
+        self.assertAlmostEqual(again.queue[0].req["timeout_s"], 3600, delta=5)
+        again.leaving = False
+        again.start_ready()
+        again.running[0].proc.rc = 0
+        again.poll()
+        self.assertEqual(self.branch_ledger()["i1"]["used"], 120, "past the 90 reserved")
+
+    def test_two_job_folders_of_one_id_are_one_call(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        other = self.tmp / "rt"
+        shutil.copytree(self.ws / ".hub-run", other / ".hub-run")
+        self.elig["p"]["dirs"].append(other)
+        again = self.cr.Runner()
+        again.recover()
+        self.assertEqual([j.id for j in again.queue], ["i1"])
+
+    def test_at_its_limit_a_commit_that_stands_is_exit_0(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        r.running[0].deadline = 0
+        with mock.patch.object(r, "kill"):
+            r.poll()
+            self.assertTrue((self.dc.folder_of("p", "i1") / self.dc.STOP).exists())
+            r.running[0].proc.rc = 0
+            r.poll()
+        self.assertEqual((self.state_of("i1")["exit"], self.state_of("i1")["timed_out"]), (0, True))
 
     def test_one_that_is_cut_again_and_again_is_given_up(self):
         self.ask("i1")

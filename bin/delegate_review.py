@@ -106,7 +106,17 @@ def results(graded: dict) -> str:
 
 
 def _names(paths: list[str]) -> str:
-    return ", ".join(json.dumps(p) for p in paths[:100]) or "none"
+    more = f" and {len(paths) - 100} more" if len(paths) > 100 else ""
+    return (", ".join(json.dumps(p) for p in paths[:100]) or "none") + more
+
+
+def last_json(out: str) -> dict | None:
+    """The JSON object llm.py printed last. Split at newlines alone: splitlines() cuts at a U+2028 inside a string too."""
+    try:
+        got = json.loads(out.strip().split("\n")[-1])
+    except ValueError:
+        return None
+    return got if isinstance(got, dict) else None
 
 
 def prompt(brief: str, files: list, graded: dict, lists: dict) -> tuple[str, list[str], list[str]]:
@@ -143,12 +153,8 @@ def _call(project: str, point: str, request: pathlib.Path, env: dict) -> dict:
         if p.poll() is None:
             proc_tree.stop(p, grace=2)
             p.wait()
-    try:
-        got = json.loads(out.strip().splitlines()[-1])
-        assert isinstance(got, dict)
-        return got
-    except (ValueError, IndexError, AssertionError):
-        return {"is_error": True, "llm_error": (err or out).strip()[-300:] or _("the review gave no answer")}
+    return last_json(out) or {"is_error": True,
+                              "llm_error": (err or out).strip()[-300:] or _("the review gave no answer")}
 
 
 def review(project: str, repo, base: str, commit: str, point: str, brief: str, graded: dict, lists: dict, runtime: str,

@@ -11,5 +11,8 @@
  "{tier}'s report": "{tier} 的報告",
  "it gave no report on the result, where it gave one on the base": "它在結果上沒有給報告，而在 base 上有給",
  "its harness or its writes: folders can't be laid out: {why}": "它的 harness 或 writes: 資料夾無法擺好:{why}",
- "it couldn't be started: {why}": "它無法啟動:{why}"
+ "it couldn't be started: {why}": "它無法啟動:{why}",
+ "the base's tests: is not a list of tiers": "base 的 tests: 不是 tier 的清單",
+ "the base declares a tier without a plain name or a run:": "base 宣告的 tier 沒有正常的名稱，或沒有 run:",
+ "tests.{tier}: harness: and writes: are lists": "tests.{tier}：harness: 和 writes: 必須是清單"
 }

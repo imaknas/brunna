@@ -76,20 +76,22 @@ readable. Nothing here decides anything for the platform; the caller treats the 
   ignored-new <repo> <commit> <scratch>   stdin: NUL-separated paths; JSON [those the commit's own .gitignore files
                                           ignore], matched by git in a scratch repo holding only those files (never
                                           this repo's info/exclude, worktree or the user's rules), made in <scratch>
-  branch-diff <repo> <base> <commit>      JSON {files: [[path, its diff text, or null past DIFF_LIMIT in all]]}: a branch
+  branch-diff <repo> <base> <commit>      JSON {files: [[path, its diff text, or null past DIFF_FILE]]}: a branch
                                           call's result against its base, for its review (D5); no external diff, no
                                           textconv
   branch-drop <repo> <ref> <commit>       JSON {dropped, why}: a branch call's branch (refs/heads/agent/… only) deleted,
                                           only while it is still at <commit> and no worktree has it checked out (D5,
                                           Cleanup)
-  commit-files <repo> <base> <ref> <scratch> [--advance]
+  commit-files <repo> <base> <scratch>
                                           stdin: JSON {files: {path: {mode 100644|100755, data (base64)}}, removed: [path], message,
                                           name, email}; one commit on <base> of exactly those bytes, made in a
-                                          temporary index in <scratch> (no checkout, no filter), at the new ref <ref>
-                                          under refs/heads/agent/; a removed path must be the base's
-                                          (created only: an existing ref is refused; with --advance, a fix round's,
-                                          <ref> is moved only from <base> itself); JSON {commit, tree}. <scratch>: an
-                                          empty folder the caller made where no sandbox writes (never the system's temp)
+                                          temporary index in <scratch> (no checkout, no filter), at no ref (branch-set
+                                          puts one there); a removed path must be the base's; JSON {commit, tree}.
+                                          <scratch>: an empty folder the caller made where no sandbox writes (never the
+                                          system's temp)
+  branch-set <repo> <ref> <commit> [<old>]  a branch call's branch (refs/heads/agent/… only) put at <commit>: created, an
+                                          existing one refused; with <old>, a fix round's, moved only from <old>.
+                                          The caller records the commit in between, so it knows its own from others'
   copy-back <src> <dst> <base> <rel>…     stdin: checkout-sigs' JSON; copy each rel from src to dst (deleted in dst when
                                           gone from src); a symlink in src is refused, not followed; a rel that in dst is
                                           not what src started from (its checkout of <base>; a file not in it: nothing)
@@ -873,11 +875,8 @@ def op_ignored_new(repo: str, commit: str, scratch: str) -> int:
     return emit(sorted({os.fsdecode(p) for p in r.stdout.split(b"\0") if p}))
 
 
-def op_commit_files(repo: str, base: str, ref: str, scratch: str, *flags: str) -> int:
+def op_commit_files(repo: str, base: str, scratch: str) -> int:
     import base64
-    if flags not in ((), ("--advance",)):
-        sys.stderr.write(f"commit-files: {' '.join(flags)!r} is not --advance\n")
-        return 1
     if not _scratch(scratch, "commit-files"):
         return 1
     try:
@@ -889,9 +888,6 @@ def op_commit_files(repo: str, base: str, ref: str, scratch: str, *flags: str) -
         assert all(isinstance(x, str) and x.strip(" .") and not any(c in x for c in "\n\r<>\0") for x in (name, email))
     except (ValueError, KeyError, TypeError, AssertionError):
         sys.stderr.write("commit-files: stdin is not {files, removed, message, name, email}\n")
-        return 1
-    if not ref.startswith("refs/heads/agent/") or git(repo, "check-ref-format", ref).returncode != 0:
-        sys.stderr.write(f"commit-files: {ref!r} is not a branch call's ref (refs/heads/agent/…)\n")
         return 1
     if not OID.fullmatch(base):
         sys.stderr.write(f"commit-files: {base!r} is not a commit id\n")
@@ -935,16 +931,30 @@ def op_commit_files(repo: str, base: str, ref: str, scratch: str, *flags: str) -
     tree = git(repo, "write-tree", check=True, env=env).stdout.strip()
     who = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
     commit = git(repo, "commit-tree", tree, "-p", base_sha, check=True, env=who, input=message + "\n").stdout.strip()
-    # created only: an existing ref is refused; a fix round moves it from the commit it fixed, and from nothing else
-    old = base_sha if flags else "0" * len(commit)
-    r = git(repo, "update-ref", "--no-deref", "-m", "branch call", ref, commit, old)
-    if r.returncode != 0:
-        sys.stderr.write(f"commit-files: {ref} was not created: {(r.stderr or '').strip()[-300:]}\n")
-        return 1
     return emit({"commit": commit, "tree": tree})
 
 
-DIFF_LIMIT = 4 << 20   # bytes of a branch call's diff read here; its review shows less
+def _branch_ref(repo: str, op: str, ref: str, *oids: str) -> bool:
+    if not ref.startswith("refs/heads/agent/") or git(repo, "check-ref-format", ref).returncode != 0 \
+            or not all(OID.fullmatch(o) for o in oids):
+        sys.stderr.write(f"{op}: {ref!r} is not a branch call's ref (refs/heads/agent/…) at a commit id\n")
+        return False
+    return True
+
+
+def op_branch_set(repo: str, ref: str, commit: str, old: str = "") -> int:
+    if not _branch_ref(repo, "branch-set", ref, commit, *([old] if old else [])):
+        return 1
+    # created only: an existing ref is refused; a fix round moves it from the commit it fixed, and from nothing else
+    r = git(repo, "update-ref", "--no-deref", "-m", "branch call", ref, commit, old or "0" * len(commit))
+    if r.returncode != 0:
+        sys.stderr.write(f"branch-set: {ref} was not created: {(r.stderr or '').strip()[-300:]}\n")
+        return 1
+    return emit({"commit": commit})
+
+
+DIFF_FILE = 1 << 20    # bytes of one file's diff in a branch call's result; its review shows less
+DIFF_LIMIT = 24 << 20  # and of all of them
 
 
 def op_branch_diff(repo: str, base: str, commit: str) -> int:
@@ -959,19 +969,18 @@ def op_branch_diff(repo: str, base: str, commit: str) -> int:
         if left > 0:
             data = git(repo, "--literal-pathspecs", *how, "-p", "--no-color", base, commit, "--", rel, check=True,
                        text=False).stdout
-        files.append([rel, data.decode("utf-8", "replace") if 0 < len(data) <= left else None])
-        left -= len(data)
+        fits = 0 < len(data) <= min(left, DIFF_FILE)   # one that doesn't takes nothing from the others
+        files.append([rel, data.decode("utf-8", "replace") if fits else None])
+        left -= len(data) if fits else 0
     return emit({"files": files})
 
 
 def op_branch_drop(repo: str, ref: str, commit: str) -> int:
-    if not ref.startswith("refs/heads/agent/") or git(repo, "check-ref-format", ref).returncode != 0 \
-            or not OID.fullmatch(commit):
-        sys.stderr.write(f"branch-drop: {ref!r} is not a branch call's ref (refs/heads/agent/…) at a commit id\n")
+    if not _branch_ref(repo, "branch-drop", ref, commit):
         return 1
     if out(repo, "rev-parse", "--verify", "--quiet", ref).strip() != commit:
         return emit({"dropped": False, "why": "gone or moved on"})
-    if f"branch {ref}" in out(repo, "worktree", "list", "--porcelain").splitlines():
+    if f"branch {ref}" in git(repo, "worktree", "list", "--porcelain", check=True).stdout.splitlines():   # unknown: kept
         return emit({"dropped": False, "why": "checked out"})
     r = git(repo, "update-ref", "--no-deref", "-d", ref, commit)   # only from that commit: a move meanwhile keeps it
     return emit({"dropped": r.returncode == 0, "why": (r.stderr or "").strip()[-200:]})
@@ -1458,7 +1467,7 @@ OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_se
        "bundle-head": op_bundle_head, "bundle-branch": op_bundle_branch, "set-origin": op_set_origin, "origin-urls": op_origin_urls,
        "repoint-origin": op_repoint_origin, "tracked": op_tracked,
        "set-identity": op_set_identity, "drivers": op_drivers, "resolve-base": op_resolve_base, "export": op_export,
-       "ignored-new": op_ignored_new, "commit-files": op_commit_files, "branch-diff": op_branch_diff, "branch-drop": op_branch_drop}
+       "ignored-new": op_ignored_new, "commit-files": op_commit_files, "branch-set": op_branch_set, "branch-diff": op_branch_diff, "branch-drop": op_branch_drop}
 
 
 if __name__ == "__main__":

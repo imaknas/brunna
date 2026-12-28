@@ -8,9 +8,13 @@
  "the call's record can't be read": "讀不到這個呼叫的紀錄",
  "the chain failed: {error!r}": "整條流程失敗了：{error!r}",
  "the platform stopped the call at its limit; what it had finished stands": "這個呼叫到了時間上限，所以平台把它停下來；已經完成的部分仍然保留",
- "the platform's runner restarted during this round: what it refused or dropped is not known": "平台的執行服務在這一輪中途重新啟動，所以不知道這一輪拒絕或略過了哪些檔案",
  "the project's tests, against the base's": "跑專案的測試，並和 base 的結果比較",
  "the review": "進行審查",
  "{project} has no workspace folder here": "{project} 在這台機器上沒有 workspace 資料夾",
- "{project} is sandboxed: branch calls run only for projects that aren't": "{project} 有沙盒：branch 呼叫只給沒有沙盒的專案跑"
+ "{project} is sandboxed: branch calls run only for projects that aren't": "{project} 有沙盒：branch 呼叫只給沒有沙盒的專案跑",
+ "another process still runs this call": "還有另一個程序正在跑這個呼叫",
+ "the runtime this call is pinned to changed while it ran": "這個呼叫執行到一半時，它 pin 的 runtime 被改了",
+ "{branch} is at a commit that isn't the platform's: left as it is": "{branch} 指到的 commit 不是平台做的，所以維持原狀",
+ "{branch} was moved or removed meanwhile: no fix round": "{branch} 在這段期間被移動或刪除了，所以不進行修正",
+ "the platform's runner restarted during this round: its commit was graded afterwards": "平台的執行服務在這一輪中途重新啟動，所以這個 commit 是之後才評分的"
 }

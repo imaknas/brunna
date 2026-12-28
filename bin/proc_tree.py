@@ -43,9 +43,13 @@ def working_in(tree: pathlib.Path) -> list[int]:
             if pid and pid != os.getpid() and (cwd == root or cwd.startswith(root + "/"))]
 
 
-def sweep(tree: pathlib.Path) -> None:
-    """KILL what still works in the tree after its tier is done (the tree is about to be removed)."""
-    for pid in working_in(tree):
+def sweep(tree: pathlib.Path, below: bool = False) -> None:
+    """KILL what still works in the tree after its tier is done (the tree is about to be removed). below: what those
+    processes started too, wherever it works."""
+    pids = working_in(tree)
+    if below:
+        pids = list(dict.fromkeys([*pids, *(c for p in pids for c in descendants(p) if c != os.getpid())]))
+    for pid in pids:
         try:
             os.kill(pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):

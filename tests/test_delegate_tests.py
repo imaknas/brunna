@@ -52,6 +52,40 @@ class Harness(unittest.TestCase):
         self.assertIn("lib/h.py", dt.writes_problem({"tier": "t", "writes": ["lib/"]}, files, ["lib/h.py"]))
 
 
+class BaseDeclaration(unittest.TestCase):
+    """The hub's own entry is read from the base, which a follow-up's agent may have written: none of its paths may leave
+    the export the platform lays files out in."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(dir=hubconf.private_tmp()))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def doc(self, **tier):
+        (self.tmp / "projects").mkdir(exist_ok=True)
+        import yaml
+        (self.tmp / "projects" / "hub.yaml").write_text(yaml.safe_dump(
+            {"v": 2, "tests": [{"tier": "full", "run": "true", "when": ["merge"], **tier}]}))
+        with mock.patch.object(hubconf, "hub_project", lambda: "hub"):
+            return dt.base_doc("hub", self.tmp)
+
+    def test_a_path_out_of_the_export_is_refused(self):
+        self.assertEqual(self.doc(harness=["bin/run"], writes=[".state"])["tests"][0]["harness"], ["bin/run"])
+        for bad in ({"harness": ["/Users/x"]}, {"harness": ["../x"]}, {"writes": ["a/../../x"]}, {"harness": "/x"},
+                    {"tier": "../x"}, {"run": None}):
+            with self.subTest(bad=bad), self.assertRaises(delegate.Refused):
+                self.doc(**bad)
+
+    def test_the_harness_is_never_laid_through_a_link(self):
+        src, dst, out = self.tmp / "s", self.tmp / "d", self.tmp / "out"
+        for d in (src / "lib", dst, out / "h"):
+            d.mkdir(parents=True)
+        (src / "lib" / "h").write_text("x")
+        (dst / "lib").symlink_to(out)
+        with self.assertRaises(OSError):
+            dt._lay(src, dst, ["lib/h"])
+        self.assertTrue((out / "h").is_dir())
+
+
 class Grading(unittest.TestCase):
     """_grade_tier against stand-in runs: what the base decides, and the rerun."""
 
@@ -218,6 +252,17 @@ class Real(unittest.TestCase):
         got = self.grade(self.commit("result"),
                          [{"tier": "unit", "run": "python3 bin/r.py", "when": ["merge"], "report": "out.xml"}])
         self.assertTrue(got["passed"], got)
+
+    def test_a_run_cut_on_the_way_leaves_nothing_running(self):
+        """What the tier detached is no one's child any more: found by the folder it works in, before that goes."""
+        tier = {"tier": "unit", "run": "(sleep 97 & echo $! >&2); exit 0", "when": ["merge"]}
+        log = self.tmp / "cut.log"
+        with mock.patch.object(dt.proc_tree, "stop", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            dt.run_tier(PROJECT, self.repo, self.base, tier, [], None, log, 60)
+        pid = log.read_text().split()[-1]
+        self.assertTrue(pid.isdigit(), log.read_text())
+        self.assertEqual(subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True).stdout.strip()
+                         .replace("Z", ""), "")
 
 
 if __name__ == "__main__":

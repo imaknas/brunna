@@ -401,7 +401,7 @@ def session_run(point: str, session: str) -> tuple[str | None, tuple, str | None
         return None, (), str(e)
 
 
-def branch_agent(project: str, name: str, request: pathlib.Path, cwd: str, timeout: int) -> int:
+def branch_agent(project: str, name: str, tier: str, request: pathlib.Path, cwd: str, timeout: int) -> int:
     """The agent run of a branch call's chain (delegate_chain.py → here; docs/design/delegated-branches.md D1): point
     project-branch in the export the chain made, under the name <project>/<name>. request is {"prompt"}, in platform
     state. run() checks the export's mark (HUB_DELEGATE_EXPORT), the runtime and that the project isn't sandboxed."""
@@ -412,7 +412,7 @@ def branch_agent(project: str, name: str, request: pathlib.Path, cwd: str, timeo
     if not isinstance(decl, dict) or decl.get("output") != "branch":
         return fail(key, spec, _("{project} has not declared the branch call {name} (registry agents:)", project=project,
                                  name=name))
-    if decl.get("tier") not in registry.TIERS:
+    if tier not in registry.TIERS:   # the call's own, as declared when it was taken
         return fail(key, spec, _("{key} declares no tier (one of {tiers})", key=key, tiers=", ".join(registry.TIERS)))
     try:
         prompt = json.loads(request.read_text())["prompt"]
@@ -420,7 +420,7 @@ def branch_agent(project: str, name: str, request: pathlib.Path, cwd: str, timeo
         return fail(key, spec, _("cannot read the request: {err}", err=e))
     for var in ("AGENT_JOB_MAIL", "LLM_AUTH", "AGENT_JOB_ALLOW"):   # nothing of the caller's environment chooses how it runs
         os.environ.pop(var, None)
-    os.environ.update({"AGENT_JOB_PROJECT": project, "AGENT_JOB_TIER": decl["tier"]})
+    os.environ.update({"AGENT_JOB_PROJECT": project, "AGENT_JOB_TIER": tier})
     return run(argparse.Namespace(cmd="run", point=BRANCH_POINT, cwd=cwd, model=None, prompt_file=None, extra=[],
                                   dry_run=False, key=key, prompt=prompt, schema=None, timeout_s=timeout))
 
@@ -1077,6 +1077,7 @@ def main() -> int:
     br = sub.add_parser("branch", help=_("the agent run of a branch call's chain (run by delegate_chain.py)"))
     br.add_argument("project")
     br.add_argument("name")
+    br.add_argument("--tier", required=True)
     br.add_argument("--request", required=True)
     br.add_argument("--cwd", required=True)
     br.add_argument("--timeout", type=int, required=True)
@@ -1092,7 +1093,7 @@ def main() -> int:
     if a.cmd == "agent":
         return project_agent(a.project, a.name, pathlib.Path(a.request), a.cwd)
     if a.cmd == "branch":
-        return branch_agent(a.project, a.name, pathlib.Path(a.request), a.cwd, a.timeout)
+        return branch_agent(a.project, a.name, a.tier, pathlib.Path(a.request), a.cwd, a.timeout)
     if a.cmd == "health":
         import completion
         rows = completion.health_all()

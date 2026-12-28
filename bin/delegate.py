@@ -52,6 +52,9 @@ on_make = None            # called with each export's path before anything is wr
                           # cleaned up by it)
 
 
+on_commit = None          # called with (commit, export, result) once a commit is made and before the branch is at it
+
+
 class Refused(Exception):
     """The export or its result can't be used, with the reason, for people."""
 
@@ -440,9 +443,13 @@ def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str
            "email": f"{call}@{project}.agents.invalid"}
     d = scratch()
     try:
-        got = project_git.data(project, repo, "commit-files", repo, x.commit, f"refs/heads/{branch}", d,
-                               *(["--advance"] if advance else []), input=json.dumps(req),
+        got = project_git.data(project, repo, "commit-files", repo, x.commit, d, input=json.dumps(req),
                                timeout=project_git.BUNDLE_TIMEOUT_S)
+        if isinstance(got, dict) and isinstance(got.get("commit"), str):
+            if on_commit is not None:
+                on_commit(got["commit"], x, result)
+            project_git.data(project, repo, "branch-set", repo, f"refs/heads/{branch}", got["commit"],
+                             *([x.commit] if advance else []))
     except project_git.Unavailable as e:
         raise Refused(_("{project}: the commit of {branch} was refused: {why}", project=project, branch=branch,
                         why=e)) from None

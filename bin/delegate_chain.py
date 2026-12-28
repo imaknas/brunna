@@ -11,18 +11,22 @@ commit, the graded tests, the fix rounds, the review. No step is an agent callin
   create(project, id, …) → folder    the call kept in platform state (<state>/cap-runner/<project>/<id>.branch), where no
                                      project writes; Exists when the id has run
   agent_seconds(folder)              what its agent runs took, a cut one's included: what its minutes are settled with
-  clean(folder)                      what a run that was killed left: processes working in its exports, the exports
+  clean(folder)                      what a run that was killed left: the processes of the call and those working in its
+                                     exports, then the exports
   prune(days)                        finished calls older than days: the branch, when it is still at the commit the
                                      platform made and nobody has it checked out, then the record
 
-A restarted runner starts the same folder again. state.json holds the steps done and what they gave; an agent run a restart
-cut runs again in a fresh export, its time counted once more, and a commit already on the branch is taken from there. The
-call's paths:, tier and review are read from the registry once, when it is taken: a letter that changes them meanwhile
+A restarted runner starts the same folder again; one process at a time has it (its lock). state.json holds the steps done
+and what they gave; an agent run a restart cut runs again in a fresh export, its time counted once more. Each commit is
+recorded (made) before the branch is put at it: a tip that is one of them is the platform's and is taken from there, any
+other is someone's own and is never graded, returned or removed as the call's. A finished call's result is kept
+(result.json), so one that ended while no runner ran is still handed over. The call's paths:, tier and review are read from the registry once, when it is taken: a letter that changes them meanwhile
 changes the next call.
 """
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import pathlib
@@ -52,6 +56,8 @@ POINT = "project-branch"
 STEPS = ("prepare", "implement", "grade", "fix", "review")
 RUN_MARGIN_S = 120        # past the declared timeout, for llm.py to end the run itself
 KEEP_DAYS = 14            # a branch nobody merged, and its record (D5, Cleanup)
+STOP = "stop"             # in the call's folder: the runner stops it at its limit; any other stop is gone on from
+LOCK_WAIT_S = 30
 MAX_STARTS = 4            # a chain that keeps being cut is given up
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)(test_[^/]*|conftest\.py|[^/]*[._-](test|spec)\.[^/]+)$")
 
@@ -65,7 +71,7 @@ class Failed(Exception):
 
 
 class Stopped(BaseException):
-    """The runner ended the chain (its deadline). Not an Exception: no step's own handling takes it for its failure."""
+    """The chain was told to stop: by the runner at its limit (STOP is there), or the machine going down. Not an Exception: no step's own handling takes it for its failure."""
 
 
 # ---------- what the runner asks ----------
@@ -107,7 +113,7 @@ def create(project: str, job_id: str, name: str, brief: str, base: str, decl: di
         raise Exists(job_id) from None
     s = {"v": 1, "project": project, "id": job_id, "call": name, "brief": brief, "ref": base, "ledger": ledger,
          "decl": {k: decl.get(k) for k in ("tier", "paths", "review", "timeout")}, "at": time.time(), "starts": 0,
-         "done": [], "ended": None, "exports": [], "agent_s": 0, "agent_at": None}
+         "done": [], "made": [], "began": None, "ended": None, "exports": [], "agent_s": 0, "agent_at": None}
     hubconf.write_atomic(folder / "state.json", json.dumps(s, ensure_ascii=False))
     return folder
 
@@ -132,11 +138,28 @@ def agent_seconds(folder) -> float:
     return float(s.get("agent_s") or 0) + (_cut_s(s) if s else 0.0)
 
 
+def ran_s(folder) -> float:
+    """How long ago the call first started: its limit counts from there, whatever restarts it had."""
+    at = (load(folder) or {}).get("began")
+    return max(0.0, time.time() - at) if at else 0.0
+
+
+def result_kept(folder) -> dict | None:
+    try:
+        got = json.loads((pathlib.Path(folder) / "result.json").read_text())
+        return got if isinstance(got, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def clean(folder) -> None:
-    """The exports a killed run left, and what still works in them. Only folders delegate_copy made are touched."""
+    """What a killed run left: its processes (each works in the call's own folder: the chain, its agent's and its
+    review's llm.py) with what they started, then the exports and what still works in them. Only folders delegate_copy
+    made are removed."""
+    proc_tree.sweep(pathlib.Path(folder), below=True)
     for p in (load(folder) or {}).get("exports") or []:
         if hubconf.is_delegate_copy(p) and os.path.isdir(os.path.dirname(p)):
-            proc_tree.sweep(pathlib.Path(p).parent)
+            proc_tree.sweep(pathlib.Path(p).parent, below=True)
             delegate.remove(p)
 
 
@@ -151,9 +174,12 @@ def prune(days: int = KEEP_DAYS) -> list[str]:
         if not ended or ended["at"] > cutoff:
             continue
         repo = hubconf.workspace(s["project"])
-        if s.get("commit") and repo and pathlib.Path(repo).is_dir():
-            try:
-                project_git.data(s["project"], repo, "branch-drop", repo, f"refs/heads/{_branch(s)}", s["commit"])
+        if s.get("made") and repo and pathlib.Path(repo).is_dir():
+            try:   # only where the platform itself left it
+                for m in reversed(s["made"]):
+                    if project_git.data(s["project"], repo, "branch-drop", repo, f"refs/heads/{_branch(s)}",
+                                        m["commit"]).get("dropped"):
+                        break
             except project_git.Unavailable:
                 continue   # its repo can't be asked now: the next round
         shutil.rmtree(f, ignore_errors=True)
@@ -176,6 +202,7 @@ class Chain:
         self.project, self.call = self.s["project"], self.s["call"]
         self.repo = hubconf.workspace(self.project)
         self.logs = self.folder / "logs"
+        self.base_tree: dict | None = None
 
     def save(self) -> None:
         hubconf.write_atomic(self.folder / "state.json", json.dumps(self.s, ensure_ascii=False))
@@ -188,8 +215,47 @@ class Chain:
         self.s["exports"] = [p for p in self.s["exports"] if os.path.isdir(os.path.dirname(p))] + [str(path)]
         self.save()
 
+    def note_commit(self, commit: str, x, got) -> None:
+        """A commit the platform made, recorded before the branch is at it, with what it holds from the base on."""
+        import runtime_ports
+        rules = {r.casefold() for r in runtime_ports.rules_file_names()}
+        if self.base_tree is None:   # the first: x is the base
+            self.base_tree = x.tree
+        files = delegate_tests.changed(self.base_tree, delegate_fix._tree_after(x.tree, got))
+        self.s["made"].append({"commit": commit, "files": files, "refused": got.refused, "ignored": got.ignored,
+                               "instructions_changed": [f for f in files if f.rsplit("/", 1)[-1].casefold() in rules]})
+        self.save()
+
+    def adopt(self, tip: str, graded: dict, why: str) -> None:
+        """The call's result is the fix round at tip, which the platform made and was stopped before it could record."""
+        s, first = self.s, self.s["first"]
+        rounds = s["made"][1:[m["commit"] for m in s["made"]].index(tip) + 1]
+        last = rounds[-1]
+        s["commit"], s["graded"] = tip, graded
+        s["final"] = {"commit": tip, "files": last["files"], "instructions_changed": last["instructions_changed"],
+                      "refused": first["refused"] + [{**r, "round": n} for n, m in enumerate(rounds, 1)
+                                                     for r in m["refused"]],
+                      "ignored": sorted({*first["ignored"], *(p for m in rounds for p in m["ignored"])}),
+                      "rounds": [{"round": n, "commit": m["commit"], "summary": None, "why": why if m is last else None,
+                                  "passed": bool(m is last and graded.get("tested") and graded.get("passed"))}
+                                 for n, m in enumerate(rounds, 1)]}
+
+    def ours(self, tip: str | None) -> bool:
+        return any(m["commit"] == tip for m in self.s["made"])
+
+    def stopped(self, why: str) -> dict:
+        """The result of a call stopped on the way: a fix round's commit the branch already moved to is said, not graded."""
+        if self.s["made"] and "fix" not in self.s["done"]:
+            tip = self.tip()
+            if not self.s.get("commit") and self.ours(tip):
+                self.s["commit"] = tip
+            if tip != self.s["commit"] and self.ours(tip):
+                self.adopt(tip, {"tested": False, "why": why, "passed": False, "tiers": [], "harness_changed": []}, why)
+        return self.result(why)
+
     def run(self) -> dict:
         self.s["starts"] += 1
+        self.s["began"] = self.s.get("began") or time.time()
         if (cut := _cut_s(self.s)):
             self.s["agent_s"] += cut
             self.s["agent_at"] = None
@@ -206,13 +272,16 @@ class Chain:
 
     # ---- the steps
 
-    def prepare(self) -> None:
+    def pinned(self) -> str:
+        """The runtime the owner's pin gives this call now."""
         import llm
         import runtime_ports
+        return llm.call_runtime(POINT, llm.points()["points"][POINT], f"{self.project}/{self.call}") \
+            or runtime_ports.default_name()
+
+    def prepare(self) -> None:
         if (why := refusal(self.project, self.call)):
             raise Failed(why)
-        self.s["runtime"] = llm.call_runtime(POINT, llm.points()["points"][POINT], f"{self.project}/{self.call}") \
-            or runtime_ports.default_name()
         self.s["base"] = delegate.base(self.project, self.repo, self.s["ref"])["commit"]
 
     def tip(self) -> str | None:
@@ -225,13 +294,15 @@ class Chain:
     def agent(self, x: delegate.Export, prompt: str, _round: int) -> str:
         """One agent run in x (llm.py branch): its text, or RunFailed. What it left running is stopped before x is read."""
         import registry
+        if self.pinned() != self.s["runtime"]:   # the run would go to another than the result names
+            raise delegate_fix.RunFailed(_("the runtime this call is pinned to changed while it ran"))
         request = self.folder / "request.json"
         request.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False))
         limit = registry.agent_timeout_s(self.s["decl"])
         began = self.s["agent_at"] = time.time()
         self.save()
         p = subprocess.Popen([*hubconf.launch(hubconf.ROOT / "bin" / "llm.py"), "branch", self.project, self.call,
-                              "--request", str(request), "--cwd", str(x.path), "--timeout", str(limit)],
+                              "--tier", str(self.s["decl"]["tier"]), "--request", str(request), "--cwd", str(x.path), "--timeout", str(limit)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              env={**os.environ, "HUB_DELEGATE_EXPORT": str(x.path)}, cwd=self.folder,
                              start_new_session=True)
@@ -243,15 +314,12 @@ class Chain:
             if p.poll() is None:
                 proc_tree.stop(p, grace=2)
                 p.wait()
-            proc_tree.sweep(x.path.parent)
+            proc_tree.sweep(x.path.parent, below=True)
             self.s["agent_s"] += time.time() - began
             self.s["agent_at"] = None
             self.save()
-        try:
-            got = json.loads(out.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            got = None
-        if not isinstance(got, dict) or got.get("is_error"):
+        got = delegate_review.last_json(out)
+        if got is None or got.get("is_error"):
             raise delegate_fix.RunFailed(str((got or {}).get("llm_error") or err.strip()[-300:]
                                              or _("the agent's run gave no answer")))
         self.s["model"] = got.get("llm_model") or self.s.get("model")
@@ -259,9 +327,12 @@ class Chain:
 
     def implement(self) -> None:
         s = self.s
-        if s.get("first") and (tip := self.tip()):   # cut between the commit and its record: the commit stands
+        if s["made"] and (tip := self.tip()):   # cut between the commit and its record
+            if not self.ours(tip):
+                raise Failed(_("{branch} is at a commit that isn't the platform's: left as it is", branch=_branch(s)))
             s["commit"] = tip
             return
+        s["made"], s["runtime"] = [], self.pinned()
         self.say(_("the base's tests, before the task"))
         base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"])
         x = delegate.make(self.project, self.repo, s["base"])
@@ -296,6 +367,7 @@ class Chain:
         self.s["graded"] = self.graded(self.s["commit"], self.logs / "first")
 
     def tree(self, commit: str) -> dict:
+        """The commit's tree as an export has it (delegate_fix compares by it)."""
         x = delegate.make(self.project, self.repo, commit)
         delegate.remove(x.path)
         return x.tree
@@ -307,24 +379,20 @@ class Chain:
         if not s["graded"].get("tested") or s["graded"].get("passed") or not delegate_fix.rounds():
             return
         tip = self.tip()
-        if tip and tip != s["commit"]:   # a round committed and was cut before it was recorded: graded as it stands
-            self.say(_("the project's tests, against the base's"))
-            import runtime_ports
-            was, now = self.tree(s["base"]), self.tree(tip)
-            rules = {r.casefold() for r in runtime_ports.rules_file_names()}
-            files = delegate_tests.changed(was, now)
-            s["graded"] = self.graded(tip, self.logs / "fix-resumed")
-            s["commit"] = tip
-            s["final"].update(commit=tip, files=files, rounds=[{
-                "round": 1, "commit": tip, "summary": None, "passed": bool(s["graded"].get("passed")),
-                "why": _("the platform's runner restarted during this round: what it refused or dropped is not known")}],
-                instructions_changed=[f for f in files if f.rsplit("/", 1)[-1].casefold() in rules])
+        if tip != s["commit"]:
+            if self.ours(tip):   # a round committed and was cut before it was recorded: graded as it stands
+                self.say(_("the project's tests, against the base's"))
+                self.adopt(tip, self.graded(tip, self.logs / "fix-resumed"),
+                           _("the platform's runner restarted during this round: its commit was graded afterwards"))
+            else:
+                self.say(_("{branch} was moved or removed meanwhile: no fix round", branch=_branch(s)))
             return
         self.say(_("tests fail that the base passes: a fix round"))
+        self.base_tree = self.tree(s["base"])
         call = delegate_fix.Call(self.project, self.repo, s["base"], self.call, s["id"], s["runtime"],
                                  s["decl"]["paths"], self.conventional())
         got = delegate_fix.fix(call, {**first, "commit": s["commit"]}, s["graded"], s["brief"], self.agent, self.logs,
-                               base_tree=self.tree(s["base"]),
+                               base_tree=self.base_tree,
                                ignored=delegate.ignored_by(self.project, self.repo, s["base"]))
         s["graded"] = got.pop("graded")
         s["commit"] = got["commit"]
@@ -364,8 +432,35 @@ class Chain:
         return out
 
 
+def _hold(folder: pathlib.Path):
+    """The call's lock, held while this process lives; None when another copy still has it after LOCK_WAIT_S."""
+    f = open(folder / "lock", "w")
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() > end:
+                f.close()
+                return None
+            time.sleep(0.5)
+
+
+def _give(folder: pathlib.Path, out: dict) -> int:
+    end(folder, out.get("llm_error") or "done")
+    print(json.dumps(out, ensure_ascii=False), flush=True)
+    return 0 if out.get("commit") else 1
+
+
 def run(folder) -> int:
     folder = pathlib.Path(folder)
+    lock = _hold(folder)
+    if lock is None:
+        print(_("another process still runs this call"), file=sys.stderr, flush=True)
+        return 1
+    if (kept := result_kept(folder)):   # it had finished, and nobody was there to hand it over
+        return _give(folder, kept)
     chain = Chain(folder)
 
     def stop(_sig, _frame):
@@ -375,22 +470,24 @@ def run(folder) -> int:
                 os.kill(pid, signal.SIGKILL)
         raise Stopped
     signal.signal(signal.SIGTERM, stop)
-    delegate.on_make = chain.note_export
+    delegate.on_make, delegate.on_commit = chain.note_export, chain.note_commit
     try:
         out = chain.run()
     except (Failed, delegate.Refused) as e:
         out = chain.result(str(e))
     except Stopped:
-        out = chain.result(_("the platform stopped the call at its limit; what it had finished stands"))
+        if not (folder / STOP).exists():   # not the runner's limit: left unfinished, for the next runner to go on with
+            return 128 + signal.SIGTERM
+        out = chain.stopped(_("the platform stopped the call at its limit; what it had finished stands"))
     except Exception as e:   # said in the result: the caller reads it there
-        out = chain.result(_("the chain failed: {error!r}", error=e))
+        out = chain.stopped(_("the chain failed: {error!r}", error=e))
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    chain.s["ended"] = {"at": time.time(), "how": out.get("llm_error") or "done"}
     chain.save()
     hubconf.write_atomic(folder / "result.json", json.dumps(out, ensure_ascii=False))
-    print(json.dumps(out, ensure_ascii=False), flush=True)
+    code = _give(folder, out)
     clean(folder)
-    return 0 if out["commit"] else 1
+    lock.close()
+    return code
 
 
 if __name__ == "__main__":

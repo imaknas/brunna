@@ -113,6 +113,9 @@ def _lay(src: pathlib.Path, dst: pathlib.Path, rels: list[str]) -> None:
     """Each harness file as the base has it (src: the base's export), or gone where the base has none."""
     for rel in rels:
         s, d = src / rel, dst / rel
+        for top in (src, dst):   # never through a link out of the export
+            if any((top / up).is_symlink() for up in pathlib.PurePosixPath(rel).parents):
+                raise OSError(0, f"{rel}: a folder on its way is a link")
         if d.is_symlink() or d.is_file():
             d.unlink()
         elif d.is_dir():
@@ -238,6 +241,7 @@ def run_tier(project: str, repo, commit: str, tier: dict, held: list[str], base_
                 return TierRun(name, "error", None, tail, str(e))
         return TierRun(name, "pass" if rc == 0 else "fail", report, tail)
     finally:
+        proc_tree.sweep(run_dir)   # a run stopped on the way out too, before its folder goes
         delegate.remove(x.path)
 
 
@@ -294,6 +298,23 @@ def changed(base_tree: dict, result_tree: dict) -> list[str]:
     return sorted(p for p in set(base_tree) | set(result_tree) if base_tree.get(p) != result_tree.get(p))
 
 
+def _tests_problem(doc: dict) -> str | None:
+    """Why the tests: of an entry read from a commit can't be used: what becomes a path here has to be one inside it."""
+    import registry
+    tests = doc.get("tests") or []
+    if not isinstance(tests, list) or not all(isinstance(t, dict) for t in tests):
+        return _("the base's tests: is not a list of tiers")
+    for t in tests:
+        name, held, writes = t.get("tier"), t.get("harness") or [], t.get("writes") or []
+        if not isinstance(name, str) or not registry.MODEL_POINT.match(name) or not isinstance(t.get("run"), str):
+            return _("the base declares a tier without a plain name or a run:")
+        if not isinstance(held, list) or not isinstance(writes, list):
+            return _("tests.{tier}: harness: and writes: are lists", tier=name)
+        if (why := next((w for x in [*held, *writes] if (w := registry.repo_path_problem(x))), None)):
+            return f"tests.{name}: {why}"
+    return None
+
+
 def base_doc(project: str, export: pathlib.Path) -> dict:
     """The project's entry as of the base (D4: the grading is the base's): the hub's own from its tree, another
     project's from the registry (its declaration isn't in its repo)."""
@@ -305,7 +326,10 @@ def base_doc(project: str, export: pathlib.Path) -> dict:
             got = yaml.safe_load(f.read_text()) if f.is_file() and not f.is_symlink() else None
         except (OSError, yaml.YAMLError):
             got = None
-        return tiers_mod.upgrade(got) if isinstance(got, dict) else {}
+        doc = tiers_mod.upgrade(got) if isinstance(got, dict) else {}
+        if (why := _tests_problem(doc)):   # a follow-up's base is agent-written, and no registry check has read it
+            raise delegate.Refused(why)
+        return doc
     return registry.refresh()["projects"].get(project) or {}
 
 

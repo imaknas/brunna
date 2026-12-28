@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 JOB = ROOT / "bin" / "project-git-job.py"
@@ -228,7 +229,11 @@ class CommitFiles(Repo):
     def commit(self, files=None, removed=(), ref="refs/heads/agent/implement/r1", message="feat: one thing", **kw):
         req = {"files": {p: {"mode": m, "data": base64.b64encode(b).decode()} for p, (m, b) in (files or {}).items()},
                "removed": list(removed), "message": message, "name": "p/implement (codex)", "email": "p@brunna", **kw}
-        return self.op("commit-files", self.repo, self.base, ref, self.scratch(), input=json.dumps(req))
+        code, got, err = self.op("commit-files", self.repo, self.base, self.scratch(), input=json.dumps(req))
+        if code != 0:
+            return code, got, err
+        code, _set, err = self.op("branch-set", self.repo, ref, got["commit"])
+        return code, got, err
 
     def test_exactly_these_bytes_on_the_base(self):
         code, got, err = self.commit({"a.txt": ("100644", b"changed\r\n"), "new/b.sh": ("100755", b"#!/bin/sh\n")},
@@ -282,7 +287,7 @@ class CommitFiles(Repo):
         self.assertEqual(self.commit({"a.txt": ("100644", b"1")}, name="..")[0], 1)
         req = {"files": {"a.txt": {"mode": "100644", "data": "not base64!"}}, "removed": [], "message": "m", "name": "n",
                "email": "e"}
-        self.assertEqual(self.op("commit-files", self.repo, self.base, "refs/heads/agent/x", self.scratch(),
+        self.assertEqual(self.op("commit-files", self.repo, self.base, self.scratch(),
                                  input=json.dumps(req))[0], 1)
         self.assertEqual(self.git("for-each-ref", "refs/heads/agent"), "")
 
@@ -293,20 +298,43 @@ class CommitFiles(Repo):
         req = {"files": {"a.txt": {"mode": "100644", "data": base64.b64encode(b"2\n").decode()}}, "removed": [],
                "message": "fix: a", "name": "n", "email": "e"}
         ref = "refs/heads/agent/implement/r1"
-        # on the base, not the branch's commit: refused, the branch unmoved
-        self.assertEqual(self.op("commit-files", self.repo, self.base, ref, self.scratch(), "--advance",
-                                 input=json.dumps(req))[0], 1)
-        self.assertEqual(self.git("rev-parse", ref).strip(), first["commit"])
-        # a branch that isn't there isn't made by an advance
-        self.assertEqual(self.op("commit-files", self.repo, first["commit"], "refs/heads/agent/implement/r9",
-                                 self.scratch(), "--advance", input=json.dumps(req))[0], 1)
-        self.assertEqual(self.op("commit-files", self.repo, first["commit"], ref, self.scratch(), "--force",
-                                 input=json.dumps(req))[0], 1)
-        code, got, err = self.op("commit-files", self.repo, first["commit"], ref, self.scratch(), "--advance",
-                                 input=json.dumps(req))
+        code, onto_base, err = self.op("commit-files", self.repo, self.base, self.scratch(), input=json.dumps(req))
         self.assertEqual(code, 0, err)
+        self.assertEqual(self.git("rev-parse", ref).strip(), first["commit"], "a commit alone moves no branch")
+        # from another commit than the branch's: refused, the branch unmoved
+        self.assertEqual(self.op("branch-set", self.repo, ref, onto_base["commit"], self.base)[0], 1)
+        self.assertEqual(self.git("rev-parse", ref).strip(), first["commit"])
+        code, got, err = self.op("commit-files", self.repo, first["commit"], self.scratch(), input=json.dumps(req))
+        self.assertEqual(code, 0, err)
+        # a branch that isn't there isn't made by an advance
+        self.assertEqual(self.op("branch-set", self.repo, "refs/heads/agent/implement/r9", got["commit"],
+                                 first["commit"])[0], 1)
+        self.assertEqual(self.op("branch-set", self.repo, ref, got["commit"], first["commit"])[0], 0)
         self.assertEqual(self.git("rev-parse", ref).strip(), got["commit"])
         self.assertEqual(self.git("rev-parse", f"{ref}^").strip(), first["commit"])
+
+    def test_a_drop_keeps_the_branch_when_the_worktrees_cant_be_read(self):
+        _code, got, _err = self.commit({"a.txt": ("100644", b"1\n")})
+        ref = "refs/heads/agent/implement/r1"
+        (self.tmp / "stub").mkdir()
+        git = self.tmp / "stub" / "git"
+        real = shutil.which("git")
+        git.write_text(f'#!/bin/sh\ncase " $* " in *" worktree list "*) exit 1;; esac\nexec {real} "$@"\n')
+        git.chmod(0o755)
+        with mock.patch.dict(ENV, {"BRUNNA_GIT_BIN": str(git)}):
+            self.assertNotEqual(self.op("branch-drop", self.repo, ref, got["commit"])[0], 0)
+        self.assertEqual(self.git("rev-parse", ref).strip(), got["commit"])
+        self.assertTrue(self.op("branch-drop", self.repo, ref, got["commit"])[1]["dropped"])
+
+    def test_a_diff_too_large_hides_no_other(self):
+        big = b"".join(b"%d\n" % i for i in range(300_000))
+        _code, got, err = self.commit({"a.txt": ("100644", big), "b.txt": ("100644", b"1\n")})
+        code, d, err = self.op("branch-diff", self.repo, self.base, got["commit"])
+        self.assertEqual(code, 0, err)
+        rows = dict(d["files"])
+        self.assertIsNone(rows["a.txt"])
+        self.assertIn("+1", rows["b.txt"])
+
 
 class Sha256(Repo):
     def setUp(self):
@@ -327,7 +355,7 @@ class Sha256(Repo):
         self.assertEqual((code, got and got["differs"]), (0, []), err)
         req = {"files": {"a.txt": {"mode": "100644", "data": base64.b64encode(b"b\n").decode()}}, "removed": [],
                "message": "m", "name": "n", "email": "e"}
-        code, got, err = self.op("commit-files", self.repo, self.base, "refs/heads/agent/x", self.scratch(),
+        code, got, err = self.op("commit-files", self.repo, self.base, self.scratch(),
                                  input=json.dumps(req))
         self.assertEqual(code, 0, err)
         self.assertEqual(len(got["commit"]), 64)

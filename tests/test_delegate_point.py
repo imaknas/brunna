@@ -107,6 +107,25 @@ class Run(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.export.parent, True)
         self.export.mkdir()
 
+    def test_the_chains_run_takes_the_tier_the_call_was_taken_with(self):
+        """llm.py branch: the declaration may have changed since; the caller's environment chooses nothing."""
+        self.doc["agents"] = {"implement": {"output": "branch", "tier": "fast"}, "quick": {"tier": "fast"}}
+        req = self.export.parent / "request.json"
+        req.write_text('{"prompt": "do it"}')
+        ran = []
+        with mock.patch.object(hubconf, "projects", lambda: {"p": self.doc}), \
+                mock.patch.object(self.llm, "run", lambda a: ran.append((a, dict(os.environ))) or 0), \
+                mock.patch.dict(os.environ, {"AGENT_JOB_ALLOW": "Bash", "LLM_AUTH": "x"}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.llm.branch_agent("p", "implement", "strong", req, str(self.export), 60), 0)
+            for name in ("quick", "gone"):   # in place, and not declared (any more)
+                self.assertEqual(self.llm.branch_agent("p", name, "strong", req, str(self.export), 60), 1)
+        [(a, env)] = ran
+        self.assertEqual((a.point, a.key, a.prompt, a.cwd, a.timeout_s),
+                         (POINT, "p/implement", "do it", str(self.export), 60))
+        self.assertEqual((env["AGENT_JOB_PROJECT"], env["AGENT_JOB_TIER"]), ("p", "strong"))
+        self.assertFalse({"AGENT_JOB_ALLOW", "LLM_AUTH"} & set(env))
+
     def run_point(self, cwd, mark=None, project="p", works=("export",), sandboxed=False):
         a = argparse.Namespace(cmd="run", point=POINT, cwd=str(cwd), model=None, prompt_file=None, extra=[],
                                dry_run=False, key=f"{project}/implement", prompt="brief", schema=None, timeout_s=60)

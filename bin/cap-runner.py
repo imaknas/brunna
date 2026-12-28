@@ -103,7 +103,7 @@ ACTIVE = DIR / "active.json"   # {pid, jobs}: running + queued, while this runs 
 MINUTES = DIR / "agent-minutes.json"   # agent calls' minutes today: platform state, never the project's folder
 BRANCH_MINUTES = DIR / "branch-minutes.json"   # branch calls' own
 RESTART_WAITS = hubconf.STATE / "render-services-waiting.json"   # render-services' record of units it holds back until idle
-RESTART_WAIT_MAX_S = 4 * 3600   # older than render-services ever waits: a record nobody keeps any more
+RESTART_WAIT_MARGIN_S = 3 * 3600   # past the longest agent call, more than render-services waits: a record nobody keeps
 BRANCH_STOP_S = 60   # past a chain's limit, for it to stop its runs and print what it had finished
 AGENT_GRACE_S = 60   # past the declared timeout, the runner's deadline (llm.py stops the run at the timeout itself)
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -515,7 +515,8 @@ class Minutes:
         d = self.load()
         j = d["jobs"].get(key)
         if j is not None and j.get("used") is None:   # a call taken on an earlier day counts there, not today
-            j["used"] = min(j.get("reserved", 0), _minutes(seconds))
+            # a branch call's runs are each held to their timeout, and one a restart cut counts again, past what was reserved
+            j["used"] = _minutes(seconds) if self.branch else min(j.get("reserved", 0), _minutes(seconds))
             self.save(d)
 
     def settle_orphans(self, but: set | None = None) -> None:
@@ -797,9 +798,10 @@ class Runner:
         change back until it is idle (D6, Restarts). The waiting ones go on after the restart."""
         if self.leaving:
             return True
+        limit = RESTART_WAIT_MARGIN_S + conf("agent_max_timeout_s", 3600)
         try:
             waits = json.loads(RESTART_WAITS.read_text())
-            return any(str(label).endswith("cap-runner") and time.time() - float(at) < RESTART_WAIT_MAX_S
+            return any(str(label).endswith("cap-runner") and time.time() - float(at) < limit
                        for label, at in waits.items())
         except (OSError, ValueError, AttributeError, TypeError):
             return False
@@ -876,7 +878,8 @@ class Runner:
                 # the chain, outside any sandbox: it confines the agent's run and the tests itself (delegate_chain.py)
                 argv = [*hubconf.launch(hubconf.ROOT / "bin" / "delegate_chain.py"), "run", str(job.chain)]
                 env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
-                cwd = DIR
+                cwd = job.chain   # its own folder: what a killed runner leaves is found by it (delegate_chain.clean)
+                (job.chain / "stop").unlink(missing_ok=True)
             elif r.get("kind") == "service":
                 # the service's CLI as the service (brunna service run's own runner, which checks again, records the
                 # call and caps what it writes), told this project is the caller
@@ -999,11 +1002,11 @@ class Runner:
         try:
             spent = delegate_chain.agent_seconds(job.chain)
             delegate_chain.clean(job.chain)
-            delegate_chain.end(job.chain, "ended without its result")
         except Exception as e:   # its record can't be read: what it reserved stands
             log(project=job.project, id=job.id, event="chain_error", detail=repr(e)[:300])
             return
         self.branch_minutes.settle(job.req.get("ledger", ""), spent)
+        delegate_chain.end(job.chain, "ended without its result")   # after its minutes: ended says there is nothing left to do
 
     def end_pdf(self, job: Job) -> None:
         """After a print: its scratch removed (rmtree walks with fds, never following a link the renderer left), and
@@ -1022,13 +1025,18 @@ class Runner:
             if rc is None:
                 if t > job.deadline and not job.timed_out:
                     job.timed_out, job.killed_at = True, t
+                    if job.pool == "branch":   # its limit, not a shutdown: it gives back what it has
+                        with contextlib.suppress(OSError):
+                            (job.chain / "stop").touch()
                     self.kill(job.proc.pid, signal.SIGTERM)
                 elif job.timed_out and t - job.killed_at > (BRANCH_STOP_S if job.pool == "branch" else 5):
                     self.kill(job.proc.pid, signal.SIGKILL)
                 continue
             # the main process ended; reap child processes left in the background too
             self.kill(job.proc.pid, signal.SIGKILL)
-            code = 124 if job.timed_out else (128 - rc if rc < 0 else rc)
+            code = 128 - rc if rc < 0 else rc
+            if job.timed_out and (job.pool != "branch" or rc < 0):   # a chain that stopped itself says whether a commit stands
+                code = 124
             self.running.remove(job)
             self.finish(job, t - job.started, state="done", exit=code, timed_out=job.timed_out,
                         **({"kind": job.pool} if job.pool in ("agent", "branch") else {}))
@@ -1099,8 +1107,16 @@ class Runner:
         import delegate_chain
         folder = delegate_chain.folder_of(project, job_id)
         s = delegate_chain.load(folder)
-        if s is None or s.get("ended") or s.get("starts", 0) >= delegate_chain.MAX_STARTS:
+        if s is None or any(j.chain == folder for j in self.queue):   # another job folder of the same id: not twice
             return False
+        # one that finished while no runner ran is started again only to hand its result over
+        if delegate_chain.result_kept(folder) is None and (s.get("ended") or
+                                                           s.get("starts", 0) >= delegate_chain.MAX_STARTS):
+            return False
+        try:   # now, not when it gets its turn: the cut agent's usage goes on otherwise
+            delegate_chain.clean(folder)
+        except Exception as e:
+            log(project=project, id=job_id, event="chain_error", detail=repr(e)[:300])
         try:
             fd = os.dup(job_fd)
         except OSError:
@@ -1112,7 +1128,9 @@ class Runner:
             log(project=project, id=job_id, event="recover_error", detail=str(e)[:300])
             return False
         job = Job(project, job_id, fd, {"kind": "branch", "name": s["call"], "ledger": s.get("ledger") or "",
-                                        "resumed": True, "timeout_s": conf("branch_max_s", 4 * 3600)})
+                                        "resumed": True,
+                                        # its limit is one, whatever restarts it had
+                                        "timeout_s": max(60, conf("branch_max_s", 4 * 3600) - delegate_chain.ran_s(folder))})
         job.chain = folder
         self.queue.append(job)
         log(project=project, id=job_id, event="resumed", done=s.get("done"))
@@ -1197,8 +1215,8 @@ def main() -> int:
         # the checkout moved on (docs/design/service-code.md D3): exit once nothing runs or waits, and the service
         # manager starts the new code. It keeps taking requests meanwhile: one left waiting 10 minutes is refused as too
         # old, and an agent call may run an hour
-        if watch.stale():
-            r.leaving = True
+        r.leaving = watch.stale()   # False again when the checkout came back to this code
+        if r.leaving:
             if not r.running and all(getattr(j, "pool", "") == "branch" for j in r.queue) and not any(t.is_alive() for t in getattr(r, "threads", [])):
                 log(event="code_changed_restart")
                 return 0
