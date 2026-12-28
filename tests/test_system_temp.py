@@ -53,7 +53,10 @@ class SystemTempIsNoPlaceForIt(unittest.TestCase):
             # its probe mounts a fresh tmpfs over /tmp inside a mount namespace of its own child and tries the binds
             # there: nothing is written to the system's temp folder (capabilities.md, "12-04: the protected files on
             # Linux")
-            "bin/landlock_mounts.py"}
+            "bin/landlock_mounts.py",
+            # a project's test_setup command runs with the TMPDIR of its export's own run folder, under private_tmp
+            # (delegated-branches.md, "The project's packages in an export"); it makes no temp folder
+            "bin/delegate_setup.py"}
     USE = __import__("re").compile(r"tempfile[.](?:mkdtemp|TemporaryDirectory|NamedTemporaryFile|mkstemp|gettempdir|TemporaryFile)[(]"
                                    r"|[$][(]mktemp|[\"' ]/tmp[/\"' ]|/private/tmp|/var/folders|TMPDIR")
     MOVED = __import__("re").compile(r"dir=(?:hubconf[.])?(?:private_tmp[(][)]|STATE\b)")   # both denied to every sandbox

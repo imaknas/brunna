@@ -191,6 +191,8 @@ since the runner and the readers switched over (test-waiting step 2.3).
   inputs: [kind:value]      what changes results without being code: file:<path in the repo outside the project's
                             folders> | config:<file name listed in {settings} tests.config_inputs> | env:<NAME> |
                             cmd:<command whose output counts>
+  test_setup: <command>     fetches what the tests need (uv sync --frozen --group dev), run on main with the network
+                            before a branch call, whose runs then get a copy offline (bin/delegate_setup.py)
   tests: [{tier, run, when, paths?, jobs?, timeout?, report?, harness?, writes?}]
                             tier: a name, unique; run: the command, run in an exported tree ({jobs} = the worker
                             count); when: any of commit (needs commit_gate) | merge | nightly | deploy; paths: the
@@ -254,7 +256,7 @@ CACHE = hubconf.REGISTRY_INDEX.parent   # hubconf.SHARED: readable inside every 
 TOP = {"v", "name", "type", "purpose", "paths", "memory", "privacy", "runtime", "push_on_merge", "commits", "mailbox",
        "publishes", "provides", "consumes", "services", "jobs", "enforce", "network", "allow_write", "gate", "secrets",
        "models", "metered_models", "layout_intent", "agents", "agents_per_day", "data", "callers", "git_hooks"}
-TOP_V2 = TOP | {"tests", "code", "inputs", "commit_gate"}
+TOP_V2 = TOP | {"tests", "code", "inputs", "commit_gate", "test_setup"}
 # what the index's documents are: 2 = project v2 (v1 files upgraded as they are read). Readers that need v2 fields
 # (merge-branch) refuse an index of an older format; registry.refresh never overwrites a newer one
 INDEX_FORMAT = 3   # what this code reads and writes at most: 3 = an index carrying a switch record's overlay
@@ -1099,6 +1101,9 @@ def validate_tests(doc: dict, d: dict) -> list[str]:
         errs.append(_("code must be a list of patterns"))
     if "commit_gate" in doc and not isinstance(doc["commit_gate"], bool):
         errs.append(_("commit_gate must be true or false"))
+    if "test_setup" in doc and not (isinstance(doc["test_setup"], str) and doc["test_setup"].strip()
+                                    and "\n" not in doc["test_setup"]):
+        errs.append(_("test_setup must be one command, on one line"))
     inputs = doc.get("inputs", [])
     if not _strings(inputs):
         errs.append(_("inputs must be a list of kind:value strings"))

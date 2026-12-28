@@ -133,7 +133,7 @@ class Chain(Base):
         self.change(x, n)
         return "fix: a\nmore"
 
-    def grade(self, project, repo, base, commit, logs):
+    def grade(self, project, repo, base, commit, logs, setup=None):
         self.grades.append((base, commit))
         got = self.verdicts[min(len(self.grades), len(self.verdicts)) - 1]
         if isinstance(got, BaseException):

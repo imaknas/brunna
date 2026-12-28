@@ -14,5 +14,6 @@
  "it couldn't be started: {why}": "它無法啟動:{why}",
  "the base's tests: is not a list of tiers": "base 的 tests: 不是 tier 的清單",
  "the base declares a tier without a plain name or a run:": "base 宣告的 tier 沒有正常的名稱，或沒有 run:",
- "tests.{tier}: harness: and writes: are lists": "tests.{tier}：harness: 和 writes: 必須是清單"
+ "tests.{tier}: harness: and writes: are lists": "tests.{tier}：harness: 和 writes: 必須是清單",
+ "the project's packages can't be copied: {why}": "複製不了專案的套件:{why}"
 }

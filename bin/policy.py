@@ -612,6 +612,29 @@ def toolchain(python: str | None = None) -> dict:
     return {"reads": [pathlib.Path(r) for r in dict.fromkeys(str(r) for r in reads)], "env": env}
 
 
+SETUP_DIR, SETUP_VENV, SETUP_SHIM = "setup", "venv", "shim"   # in a run's temp folder: its copy of the project's packages, and what uv builds of it
+
+
+def setup_env(env: dict, tmp, built: bool = False) -> dict:
+    """env of a run (a branch call's agent, its baseline, its tests) that was lent the project's packages
+    (bin/delegate_setup.py): its copy's uv first on PATH, every cache in the copy, offline, the lock file held to the
+    project's own declaration (UV_LOCKED: a changed one fails instead of running the old packages), the environment
+    built in the temp folder. Without a copy there, env as it is. PYTHONPATH goes: the platform's own packages are not
+    the project's. built: for the agent's shell, whose profile uv itself can't run in (it asks for each folder above the
+    interpreter, and that profile refuses them): the environment the platform built there already, and a uv that only runs
+    commands in it (delegate_setup.ready)."""
+    copy = pathlib.Path(tmp) / SETUP_DIR
+    if copy.is_symlink() or not copy.is_dir():
+        return env
+    out = {k: v for k, v in env.items() if k != "PYTHONPATH"}
+    if built:
+        venv = pathlib.Path(tmp) / SETUP_VENV
+        return {**out, "PATH": f"{copy / SETUP_SHIM}:{venv / 'bin'}:{env['PATH']}", "VIRTUAL_ENV": str(venv)}
+    return {**out, "PATH": f"{copy / 'bin'}:{env['PATH']}", **{k: str(copy / v) for k, v in CACHE_ENV.items()},
+            "UV_OFFLINE": "1", "UV_LOCKED": "1", "UV_PYTHON_PREFERENCE": "only-managed",
+            "UV_PROJECT_ENVIRONMENT": str(pathlib.Path(tmp) / SETUP_VENV)}
+
+
 def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) -> dict:
     """The profile a branch call's tests run under (docs/design/delegated-branches.md D4), neutral: they run code no one
     has read yet. Writes only its temp folder beside the test export (never the shared temp areas) and the folders of the
@@ -641,6 +664,7 @@ def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) 
                      "/usr/sbin", "/sbin", tools["env"]["PATH"]])
     env = names.env_set({"PATH": path, "TMPDIR": str(tmp), "HOME": str(tmp / "home"),
                          **{k: str(tmp / "cache" / v) for k, v in CACHE_ENV.items()}}, "PYTHON", str(venv))
+    env = setup_env(env, tmp)
     return {"write": [tmp, *(export / w for w in writes)], "harness": [export / h for h in harness],
             "read": [*tools["reads"], export],
             # project_paths leaves the hub's own entry out: the running platform's checkout is denied here too

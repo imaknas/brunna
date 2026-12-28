@@ -67,6 +67,11 @@ class V2(unittest.TestCase):
         self.assertEqual(minischema.errors(SCHEMA, doc), [])
         self.assertNotEqual(minischema.errors(SCHEMA, doc | {"models": {"summarize": {"tier": "huge"}}}), [])
 
+    def test_test_setup_is_one_command(self):
+        self.assertEqual(self.errs(test_setup="uv sync --frozen"), [])
+        for bad in ("", 3, ["uv sync"], "a\nb"):
+            self.assertTrue(any("test_setup" in e for e in self.errs(test_setup=bad)), bad)
+
     def test_commit_tier_needs_the_commit_gate(self):
         lint = {"tier": "lint", "run": "sh -c true", "when": ["commit", "merge"]}
         self.assertTrue(any("commit_gate" in e for e in self.errs(tests=[lint])))

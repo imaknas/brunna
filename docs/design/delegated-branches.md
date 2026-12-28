@@ -1096,6 +1096,69 @@ tier the login has; the reviewer is of the other family.
      was the neutral one, since nothing told the agent the project's titles are conventional.
    - **Not covered by it:** a fix round, a real project's size, and a project whose review goes to the other family.
 
+## The project's packages in an export (12-28)
+
+**The gap.** A run's profile and the test profile give code the platform's Python and nothing else: no network, no home
+folder, no `.venv` (it is untracked). A project whose tests start with `uv run` therefore fails before its first test,
+on the base as on the result: every call comes back `tested: false`, there is never a fix round, and the agent can't run
+a test either. Measured on the first real project to declare a call. The trial project before it used only the standard
+library.
+
+Built in `bin/delegate_setup.py`.
+
+**P1. The project says how its packages are fetched**, in its registry entry (project v2), as one command:
+
+    test_setup: uv sync --frozen --group torch --extra whole --extra front
+
+It has the trust its `tests:` have, whose commands already run with the network and the user's rights at every merge, so
+a manifest.update may set it. The merge gate doesn't use it. It is read from the registry only (for the hub, from
+main's tree), never from a call's base (`base_doc`), which an agent may have written.
+
+**P2. Prepared once, from main only.** At the call's start the chain exports main's commit and runs the command there
+with the network, the tools' caches (`policy.CACHE_ENV`) pointing into a new folder, `uv` limited to interpreters it
+manages itself, and its environment thrown away with the export. Never on the base or the result: those may be code no
+one has read. The folder is in the user's cache folder, since all of it can be fetched again.
+- **Its key**: the command, the name and content of every tracked `pyproject.toml`, `uv.lock`, `uv.toml` and
+  `.python-version(s)` on main, the uv binary, and the machine's system. The project doesn't list its files, so it can't
+  forget one.
+- **Made fit to lend**: absolute links made relative, uv's empty `.git` markers removed, then the same scan an export
+  gets (`delegate.findings`); a git dependency's repo in it refuses it.
+- **Complete once it has its name**: written as `.part-*`, everything the command started stopped, then renamed. One
+  build at a time per project; the command inherits the lock, so one outliving a killed chain still holds it. 30 minutes
+  at most, not under 10 GB free. The two newest are kept, and any a call holds.
+
+**P3. One call, one setup.** The commit of main and the folder are in the call's record: the baseline, the agent, the
+grading and the fix rounds use the same, after a restart too. A folder gone meanwhile is made again from that commit.
+
+**P4. Each run gets a copy of its own, in its temp folder** (`clonefile`: 0.5 s for 1.1 GB and 46,000 files; a plain copy
+elsewhere; never hard links). So neither profile opens anything more: the temp folder is the run's already, no run
+reads the prepared folder, and nothing a run writes reaches another's copy.
+- **A graded tier** runs the project's own command with the copy's real uv: offline, the environment built in the temp
+  folder in seconds, the project itself installed from the export under test. `UV_LOCKED` makes a result that changed
+  `pyproject.toml` without its lock file fail, where frozen would test it with the old packages; a tier that says
+  `--frozen` itself keeps that.
+- **The agent's shell and the baseline** can't run uv: it asks for every folder above its interpreter, which Codex's
+  profile refuses with the home folder, and that profile has no way to show a folder without its contents. So the
+  platform runs the same `test_setup` once more on the run's export, offline and under the test profile, and the shell
+  finds that environment first on PATH, with a `uv` whose `run <command>` runs the command in it and which refuses the
+  rest. Groups and extras are then all that the setup installs.
+- **After the run**, once its processes are stopped, the copy and the environment are removed before the export and its
+  temp folder are scanned and read back.
+
+**P5. What it can't do is said.** Packages that can't be had don't end the call: its result's `setup` says why, and no
+test outcome of that call is kept for another. A tier not used because it fails on the base shows the end of its
+output. A result that needs a package main doesn't have fails its tests. A project whose build writes into its source
+(setuptools' egg-info) can't be installed from the read-only export unless the tier's `writes:` names that folder. Only
+uv is lent; npm and others are not covered.
+
+**The report by name.** `TEST_REPORT` is `/dev/fd/<n>`, and the test profile refused a runner that opens it as a file, as
+pytest's `--junitxml` does. The profile now allows that path: it gives a process only descriptors it already holds, each
+in the mode it was opened in (a read-only one stays so, probed). The command port's output now goes to a pipe as well:
+on a file, pytest ended with 120 and no output under Codex's profile.
+
+**What stays open.** Pytest and the interpreter are in the run's temp folder, so one test module can change them for
+the modules started after it (as D4 says of the shared temp folder); the code that does so is in the diff.
+
 ## Review history
 
 - **Round 1 (12-14), blind: one Claude reviewer and one Codex (luna) reviewer**, both reading the design against the
@@ -1186,3 +1249,9 @@ tier the login has; the reviewer is of the other family.
     - the drop's order, mechanism and listing;
     - the controls' equivalence;
     - the status line and the steps.
+
+**The project's packages, 12-28** (one Claude, one Codex, blind, before building). Both found the blocking one: the copy
+in the temp folder trips the scan for repos, before the run and after it. Also taken: one setup for the whole call,
+`UV_LOCKED` instead of frozen, the key without a declared file list, the lock inherited, failed setups never cached, and
+the command from the registry alone. Not taken: a conformance check of its own for the lent copy (Codex's profile is
+unchanged). Building it found two more: uv can't run in Codex's profile at all, and the report's name was refused.

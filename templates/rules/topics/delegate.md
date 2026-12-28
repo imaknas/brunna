@@ -24,6 +24,17 @@ The review goes to the platform's own model unless {{owner}} pins it; one billed
 
 `paths:` is what it may change; the rest is refused and listed. The tests it is graded by are the `tests:` tiers declared
 for `merge`; one with `report:` is graded test by test against the base, so tests that already failed don't count.
+A pytest tier gives one with `report: report.xml` and `--junitxml="$TEST_REPORT"` in its `run:` (empty at a merge, where
+it does nothing).
+
+**Tests that need packages** (`uv run …`): both the agent's sandbox and the tests' have no network, so declare the one
+command that fetches everything they use, each group and extra included:
+
+    test_setup: uv sync --frozen --group dev
+
+The platform runs it on main before a call, and again only when main's packages change; each run gets a copy of what it
+fetched, offline. Nothing else opens: no network, no other folder. Without it such tests can't run, and the result says
+`tested: false`; `setup` in the result says why when the command fails. Only uv is covered.
 
 **The brief holds**, since the agent sees no conversation and loads no instruction file of this project:
 - the goal, the files and the interfaces;

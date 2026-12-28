@@ -799,6 +799,9 @@ Claude usage and cost cut, more work done at once, and quality held.
   that goes on after a restart (`bin/delegate_chain.py`), `brunna agent <name> --base <ref>`, and the rules topic
   `delegate`. A project declares the call; the owner pins its runtime (`llm.points.<project>/<name>.runtime`). Run live
   on a throwaway project the same day, a killed runner included; no real project has used it yet.
+- **A project's packages in a call (12-28):** `test_setup:` in its registry entry, fetched from main before a call and
+  lent to each run as an offline copy (`bin/delegate_setup.py`; "The project's packages in an export"). uv only; npm is
+  not covered.
 - **What is left:** the measurement repeated at the top tier, now that the owner is subscribed; "cheaper" is still not
   shown. Sandboxed projects, a runtime other than Codex, and Linux's test profile are not covered.
 

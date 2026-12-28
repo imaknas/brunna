@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import json
 import os
 import pathlib
@@ -43,6 +44,7 @@ import delegate  # noqa: E402
 import delegate_baseline  # noqa: E402
 import delegate_fix  # noqa: E402
 import delegate_review  # noqa: E402
+import delegate_setup  # noqa: E402
 import delegate_tests  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
@@ -215,6 +217,28 @@ class Chain:
         self.repo = hubconf.workspace(self.project)
         self.logs = self.folder / "logs"
         self.base_tree: dict | None = None
+        self.setup: delegate_setup.Setup | None = None
+        self.setup_fd: int | None = None
+
+    def lend(self) -> None:
+        """The project's packages this call's runs are lent: worked out once and kept in the record, so a restart, the
+        grading and the fix rounds all use the ones the call began with. A folder gone meanwhile is made again from the
+        same commit of main."""
+        got = self.s.get("setup")
+        if got is not None:
+            self.setup = delegate_setup.Setup(**got) if got else None
+            if self.setup is None or self.setup.name is None:
+                return
+            if (fd := delegate_setup.hold(self.project, self.setup.name)) is not None:
+                self.setup_fd = fd
+                return
+        self.setup = delegate_setup.prepare(self.project, self.repo, self.say, got["commit"] if got else None)
+        if self.setup is not None and self.setup.name is not None:
+            self.setup_fd = delegate_setup.hold(self.project, self.setup.name)
+            if self.setup_fd is None:
+                self.setup = delegate_setup.Setup(None, self.setup.commit, _("they were removed while this call began"))
+        self.s["setup"] = self.setup._asdict() if self.setup else {}
+        self.save()
 
     def save(self) -> None:
         hubconf.write_atomic(self.folder / "state.json", json.dumps(self.s, ensure_ascii=False))
@@ -277,6 +301,8 @@ class Chain:
             raise Failed(_("{project} has no workspace folder here", project=self.project))
         for step in STEPS:
             if step not in self.s["done"]:
+                if step not in ("prepare", "review") and self.setup_fd is None:   # after the call's refusals
+                    self.lend()
                 getattr(self, step)()
                 self.s["done"].append(step)
                 self.save()
@@ -308,6 +334,10 @@ class Chain:
         import registry
         if self.pinned() != self.s["runtime"]:   # the run would go to another than the result names
             raise delegate_fix.RunFailed(_("the runtime this call is pinned to changed while it ran"))
+        try:
+            delegate_setup.ready(self.project, self.setup, x)
+        except OSError as e:
+            raise delegate_fix.RunFailed(_("the project's packages: {why}", why=e.strerror or e)) from None
         request = self.folder / "request.json"
         request.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False))
         limit = registry.agent_timeout_s(self.s["decl"])
@@ -327,6 +357,7 @@ class Chain:
                 proc_tree.stop(p, grace=2)
                 p.wait()
             proc_tree.sweep(x.path.parent, below=True)
+            delegate_setup.drop(x.tmp)   # before the export and its temp folder are read back
             self.s["agent_s"] += time.time() - began
             self.s["agent_at"] = None
             self.save()
@@ -346,7 +377,7 @@ class Chain:
             return
         s["made"], s["runtime"] = [], self.pinned()
         self.say(_("the base's tests, before the task"))
-        base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"])
+        base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"], setup=self.setup)
         x = delegate.make(self.project, self.repo, s["base"])
         try:
             self.say(_("the agent works in an export of {base} ({runtime})", base=s["base"][:12], runtime=s["runtime"]))
@@ -371,7 +402,7 @@ class Chain:
 
     def graded(self, commit: str, logs: pathlib.Path) -> dict:
         try:
-            return delegate_tests.grade(self.project, self.repo, self.s["base"], commit, logs)
+            return delegate_tests.grade(self.project, self.repo, self.s["base"], commit, logs, setup=self.setup)
         except Exception as e:   # the commit stands, not graded
             return {"tested": False, "why": str(e), "passed": False, "tiers": [], "harness_changed": []}
 
@@ -405,6 +436,7 @@ class Chain:
         call = delegate_fix.Call(self.project, self.repo, s["base"], self.call, s["id"], s["runtime"],
                                  s["decl"]["paths"], self.conventional())
         got = delegate_fix.fix(call, {**first, "commit": s["commit"]}, s["graded"], s["brief"], self.agent, self.logs,
+                               grade=functools.partial(delegate_tests.grade, setup=self.setup),
                                base_tree=self.base_tree,
                                ignored=delegate.ignored_by(self.project, self.repo, s["base"]))
         s["graded"] = got.pop("graded")
@@ -438,6 +470,7 @@ class Chain:
                    tests=s.get("graded") or {"tested": False, "why": why, "passed": False, "tiers": []},
                    rounds=final["rounds"],
                    review=s.get("review") or {"done": False, "findings": [], "why": why},
+                   setup=({"ready": bool(s["setup"]["name"]), "why": s["setup"]["why"]} if s.get("setup") else None),
                    runtime=s.get("runtime"), model=s.get("model"), agent_minutes=round(s["agent_s"] / 60, 1),
                    logs=str(self.logs))
         if why:

@@ -17,6 +17,7 @@
     "runtime": {"type": "object", "additionalProperties": false, "properties": {"deploy": {"type": "string"}}, "description": "present = the project has <services_root>/<name>"},
     "code": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "glob patterns, relative to the project's folder, of the changed files that count as its code; absent = every file"},
     "inputs": {"type": "array", "items": {"type": "string", "pattern": "^(file|config|env|cmd):.+"}, "description": "what changes results without being code: file:<path in the repo outside the project's folders>, config:<file listed in hub.json tests.config_inputs>, env:<NAME>, cmd:<command whose output counts>"},
+    "test_setup": {"type": "string", "minLength": 1, "pattern": "^[^\\n]+$", "description": "the command that fetches the packages the tests need, run on main with the network before a branch call; the call's runs get a copy of what it fetched, offline"},
     "tests": {"type": "array", "items": {"type": "object", "required": ["tier", "run", "when"], "additionalProperties": false, "properties": {
       "tier": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
       "run": {"type": "string", "minLength": 1, "description": "the command, run in an exported tree; {jobs} is replaced by the worker count"},

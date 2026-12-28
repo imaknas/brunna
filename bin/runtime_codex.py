@@ -72,6 +72,7 @@ import os
 import pathlib
 import re
 import stat
+import threading
 
 import i18n
 
@@ -5949,7 +5950,8 @@ def export_entries(cwd: pathlib.Path, exe: str | None, temp_git: bool = False) -
         if entries.get(key) != "deny":
             raise ValueError(_("the temp folder's deny isn't where it is lifted from ({key}): not run", key=key))
         del entries[key]
-    return entries, {**tc["env"], "TMPDIR": str(tmp)}
+    env = {**tc["env"], "TMPDIR": str(tmp)}
+    return entries, policy.setup_env(env, tmp, built=True)
 
 
 BRANCH_CHECKS = ("branch-export-profile", "branch-export-git")   # a branch call runs on a binary only past these
@@ -6190,6 +6192,7 @@ EXEC_SHELL_ENV = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "NO_CO
                   "GIT_PAGER": "cat", "GH_PAGER": "cat", "COLORTERM": "", "CODEX_CI": "1"}
 RUN_COMMAND_CHECK = "branch-run-command"   # the port runs on a binary only past this one
 COMMAND_TAIL = 64 << 10
+OUTPUT_WAIT_S = 5          # for the output of a command that has ended, while something it left holds the pipe
 
 
 def run_command_refusal(exe) -> str | None:
@@ -6273,6 +6276,15 @@ def user_shell() -> str:
     return sh if sh and os.path.isabs(sh) and os.access(sh, os.X_OK) else "/bin/sh"
 
 
+def _keep_tail(fd: int, kept: bytearray) -> None:
+    """Reads fd to its end into kept, whose last COMMAND_TAIL bytes are what is wanted."""
+    with os.fdopen(fd, "rb", buffering=0) as f:
+        while chunk := f.read(1 << 16):
+            kept += chunk
+            if len(kept) > 4 * COMMAND_TAIL:
+                del kept[:-COMMAND_TAIL]
+
+
 def _sandbox_command(exe, cwd, entries: dict, shell_env: dict, command: str, timeout_s: float) -> tuple:
     """(exit code or None, the output's tail, timed out) of command under these entries by `codex sandbox`, in a run home
     of its own and command_shell_env; what run_command runs past its checks, and branch-run-command measures."""
@@ -6282,38 +6294,47 @@ def _sandbox_command(exe, cwd, entries: dict, shell_env: dict, command: str, tim
     try:
         argv = [exe, "sandbox", *run_args(None, entries, shell=True, shell_env=shell), "-P", PROFILE, "--",
                 user_shell(), "-c", command]
-        # the output to a file, never a pipe: a process the command leaves behind (a test's server in a session of its
-        # own) would hold a pipe open past the command's end, and past its kill. Codex itself gets the run's own
-        # environment; the shell's comes through the policy (the temp folder is one the command writes)
-        log = pathlib.Path(home) / "command-output"
-        with open(log, "wb") as out:
-            p = subprocess.Popen(argv, cwd=cwd, env=run_env(home), stdout=out, stderr=subprocess.STDOUT,
+        # the output on a pipe, as a turn's shell gives it: on a file of the platform's, pytest ends with 120 and prints
+        # nothing under this profile (measured 12-28). A process the command leaves behind (a test's server in a session
+        # of its own) may hold the pipe past the command's end and its kill, so its end is never waited for: the reader
+        # gets OUTPUT_WAIT_S. Codex itself gets the run's own environment; the shell's comes through the policy (the
+        # temp folder is one the command writes)
+        r, w = os.pipe()
+        kept = bytearray()
+        reader = threading.Thread(target=_keep_tail, args=(r, kept), daemon=True)
+        try:
+            p = subprocess.Popen(argv, cwd=cwd, env=run_env(home), stdout=w, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True)
+        except BaseException:
+            os.close(r)
+            raise
+        finally:
+            os.close(w)
+        reader.start()
+        try:
+            p.wait(timeout=timeout_s)
+            timed = False
+        except subprocess.TimeoutExpired:
+            timed = True
+        import proc_tree
+        # on a timeout, what is below it, taken before the first signal (an orphan can't be traced after it); after
+        # a normal end it is reaped, its pid free for another process, and what it left is found by its folder
+        below = proc_tree.descendants(p.pid) if timed else []
+        try:
+            os.killpg(p.pid, signal.SIGKILL)   # what it left running goes with it, whether it ended or not
+        except OSError:
+            pass
+        for pid in below:   # and what started a group or session of its own below it (a test's server)
             try:
-                p.wait(timeout=timeout_s)
-                timed = False
-            except subprocess.TimeoutExpired:
-                timed = True
-            import proc_tree
-            # on a timeout, what is below it, taken before the first signal (an orphan can't be traced after it); after
-            # a normal end it is reaped, its pid free for another process, and what it left is found by its folder
-            below = proc_tree.descendants(p.pid) if timed else []
-            try:
-                os.killpg(p.pid, signal.SIGKILL)   # what it left running goes with it, whether it ended or not
+                os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-            for pid in below:   # and what started a group or session of its own below it (a test's server)
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except OSError:
-                    pass
-            try:
-                p.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                timed = True
-        with open(log, "rb") as f:
-            f.seek(max(0, log.stat().st_size - COMMAND_TAIL))
-            text = f.read().decode("utf-8", "replace")
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            timed = True
+        reader.join(OUTPUT_WAIT_S)
+        text = bytes(kept[-COMMAND_TAIL:]).decode("utf-8", "replace")
     finally:
         end_run_home(home)
     return (None if timed else p.returncode), text, timed

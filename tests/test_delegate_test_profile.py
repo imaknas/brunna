@@ -77,6 +77,13 @@ def prefs():
     if r.returncode:
         raise PermissionError(r.returncode)
 t("write-preferences", prefs)
+def by_name():
+    r, w = os.pipe()
+    with open(f"/dev/fd/{w}", "w") as f:
+        f.write("x")
+    assert os.read(r, 9) == b"x"
+t("pipe-by-name", by_name)
+t("read-only-by-name", lambda: open(f"/dev/fd/{os.open(f'{ex}/bin/h.py', os.O_RDONLY)}", "w").write("x"))
 '''
 
 
@@ -192,7 +199,7 @@ class Profile(unittest.TestCase):
                 "name-lookup": "gaierror", "connect-out": no, "unix-own": "ok", "sqlite": "ok", "rename-folder": "ok",
                 "hard-link-harness": no, "other-case-harness": no, "other-case-folder": no, "harness-not-there-yet": no,
                 "harness-not-there-yet-case": no, "chmod-harness": no, "utime-harness": no, "list-users": no,
-                "owner-port": no, "write-preferences": no}
+                "owner-port": no, "write-preferences": no, "pipe-by-name": "ok", "read-only-by-name": no}
         self.assertEqual(got, want, out.stderr[-2000:])
         self.assertEqual((self.export / "bin" / "h.py").read_text(), "print(1)\n")
 

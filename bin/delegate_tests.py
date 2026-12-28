@@ -33,6 +33,7 @@ from typing import NamedTuple
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import delegate  # noqa: E402
+import delegate_setup  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import isolation  # noqa: E402
@@ -48,7 +49,7 @@ DRAIN_WAIT_S = 20         # how long the report pipe may stay open after the tie
 TAIL_LINES = 40
 EXIT = "(exit)"           # a tier's own entry in a grade: its exit, for a tier graded without a report
 # the platform's own files a cached base run depends on: a change to how a run is confined runs the base again
-CODE = ("delegate_tests.py", "delegate.py", "policy.py", "seatbelt.py", "isolation.py", "proc_tree.py")
+CODE = ("delegate_tests.py", "delegate_setup.py", "delegate.py", "policy.py", "seatbelt.py", "isolation.py", "proc_tree.py")
 
 
 class TierRun(NamedTuple):
@@ -159,7 +160,7 @@ def _tail(path: pathlib.Path) -> str:
 
 
 def run_tier(project: str, repo, commit: str, tier: dict, held: list[str], base_export: pathlib.Path | None,
-             log: pathlib.Path, timeout_s: int) -> TierRun:
+             log: pathlib.Path, timeout_s: int, setup=None) -> TierRun:
     """The tier on a fresh export of commit, under the test profile: held (the harness) laid over it from base_export
     (None: the commit is the base itself), its writes: made, the rest read-only. Its output goes to log (outside the
     run folder); its report, when the tier declares one, comes back on a pipe (TEST_REPORT=/dev/fd/<n>)."""
@@ -180,6 +181,11 @@ def run_tier(project: str, repo, commit: str, tier: dict, held: list[str], base_
         except OSError as e:
             return TierRun(name, "error", None, "", _("its harness or its writes: folders can't be laid out: {why}",
                                                       why=e.strerror or e))
+        try:
+            delegate_setup.lay(project, setup, x.tmp)
+        except OSError as e:
+            return TierRun(name, "error", None, "", _("the project's packages can't be copied: {why}",
+                                                      why=e.strerror or e))
         spec = policy.test_profile(x.path, x.tmp, held, list(tier.get("writes") or []))
         try:
             suffix, text = isolation.test_render(spec)
@@ -189,6 +195,8 @@ def run_tier(project: str, repo, commit: str, tier: dict, held: list[str], base_
         prof = run_dir / f"profile{suffix}"
         prof.write_text(text)
         env = isolation.test_env(spec)
+        if "--frozen" in tier["run"]:   # the tier's own choice, as at the merge gate; uv refuses the two together
+            env.pop("UV_LOCKED", None)
         env.update(LANG=os.environ.get("LANG") or "en_US.UTF-8", PYTHONDONTWRITEBYTECODE="1",
                    GIT_CEILING_DIRECTORIES=str(run_dir))
         (x.tmp / "cache" / "tier").mkdir(parents=True, exist_ok=True)
@@ -264,9 +272,10 @@ def _code_digest() -> str:
     return h.hexdigest()
 
 
-def _key(project: str, tree: dict, tier: dict, held: list[str]) -> str:
-    """A base run's key: the tree, the tier as declared, its harness, and the platform's code that confines it."""
-    blob = json.dumps([project, sorted(tree.items()), tier, held, _code_digest()], sort_keys=True, default=str)
+def _key(project: str, tree: dict, tier: dict, held: list[str], setup=None) -> str:
+    """A base run's key: the tree, the tier as declared, its harness, the packages it was lent, and the platform's code
+    that confines it."""
+    blob = json.dumps([project, sorted(tree.items()), tier, held, setup and setup.name, _code_digest()], sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -334,9 +343,9 @@ def base_doc(project: str, export: pathlib.Path) -> dict:
 
 
 def grade(project: str, repo, base: str, result: str, logs: pathlib.Path, doc: dict | None = None,
-          timeout_s: int | None = None) -> dict:
+          timeout_s: int | None = None, setup=None) -> dict:
     """The graded tests of a result commit against its base (D4), with doc the project's entry as of the base (its
-    tests:; base_doc when None). {tested, why, passed, tiers: [{tier, how, base, result, regressed, vanished, still, flaky, why}],
+    tests:; base_doc when None) and setup the packages lent (delegate_setup). {tested, why, passed, tiers: [{tier, how, base, result, regressed, vanished, still, flaky, why}],
     harness_changed}. tested False: nothing graded it, why says; passed: tested, and no tier regressed."""
     if (why := isolation.test_refusal()):
         return {"tested": False, "why": why, "passed": False, "tiers": [], "harness_changed": []}
@@ -360,7 +369,7 @@ def grade(project: str, repo, base: str, result: str, logs: pathlib.Path, doc: d
             bad = shadows(held, bx.tree, result_tree)
             harness_changed.update(bad)
             limit = timeout_s or (tier_timeout(tier) or DEFAULT_TIMEOUT_S)
-            out.append(_grade_tier(project, repo, base, result, tier, held, bx, logs, limit, bad))
+            out.append(_grade_tier(project, repo, base, result, tier, held, bx, logs, limit, bad, setup))
     finally:
         delegate.remove(bx.path)
     used = [t for t in out if t["how"] != "not used"]
@@ -379,36 +388,38 @@ def tier_timeout(tier: dict) -> int | None:
     return registry.every_minutes(str(tier["timeout"])) * 60 if tier.get("timeout") else None
 
 
-def _grade_tier(project, repo, base, result, tier, held, bx, logs, limit, shadowing=()) -> dict:
+def _grade_tier(project, repo, base, result, tier, held, bx, logs, limit, shadowing=(), setup=None) -> dict:
     name = tier["tier"]
     row = {"tier": name, "how": "not used", "base": None, "result": None, "regressed": [], "vanished": [], "still": [],
            "flaky": [], "why": None}
-    key = _key(project, bx.tree, tier, held)
-    b = _cached(project, key)
+    key = _key(project, bx.tree, tier, held, setup)
+    keep = setup is None or setup.name is not None   # without packages the project declares, an outcome is this call's only
+    b = _cached(project, key) if keep else None
     if b is None:
-        b = run_tier(project, repo, base, tier, held, None, logs / f"{name}-base.log", limit)
+        b = run_tier(project, repo, base, tier, held, None, logs / f"{name}-base.log", limit, setup)
         if b.report and any(o in delegate.BAD for o in b.report.values()):
             # a test that failed by chance would count as the base's own failure, for good: a second run, and a test
             # bad in the base is one bad in both
-            again = run_tier(project, repo, base, tier, held, None, logs / f"{name}-base-again.log", limit)
+            again = run_tier(project, repo, base, tier, held, None, logs / f"{name}-base-again.log", limit, setup)
             if again.report is not None:
                 merged = {t: ("pass" if o in delegate.BAD and again.report.get(t) == "pass" else o)
                           for t, o in b.report.items()}
                 b = b._replace(report=merged)
-        _keep(project, key, b)
+        if keep:
+            _keep(project, key, b)
     row["base"] = b.status
     if b.status not in ("pass", "fail"):
         row["why"] = _("it couldn't run on the base: {why}", why=b.why)
         return row
     if b.report is None and b.status != "pass":
-        row["why"] = _("it fails on the base and gives no report to grade by test")
+        row.update(why=_("it fails on the base and gives no report to grade by test"), tail=b.tail)
         return row
     if b.report is not None and not any(o == "pass" for o in b.report.values()):
         row["why"] = _("no test of it passes on the base")
         return row
     # the result's runs: the shadowing files laid over from the base too, which has none of them: gone
     on_result = [*held, *shadowing]
-    r = run_tier(project, repo, result, tier, on_result, bx.path, logs / f"{name}-result.log", limit)
+    r = run_tier(project, repo, result, tier, on_result, bx.path, logs / f"{name}-result.log", limit, setup)
     row["result"] = r.status
     row["how"] = "by test" if b.report is not None else "by exit"
     g = _judge(b, r)
@@ -417,7 +428,7 @@ def _grade_tier(project, repo, base, result, tier, held, bx, logs, limit, shadow
                    why=r.why or _("it gave no report on the result, where it gave one on the base"))
         return row
     if g.regressed or g.vanished:   # once more, in a fresh export: one that passes then is flaky, not a regression
-        again = run_tier(project, repo, result, tier, on_result, bx.path, logs / f"{name}-rerun.log", limit)
+        again = run_tier(project, repo, result, tier, on_result, bx.path, logs / f"{name}-rerun.log", limit, setup)
         g2 = _judge(b, again)
         if g2 is not None:   # graded the same way as the first (a rerun with no report changes nothing)
             # flaky only what the rerun's report says passed: a test it doesn't name, or names bad, stays as it was

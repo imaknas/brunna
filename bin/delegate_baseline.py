@@ -26,6 +26,7 @@ import sys
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
 import delegate  # noqa: E402
+import delegate_setup  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
 import names  # noqa: E402
@@ -41,7 +42,7 @@ NAMES_MAX = 50            # failing test names one tier gives the preamble
 # holds anything else is counted, never named
 NAME = re.compile(r"[A-Za-z0-9_.:@/\[\]-]{1,200}")
 REPORT = "baseline-report.xml"   # in the copy's temp folder, which the run writes; never in the export
-CODE = ("delegate_baseline.py", "delegate.py", "delegate_tests.py", "tiers.py", "names.py")
+CODE = ("delegate_baseline.py", "delegate_setup.py", "delegate.py", "delegate_tests.py", "tiers.py", "names.py")
 
 
 def _code_digest() -> str:
@@ -54,10 +55,10 @@ def _code_digest() -> str:
     return h.hexdigest()
 
 
-def _key(project: str, runtime: str, tree: dict, tier: dict, shape: str) -> str:
+def _key(project: str, runtime: str, tree: dict, tier: dict, shape: str, setup=None) -> str:
     """Keyed as a tier's pass is (the tree, the tier as declared), plus the runtime's key for what the command runs under
     (its profile with the run's own paths taken out, the binary) and the platform's code that reads it."""
-    blob = [KEY_FORMAT, project, runtime, sorted(tree.items()), tier, shape, _code_digest()]
+    blob = [KEY_FORMAT, project, runtime, sorted(tree.items()), tier, shape, setup and setup.name, _code_digest()]
     return hashlib.sha256(json.dumps(blob, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -107,7 +108,8 @@ def command(tier: dict, tmp: pathlib.Path, report: bool) -> str:
     return f"{sets} exec /bin/sh -c {shlex.quote((tier.get('run') or '').replace('{jobs}', '4'))}"
 
 
-def _tier(project: str, repo, base: str, runtime: str, tier: dict, timeout_s: int, run_command, command_key) -> dict:
+def _tier(project: str, repo, base: str, runtime: str, tier: dict, timeout_s: int, run_command, command_key,
+          setup=None) -> dict:
     name = tier.get("tier")
     row = {"tier": name, "run": tier.get("run"), "status": "unrun", "failing": [], "more": 0, "why": None}
     try:
@@ -117,12 +119,14 @@ def _tier(project: str, repo, base: str, runtime: str, tier: dict, timeout_s: in
         return row
     try:
         env = {"HUB_DELEGATE_EXPORT": str(x.path)}
+        keep = setup is None or setup.name is not None   # as the grading's (delegate_tests._grade_tier)
         try:
-            key = _key(project, runtime, x.tree, tier, command_key(runtime, x.path, env))
+            delegate_setup.ready(project, setup, x)
+            key = _key(project, runtime, x.tree, tier, command_key(runtime, x.path, env), setup)
         except Exception as e:   # the port's refusal, whatever the adapter raised: a line, never the task's end
-            row["why"] = str(e)
+            row["why"] = getattr(e, "strerror", None) or str(e)
             return row
-        if (got := _cached(project, key)) is not None:
+        if keep and (got := _cached(project, key)) is not None:
             return {**row, **got, "cached": True}
         (x.tmp / "cache" / "tier").mkdir(parents=True, exist_ok=True)
         try:
@@ -147,14 +151,15 @@ def _tier(project: str, repo, base: str, runtime: str, tier: dict, timeout_s: in
                     return row
             else:
                 row.update(_names([t for t, o in rep.items() if o in delegate.BAD]))
-        _keep(project, key, {k: row[k] for k in ("tier", "run", "status", "failing", "more", "why")})
+        if keep:
+            _keep(project, key, {k: row[k] for k in ("tier", "run", "status", "failing", "more", "why")})
         return row
     finally:
         delegate.remove(x.path)
 
 
 def baseline(project: str, repo, base: str, runtime: str, doc: dict | None = None, timeout_s: int | None = None,
-             run_command=None, command_key=None) -> dict:
+             run_command=None, command_key=None, setup=None) -> dict:
     """The base's merge tiers under the run's profile (D2): {ran, why, tiers: [{tier, run, status pass|fail|unrun,
     failing, more, why}]}. ran False: no tier could run (why says), and the preamble gives the commands alone. Never
     raises. run_command and command_key are the runtime ports' (runtime_ports), given for tests."""
@@ -182,13 +187,13 @@ def baseline(project: str, repo, base: str, runtime: str, doc: dict | None = Non
         except Exception:
             limit = DEFAULT_TIMEOUT_S
         try:
-            rows.append(_tier(project, repo, base, runtime, tier, limit, run_command, command_key))
+            rows.append(_tier(project, repo, base, runtime, tier, limit, run_command, command_key, setup))
         except Exception as e:   # a copy that couldn't be made or laid out: a line, never the task's end
             rows.append({"tier": tier.get("tier"), "run": tier.get("run"), "status": "unrun", "failing": [], "more": 0,
                          "why": _("it couldn't run here: {error}", error=e)})
     ran = [r for r in rows if r["status"] != "unrun"]
     why = None if ran else "; ".join(f"{_shown_tier(r)}: {r['why']}" for r in rows if r["why"]) or None
-    return {"ran": bool(ran), "why": why, "tiers": rows}
+    return {"ran": bool(ran), "why": why, "tiers": rows, "packages": bool(setup and setup.name)}
 
 
 # ---------- the preamble (D2.6), the agent's: fixed text in English, its data marked ----------
@@ -217,6 +222,9 @@ def preamble(project: str, paths: list[str], base: dict, conventional: bool = Fa
         out.append("<test-commands>")
         out.extend(f"{_shown_tier(r)}: {_command_text(r['run'])}" for r in rows)
         out.append("</test-commands>")
+        if base.get("packages"):
+            out.append("The packages they need are here, offline: run them as given (`uv run <command>` uses the "
+                       "environment built for this task). No package can be added.")
     if not base.get("ran"):
         # its reason is the session's (in the owner's language), not the agent's
         out.append("\nThe platform couldn't run these tests here before the task, so it can't say which failures are "

@@ -1,0 +1,11 @@
+{
+ "uv isn't installed on this machine": "這台機器沒有安裝 uv",
+ "another call has been preparing them for over {minutes} minutes": "另一個呼叫準備這些套件已經超過 {minutes} 分鐘",
+ "what was fetched can't be lent: {what}": "下載來的東西不能借給派工環境用:{what}",
+ "under {gb} GB free on the disk": "磁碟剩不到 {gb} GB",
+ "it took over {minutes} minutes": "超過 {minutes} 分鐘",
+ "`{command}` failed ({rc}): {tail}": "`{command}` 失敗({rc}):{tail}",
+ "the main branch can't be read ({why})": "讀不到主分支({why})",
+ "fetching the packages its tests need": "正在下載測試需要的套件",
+ "their environment can't be built offline: {tail}": "離線建不出這個環境:{tail}"
+}
