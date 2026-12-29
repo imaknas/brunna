@@ -272,6 +272,8 @@ When the run ends, the platform reads the export as the user, with care:
 - **What it drops, not refusing it:** a new path the base's own `.gitignore` files ignore (`__pycache__/`,
   `node_modules/`, build output). The agent now runs its tests, and these are what tests leave behind. With no ignore
   rule, a commit made from a temporary index would take them.
+  - **The temp folder's own links** (12-30): one that names a place in that same folder by its whole path is let through; pytest's
+    `tmp_path` leaves such links, and two real calls lost their whole result to them.
   - **Order:** the refusals above apply first, so a link or a dot component under an ignored folder is still refused
     and recorded. The one exception is the `paths:` check, which comes after the drop: an ignored leftover outside
     `paths:` (a cache folder at the top) is dropped and listed, not refused.

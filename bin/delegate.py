@@ -101,9 +101,16 @@ def _leaves(rel: str, target: str) -> bool:
     return joined == ".." or joined.startswith("../")
 
 
-def findings(folder) -> list[tuple[str, str]]:
-    """(the path relative to folder, its kind: git, link, layout, unread, or limit with path "")."""
+def _stays(target: str, tops: set) -> bool:
+    """Whether an absolute target is in one of tops (the folder as given and resolved), from the text alone, with no .. in it."""
+    return ".." not in target.split("/") and any(target == t or target.startswith(t + "/") for t in tops)
+
+
+def findings(folder, absolute: bool = False) -> list[tuple[str, str]]:
+    """(the path relative to folder, its kind: git, link, layout, unread, or limit with path ""). absolute: a link that names a place
+    in this same folder by its whole path stays in it (a run's temp folder, which nothing moves: pytest's tmp_path leaves some)."""
     top = os.path.realpath(folder)
+    tops = {top, os.path.abspath(folder)} if absolute else set()
     out, seen = [], 0
     stack = [("", 0)]
     while stack:
@@ -127,7 +134,8 @@ def findings(folder) -> list[tuple[str, str]]:
                 out.append((rel, "git"))
             try:
                 if e.is_symlink():
-                    if _leaves(rel, os.readlink(e.path)):
+                    to = os.readlink(e.path)
+                    if _leaves(rel, to) and not _stays(to, tops):
                         out.append((rel, "link"))
                 elif e.is_dir(follow_symlinks=False):
                     stack.append((rel, depth + 1))
@@ -148,9 +156,9 @@ def said(rel: str, kind: str) -> str:
             "limit": lambda: _("more than {n} entries", n=WALK_LIMIT)}[kind]()
 
 
-def problems(folder) -> list[str]:
+def problems(folder, absolute: bool = False) -> list[str]:
     """findings() for people; [] when there is none."""
-    return [said(rel, kind) for rel, kind in findings(folder)]
+    return [said(rel, kind) for rel, kind in findings(folder, absolute)]
 
 
 # ---------- the export ----------
@@ -342,7 +350,7 @@ def read_back(x: Export, paths: list[str], ignored) -> Result:
     """What the run changed in x (D3). ignored(paths) → the subset the base's .gitignore files ignore (the project's job,
     ignored_by). Refused whole (Refused) when findings() names anything in the export or its temp folder: a run that
     made a repo there is not read."""
-    if (bad := problems(x.path) + [_("in its temp folder: {what}", what=w) for w in problems(x.tmp)]):
+    if (bad := problems(x.path) + [_("in its temp folder: {what}", what=w) for w in problems(x.tmp, absolute=True)]):
         raise Refused(_("the run left what git could take for a repo: {what}", what="; ".join(bad[:5])))
     import runtime_ports
     rules = {n.casefold() for n in runtime_ports.rules_file_names()}

@@ -153,6 +153,26 @@ class ReadBack(Base):
                 with self.assertRaises(delegate.Refused):
                     self.read(x)
 
+    def test_the_links_a_test_runner_leaves_in_the_temp_folder(self):
+        """pytest's tmp_path names its newest folder by a whole path: in the temp folder it stays there; one that leaves it, or
+        one in the export, still refuses."""
+        for name, to, taken in (("inside", "{tmp}/pytest-0", True), ("the folder itself", "{tmp}", True),
+                                ("beside it", "{tmp}-other/x", False), ("back out", "{tmp}/../export", False), ("elsewhere", "/etc", False)):
+            with self.subTest(name):
+                x = self.export()
+                (x.tmp / "pytest-0").mkdir()
+                (x.path / "bin" / "a.py").write_text("a = 3\n")
+                os.symlink(to.format(tmp=x.tmp), x.tmp / "pytest-current")
+                if taken:
+                    self.assertIn("bin/a.py", self.read(x).taken)
+                else:
+                    with self.assertRaises(delegate.Refused):
+                        self.read(x)
+        x = self.export()
+        os.symlink(str(x.path / "bin"), x.path / "bin" / "l")
+        with self.assertRaises(delegate.Refused):
+            self.read(x)
+
     def test_a_layout_of_files_a_link_out_or_a_deep_tree_refuses_the_whole_result(self):
         def files_layout(e):
             (e / "r").mkdir()
