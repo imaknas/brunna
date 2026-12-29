@@ -448,7 +448,8 @@ Waiting on these:
 
 ### 4. Tests (`test-waiting.md`)
 
-Built: steps 0–2 and step 4, the waiting report. Left:
+Built: steps 0–2 and step 4, the waiting report. 12-29, asked for by the owner: `quiet-times.md`, a project registers hours it has the
+machine to itself and the platform's own heavy work waits; tests a session starts by itself aren't held. Left:
 - from 2.3: `session.report` v2, lease-handover v2 (another project's request waits on it), and running a failing nightly
   test once more;
 - the Spotlight check;

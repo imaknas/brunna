@@ -895,7 +895,7 @@ def unfinished_today(dep: str, d: dict, state: dict, running: set[str], now: dat
         return False                           # run to finish
     if now < hhmm(now, d["time"]) and not (not scheduled_on(d, now.date()) and missed_day(d, now, state)):
         return True
-    if state.get(dep) == today:
+    if (state.get(dep) or "") >= today:   # later than today when it is asked about a day a quiet time held (owed_turn)
         return False
     if run_lasting(d, tidy):   # held up by what doesn't pass today, or waits for the tidy-up itself: it holds nobody
         return False
@@ -993,6 +993,8 @@ def adopt_state(job: dict, state: dict) -> None:
             a, b = state.pop(f"{was}.attempts") or {}, state.get(f"{name}.attempts") or {}
             if (a.get("date") or "", a.get("count", 0)) > (b.get("date") or "", b.get("count", 0)):
                 state[f"{name}.attempts"] = a
+        if f"{was}.owed" in state:
+            state[f"{name}.owed"] = max(state.get(f"{name}.owed") or "", state.pop(f"{was}.owed") or "")
         try:
             failing = failing_jobs()
             if was in failing:
@@ -1148,10 +1150,69 @@ def run_started(job: dict) -> None:
         log(f"what '{job.get('name')}' may cost could not be told: {e!r}")
 
 
+def quiet_holds(job: dict) -> dict | None:
+    """Another project's quiet time a heavy job waits for (docs/design/quiet-times.md): asked now, not at the tick's start, which an
+    earlier job's run may have left minutes behind."""
+    if job.get("heavy") is not True:
+        return None
+    import quiet
+    return quiet.hold(job.get("project"), quiet.JOB_S)
+
+
+def dep_name(dep: str, by_name: dict[str, dict]) -> str:
+    """An after: entry as the job is called now (its old name during a switch-over, the platform's other spelling)."""
+    if dep in by_name or dep in ALIAS:
+        return dep if dep in by_name else ALIAS[dep]
+    proj, _sep, short = dep.partition("/")
+    return f"{hubconf.hub_project()}/{short}" if proj in names.all("project") else dep
+
+
+def quiet_keeps(job: dict, by_name: dict[str, dict], state: dict, running: set[str], now: datetime.datetime, today: str,
+                seen: frozenset = frozenset()) -> bool:
+    """Whether a quiet time keeps this turn from coming: the job's own, or that of an unfinished job it comes after, through others."""
+    if quiet_holds(job):
+        return True
+    seen |= {job["name"]}
+    for dep in (dep_name(x, by_name) for x in job.get("after", [])):
+        try:
+            if dep in by_name and dep not in seen and unfinished_today(dep, by_name[dep], state, running, now, today) \
+                    and quiet_keeps(by_name[dep], by_name, state, running, now, today, seen):
+                return True
+        except Exception as e:   # as in waiting_on: a job whose due logic is broken holds nobody
+            log(f"not waiting for '{dep}': {e!r}")
+    return False
+
+
+def owed_turn(job: dict, by_name: dict[str, dict], state: dict, running: set[str], now: datetime.datetime, today: str) -> dict | None:
+    """The turn of a daily job a quiet time kept over midnight: it runs for the day it was due, by that day's own rules (what it
+    comes after must have finished for that day), so today's turn still comes. Dropped when it has run since, that day's attempts
+    are used, a whole day more has passed, or today's turn has come: that one takes its place."""
+    name, key = job["name"], f"{job['name']}.owed"
+    day = state.get(key)
+    if day == today or name in running or not job.get("enabled", True):
+        return None
+    attempts = state.get(f"{name}.attempts", {})
+    tried = attempts.get("count", 0) if attempts.get("date") == day else 0
+    most = job.get("max_attempts_per_day")
+    superseded = "time" not in job or scheduled_on(job, now.date()) and is_due(job, state, now, today)
+    if not isinstance(day, str) or day > today or (state.get(name) or "") >= day or (most is not None and tried >= most) \
+            or day < (now.date() - datetime.timedelta(days=1)).isoformat() or superseded:
+        if superseded:
+            log(f"job '{name}': the run of {day} a quiet time held is dropped, today's has come")
+        del state[key]
+        return None
+    then = datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time(23, 59, 59))
+    if waiting_on(job, by_name, state, running, then, day) or quiet_holds(job) or run_waits(job):
+        return None
+    return {"batch": None, "tried": tried, "day": day}
+
+
 def turn(job: dict, by_name: dict[str, dict], state: dict, running: set[str], now: datetime.datetime,
          today: str) -> dict | None:
     """Whether this job runs now: {batch, tried} (an event job's events; the attempts it has had today), else None."""
     name = job["name"]
+    if f"{name}.owed" in state and (due := owed_turn(job, by_name, state, running, now, today)):
+        return due
     if "trigger" in job:
         first_sight(job, state)
     if not job.get("enabled", True) or not runs_today(job, now, state) or name in running:
@@ -1162,15 +1223,22 @@ def turn(job: dict, by_name: dict[str, dict], state: dict, running: set[str], no
             return None
     elif not is_due(job, state, now, today):
         return None
-    if dep := waiting_on(job, by_name, state, running, now, today):
-        log(f"job '{name}' waiting for '{dep}' (after:)")
-        return None
-    if run_waits(job):
-        return None
     attempts = state.get(f"{name}.attempts", {})
     tried = attempts.get("count", 0) if attempts.get("date") == today else 0
     if job.get("max_attempts_per_day") is not None and tried >= job["max_attempts_per_day"]:
         return None
+    if "time" in job and quiet_keeps(job, by_name, state, running, now, today):
+        state[f"{name}.owed"] = today   # should midnight pass first
+    if dep := waiting_on(job, by_name, state, running, now, today):
+        log(f"job '{name}' waiting for '{dep}' (after:)")
+        return None
+    if held := quiet_holds(job):
+        import quiet
+        log(f"job '{name}' waits: {held['project']} has the machine to itself until {quiet.clock(held['end'])}")
+        return None
+    if run_waits(job):
+        return None
+    state.pop(f"{name}.owed", None)   # its turn has come today
     return {"batch": batch, "tried": tried}
 
 
@@ -1230,7 +1298,7 @@ def tick() -> None:
     # jobs just switched from schedule.yaml to the registry: move their state over from the old name, or they'd rerun
     # today (after reconcile: the old name's background run may have just finished and its result only now merged)
     for new, old in info["renames"].items():
-        for suffix in ("", ".attempts", ".last_ok", ".last_ok_at", ".event_seq"):
+        for suffix in ("", ".attempts", ".owed", ".last_ok", ".last_ok_at", ".event_seq"):
             if old + suffix in state and new + suffix not in state:
                 state[new + suffix] = state[old + suffix]
         if old in running:
@@ -1258,13 +1326,14 @@ def tick() -> None:
             continue
         if due is None:
             continue
-        state[f"{name}.attempts"] = {"date": today, "count": due["tried"] + 1}
+        day = due.get("day", today)
+        state[f"{name}.attempts"] = {"date": day, "count": due["tried"] + 1}
         # save before running: if the scheduler is killed mid-job (reboot, OOM), the attempt is already
         # recorded, so max_attempts_per_day can hold.
         save_state(state)
         heartbeat()
         try:
-            run_job(job, due["batch"], state, running, now, today)
+            run_job(job, due["batch"], state, running, now, day)
         except StateNotSaved:
             raise
         except Exception as e:   # a run that couldn't be started or logged is this job's failure, not the tick's

@@ -399,6 +399,14 @@ def mismatch_html(found: list[dict]) -> str:
             f"<th>{_('Work')}</th><th>{_('Project')}</th><th>{_('Asked for')}</th><th>{_('Answered by')}</th></tr>{body}</table></div>")
 
 
+def quiet_html() -> str:
+    """The quiet times that run or come (docs/design/quiet-times.md); nothing when there is none."""
+    import quiet
+    now = datetime.datetime.now().timestamp()
+    rows = "".join(f"<li>{'▶ ' if t['start'] <= now else ''}{esc(quiet.said(t))}</li>" for t in quiet.coming(now))
+    return f"<h2>{esc(_('Quiet times: other projects wait with their tests'))}</h2><ul>{rows}</ul>" if rows else ""
+
+
 def waiting_html() -> str:
     """The newest waiting report (bin/test-waiting-report.py, test-waiting.md B7): per project, how long agents waited on
     tests, how much of it the owner sat through, and the runner's time to a merge's result and its hits. Nothing before
@@ -815,7 +823,7 @@ def main() -> None:
     hosts, hosts_html = session_hosts_html(looked)
     usage_html = model_usage_html(now)
     try:
-        waiting = waiting_html()
+        waiting = quiet_html() + waiting_html()
     except Exception as e:  # a broken report does not affect the rest of the page
         waiting = f"<div class=sub>{_('Waiting report failed: {e}', e=esc(repr(e)))}</div>"
     try:

@@ -84,5 +84,6 @@
  "The scheduler's state can't be saved ({error}); nothing was changed": "排程器的狀態存不了({error});什麼都沒改",
  "today's schedule won't run it again": "今天的排程不會再跑它",
  "its schedule goes on: every {minutes} min": "排程照常:每 {minutes} 分鐘一次",
- "{name}: its run could not be recorded ({error!r})": "{name}:這次執行記不進紀錄({error!r})"
+ "{name}: its run could not be recorded ({error!r})": "{name}:這次執行記不進紀錄({error!r})",
+ "{name} is heavy work, so nothing was started: {why}. Run it afterwards; its scheduled run stays": "{name} 是吃重的工作,所以沒有啟動:{why}。請等結束後再執行;原本排定的那次照跑"
 }

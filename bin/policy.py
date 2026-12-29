@@ -896,7 +896,7 @@ MAIL_SUBCOMMANDS = ("send", "inbox", "show", "ack", "done", "thread", "open-ques
 # todo: the project's own to-dos, closed through its memory note (bin/todo.py)
 # runs: when the project's own scheduled jobs ran and what they printed (bin/job_runs.py)
 # who: which projects likely know about a question, and this project's card (bin/who.py, docs/design/who-to-ask.md)
-SESSION_SUBCOMMANDS = (*MAIL_SUBCOMMANDS, "pass", "manifest", "who", "rules", "todo", "runs", "merge-branch", "test", "cap-run", "complete", "agent", "pdf", "push",
+SESSION_SUBCOMMANDS = (*MAIL_SUBCOMMANDS, "pass", "manifest", "who", "rules", "todo", "runs", "quiet", "merge-branch", "test", "cap-run", "complete", "agent", "pdf", "push",
                        "service run")   # a service's CLI (docs/design/service-ecosystem.md, step 5); add/remove stay the owner's
 
 

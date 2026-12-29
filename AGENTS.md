@@ -100,6 +100,8 @@ brunna is meant for anyone, with any coding agent, any LLM, any key.
   as a manifest.update is merged onto it: read from the registry file, never another project's; `hubbus
   cmd_manifest`), `brunna runs [<job>]` (when the folder's project's own scheduled jobs last ran, how each ended and what it
   printed: the scheduler records each run, `bin/job_runs.py`; a sandboxed project's as a view in its folder),
+  `brunna quiet` (hours a project has the machine to itself: other projects' merges, `brunna test`, heavy jobs and new
+  branch calls wait them out; `bin/quiet.py`, docs/design/quiet-times.md),
   `brunna merge-branch`, `brunna cap-run`, `brunna complete`,
   `brunna agent` (a project's declared confined agent call, docs/design/project-agent-calls.md, or one that gives back a tested,
   reviewed branch, `bin/delegate_chain.py`, docs/design/delegated-branches.md), `brunna pdf` (a

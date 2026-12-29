@@ -42,11 +42,11 @@
  "merge-branch: a question for the owner isn't sent from a merge any more; nothing was merged. Ask it first with `brunna send --to {alias} --type question --text \"…\" --context \"…\"` (it is checked while you are there to fix it), then merge without --question. What the owner should only read goes on the review list (`brunna send --to {alias} --type review`); --note is read by no one as a question": "merge-branch:合併時不再寄問題給 {owner};什麼都沒合併。先用 `brunna send --to {alias} --type question --text \"…\" --context \"…\"` 問(你還在時就會檢查,可以當場改),再不帶 --question 合併。只要 {owner} 看的放審閱清單(`brunna send --to {alias} --type review`);--note 不會被當成問題來讀",
  "{n} {n:commit|commits} made on {branch} while the tests ran {n:was|were} not merged: run this again to merge {n:it|them}": "測試期間在 {branch} 上新增的 {n} 個 commit 沒有合併進去:再跑一次即可合併",
  "merge-branch: another merge of this project is running; waiting for it. Change nothing in this worktree meanwhile: the rebase works on it": "merge-branch:這個專案正在跑另一個合併，先等它。等的時候不要改這個 worktree 的任何東西:rebase 就在這裡做",
- "this worktree changed while the merge waited for another one: {files}; commit them (or discard them) and run again, and change nothing here until it has finished": "等另一個合併的時候，這個 worktree 被改了:{files};把它們 commit(或丟掉)再跑一次，跑完之前不要再改這裡",
- "the branch moved while the merge waited for another one; run it again": "等另一個合併的時候，這個 branch 動了;再跑一次",
  "git couldn't rebase onto {base}: {output}": "git 沒辦法 rebase 到 {base}:{output}",
  "merge-branch: {path} is a link; nothing was merged": "merge-branch:{path} 是連結;什麼都沒合併",
  "run by the platform's land": "由平台的 land 執行",
  "the platform's land refused it:\n{output}": "平台的 land 拒絕了:\n{output}",
- "the registry's branch is {branch}, but this merge rebased onto {base}": "registry 的分支是 {branch},但這次 merge 是 rebase 到 {base}"
+ "the registry's branch is {branch}, but this merge rebased onto {base}": "registry 的分支是 {branch},但這次 merge 是 rebase 到 {base}",
+ "this worktree changed while the merge waited: {files}; commit them (or discard them) and run again, and change nothing here until it has finished": "合併等待期間,這個 worktree 有改動:{files};請 commit(或捨棄)後再跑一次,而且完成之前不要再動這裡",
+ "the branch moved while the merge waited; run it again": "合併等待期間分支多了新的 commit;請再跑一次"
 }

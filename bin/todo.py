@@ -51,11 +51,16 @@ def closing(text: str, why: str, at: str) -> str:
     return f"- [todo-done {todo_id(text)} {at}] {' '.join(text.split())} → {' '.join(why.split())}\n"
 
 
-def project() -> str | None:
+def mailbox():
+    """bin/hubbus as a module (it has no .py name to import by)."""
     loader = importlib.machinery.SourceFileLoader("hubbus_todo", str(BIN / "hubbus"))
     m = importlib.util.module_from_spec(importlib.util.spec_from_loader("hubbus_todo", loader))
     loader.exec_module(m)
-    return m.project_of(pathlib.Path(os.getcwd()))
+    return m
+
+
+def project() -> str | None:
+    return mailbox().project_of(pathlib.Path(os.getcwd()))
 
 
 def open_items(base) -> list[acts_md.Line] | None:

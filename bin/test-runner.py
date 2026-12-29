@@ -607,11 +607,12 @@ def tier_limit(when: str) -> int:
 
 
 def run_tier(tier: dict, tree: pathlib.Path, env: dict, slots: Slots, log, cache: pathlib.Path | None = None,
-             facts: dict[str, str] | None = None, limit: float = TIMEOUT) -> bool:
+             facts: dict[str, str] | None = None, limit: float = TIMEOUT, most: int | None = None) -> bool:
+    """most: no more worker slots than this."""
     decl = tier.get("jobs") or {}
     parallel = "{jobs}" in tier["run"] or decl.get("env")
     cpus = os.cpu_count() or 4
-    n = slots.take(min(decl.get("max") or cpus, cpus) if parallel else 1)
+    n = slots.take(min(decl.get("max") or cpus, cpus, most or cpus) if parallel else 1)
     try:
         env = dict(env)
         if cache:   # the tier's own folder that outlives the run: scheduling data only (e.g. how long each module took)
@@ -656,6 +657,26 @@ def note(runlog: tiers.RunLog, measured: dict, project: str, tier: str, result: 
                       total=round(time.monotonic() - started, 1))
 
 
+def quiet_first(name: str, doc: dict, a) -> None:
+    """Another project's quiet time (docs/design/quiet-times.md) is waited out here, before anything is exported, so what is tested is what
+    is there afterwards. Not the commit gate (it tests what is staged, with one worker), nor a run whose starter has waited: a
+    merge, the git broker's, the scheduler's nightly run, and the copy of this runner inside the sandbox."""
+    if a.index or a.project and a.rev or caller(a) in CALLERS or names.env("TEST_WRAPPED") \
+            or a.when == "nightly" and names.env("JOB"):
+        return
+    import quiet
+    quiet.wait(name, quiet.usual(run_records(name, doc)), f"{names.current('cli')} test")
+
+
+def run_records(name: str, doc: dict) -> list[dict]:
+    """The project's run log, from its main checkout's folder: a measurement, none when it can't be read."""
+    try:
+        ws = hubconf.workspace(name)
+        return tiers.RunLog(ws / ".git", at=policy.platform_dir(ws, {**doc, "name": name}, ws / ".git")).records()
+    except (OSError, AttributeError, TypeError, ValueError):
+        return []
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog=f"{names.current('cli')} test")
     ap.add_argument("--tier", action="append", default=[])
@@ -687,6 +708,7 @@ def main(argv: list[str]) -> int:
             raise SetupError(_("this folder isn't {project}'s; nothing was run", project=a.project))
         if claimed:
             name = claimed[0]
+            quiet_first(*claimed, a)
             inner = isolation.run_as_project(*claimed, [*hubconf.launch(BIN / "test-runner.py"), *argv],
                                              names.env_names("TEST_WRAPPED")[1])
             if inner:
@@ -697,6 +719,9 @@ def main(argv: list[str]) -> int:
         top, git_dir, common = repo_dirs(cwd)
         main_dir = common.parent if common.name == ".git" else top
         name, doc = same_project(claimed, project_of(main_dir), top, common)
+        if not claimed:
+            quiet_first(name, doc, a)
+        started = time.monotonic()
         run = pathlib.Path(tempfile.mkdtemp(prefix="run.", dir=runs_dir(main_dir, common)))
     except isolation.SandboxRefused as e:
         print(refused(name, e), file=sys.stderr)
@@ -748,6 +773,8 @@ def main(argv: list[str]) -> int:
         measured = {"run": f"{stamp}-{os.getpid()}", "moment": a.when, "caller": caller(a),
                     "source": "rev" if a.rev else "index" if a.index else "worktree", "tree": tree_id[:12]}
         slots = Slots(hubconf.test_slots())
+        import quiet
+        most = 1 if a.index and quiet.hold(name) else None
         built = None
         for project, tier in chosen:
             k = tiers.key(tree_id, tier, values, identity)
@@ -765,7 +792,7 @@ def main(argv: list[str]) -> int:
                         built = environment(tree, run, {**env, **extra}, log)
                     ok = run_tier(tier, tree, built, slots, log,
                                   shared / "tier-cache" / f"{project}-{tier['tier']}",
-                                  {"TIER_TREE": tree_id, "TEST_CALLER": measured["caller"]}, tier_limit(a.when))
+                                  {"TIER_TREE": tree_id, "TEST_CALLER": measured["caller"]}, tier_limit(a.when), most)
                 except SetupError as e:
                     log.write(f"{e}\n".encode())
                     ok = False

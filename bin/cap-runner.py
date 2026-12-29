@@ -116,7 +116,7 @@ MAX_REQ = 512 * 1024      # a model call's prompt can be long; a cap request is 
 STALE_S = 600
 # platform modules this file imports inside functions: imported at start (code_watch.preload; docs/design/service-code.md
 # D4)
-PRELOAD = ("pdf_renderer", "policy", "proc_tree", "project_git", "question_check", "registry", "seatbelt", "service_index",
+PRELOAD = ("pdf_renderer", "policy", "proc_tree", "project_git", "question_check", "quiet", "registry", "seatbelt", "service_index",
            "installed_services", "service_manifest", "isolation", "landlock", "delegate_chain", "delegate_fix",
            "delegate_show", "llm")
 KEEP_S = 7 * 86400
@@ -617,6 +617,7 @@ class Runner:
         self.branch_minutes = Minutes(branch=True)
         self.leaving = False   # this service is about to restart on new code: no new chain (main sets it)
         self.served: dict[tuple[str, str], float] = {}   # (pool, project) → when its last job started
+        self.quieted: dict[tuple[str, str], dict] = {}   # (project, job id) → the quiet time it waits for
         self.threads: list = []    # questions being checked (answer_question)
         self.qbusy: set = set()    # projects with a question being checked: one at a time each
 
@@ -872,6 +873,7 @@ class Runner:
         each = {"branch": int(hubconf.get("agents.branch_per_project", 2))}   # else one per project per pool
         busy = [(j.pool, j.project) for j in self.running]
         held = any(j.pool == "branch" for j in self.queue) and self.holds_chains()
+        self.quieted = {(j.project, j.id): t for j in self.queue if j.pool == "branch" and not j.stopping and (t := self.quiet(j))}
         # within a pool, the project served least recently first; then the order they came in
         order = sorted(enumerate(self.queue), key=lambda e: (self.served.get((e[1].pool, e[1].project), 0.0), e[0]))
         for _i, job in order:
@@ -881,7 +883,8 @@ class Runner:
                 continue
             if sum(1 for j in self.running if j.pool == job.pool) >= limits[job.pool]:
                 continue
-            if busy.count((job.pool, job.project)) >= each.get(job.pool, 1) or (job.pool == "branch" and held):
+            if busy.count((job.pool, job.project)) >= each.get(job.pool, 1) or (job.pool == "branch" and held) \
+                    or (job.project, job.id) in self.quieted:
                 continue
             self.queue.remove(job)
             busy.append((job.pool, job.project))
@@ -889,10 +892,17 @@ class Runner:
             self.start(job)
         self.say_waits([job for _i, job in order if job in self.queue], held)
 
+    @staticmethod
+    def quiet(job: Job) -> dict | None:
+        """The other project's quiet time a branch call that hasn't begun waits for (docs/design/quiet-times.md)."""
+        import delegate_chain
+        import quiet
+        return None if job.chain is not None and delegate_chain.ran_s(job.chain) else quiet.hold(job.project, quiet.BRANCH_S)
+
     def say_waits(self, order: list[Job], held: bool) -> None:
         """Each queued job's state says what it waits for, written when that changes (W2): ahead (its project's jobs of the
         same pool that start before it), own (its project's that run), others (how many of other projects run or start
-        before it: a number, never which), held (this service restarts first)."""
+        before it: a number, never which), held (this service restarts first), quiet (another project's quiet time, in words)."""
         for i, job in enumerate(order):
             before = [j for j in order[:i] if j.pool == job.pool]
             running = [j for j in self.running if j.pool == job.pool]
@@ -900,6 +910,9 @@ class Runner:
                     "own": [j.id for j in running if j.project == job.project],
                     "others": sum(j.project != job.project for j in (*before, *running)),
                     "held": job.pool == "branch" and held}
+            if (t := self.quieted.get((job.project, job.id))):
+                import quiet
+                now_["quiet"] = quiet.said(t)
             if now_ != job.waits:
                 job.waits = now_
                 try:

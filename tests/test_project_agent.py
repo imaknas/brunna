@@ -23,6 +23,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -884,6 +885,22 @@ class Branch(Runner):
         r.poll()
         r.start_ready()
         self.assertEqual((self.state_of("i4")["ahead"], self.state_of("i4")["own"]), (0, ["i2", "i3"]))
+
+    def test_a_quiet_time_keeps_a_new_one_queued(self):
+        """Another project's (docs/design/quiet-times.md): one a restart cut goes on, its time counting since it began."""
+        import quiet
+        held = {"id": "q1", "project": "other", "start": time.time() - 60, "end": time.time() + 600, "why": "speed"}
+        with mock.patch.object(quiet, "hold", lambda project, seconds=0, now=None: held):
+            self.ask("i1")
+            r = self.cr.Runner()
+            r.scan()
+            r.start_ready()
+            self.assertEqual((self.started, self.state_of("i1")["state"]), ([], "queued"))
+            self.assertIn("other", self.state_of("i1")["quiet"])
+            folder = self.dc.folder_of("p", "i1")
+            (folder / "state.json").write_text(json.dumps({**self.dc.load(folder), "began": time.time() - 60}))
+            r.start_ready()
+            self.assertEqual(len(self.started), 1)
 
     def test_a_stopped_chain_is_told_why_and_a_restart_keeps_the_wish(self):
         self.ask("i1")

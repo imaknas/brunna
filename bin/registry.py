@@ -130,7 +130,9 @@ schema v1 (contracts/project.v1.md has the full description):
                                   "Step 3 slice 2"). Not a security field
   jobs:      [{name, at | every | trigger, run | (kind: agent + prompt), cwd?, days?, days_of_month?, months?,
                until?, between?, background?, after?, max_attempts_per_day?, timeout?, legacy_name?, catch_up?,
-               found_exit?}]
+               found_exit?, heavy?}]
+    heavy: true: it keeps the processor busy for minutes, so another project's quiet time holds it back until that is over
+      (docs/design/quiet-times.md)
     found_exit: true (a scheduled command job of the platform or a module only): the job is a check that sends what
       it finds itself (alert.once); its exit alert.FOUND (4) means it ran and what it found was delivered, a completed
       run for the scheduler, not a failure (docs/design/alert-routing.md step 3). Any other job's 4 is a failure
@@ -276,7 +278,7 @@ HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
 RESERVED_LOCAL_PORTS = (47615, 18790)   # credentials.CALLBACK_PORT, status_key.PORT: no service may listen there (tests check they agree)
 JOB = {"name", "at", "every", "trigger", "run", "kind", "prompt", "cwd", "days", "days_of_month", "months", "until",
        "between", "background", "after", "before", "max_attempts_per_day", "timeout", "legacy_name", "allow",
-       "connectors", "catch_up", "mail", "tier", "credentials", "found_exit"}
+       "connectors", "catch_up", "mail", "tier", "credentials", "found_exit", "heavy"}
 TRIGGER = {"events", "projects", "sources", "where", "debounce"}
 # the mailbox's own work and bookkeeping (inbox records, delivery and closing written by dispatch, which relays others'
 # letters without a chain): no event job reacts to them (event-jobs.md 3.5)
@@ -1467,6 +1469,8 @@ def validate_runs(doc: dict, stem: str, d: dict) -> list[str]:
             errs.append(_("job {name}: tier is for an agent job with an allow: list (a run without one loads the "
                           "project's saved settings, which can change how it is paid for), one of {tiers}", name=n,
                           tiers=", ".join(TIERS)))
+        if "heavy" in job and not isinstance(job["heavy"], bool):
+            errs.append(_("job {name}: heavy must be true/false", name=n))
         if "connectors" in job and not isinstance(job["connectors"], bool):
             errs.append(_("job {name}: connectors must be true/false", name=n))
         if job.get("connectors") is True and not job.get("allow"):
@@ -2410,7 +2414,7 @@ def nightly_test_jobs(index: dict, taken: set[str]) -> list[dict]:
         py, script = hubconf.launch(hubconf.ROOT / "bin" / "test-runner.py")
         argv = [py, "-I", "-B", script, "--when", "nightly", "--force", "--rev", "HEAD"]
         cmd = f"cd {shlex.quote(str(cwd))} && {shlex.join(argv)}"
-        out.append({"name": full, "command": cmd, "project": name, "time": NIGHTLY_AT, "background": True,
+        out.append({"name": full, "command": cmd, "project": name, "time": NIGHTLY_AT, "background": True, "heavy": True,
                     "timeout_minutes": 180, "max_attempts_per_day": 1, **({"after": [out[-1]["name"]]} if out else {})})
     return out
 
@@ -2475,7 +2479,7 @@ def scheduler_jobs(index: dict, legacy_names: set[str]) -> tuple[list[dict], lis
         for src, dst in (("days", "days_of_week"), ("days_of_month", "days_of_month"), ("months", "months"),
                          ("until", "end_date"), ("between", "between"), ("background", "background"),
                          ("max_attempts_per_day", "max_attempts_per_day"), ("catch_up", "catch_up"),
-                         ("found_exit", "found_exit")):
+                         ("found_exit", "found_exit"), ("heavy", "heavy")):
             if src in job and (src != "found_exit" or platform_doc(doc, name)):
                 j[dst] = job[src]
         if "trigger" in job:

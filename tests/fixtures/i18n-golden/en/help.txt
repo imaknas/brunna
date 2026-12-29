@@ -159,6 +159,9 @@ for project sessions (these are what the rules files name; the permission rules 
   brunna runs [<job>] [--back N]
                         when this folder's project's scheduled jobs last ran, how each run ended and what it printed
                         (= bin/job_runs.py)
+  brunna quiet [add --from T (--to T | --for 2h) --why "…" | end <id>]
+                        the times a project has the machine to itself: other projects' merges, tests, heavy jobs and
+                        branch calls wait them out (= bin/quiet.py; docs/design/quiet-times.md)
   brunna merge-branch …    = bin/merge-branch (the merge gate for parallel sessions)
   brunna test [--tier T] [--when M] [--force] [--rev R | --index]
                         = bin/test-runner.py: the project's declared test tiers in an exported tree, a recorded pass

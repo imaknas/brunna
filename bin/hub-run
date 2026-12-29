@@ -182,6 +182,8 @@ def queue_line(st: dict) -> str:
         out.append(_("{n} of other projects running or before it (a platform-wide limit)", n=st["others"]))
     if st.get("held"):
         out.append(_("the platform's run service restarts first"))
+    if st.get("quiet"):
+        out.append(str(st["quiet"]))
     return _("queued: {what}", what="; ".join(out) or _("it starts next"))
 
 

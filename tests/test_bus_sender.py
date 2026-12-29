@@ -560,6 +560,31 @@ class Outbox(Fixture):
         self.assertEqual([json.loads(r["payload"]) for r in self.rows("type='message.routed' AND ref=?", (mid,))],
                          [{"v": 1, "session": "s-box", "by": "hook"}])
 
+    def test_a_quiet_time_goes_through_the_outbox(self):
+        """docs/design/quiet-times.md: registered and ended as the outbox's project, whatever the file says; taken twice it is one."""
+        def run(*args, cwd="box"):
+            return subprocess.run([sys.executable, str(BIN / "quiet.py"), *args], cwd=self.ws[cwd], env=self.env, capture_output=True,
+                                  text=True, timeout=60)
+        r = run("add", "--from", "now", "--for", "1h", "--why", "speed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        [f] = self.outbox().iterdir()
+        body = json.loads(f.read_text())
+        kept = self.tmp / "state" / "shared" / "quiet.json"
+        self.assertFalse(kept.exists())
+        self.dispatch()
+        self.drop({**body, "project": "open"})
+        self.dispatch()
+        self.assertEqual([t["project"] for t in json.loads(kept.read_text())["times"]], ["box"])
+        self.assertIn("speed", run(cwd="open").stdout)
+        self.assertEqual(run("end", body["id"], cwd="open").returncode, 1)
+        self.assertEqual(self.refusals(), [])
+        self.drop({**body, "id": "q01010000-00000009"})
+        self.dispatch()
+        self.assertIn("overlaps", self.refusals()[0])
+        self.assertEqual(run("end", body["id"]).returncode, 0)
+        self.dispatch()
+        self.assertNotIn("speed", run(cwd="open").stdout)
+
     def a_record_to(self, m, c, project="box"):
         m.publish(c, "rec:acts:box:r1", "record", "open", project, None, {"record": {
             "ph": "0.6", "ext": "acts/0.6", "id": "r1", "type": "settled", "project": project, "key": "k1"}})

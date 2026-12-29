@@ -12,3 +12,8 @@
 - A project with no declared tests has none run at merge. Declaring them is a registry change (a manifest.update,
   `brunna rules registry`): `tests: [{tier, run, when, paths?, jobs?}]`, `code`, `inputs`
   (docs/design/test-waiting.md B1 in brunna).
+- **Quiet times**: another project may have the machine to itself for some hours (a speed measurement, a release); `brunna quiet`
+  shows them. The platform's own merges, `brunna test` and branch calls wait by themselves and say until when (run them
+  in the background then); tests or builds you start yourself don't, so look first, and inside one run nothing heavier
+  than one small test file. When this project needs the machine quiet, register it instead of writing letters:
+  `brunna quiet add --from "2026-01-31 21:45" --to 23:30 --why "…"`; `brunna quiet end <id>` gives the rest back.

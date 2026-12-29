@@ -137,6 +137,9 @@ owner(你本人;不是專案 session 的指令):
                         這個資料夾的專案還沒做完的待辦;done 結掉它自己的(= bin/todo.py)
   brunna runs [<job>] [--back N]
                         這個資料夾的專案,它的排程上次何時跑、每次結果如何、印了什麼(= bin/job_runs.py)
+  brunna quiet [add --from T (--to T | --for 2h) --why "…" | end <id>]
+                        專案獨用這台機器的時段:其他專案的合併、測試、吃重的排程工作和派工會等到結束
+                        (= bin/quiet.py;docs/design/quiet-times.md)
   brunna merge-branch …    = bin/merge-branch(平行 session 的合併閘門)
   brunna test [--tier T] [--when M] [--force] [--rev R | --index]
                         = bin/test-runner.py:在匯出的 tree 跑專案宣告的測試層,記錄過的通過直接沿用

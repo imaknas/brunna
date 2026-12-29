@@ -3684,6 +3684,9 @@ def take(c, proj: str, entry, live=None) -> None:
         inside = ws is not None and (cwd == ws or ws in cwd.parents)
         record_presence(c, entry["session"], proj, cwd if inside else ws, mcp_runtime(entry.get("runtime")),
                         entry["via"])
+    elif op == "quiet":   # a quiet time registered or ended (docs/design/quiet-times.md), as this project
+        import quiet
+        quiet.apply(proj, entry)
     else:
         refuse(_("hubbus: unknown outbox operation {op!r}", op=op))
 

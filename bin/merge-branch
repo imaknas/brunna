@@ -59,6 +59,7 @@ import commit_title  # noqa: E402
 import hubconf  # noqa: E402
 import memory_paths  # noqa: E402
 import names  # noqa: E402
+import quiet  # noqa: E402
 import prompts  # noqa: E402  the topic a refusal names (rules_hint)
 import i18n  # noqa: E402
 
@@ -154,6 +155,24 @@ def lands(info: dict, proj: str, environ, dry_run: bool) -> bool:
     return policy.git_platform({**info, "name": proj}) and bool(names.env("GIT_SOCKET", environ=environ)) and not dry_run
 
 
+def quiet_takes(proj: str, info: dict, wt: pathlib.Path, main_dir: pathlib.Path, common: pathlib.Path, span: str) -> float | None:
+    """How long this merge's tests may take, by the project's last ones; None when it runs none: nothing declared, or no code
+    changed (a rename counts by both its names, as the runner's own choice of tiers does)."""
+    import policy
+    import tiers
+    if not info.get("tests") and proj != hubconf.hub_project():
+        return None
+    diff = git(wt, "diff", "-z", "--no-renames", "--name-only", span)
+    files = [f for f in diff.stdout.split("\0") if f]
+    own = f"projects/{proj}.yaml"   # the hub's declaration is the tested tree's: a branch changing it is taken as one with tests
+    if diff.returncode == 0 and not tiers.selected(info, files, "merge") and not (proj == hubconf.hub_project() and own in files):
+        return None
+    try:
+        return quiet.usual(tiers.RunLog(common, at=policy.platform_dir(main_dir, {**info, "name": proj}, common)).records())
+    except (OSError, ValueError):
+        return quiet.USUAL_S
+
+
 def refuse(msg: str, *topics: str) -> None:
     """Stop with msg, ending with the topic of the project rules that says how it is done (default: merge)."""
     sys.exit(f"{msg}\n{prompts.rules_hint(*(topics or ('merge',)))}")
@@ -242,22 +261,33 @@ def main() -> int:
     if lock_file.parent.is_symlink():   # a folder the project writes: nothing of the owner's reached through a link
         sys.exit(_("merge-branch: {path} is a link; nothing was merged", path=lock_file.parent))
     lock_fd = os.open(lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    # another project's quiet time (docs/design/quiet-times.md) is waited out before the lock, so nobody waits on this one, and asked
+    # about again with it: one may have begun meanwhile. From there this is work that runs, its tests included
+    takes = quiet_takes(proj, info, wt, main_dir, common, f"{base}...{head0}")
     with os.fdopen(lock_fd, "r+") as lock, contextlib.ExitStack() as cleanup:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(_("merge-branch: another merge of this project is running; waiting for it. Change nothing in this "
-                    "worktree meanwhile: the rebase works on it"), flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            # the session may have gone on working while this waited: what is merged is what was checked above
+        waited = False
+        while True:
+            if takes is not None:
+                waited = quiet.wait(proj, takes, "merge-branch") or waited
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(_("merge-branch: another merge of this project is running; waiting for it. Change nothing in this "
+                        "worktree meanwhile: the rebase works on it"), flush=True)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                waited = True
+            if takes is None or not quiet.hold(proj, takes):
+                break
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        if waited:   # the session may have gone on working meanwhile: what is merged is what was checked above
             if not a.dry_run:
                 if (dirty := git(wt, "status", "--porcelain").stdout.splitlines()):
-                    return fail("rebase", _("this worktree changed while the merge waited for another one: {files}; "
+                    return fail("rebase", _("this worktree changed while the merge waited: {files}; "
                                             "commit them (or discard them) and run again, and change nothing here "
                                             "until it has finished",
                                             files=", ".join(l[3:] for l in dirty[:10])))
                 if git(wt, "rev-parse", "HEAD").stdout.strip() != head0:
-                    return fail("rebase", _("the branch moved while the merge waited for another one; run it again"))
+                    return fail("rebase", _("the branch moved while the merge waited; run it again"))
         work = wt   # where the rebase happens
         # 1b. a sandboxed project's processes change nothing in its coding agent's folder but the worktrees (its
         # sessions' denies, its services' rule; docs/design/runtime-versions.md section 7): a rebase or fast-forward

@@ -257,6 +257,12 @@ def cmd_run(name):
     if off:   # it would do nothing: said now, in the terminal, and the day's run is not used up
         print(_("{name} is off here, so nothing was started: {reason}. Its scheduled run stays", name=name, reason=off))
         return 1
+    if job.get("heavy") is True:
+        import quiet
+        if (t := quiet.hold(job.get("project"), quiet.JOB_S)):
+            print(_("{name} is heavy work, so nothing was started: {why}. Run it afterwards; its scheduled run stays", name=name,
+                    why=quiet.said(t)))
+            return 1
     env = run_env(job)
     # recorded before it starts: if the state can't be written (a tick holds it), nothing runs twice; taken back if
     # the start fails, so the day's scheduled run isn't lost
