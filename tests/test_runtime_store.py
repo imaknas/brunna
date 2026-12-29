@@ -356,6 +356,13 @@ class UpdateRuntimes(Temp):
             self.assertEqual(self.m.main(["--branch", "--runtime", "claude"]), 0)
             self.assertEqual(ran, [["b1"], ["b1"]])
             self.assertEqual(self.m.main(["--branch"]), 2)
+            recorded = []
+            with mock.patch.object(self.m.conformance, "run", lambda *a, **k: {**run(*a), "code": "older"}), \
+                    mock.patch.object(self.m.conformance, "record_digest", recorded.append):
+                self.alerts.clear()
+                self.assertTrue(self.m.branch("claude"))
+            self.assertEqual(recorded, [], "which code they ran on can't be told")
+            self.assertTrue([a for a in self.alerts if a[0] == "runtime-branch-claude" and a[1]])
 
     def test_the_branch_checks_say_and_alert_what_keeps_them_from_running(self):
         with mock.patch.object(self.m.conformance, "run", lambda r, exe, only=None: self.doc()):

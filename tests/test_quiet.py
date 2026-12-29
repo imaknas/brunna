@@ -258,6 +258,20 @@ class Jobs(unittest.TestCase):
         self.assertEqual(self.t.commands().count("echo big"), 1)
         self.assertEqual(self.t.state()["p/big"], "2026-10-30")
 
+    def test_a_catch_up_doesnt_go_ahead_of_what_it_comes_after(self):
+        """Both of one weekday only, the later one with catch_up: held over midnight, it still waits for that day's first."""
+        day = DAY.strftime("%a").lower()
+        self.job.update(days_of_week=[day])
+        after = {"name": "p/after", "time": "23:30", "command": "echo after", "after": ["p/big"], "days_of_week": [day], "catch_up": "period"}
+        tick = lambda h, m, day: self.t.tick([after, self.job], DAY.replace(hour=h, minute=m) + datetime.timedelta(days=day))  # noqa: E731
+        tick(23, 30, 0)
+        tick(0, 0, 1)
+        self.assertEqual(self.t.commands(), [])
+        self.held = None
+        for m in (15, 30, 45):
+            tick(0, m, 1)
+        self.assertEqual(self.t.commands(), ["echo big", "echo after"])
+
     def test_held_past_its_next_turn_it_runs_once(self):
         self.job["time"] = "00:15"
         self.at(0, 15)

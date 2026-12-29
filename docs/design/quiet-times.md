@@ -60,3 +60,6 @@ the rules tell sessions to look (`brunna rules tests`), and `add` says so. The s
   whatever the order of the list, and a held-over turn follows the rules of the day it was due; it survives a rename; a weekly job's
   counts for its own day. Left: a session can pass for the broker's run with `--project` and `--rev` together (it can as well start its
   tests without the platform), and a rename on main that makes a merge's files code only after the rebase isn't foreseen.
+- **Round 4 (12-29), blind, Codex (astra), the code on main.** Taken: a weekly job with a catch-up held over midnight could go ahead of
+  what it comes after. Left: a job held past the next turn of what it comes after, whose attempts are then used up, waits until its own
+  next turn.

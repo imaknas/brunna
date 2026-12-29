@@ -249,6 +249,8 @@ def _branch(runtime: str, failed_too: bool) -> str:
         return ""
     try:
         doc = conformance.run(runtime, str(cur.exe), only=gaps, named=gaps)
+        if doc.get("code", now := conformance.code_digest(runtime)) != now:   # which code each check ran on can't be told
+            raise RuntimeError(_("the platform's code changed while they ran"))
         conformance.record_digest(doc)
     except Exception as e:   # said and alerted: no branch call runs until they pass, and the owner must hear why
         line = _("{runtime}: the branch-call checks could not run: {error}", runtime=runtime, error=e)

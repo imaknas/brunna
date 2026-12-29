@@ -37,5 +37,6 @@
  "{runtime}: the branch-call checks can't be told: {error}": "{runtime}:branch 呼叫的檢查判斷不了:{error}",
  "{runtime} {version} passes its branch-call checks again": "{runtime} {version} 的 branch 呼叫檢查又通過了",
  "{runtime}: the branch-call checks could not run: {error}": "{runtime}:branch 呼叫的檢查跑不起來:{error}",
- "usage: update-runtimes.py [--first] [--runtime <name>] | --branch --runtime <name>": "用法:update-runtimes.py [--first] [--runtime <名稱>] | --branch --runtime <名稱>"
+ "usage: update-runtimes.py [--first] [--runtime <name>] | --branch --runtime <name>": "用法:update-runtimes.py [--first] [--runtime <名稱>] | --branch --runtime <名稱>",
+ "the platform's code changed while they ran": "檢查進行中,平台的程式改過了"
 }

@@ -1211,8 +1211,11 @@ def turn(job: dict, by_name: dict[str, dict], state: dict, running: set[str], no
          today: str) -> dict | None:
     """Whether this job runs now: {batch, tried} (an event job's events; the attempts it has had today), else None."""
     name = job["name"]
-    if f"{name}.owed" in state and (due := owed_turn(job, by_name, state, running, now, today)):
-        return due
+    if f"{name}.owed" in state:
+        if (due := owed_turn(job, by_name, state, running, now, today)):
+            return due
+        if state.get(f"{name}.owed", today) != today:   # still to come for its own day: not today's catch-up instead
+            return None
     if "trigger" in job:
         first_sight(job, state)
     if not job.get("enabled", True) or not runs_today(job, now, state) or name in running:
