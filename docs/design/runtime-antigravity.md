@@ -1,7 +1,7 @@
 # Antigravity CLI (`agy`) as a runtime: branch calls first
 
-Status: **built 12-29 (steps 1 to 3); no call is pinned to it.** What is left: the owner's choice whether a call is
-pinned to it (the comparison is below), and two measurements that didn't come up ("Measured with a login").
+Status: **built 12-29; the owner pinned a first call to it 12-30** (`gemini-4-carbon-high`), with Codex still the usual one. What is
+left: two measurements that didn't come up ("Measured with a login").
 
 The owner has the subscription and asked (12-29) for delegation to `agy`, next to Codex. `direction.md` has the order
 (item 4) and Google's terms: running the unmodified `agy -p` from another harness is permitted; carrying its OAuth token into
@@ -120,7 +120,7 @@ appear there and go on, but no documented interface does it; it can be added as 
 1. Measurements 1 to 7, with scripts that become the conformance checks. **Done 12-29**, but for what is marked above.
 2. The export's server, the relay, the two profiles. **Done 12-29.**
 3. `bin/runtime_antigravity.py`, its conformance file; `config check` refuses it as `runtime.default` and on any other point. **Done 12-29.**
-4. The comparison. **Done 12-29** (below). Then the owner pins a call, or none.
+4. The comparison. **Done 12-29** (below), and the owner's pin 12-30.
 
 ## The comparison (12-29)
 
@@ -132,6 +132,8 @@ per cell, so the times are single measurements and three tasks don't tell the tw
 | 1: a time limit for model calls (7 files) | right, 560 s | right, 111 s |
 | 2: a small change (3 files) | right, 130 s | right, 27 s |
 | 3: a failed recheck isn't repeated (2 files) | right, 328 s | right, 89 s |
+
+`gemini-4-carbon-high` (12-30, the same tasks and grading, one run each) was right on all three too, in 802, 388 and 524 s.
 
 Two hidden tests failed for both at first; both were the tests' own mistakes and were corrected. The login was refreshed during a run and
 the runs after it went on, which settles that measurement. Neither the review of a diff nor a long task was compared.
