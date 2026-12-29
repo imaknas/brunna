@@ -23,6 +23,7 @@ marked as such, with no URL's user name or password.
 CLI: memory_health.py sync <memdir> [<name>]           (hub-event, worktree-memory.sh, sync-all-memory.sh)
      memory_health.py not-a-checkout <name> <memdir>   (sync-all-memory.sh; nothing for a project with memory: false)
      memory_health.py alert <name>
+     memory_health.py close-gone                        (sync-all-memory.sh: the alerts of projects that left the registry)
 """
 from __future__ import annotations
 
@@ -196,6 +197,21 @@ def alert(name: str, now: datetime.datetime | None = None) -> None:
         print(f"memory_health: the alert was not sent: {err!r}", file=sys.stderr)
 
 
+def close_gone() -> None:
+    """The alerts of projects no longer in the registry, closed: nothing syncs them, so nothing else ever would. A registry
+    that can't be read, or holds nothing, says nothing about who left."""
+    import alert as alerts
+    try:
+        here = hubconf.projects()
+        for prefix in ("memory-sync:", "memory-sync-refused:", "memory-on-code-remote:") if here else ():
+            for key in alerts.open_keys(prefix):
+                if (name := key.removeprefix(prefix)) not in here:
+                    alerts.once(key, [], _("{project}: no longer in the registry, so its memory notes aren't synced", project=name),
+                                ids=[])
+    except Exception as err:
+        print(f"memory_health: the alerts of projects that are gone were not closed: {err!r}", file=sys.stderr)
+
+
 def tell_code_remotes(name: str) -> None:
     """Once for each remote (by a digest of its name; at most MAX_TOLD times, ever): alert.once, asked again, would repeat it daily, and
     nothing here makes it go away (the notes there are the owner's to take down). Under one id: one found later is told as a
@@ -242,7 +258,10 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["alert"] and len(argv) == 2:
         alert(argv[1])
         return 0
-    print("usage: memory_health.py sync <memdir> [<name>] | not-a-checkout <name> <memdir> | alert <name>", file=sys.stderr)
+    if argv == ["close-gone"]:
+        close_gone()
+        return 0
+    print("usage: memory_health.py sync <memdir> [<name>] | not-a-checkout <name> <memdir> | alert <name> | close-gone", file=sys.stderr)
     return 2
 
 

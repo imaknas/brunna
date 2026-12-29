@@ -1124,6 +1124,15 @@ class Told(Base):
         self.m.alert(name, self.at(**delta))
         return [(k, bool(p)) for k, p, _ids in self.told[self.told_before:]]
 
+    def test_a_project_that_left_the_registry_leaves_no_alert(self):
+        for key in ("memory-sync:here", "memory-sync:left", "memory-sync-refused:left"):
+            self.once(key, ["x"], "")
+        for docs, closed in (({}, []), ({"here": {}}, ["memory-sync:left", "memory-sync-refused:left"])):
+            n = len(self.told)
+            with mock.patch.object(hubconf, "projects", lambda docs=docs: docs):
+                self.assertEqual(self.m.main(["close-gone"]), 0)
+            self.assertEqual([k for k, p, _ids in self.told[n:] if not p], closed, "an empty registry says nothing")
+
     def test_a_stuck_project_is_told_at_the_next_round_and_at_every_session_start(self):
         self.m.record("proj", "x", CONFLICT, self.tmp / "m", self.t0)
         self.assertIn("pull --no-rebase", self.m.notice("proj"))

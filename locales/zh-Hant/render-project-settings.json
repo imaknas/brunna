@@ -63,7 +63,6 @@
  "; and {n} more": ";還有 {n} 項",
  "the settings file in {folder} could not be written ({why})": "{folder} 的設定檔寫不進去({why})",
  "{project}: the sandbox settings in {folder} could not be taken out ({why})": "{project}:{folder} 裡的 sandbox 設定拿不掉({why})",
- "a session opened in one of these folders has no settings of the platform's, no sandbox among them (their .git is a file or no real repo): {folders}": "在這些資料夾開的 session 沒有平台的設定,也就沒有 sandbox(它們的 .git 是檔案,或不是真的 repo):{folders}",
  "a folder it can't name: {folder}": "有它叫不出名字的資料夾:{folder}",
  "{n} {n:repo|repos} in its folder {n:has|have} no sandbox settings, as more than {most} aren't covered: a session opened there has none": "它資料夾裡有 {n} 個 repo 沒有 sandbox 設定(超過 {most} 個的不管):在那裡開的 session 沒有 sandbox",
  "{project}: would write {runtime}'s session files into {n} {n:folder|folders}": "{project}:會把 {runtime} 的 session 檔寫進 {n} 個資料夾",
@@ -91,5 +90,7 @@
  "{project}: its own {hook} is now {kept}; the platform's {hook} runs it too": "{project}:它自己的 {hook} 改名成 {kept};平台的 {hook} 也會跑它",
  "{project}: its own {hook} is back from {kept}": "{project}:它自己的 {hook} 從 {kept} 搬回來了",
  "projects no longer registered": "已不在登錄裡的專案",
- "{project}: no longer registered and its folder is gone; what was kept of its settings removed": "{project}:已經不在登錄裡，資料夾也不在了，所以為它保留的設定紀錄已移除"
+ "{project}: no longer registered and its folder is gone; what was kept of its settings removed": "{project}:已經不在登錄裡，資料夾也不在了，所以為它保留的設定紀錄已移除",
+ "{project}: a session opened in one of these folders has no settings of the platform's, no sandbox among them (their .git is a file or no real repo): {folders}": "{project}:在這些資料夾開的 session 沒有平台的設定,也就沒有 sandbox(它們的 .git 是檔案,或不是真的 repo):{folders}",
+ "{project}: the folders without the platform's settings are gone": "{project}:那些沒有平台設定的資料夾已經不在了"
 }

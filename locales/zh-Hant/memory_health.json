@@ -10,5 +10,6 @@
  "the sync in {path} fails": "{path} 的同步失敗",
  "(printed there, the project's own text: {said})": "(那裡印出來的,是專案自己的文字:{said})",
  "{project}: its memory notes (branch {branch}) are on its code remotes {remotes}, not only in the platform's memory repo. Anyone who can read that repo can read them. brunna doesn't delete anything there: take the branch down yourself if they shouldn't be there": "{project}:它的記憶筆記(branch {branch})也在它的 remote {remotes} 上,不只在平台的 memory repo。讀得到那個 repo 的人就讀得到筆記。brunna 不會刪那邊的任何東西:不該在那裡的話,請自己把那個 branch 拿掉",
- "a merge or the like is under way there, and nothing is committed or pushed until somebody finishes it: take the conflict marks out of its files (git -C '{path}' status lists them), then run {command}": "那裡有一個合併(或類似的操作)做到一半,做完之前不會 commit 也不會 push:把檔案裡的衝突標記清掉(git -C '{path}' status 會列出來),再跑 {command}"
+ "a merge or the like is under way there, and nothing is committed or pushed until somebody finishes it: take the conflict marks out of its files (git -C '{path}' status lists them), then run {command}": "那裡有一個合併(或類似的操作)做到一半,做完之前不會 commit 也不會 push:把檔案裡的衝突標記清掉(git -C '{path}' status 會列出來),再跑 {command}",
+ "{project}: no longer in the registry, so its memory notes aren't synced": "{project}:已經不在登錄裡,所以不再同步它的筆記"
 }

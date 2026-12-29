@@ -326,7 +326,7 @@ KEEP_CAP = 4 << 20   # a file bigger than this gets a second name in its folder 
 KEEP_MAX = 20        # of one folder's copies, the newest stay
 WORKTREES_MAX = 50   # worktrees whose copies are kept; those that are gone make room first
 LASTING = (".invalid.json", ".kept.json")   # what the owner hasn't dealt with, and what nothing puts back: these stay too
-BEFORE, UNTOLD = "before.json", "untold.json"
+BEFORE, UNTOLD, FOLDERS_UNTOLD = "before.json", "untold.json", "untold-folders.json"
 
 
 def saved_dir(name: str) -> pathlib.Path:
@@ -386,7 +386,7 @@ def keep_copy(name: str, doc: dict, kind: str = ".json", folder: pathlib.Path | 
             shutil.rmtree(gone[0])   # none whose worktree is gone: the file itself stays beside, under another name
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         dest = d / (hashlib.sha256(raw).hexdigest()[:16] + kind)
-        others = sorted((f for f in d.iterdir() if f.is_file() and f.name not in (dest.name, BEFORE, UNTOLD)), key=lambda f: f.stat().st_mtime)
+        others = sorted((f for f in d.iterdir() if f.is_file() and f.name not in (dest.name, BEFORE, UNTOLD, FOLDERS_UNTOLD)), key=lambda f: f.stat().st_mtime)
         waiting = [f for f in others if f.name.endswith(LASTING) and folder is None]
         if kind != ".json" and folder is None and len(waiting) >= KEEP_MAX and not dest.exists():
             raise OSError(f"{len(waiting)} copies wait for the owner")
@@ -405,9 +405,9 @@ def keep_copy(name: str, doc: dict, kind: str = ".json", folder: pathlib.Path | 
             return shown(_("nowhere: no copy could be made ({why})", why=f"{e}; {e2}"))
 
 
-def note(name: str, text: str) -> None:
+def note(name: str, text: str, where: str = UNTOLD) -> None:
     """Something the owner hears of once (tell): tried again until it has gone."""
-    f = saved_dir(name) / UNTOLD
+    f = saved_dir(name) / where
     try:
         texts = [t for t in saved_json(f).get("texts", []) if isinstance(t, str)]
         if text not in texts:
@@ -417,12 +417,13 @@ def note(name: str, text: str) -> None:
         print(shown(_("{project}: the owner could not be told about its settings file ({why})", project=name, why=e)), file=sys.stderr)
 
 
-def tell(name: str, unreadable: str | None = None, off: bool = False) -> None:
-    """The owner hears of what note() holds, once; and of a settings file that couldn't be read, with where its content
+def tell(name: str, unreadable: str | None = None, off: bool = False, folders_gone: bool = False) -> None:
+    """The owner hears of what note() holds, once (of folders without settings under a key of its own, closed when
+    folders_gone: none is left); and of a settings file that couldn't be read, with where its content
     is, until they have put back what should stay and deleted the copy. unreadable: why one that is still there can't be
     read (unapply leaves it)."""
     import alert
-    ok, f = _("{project}: its agent settings file is in order", project=name), saved_dir(name) / UNTOLD
+    ok = _("{project}: its agent settings file is in order", project=name)
     problems = [_("{project}: its agent settings file couldn't be read (e.g. it wasn't valid JSON), so the sandbox settings "
                   "replaced it. What was in it is in {file}: put back what should stay, then delete that file", project=name, file=c)
                 for c in sorted(saved_dir(name).glob("*.invalid.json"))]
@@ -435,11 +436,14 @@ def tell(name: str, unreadable: str | None = None, off: bool = False) -> None:
         key = f"project-settings:{name}"
         if problems or alert.open_keys(key):
             alert.once(key, problems, ok, ids=ids)
-        key, texts = f"project-settings-kept:{name}", saved_json(f).get("texts", [])
-        if texts and alert.once(key, texts, ok, ids=[hashlib.sha256(shown(t).encode()).hexdigest()[:12] for t in texts]):
-            f.unlink()
-        if off and not texts and alert.open_keys(key):
-            alert.once(key, [], ok, ids=[])
+        gone = _("{project}: the folders without the platform's settings are gone", project=name)
+        for f, key, over, said in ((saved_dir(name) / UNTOLD, f"project-settings-kept:{name}", off, ok),
+                                   (saved_dir(name) / FOLDERS_UNTOLD, f"project-settings-folders:{name}", off or folders_gone, gone)):
+            texts = saved_json(f).get("texts", [])
+            if texts and alert.once(key, texts, said, ids=[hashlib.sha256(shown(t).encode()).hexdigest()[:12] for t in texts]):
+                f.unlink()
+            if over and not texts and key in alert.open_keys(key):
+                alert.once(key, [], said, ids=[])
     except Exception as e:   # noqa: BLE001 (the sandbox is written; the next run tries again)
         print(shown(_("{project}: the owner could not be told about its settings file ({why})", project=name, why=e)), file=sys.stderr)
 
@@ -630,7 +634,7 @@ def write_project(name: str, doc: dict, index: dict, report: bool) -> list[str]:
         coming(name, None)
     theirs = foreign(ws, name, doc)
     new = tell_once(name, doc, theirs, unseen, bare, hidden)
-    tell(name)
+    tell(name, folders_gone=not known(name, doc)["others"])
     drift += foreign_drift(theirs) + [x for x in hidden if x in new]   # a folder that is too big is, every time: told, then no failure
     return [shown(d) for d in drift]
 
@@ -887,9 +891,10 @@ def tell_once(name: str, doc: dict, theirs: list[str], repos: list[str], bare: l
     lines = [line(t, 400) for t in new]
     if repos:
         lines.append(_("a session opened in one of these repos in its folder has the sandbox settings from now on: {folders}", folders=line(", ".join(line(x, 120) for x in repos), 600)))
-    if bare:
-        lines.append(_("a session opened in one of these folders has no settings of the platform's, no sandbox among them (their .git "
-                       "is a file or no real repo): {folders}", folders=line(", ".join(line(x, 120) for x in bare), 600)))
+    if bare:   # its own notice: unlike the rest, it is over once the folders are gone (tell)
+        note(name, _("{project}: a session opened in one of these folders has no settings of the platform's, no sandbox among them "
+                     "(their .git is a file or no real repo): {folders}", project=name,
+                     folders=line(", ".join(line(x, 120) for x in bare), 600)), FOLDERS_UNTOLD)
     if lines:
         more = len(lines) - TOLD_SHOWN
         note(name, _("{project}: look at this before you open a session in it: {what}", project=name,

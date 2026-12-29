@@ -322,7 +322,7 @@ class Project(Temp):
 
         def once(key, problems, ok_text, ids=None):
             self.alerts[key] = problems
-            if key.startswith("project-settings-kept"):
+            if key.startswith(("project-settings-kept", "project-settings-folders")):
                 self.told += problems
             return True
         self.told = []
@@ -512,6 +512,25 @@ class Told(Project):
         got = "\n".join(self.told)
         for what in ("disableAllHooks", "apiKeyHelper", "BASH_ENV", "sandbox.enabled", "autoAllowBashIfSandboxed", "allowAllUnixSockets"):
             self.assertIn(what, got)
+
+    def test_the_notice_of_such_a_folder_closes_once_it_is_gone(self):
+        """A package cache's marker, there for one run: its notice stood for good."""
+        key = "project-settings-folders:proj"
+        (self.ws / "cache").mkdir()
+        (self.ws / "cache" / ".git").write_text("")
+        with mock.patch.object(alert, "open_keys", lambda prefix: [k for k, p in self.alerts.items() if p and k.startswith(prefix)]):
+            self.on()
+            self.assertIn("cache", "".join(self.alerts[key]))
+            self.on()
+            self.assertTrue(self.alerts[key], "it is still there")
+            shutil.rmtree(self.ws / "cache")
+            self.on()
+            self.assertEqual(self.alerts[key], [])
+            n = len(self.told)
+            (self.ws / "cache").mkdir()
+            (self.ws / "cache" / ".git").write_text("")
+            self.on()
+            self.assertEqual(len(self.told), n, "one that comes and goes is told once")
 
     def test_a_file_that_only_looks_like_the_platforms_is_looked_at(self):
         self.on()

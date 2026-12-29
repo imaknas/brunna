@@ -85,4 +85,5 @@ health() { "$HUB/bin/py" "$HUB/bin/memory_health.py" "$@" >>"$LOG" 2>&1; }
     fi
   )
 done
+health close-gone
 exit 0
