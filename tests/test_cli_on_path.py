@@ -158,6 +158,19 @@ class WaitForIdle(Base):
                 self.assertEqual(keep, {"local.x.cap-runner"} if is_busy else set())
                 self.assertEqual(rs.waiting, ["local.x.cap-runner"] if is_busy else [])
 
+    def test_a_unit_that_is_as_wanted_waits_for_nothing(self):
+        """A record that it waits would hold back every new branch call for as long as another runs."""
+        self.active(os.getpid(), 1)
+        want, *_ = rs._desired(self.index)
+        self.assertEqual(rs.waiting, ["local.x.cap-runner"])
+        there = {"local.x.cap-runner": rs.content(want["local.x.cap-runner"][1])}
+        with mock.patch.object(rs, "installed", lambda: there):
+            _want, _problems, keep, _ = rs._desired(self.index)
+            self.assertEqual((keep, rs.waiting, rs.overdue), ({"local.x.cap-runner"}, [], []))
+            with mock.patch.object(rs, "recorded", lambda: {"local.x.cap-runner": {"loading": True}}):   # written, not loaded yet
+                rs._desired(self.index)
+                self.assertEqual(rs.waiting, ["local.x.cap-runner"])
+
     def test_busy_is_the_running_runners_own_count(self):
         dead = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
         dead.wait()

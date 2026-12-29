@@ -140,7 +140,7 @@ WAIT_MARGIN_S = 2 * 3600
 def wait_limit_s() -> int:
     return WAIT_MARGIN_S + int(hubconf.get("cap_runner.agent_max_timeout_s", 3600))
 WAITED = hubconf.STATE / "render-services-waiting.json"   # label → when its change first waited
-waiting: list[str] = []   # the last _desired()'s labels left as they are until idle (main says so)
+waiting: list[str] = []   # the last _desired()'s labels whose change is left until idle (main says so)
 overdue: list[str] = []   # the last _desired()'s labels changed although busy, after waiting wait_limit_s()
 
 
@@ -857,9 +857,12 @@ def _desired(index: dict) -> tuple[dict[str, tuple[str, dict]], list[str], set[s
                               label=label, project=name, problem=problem))
             keep.add(label)
         elif busy(name, svc):
-            if now - float(waited.get(label) or now) < wait_limit_s():
+            # nothing to change is nothing to wait for: cap-runner starts no branch call while a change of its unit waits
+            same = says(units.get(label) or {}, plist) and not (rec.get(label) or {}).get("loading")
+            if same or now - float(waited.get(label) or now) < wait_limit_s():
                 keep.add(label)
-                waiting.append(label)
+                if not same:
+                    waiting.append(label)
             else:
                 overdue.append(label)
         if svc.get("keepalive"):
