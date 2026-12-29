@@ -10,3 +10,6 @@ for _p in (_here.parent / "bin", _here):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import hubconf  # noqa: E402,F401
+import testguard  # noqa: E402
+if not testguard.guarded():   # started some other way (python -c "unittest.main(…)"): it would run on the live platform
+    testguard.reexec()

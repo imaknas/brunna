@@ -98,6 +98,9 @@ class BareRunInWorktree(unittest.TestCase):
     def test_file_as_script(self):
         self.check("tests/test_probe.py")
 
+    def test_started_from_a_line_of_code(self):
+        self.check("-c", "import unittest; unittest.main(module=None, argv=['x', 'tests.test_probe'])")
+
     def test_a_runner_s_run_is_left_alone(self):
         """bin/run-tests (TEST_RUNNER) and a guarded child set things up themselves: no second run."""
         env = names.env_set({**os.environ}, "TEST_GUARD", "1")
