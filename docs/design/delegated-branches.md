@@ -852,7 +852,9 @@ tier the login has; the reviewer is of the other family.
      notes (`TaskResult.notes`, `llm_notes` in llm.py's output).
    - **Who runs them.** While a project declares a branch call, `brunna/update-runtimes` runs whichever of them the
      checked copy lacks a pass of on the code as it is now, and records them by its digest, so a merge changing that
-     code runs them again the next night.
+     code runs them again the next night. A call made in between runs them itself first, before the base's tests, and
+     again before an agent run when another merge came meanwhile (`delegate_chain.checked`, 12-29: a merge at midday
+     refused a call that had already spent twenty minutes); one that failed on that very code still refuses.
    - **`branch-temp-git`** passes on 0.172. First, through `codex sandbox` under the exempt profile: a `.git` folder is
      made, renamed and removed in the temp folder, and each move-in probe is refused or leaves only what
      `export_problems` names (positive control: each lands under an open profile). Then a real turn whose temp folder

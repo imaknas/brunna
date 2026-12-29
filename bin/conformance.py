@@ -443,12 +443,12 @@ def digest_file(runtime: str, sha: str) -> pathlib.Path | None:
 
 def record_digest(doc: dict) -> pathlib.Path:
     """Put a run's checks (one with only=…) into its binary's digest result, the others kept, each entry stamped with the
-    code it ran on (code_digest). Raises RuntimeError, writing nothing, for a document with no digest."""
+    code it ran on (the document's: a merge may have changed it since the run began). Raises RuntimeError, writing nothing, for a document with no digest."""
     rt = doc.get("runtime")
     f = digest_file(rt, doc.get("digest"))
     if f is None:
         raise RuntimeError(_("the result names no binary digest: not recorded"))
-    code = code_digest(rt)
+    code = doc.get("code") or code_digest(rt)
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     with _results_lock(rt):
         try:

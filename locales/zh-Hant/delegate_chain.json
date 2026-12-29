@@ -19,5 +19,6 @@
  "the platform's runner restarted during this round: its commit was graded afterwards": "平台的執行服務在這一輪中途重新啟動，所以這個 commit 是之後才評分的",
  "its review can't run: {why}": "它的審查沒辦法執行：{why}",
  "they were removed while this call began": "呼叫開始時,準備好的套件剛好被清掉了",
- "the project stopped the call; what it had finished stands": "專案停掉了這次派工;已經做完的部分保留"
+ "the project stopped the call; what it had finished stands": "專案停掉了這次派工;已經做完的部分保留",
+ "the platform's code changed: {runtime}'s safety checks first": "平台的程式改過了,先重跑 {runtime} 的安全檢查"
 }

@@ -1,5 +1,4 @@
 {
- "usage: update-runtimes.py [--first] [--runtime <name>]": "用法:update-runtimes.py [--first] [--runtime <名稱>]",
  "{runtime} {version}: daily checks {verdict}": "{runtime} {version}:每日檢查 {verdict}",
  "{runtime}: your own copy {old} → {new}": "{runtime}:你自己的那份 {old} → {new}",
  "its checks didn't pass": "它的檢查沒過",
@@ -37,5 +36,6 @@
  "{runtime} {version}: branch-call checks {verdict}": "{runtime} {version}:branch 呼叫的檢查 {verdict}",
  "{runtime}: the branch-call checks can't be told: {error}": "{runtime}:branch 呼叫的檢查判斷不了:{error}",
  "{runtime} {version} passes its branch-call checks again": "{runtime} {version} 的 branch 呼叫檢查又通過了",
- "{runtime}: the branch-call checks could not run: {error}": "{runtime}:branch 呼叫的檢查跑不起來:{error}"
+ "{runtime}: the branch-call checks could not run: {error}": "{runtime}:branch 呼叫的檢查跑不起來:{error}",
+ "usage: update-runtimes.py [--first] [--runtime <name>] | --branch --runtime <name>": "用法:update-runtimes.py [--first] [--runtime <名稱>] | --branch --runtime <名稱>"
 }

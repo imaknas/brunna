@@ -329,6 +329,34 @@ class UpdateRuntimes(Temp):
                 self.assertTrue(recorded and said)
                 self.assertTrue([a for a in self.alerts if a[0] == "runtime-branch-claude" and a[1]], "a fail is alerted")
 
+    def test_a_branch_call_tries_again_only_what_hasnt_failed_on_this_code(self):
+        """--branch, what a call asks for when a merge voided the passes: the nightly job tries a failed one again."""
+        with mock.patch.object(self.m.conformance, "run", lambda r, exe, only=None: self.doc()):
+            self.m.first_or_new("claude", self.dist, first=True)
+        ran, check = [], mock.Mock(holds=self.m.runtime_ports.HOLDS_BRANCH)
+        check.name = "b1"
+
+        def run(rt, exe, only=None, named=None):
+            ran.append(only)
+            return {"runtime": rt, "version": "2.1.400", "checks": {"b1": {"kind": "safety", "state": "pass"}}}
+        with mock.patch.object(self.m.conformance, "branch_checks", lambda rt: ["b1"]), \
+                mock.patch.object(self.m.conformance, "checks", lambda rt: [check]), \
+                mock.patch.object(self.m.conformance, "code_digest", lambda rt: "now"), \
+                mock.patch.object(self.m.conformance, "binary_digest_cached", lambda exe: "sha"), \
+                mock.patch.object(self.m.conformance, "digest_result", lambda *a: {"b1": {"state": "fail", "code": self.code}}), \
+                mock.patch.object(self.m.conformance, "passed_by_digest", lambda rt, exe, names: (["b1"], None)), \
+                mock.patch.object(self.m.conformance, "run", run), mock.patch.object(self.m.conformance, "record_digest", lambda doc: None), \
+                mock.patch.object(self.m, "in_use", lambda: ["claude"]), mock.patch.object(self.m.hubconf, "worktree_lookup", lambda: None), \
+                mock.patch.object(self.m.runtime_ports, "branch_calls_on", lambda: True):
+            self.code = "now"
+            self.assertEqual(self.m.main(["--branch", "--runtime", "claude"]), 0)
+            self.assertEqual(ran, [])
+            self.m.branch("claude")
+            self.code = "before"
+            self.assertEqual(self.m.main(["--branch", "--runtime", "claude"]), 0)
+            self.assertEqual(ran, [["b1"], ["b1"]])
+            self.assertEqual(self.m.main(["--branch"]), 2)
+
     def test_the_branch_checks_say_and_alert_what_keeps_them_from_running(self):
         with mock.patch.object(self.m.conformance, "run", lambda r, exe, only=None: self.doc()):
             self.m.first_or_new("claude", self.dist, first=True)

@@ -3,6 +3,7 @@
 update-claude.py). Nightly, platform job brunna/update-runtimes.
 
   update-runtimes.py [--first] [--runtime <name>]
+  update-runtimes.py --branch --runtime <name>
     For each runtime the platform runs work on with a distribution port (runtime.default, llm.points pins, providers
     whose impl is a runtime: runtime_ports.platform_work; never runtime.installed alone, a runtime the user only opens
     sessions with, whose alerts here end):
@@ -20,12 +21,15 @@ update-claude.py). Nightly, platform job brunna/update-runtimes.
     - versions other than current and previous that no run holds, 14 days old: removed.
     --first: only the first install, for a runtime with no checked copy (brunna upgrade runs this after its steps; a
     failure is for doctor to show, never a halted upgrade).
+    --branch: only branch(), at once: what a branch call asks for when a merge changed the code those checks rest on
+    (delegate_chain.checked).
   Exit 0 when every runtime in use has a checked copy, 1 otherwise. From a linked worktree of the hub it refuses: the
   store is the machine's.
 """
 from __future__ import annotations
 
 import datetime
+import fcntl
 import json
 import pathlib
 import sys
@@ -45,7 +49,7 @@ DAILY = ("agent-result", "agent-models", "completion-no-tools", "completion-sche
 
 
 def usage() -> str:
-    return _("usage: update-runtimes.py [--first] [--runtime <name>]")
+    return _("usage: update-runtimes.py [--first] [--runtime <name>] | --branch --runtime <name>")
 
 
 def in_use() -> list[str]:
@@ -209,11 +213,27 @@ def daily(runtime: str) -> str:
              verdict=conformance.verdict(doc))
 
 
-def branch(runtime: str) -> str:
+def branch(runtime: str, failed_too: bool = True) -> str:
+    """_branch, one process at a time: the nightly job and a branch call ask for the same checks."""
+    with open(hubconf.STATE / f"branch-checks-{runtime}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _branch(runtime, failed_too)
+
+
+def failed(runtime: str, exe) -> bool:
+    """Whether a check without which no branch call runs has failed on this binary and this very code."""
+    code = conformance.code_digest(runtime)
+    got = conformance.digest_result(runtime, conformance.binary_digest_cached(exe), code)
+    return any((e := got.get(c.name) or {}).get("state") == "fail" and e.get("code") == code
+               for c in conformance.checks(runtime) if c.holds == runtime_ports.HOLDS_BRANCH)
+
+
+def _branch(runtime: str, failed_too: bool) -> str:
     """While a project declares a branch call: the runtime's checks that hold branch calls only and lack a recorded pass
     for the checked copy's binary on the platform's code as it is now are run on it and recorded by its digest (the
     adapter runs a branch call, and opens what such a pass opens, only past one; docs/design/delegated-branches.md D2).
-    A merge changing the code they rest on runs them again the next night."""
+    A merge changing the code they rest on: the next branch call runs them again (--branch), or the next night.
+    failed_too: a check that failed on this very code is tried again (the nightly job), not for every call that asks."""
     names = conformance.branch_checks(runtime)
     cur = runtime_store.current(runtime)
     if not names or cur is None or not runtime_ports.branch_calls_on():
@@ -225,7 +245,7 @@ def branch(runtime: str) -> str:
         line = _("{runtime}: the branch-call checks can't be told: {error}", runtime=runtime, error=why)
         alert.once(key, [line], ok, ids=["unreadable"])
         return line
-    if not gaps:
+    if not gaps or not failed_too and failed(runtime, cur.exe):
         return ""
     try:
         doc = conformance.run(runtime, str(cur.exe), only=gaps, named=gaps)
@@ -267,7 +287,7 @@ def main(argv: list[str]) -> int:
     if argv in (["-h"], ["--help"]):
         print(usage())
         return 0
-    if not hubconf.known_args(argv, {"--first"}, {"--runtime"}):
+    if not hubconf.known_args(argv, {"--first", "--branch"}, {"--runtime"}) or "--branch" in argv and ("--first" in argv or "--runtime" not in argv):
         print(usage(), file=sys.stderr)
         return 2
     if hubconf.worktree_lookup():
@@ -276,6 +296,12 @@ def main(argv: list[str]) -> int:
         return 1
     first = "--first" in argv
     only = argv[argv.index("--runtime") + 1] if "--runtime" in argv else None
+    if "--branch" in argv:
+        if only not in in_use():
+            print(_("{runtime}: not a runtime the platform uses with a distribution port", runtime=only), file=sys.stderr)
+            return 1
+        print(branch(only, failed_too=False))
+        return 0
     if not first:   # update-claude's alerts, retired with it (11-14): resolved once if one was left open
         for key in ("claude-version", "claude-restricted", "claude-git-filter"):
             alert.once(key, [], _("{what}: now checked by brunna/update-runtimes", what=key))

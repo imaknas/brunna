@@ -169,6 +169,14 @@ class Export(Temp):
         self.assertIn("branch-export-git", res.error)
         self.assertEqual([c for c in codex_fake.calls(exe) if "exec" in c["argv"]], [])
 
+    def test_a_pass_is_kept_for_the_code_it_began_on(self):
+        """A merge while the checks run: what they found is the older code's."""
+        import conformance
+        exe = self.stand_in(checked=False)
+        conformance.record_digest({"runtime": "codex", "version": "0.172.0", "digest": conformance.binary_digest(exe), "code": "older",
+                                   "checks": {n: {"port": "agent", "kind": "safety", "state": "pass"} for n in rx.BRANCH_CHECKS}})
+        self.assertTrue(rx.branch_refusal(exe))
+
     def test_the_temp_folders_deny_comes_off_only_past_its_pass(self):
         self.login()
         exe = self.stand_in(answer="done")

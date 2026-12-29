@@ -62,6 +62,7 @@ KEEP_DAYS = 14            # a branch nobody merged, and its record (D5, Cleanup)
 STOP = "stop"             # in the call's folder, written by the runner: why it is stopped (ASKED or LIMIT); a stop
 ASKED, LIMIT = "asked", "limit"   # without it is a restart's, and is gone on from (W1)
 LOCK_WAIT_S = 30
+CHECKS_S = 1800           # the safety checks a merge voided, run again before the agent (checked)
 MAX_STARTS = 4            # a chain that keeps being cut is given up
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)(test_[^/]*|conftest\.py|[^/]*[._-](test|spec)\.[^/]+)$")
 
@@ -98,6 +99,38 @@ def refusal(project: str, name: str) -> str | None:
     if (why := llm.project_call_refusal(project, ((doc.get("agents") or {}).get(name) or {}).get("review"))):
         return _("its review can't run: {why}", why=why)
     return None
+
+
+def checked(runtime: str, say=lambda text: None) -> str | None:
+    """None once a branch call may run on this runtime's binary, else why not. A merge of the platform's own code voids the passes
+    its safety checks left (the adapter's branch_refusal): they are run again here (update-runtimes.py --branch, once however many
+    calls ask, and not one that failed on this very code), instead of refusing the call after its base's tests."""
+    import conformance
+    import runtime_ports
+    mod = runtime_ports._module(runtime)
+    if not callable(getattr(mod, "branch_refusal", None)):
+        return None
+
+    def refused() -> str | None:
+        try:
+            return mod.branch_refusal(mod.binary())   # asked again each time: the nightly job may have put a new one in its place
+        except runtime_ports.Unsupported:   # no checked copy: the run says so
+            return None
+    if refused() is None:
+        return None
+    say(_("the platform's code changed: {runtime}'s safety checks first", runtime=runtime))
+    most = sum(2 * c.timeout_s for c in conformance.checks(runtime) if c.name in conformance.branch_checks(runtime))
+    p = subprocess.Popen([*hubconf.launch(hubconf.ROOT / "bin" / "update-runtimes.py"), "--branch", "--runtime", runtime],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        p.wait(timeout=max(most, CHECKS_S))
+    except subprocess.TimeoutExpired:
+        pass
+    finally:   # its time is up, or the call was stopped: nothing of the checks goes on
+        if p.poll() is None:
+            proc_tree.stop(p, grace=2)
+            p.wait()
+    return refused()
 
 
 def folder_of(project: str, job_id: str) -> pathlib.Path:
@@ -355,6 +388,8 @@ class Chain:
         import registry
         if self.pinned() != self.s["runtime"]:   # the run would go to another than the result names
             raise delegate_fix.RunFailed(_("the runtime this call is pinned to changed while it ran"))
+        if (why := checked(self.s["runtime"], self.say)):   # a merge since the call began voids them again
+            raise delegate_fix.RunFailed(why)
         try:
             delegate_setup.ready(self.project, self.setup, x)
         except OSError as e:   # the agent works without them; the tests are still the platform's to run
@@ -399,6 +434,8 @@ class Chain:
             s["commit"] = tip
             return
         s["made"], s["runtime"] = [], self.pinned()
+        if (why := checked(s["runtime"], self.say)):   # before the base's tests, which take far longer
+            raise Failed(why)
         self.say(_("the base's tests, before the task"))
         base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"], setup=self.setup)
         x = delegate.make(self.project, self.repo, s["base"])

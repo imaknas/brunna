@@ -264,6 +264,7 @@ class InACall(SetupBase):
         x = self.export()
         with mock.patch.object(ds, "ready", side_effect=OSError(0, "no egg")), \
                 mock.patch.object(dc.Chain, "pinned", lambda c: None), \
+                mock.patch.object(dc, "checked", lambda *a: None), \
                 mock.patch.object(dc.proc_tree, "sweep", lambda *a, **k: None), \
                 mock.patch.object(dc.subprocess, "Popen") as popen:
             c.s["runtime"] = None

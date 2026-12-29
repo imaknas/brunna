@@ -204,6 +204,49 @@ class Review(Base):
         self.assertFalse(ran.exists())
 
 
+class Checked(unittest.TestCase):
+    """The safety checks a merge of the platform's code voided are run again before the agent, not left to refuse it."""
+
+    def setUp(self):
+        import runtime_ports
+        self.why, self.after, self.ran, self.said = "no pass", None, [], []
+        self.mod = mock.Mock(spec=["binary", "branch_refusal"])
+        self.mod.branch_refusal.side_effect = lambda exe: self.why
+        for target, attr, value in ((runtime_ports, "_module", lambda n: self.mod), (dc.subprocess, "Popen", self.start),
+                                    (dc.proc_tree, "stop", lambda p, grace: self.ran.append("stopped"))):
+            p = mock.patch.object(target, attr, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def start(self, argv, **kw):
+        self.ran.append(argv[-3:])
+        p = mock.Mock()
+        p.wait.side_effect, p.poll.return_value = [self.after, 0], None if self.after else 0
+        self.why = None if self.after is None else self.why
+        return p
+
+    def test_run_again_then_on(self):
+        self.assertIsNone(dc.checked("codex", self.said.append))
+        self.assertEqual((self.ran, len(self.said)), ([["--branch", "--runtime", "codex"]], 1))
+        self.assertIsNone(dc.checked("codex", self.said.append))
+        self.assertEqual(len(self.ran), 1)
+
+    def test_past_its_time_or_stopped_nothing_goes_on(self):
+        self.after = subprocess.TimeoutExpired("x", 1)
+        self.assertEqual(dc.checked("codex"), "no pass")
+        self.after = dc.Stopped()
+        self.assertRaises(dc.Stopped, dc.checked, "codex")
+        self.assertEqual(self.ran.count("stopped"), 2)
+
+    def test_what_has_no_such_checks_or_no_copy(self):
+        import runtime_ports
+        self.mod.binary.side_effect = runtime_ports.Unsupported("none")
+        self.assertIsNone(dc.checked("codex"))
+        self.mod = object()
+        self.assertIsNone(dc.checked("codex"))
+        self.assertEqual(self.ran, [])
+
+
 class Chain(Base):
     def setUp(self):
         super().setUp()
@@ -218,7 +261,7 @@ class Chain(Base):
                 (hubconf, "workspace", lambda p: self.repo), (dc, "refusal", lambda p, n: None),
                 (dc.delegate_baseline, "baseline", lambda *a, **k: {"ran": False, "why": "x", "tiers": []}),
                 (dc.delegate_tests, "grade", self.grade), (dc.delegate_review, "review", self.review),
-                (dc.Chain, "agent", self.agent), (dc.Chain, "pinned", lambda c: "codex"),
+                (dc.Chain, "agent", self.agent), (dc.Chain, "pinned", lambda c: "codex"), (dc, "checked", self.checked),
                 (dc.proc_tree, "sweep", lambda p, below=False: None), (delegate, "on_make", None),
                 (delegate, "on_commit", None)):
             p = mock.patch.object(target, attr, value)
@@ -226,6 +269,17 @@ class Chain(Base):
             self.addCleanup(p.stop)
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         self.verdicts = [PASSED]
+
+    def checked(self, runtime, say=None):
+        self.asked_of = runtime
+        return getattr(self, "unchecked", None)
+
+    def test_refused_before_the_bases_tests(self):
+        self.unchecked = "the wall leaks"
+        with mock.patch.object(dc.delegate_baseline, "baseline", mock.Mock(side_effect=AssertionError)):
+            rc, got = self.run_it(self.make())
+        self.assertEqual((rc, self.runs, self.asked_of), (1, [], "codex"))
+        self.assertIn("the wall leaks", json.dumps(got))
 
     def agent(self, x, prompt, n):   # patched onto the class as a bound method: no self of the chain's
         self.runs.append((n, prompt, x.path))
