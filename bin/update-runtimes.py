@@ -182,12 +182,6 @@ def first_or_new(runtime: str, mod, first: bool) -> tuple[bool, bool, str]:
     since = since or datetime.date.today().isoformat()
     _set_held(runtime, {"version": latest, "since": since})
     lines, ids = _problems(doc)
-    find = getattr(mod, "user_copy", None)
-    mine = find() if callable(find) else None
-    if mine and mod.version_of(mine) == latest:   # until platform runs move to the store, they run the user's copy
-        lines.append(_("platform runs already use {version}: it is your own copy, which they start until they move to "
-                       "the store", version=latest))
-        ids.append("runs-it")
     days = (datetime.date.today() - datetime.date.fromisoformat(since)).days
     if days >= ESCALATE_DAYS:
         lines.append(_("{runtime} has been held back at {version} since {since}", runtime=runtime,

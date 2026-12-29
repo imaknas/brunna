@@ -2354,11 +2354,14 @@ _VERSION_LINE = re.compile(r"^codex-cli (\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\s*$")
 
 def version_of(exe, env: dict | None = None) -> str | None:
     """The version this codex says it is (`codex --version`: "codex-cli X.Y.Z"), or None. env: the environment to run it
-    in (a throwaway world's)."""
+    in (a throwaway world's). The user's npm copy is a node script and its node is beside it, which a service's PATH
+    doesn't have: unread, the nightly job took it for no copy and installed it again every night."""
     import subprocess
+    env = dict(os.environ if env is None else env)
+    env["PATH"] = os.pathsep.join(x for x in (env.get("PATH") or os.defpath, os.path.dirname(str(exe))) if x)
     try:
         r = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-                           env=dict(os.environ if env is None else env))
+                           env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     import runtime_ports

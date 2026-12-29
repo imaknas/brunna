@@ -1023,6 +1023,14 @@ class Recorded(unittest.TestCase):
         self.rollout("01a1d6bb-0000-7000-8000-000000000004", self.ws, originator="codex_exec")
         self.assertEqual(runtime_codex.unrecorded(), [SID])
 
+    def test_the_version_of_an_npm_copy_is_read_under_a_services_path(self):
+        d = self.tmp / "nvm" / "bin"
+        d.mkdir(parents=True)
+        for name, text in (("codex", "#!/usr/bin/env fakenode\n"), ("fakenode", "#!/bin/sh\necho codex-cli 0.180.0\n")):
+            (d / name).write_text(text)
+            (d / name).chmod(0o755)
+        self.assertEqual(runtime_codex.version_of(d / "codex", env={"PATH": "/usr/bin:/bin"}), "0.180.0")
+
     def test_a_session_that_ended_on_record_counts_as_recorded(self):
         self.rollout(SID, self.ws)
         key = f"codex:{SID}"
