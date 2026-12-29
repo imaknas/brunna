@@ -293,8 +293,6 @@
  "{project}'s registry entry moved its folders, but its switch record stands: {still}": "{project} 的登記換了資料夾,但它的開關紀錄還在:{still}",
  "{root} is a linked worktree of the hub; a switch record changes only from the main checkout ({main})": "{root} 是 hub 的 linked worktree;開關紀錄只能從主 checkout({main})改",
  "agent call {agent} doesn't run on {runtime}, the runtime it is pinned to: {why}": "代理呼叫 {agent} 不能在它指定的 runtime {runtime} 上跑:{why}",
- "agents.{name}: a branch call is {{output: branch, tier, paths, review, timeout?}}, with no allow: (its boundary is the export it works in)": "agents.{name}:branch 呼叫的格式是 {{output: branch, tier, paths, review, timeout?}},沒有 allow:(它的邊界就是它工作的 export)",
- "agents.{name} must be {{tier, allow, timeout?}} (output: in-place, the default) or a branch call, {{output: branch, tier, paths, review, timeout?}}": "agents.{name} 必須是 {{tier, allow, timeout?}}(output: in-place,預設)或 branch 呼叫 {{output: branch, tier, paths, review, timeout?}}",
  "tests.{tier}: timeout must look like 10m / 1h": "tests.{tier}:timeout 要寫成 10m / 1h 這種形式",
  "{pattern!r} names a dot folder or file, which a branch call never brings back": "{pattern!r} 指到以點開頭的資料夾或檔案，branch 呼叫永遠不會把它們帶回來",
  "{pattern!r} is not a pattern inside the repo": "{pattern!r} 不是 repo 內的 pattern",
@@ -314,5 +312,8 @@
  "{key}[{i}]: copies is true or false, on a service": "{key}[{i}]:copies 只能是 true 或 false,而且只用在 service",
  "{key}[{i}]: a sandboxed project's service can't run from prepared copies (its setup would have to write outside its own folders)": "{key}[{i}]:沙盒專案的服務不能從副本執行(它的 setup 得寫到自己資料夾以外)",
  "test_setup must be one command, on one line": "test_setup 必須是一行的一個命令",
- "job {name}: heavy must be true/false": "job {name}:heavy 必須是 true/false"
+ "job {name}: heavy must be true/false": "job {name}:heavy 必須是 true/false",
+ "agents.{name}: a branch call is {{output: branch, tier, paths, review, timeout?, tests?}}, with no allow: (its boundary is the export it works in)": "agents.{name}:branch 呼叫的格式是 {{output: branch, tier, paths, review, timeout?, tests?}},沒有 allow:(它的邊界就是它工作的 export)",
+ "agents.{name} must be {{tier, allow, timeout?}} (output: in-place, the default) or a branch call, {{output: branch, tier, paths, review, timeout?, tests?}}": "agents.{name} 必須是 {{tier, allow, timeout?}}(output: in-place,預設)或 branch 呼叫 {{output: branch, tier, paths, review, timeout?, tests?}}",
+ "agents.{name}: tests must be true or false (false: the platform runs no tests for this call)": "agents.{name}:tests 要是 true 或 false(false:平台不替這個呼叫跑測試)"
 }

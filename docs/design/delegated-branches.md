@@ -326,6 +326,9 @@ So:
   - may bind local ports and connect to them;
   - has no network beyond them;
   - never touches the bus, the checkout, the runtime folder or any project's folders.
+- **A call may declare none** (12-30, the owner's yes): `tests: false` in its `agents:` entry. Neither the base's run nor the grading
+  happens, so there is no fix round; the agent is told to run only the test files it touches; the result says `tested: false` and why,
+  and the review is told. For reports, and for a suite too heavy beside other work.
 - **The grading is the base's.** The tier declaration is read from the base commit (brunna's own entry is in its tree)
   or from the registry. The harness files, the files a tier's `run:` executes, are laid over the result from the base
   before the tests run:

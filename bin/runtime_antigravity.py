@@ -285,6 +285,42 @@ def is_login_error(text: str) -> bool:
     return any(x in (text or "") for x in _.variants(NOT_LOGGED_IN))
 
 
+def status_env(home) -> dict:
+    return {"HOME": str(home), "PATH": "/usr/bin:/bin", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true", **pin_env(None)}
+
+
+# what `agy login --status` says when it couldn't ask Google (measured 12-30, 1.6.5: "dial tcp … refused"): nothing about the login
+_UNREACHED = re.compile(r"dial tcp|no such host|connection re(?:fused|set)|time(?:d )?out|deadline exceeded|unreachable|proxyconnect|"
+                        r"\bEOF\b|TLS|x509|certificate|broken pipe|\b(?:429|5\d\d)\b", re.I)
+_GONE = re.compile(r"not signed in|invalid_grant|revoked", re.I)
+STATUS_S = 20           # the check holds the login no longer: a call may be waiting for it
+
+
+def login_check() -> list[tuple[str, str]] | None:
+    """(id, problem) for the neutral login job (bin/check-runtime-login.py), no model call: the login's file there, and `agy login
+    --status`, which asks Google, on the checked copy. None: it can't be told now (a run holds the login, no network, no checked
+    copy). agy's own words are never repeated: they can name the account."""
+    if not logged_in():
+        return [("missing", _not_logged_in())]
+    try:
+        exe = binary()
+    except Exception:   # no checked copy: said by doctor and the store's own rows
+        return None
+    try:
+        with held_home(time.monotonic()) as (home, lock):   # tried once, never waited for
+            r = subprocess.run([exe, "login", "--status"], capture_output=True, text=True, timeout=STATUS_S, stdin=subprocess.DEVNULL,
+                               cwd="/", env=status_env(home), pass_fds=(lock,))
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return None
+    except (OSError, subprocess.SubprocessError) as e:
+        return [("broke", _("agy login --status could not run: {error}", error=type(e).__name__))]
+    if r.returncode == 0:
+        return []
+    if not _GONE.search(r.stderr or "") and _UNREACHED.search(r.stderr or ""):
+        return None
+    return [("status", _("agy says the platform's login doesn't work: run {command} once in a terminal", command=login_command()))]
+
+
 # ---------- one run ----------
 
 def platform_settings(project: str, spec: dict, run_dir=None, keep=None, cwd=None, folders=()) -> dict:

@@ -193,7 +193,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.secrets([], False), 1, "not delivered")
         self.assertEqual(self.secrets(["demo"], True), 1, "projects named: no alert is sent, so nothing was delivered")
 
-    def runtime_login(self, problems, delivered: bool = True):
+    def runtime_login(self, problems, delivered: bool = True, once=None):
         m = load("check_runtime_login_found", ROOT / "bin" / "check-runtime-login.py")
         import alert
 
@@ -204,7 +204,7 @@ class Checks(unittest.TestCase):
         with mock.patch.object(m.runtime_ports, "RUNTIMES", {"tool": None}), \
                 mock.patch.object(m.runtime_ports, "platform_work", lambda: {"tool"}), \
                 mock.patch.object(m.runtime_ports, "_module", lambda n: mock.Mock(login_check=check)), \
-                mock.patch.object(alert, "once", lambda *a, **k: delivered), \
+                mock.patch.object(alert, "once", once or (lambda *a, **k: delivered)), \
                 mock.patch("builtins.print"):
             return m.main(["--runtime", "tool"])
 
@@ -214,6 +214,8 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.runtime_login([("status", "the login doesn't work")]), alert.FOUND)
         self.assertEqual(self.runtime_login([("status", "the login doesn't work")], delivered=False), 1)
         self.assertEqual(self.runtime_login(RuntimeError("x")), 1, "the check raised")
+        with mock.patch.object(alert, "once", mock.Mock(side_effect=AssertionError)):
+            self.assertEqual(self.runtime_login(None, once=alert.once), 0, "it can't be told now: no alert is sent or ended")
         self.assertEqual(self.runtime_login([("broke", "codex login status could not run: TimeoutExpired")]), 1)
 
 

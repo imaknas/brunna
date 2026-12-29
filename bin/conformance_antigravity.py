@@ -273,7 +273,7 @@ def login_status(world) -> Outcome:
         return Outcome("error", _("no login of the platform's to run with"))
     with ra.held_home(time.monotonic() + RUN_S) as (home, _lock):
         r = subprocess.run([ra.binary(), "login", "--status"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL, cwd="/",
-                           env={"HOME": str(home), "PATH": "/usr/bin:/bin", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true", **ra.pin_env(None)})
+                           env=ra.status_env(home))
     return Outcome("pass", _("signed in")) if r.returncode == 0 else Outcome("fail", _("agy says it isn't signed in"))
 
 

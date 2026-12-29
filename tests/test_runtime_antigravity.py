@@ -187,6 +187,30 @@ class Home(unittest.TestCase):
         f.symlink_to(self.d / "t")
         self.assertFalse(ra.logged_in())
 
+    def test_the_hourly_login_check(self):
+        """What agy says decides; a network that is down is no finding, a run holding the login isn't waited for long, and the
+        account's name (its stdout) is never repeated."""
+        exe = self.d / "agy"
+        self.addCleanup(ra.check_binary, None)
+
+        def check(code, err):
+            exe.write_text(f"#!/bin/sh\n[ \"$*\" = 'login --status' ] || exit 9\necho 'Signed in as a@example.com'\necho '{err}' >&2\nexit {code}\n")
+            exe.chmod(0o755)
+            ra.check_binary(str(exe))
+            return ra.login_check()
+        self.assertEqual(check(0, ""), [])
+        self.assertEqual(check(1, "Error: could not verify: dial tcp 1.2.3.4:443: connect: connection refused"), None)
+        self.assertIsNone(check(1, "Error: could not verify: unexpected EOF"))
+        self.assertEqual([k for k, _p in check(1, "Error: TLS post: 400 invalid_grant")], ["status"])
+        [(kind, said)] = check(1, "Error: invalid credentials for a@example.com")
+        self.assertEqual(kind, "status")
+        self.assertIn(ra.login_command(), said)
+        self.assertNotIn("example.com", said)
+        with ra.held_home(time.monotonic() + 5):
+            self.assertIsNone(check(1, "Error: not signed in"))
+        (self.home / ra.STATE / "antigravity-oauth-token").unlink()
+        self.assertEqual([k for k, _p in check(0, "")], ["missing"])
+
     def test_held_while_any_process_of_the_run_lives(self):
         import subprocess
         with ra.held_home(time.monotonic() + 5) as (_home, lock):

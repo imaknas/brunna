@@ -1,6 +1,7 @@
 $ agenthub modules
 [exit 0]
 --- stdout
+  antigravity  每小時:檢查平台的 Antigravity 執行用的登入還能不能用(不呼叫模型),不能用時發警示
   assistant    Muninn(選用的個人助理):問題對帳、通道租借
 ✓ backup       每晚加密雲端備份 + 每月還原測試
   claude       Claude Code 的登入檢查、headless token 到期提醒
@@ -20,7 +21,7 @@ $ agenthub modules enable no-such-module
 [exit 1]
 --- stdout
 --- stderr
-hub modules:沒有模組 no-such-module(modules/ 底下有:assistant, backup, claude, codex, consolidate, container-vm, mirror, owner, reflect, sandbox, testcontainers)
+hub modules:沒有模組 no-such-module(modules/ 底下有:antigravity, assistant, backup, claude, codex, consolidate, container-vm, mirror, owner, reflect, sandbox, testcontainers)
 
 $ agenthub modules enable mirror
 [exit 0]

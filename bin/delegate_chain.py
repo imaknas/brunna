@@ -153,7 +153,7 @@ def create(project: str, job_id: str, name: str, brief: str, base: str, decl: di
     except FileExistsError:
         raise Exists(job_id) from None
     s = {"v": 1, "project": project, "id": job_id, "call": name, "brief": brief, "ref": base, "ledger": ledger,
-         "decl": {k: decl.get(k) for k in ("tier", "paths", "review", "timeout")}, "at": time.time(), "starts": 0,
+         "decl": {k: decl.get(k) for k in ("tier", "paths", "review", "timeout", "tests")}, "at": time.time(), "starts": 0,
          "done": [], "made": [], "began": None, "ended": None, "exports": [], "agent_s": 0, "agent_at": None}
     hubconf.write_atomic(folder / "state.json", json.dumps(s, ensure_ascii=False))
     return folder
@@ -436,8 +436,9 @@ class Chain:
         s["made"], s["runtime"] = [], self.pinned()
         if (why := checked(s["runtime"], self.say)):   # before the base's tests, which take far longer
             raise Failed(why)
-        self.say(_("the base's tests, before the task"))
-        base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"], setup=self.setup)
+        if self.tested():
+            self.say(_("the base's tests, before the task"))
+        base = delegate_baseline.baseline(self.project, self.repo, s["base"], s["runtime"], setup=self.setup, skip=not self.tested())
         x = delegate.make(self.project, self.repo, s["base"])
         try:
             self.say(_("the agent works in an export of {base} ({runtime})", base=s["base"][:12], runtime=s["runtime"]))
@@ -460,14 +461,26 @@ class Chain:
     def conventional(self) -> bool:
         return (hubconf.projects().get(self.project) or {}).get("commits") == "conventional"
 
+    def tested(self) -> bool:
+        """Whether the platform runs the project's tests for this call: its declaration's, as it was when the call was taken."""
+        return self.s["decl"].get("tests") is not False
+
     def graded(self, commit: str, logs: pathlib.Path) -> dict:
+        if not self.tested():
+            why, held = _("the call is declared without tests (tests: false)"), []
+            try:
+                held = delegate_tests.harness_changed(self.project, self.repo, self.s["base"], commit)
+            except Exception as e:   # the commit stands; that the list is missing is said
+                why += "; " + _("which test files the project's declaration names changed couldn't be told: {error}", error=e)
+            return {"tested": False, "why": why, "passed": False, "tiers": [], "harness_changed": held, "skipped": True}
         try:
             return delegate_tests.grade(self.project, self.repo, self.s["base"], commit, logs, setup=self.setup)
         except Exception as e:   # the commit stands, not graded
             return {"tested": False, "why": str(e), "passed": False, "tiers": [], "harness_changed": []}
 
     def grade(self) -> None:
-        self.say(_("the project's tests, against the base's"))
+        if self.tested():
+            self.say(_("the project's tests, against the base's"))
         self.s["graded"] = self.graded(self.s["commit"], self.logs / "first")
 
     def tree(self, commit: str) -> dict:

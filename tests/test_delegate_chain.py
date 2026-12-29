@@ -270,6 +270,8 @@ class Chain(Base):
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         self.verdicts = [PASSED]
 
+    real_baseline = staticmethod(dc.delegate_baseline.baseline)
+
     def checked(self, runtime, say=None):
         self.asked_of = runtime
         return getattr(self, "unchecked", None)
@@ -308,6 +310,27 @@ class Chain(Base):
             rc = dc.run(folder)
         self.assertEqual(json.loads((folder / "result.json").read_text()), json.loads(out.getvalue()))
         return rc, json.loads(out.getvalue())
+
+    def test_a_call_declared_without_tests(self):
+        """tests: false: neither the base's tests nor the result's, no fix round; a reviewer still reads it."""
+        run = mock.Mock(side_effect=AssertionError)
+        self.doc["tests"] = [{"tier": "unit", "run": "python bin/a.py", "when": ["merge"]}]
+        with mock.patch.object(dc.delegate_baseline, "baseline", self.real_baseline), mock.patch.object(dc.delegate_baseline, "_tier", run), \
+                mock.patch.object(dc.delegate_tests, "grade", run), mock.patch.object(dc.delegate_tests, "base_doc",
+                                                                                      lambda p, x: self.doc):
+            rc, got = self.run_it(dc.create(PROJECT, "r1", "implement", "Do a.", self.base, {**DECL, "tests": False}, "key"))
+        self.assertEqual((rc, got["tests"]["tested"], got["tests"]["passed"], got["rounds"]), (0, False, False, []))
+        self.assertIn("tests: false", got["tests"]["why"])
+        self.assertTrue(got["review"]["done"])
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(got["harness_changed"], ["bin/a.py"], "said though nothing ran")
+        self.assertIn("unit: python bin/a.py", self.runs[0][1])
+        self.assertIn("don't run them as given", self.runs[0][1])
+        self.assertIn("never run it", self.runs[0][1])
+        self.assertNotIn("runs the\nproject's tests itself", self.runs[0][1])
+        self.assertIn("without tests", dc.delegate_review.results(got["tests"]))
+        none = self.real_baseline(PROJECT, self.repo, self.base, "codex", {"tests": []}, skip=True)   # no tier to name: told the same
+        self.assertIn("never run it", dc.delegate_baseline.preamble("p", ["bin/**"], none))
 
     def tip(self, name="r1"):
         return self.git("rev-parse", f"agent/implement/{name}").strip()

@@ -1,5 +1,6 @@
 {
  "over {minutes} minutes": "超過 {minutes} 分鐘",
  "the project declares no tests": "這個專案沒有宣告測試",
- "it couldn't run here: {error}": "這裡跑不起來:{error}"
+ "it couldn't run here: {error}": "這裡跑不起來:{error}",
+ "the call is declared without tests": "這個呼叫宣告不跑測試"
 }

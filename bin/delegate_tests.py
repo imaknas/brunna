@@ -386,6 +386,25 @@ def grade(project: str, repo, base: str, result: str, logs: pathlib.Path, doc: d
             "harness_changed": sorted(harness_changed)}
 
 
+def harness_changed(project: str, repo, base: str, result: str) -> list[str]:
+    """grade()'s harness_changed alone, nothing run: what a call without tests still says. Raises what an export or its entry can."""
+    trees, doc = [], None
+    for commit in (base, result):
+        x = delegate.make(project, repo, commit)
+        try:
+            trees.append(dict(x.tree))
+            doc = doc or base_doc(project, x.path)
+        finally:
+            delegate.remove(x.path)
+    old, new = trees
+    out = set()
+    for tier in tiers_mod.selected(doc, changed(old, new), "merge"):
+        held = harness(tier, set(old))
+        out.update(h for h in held if old.get(h) != new.get(h))
+        out.update(shadows(held, old, new))
+    return sorted(out)
+
+
 def tier_timeout(tier: dict) -> int | None:
     import registry
     return registry.every_minutes(str(tier["timeout"])) * 60 if tier.get("timeout") else None

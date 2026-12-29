@@ -123,7 +123,8 @@ def results(graded: dict) -> str:
     """The grade as the reviewer reads it, within TESTS_SHOWN."""
     import delegate_fix
     if not graded.get("tested"):
-        return "Not tested: no tier could grade this change."
+        return "Not tested: " + ("the project declares this call without tests." if graded.get("skipped") else
+                                 "no tier could grade this change.")
     head = "\n".join(f"{t.get('tier')}: " + ("not used" if t.get("how") == "not used" else
                                             "failed" if t.get("regressed") or t.get("vanished") else "passed")
                      for t in graded.get("tiers") or [])

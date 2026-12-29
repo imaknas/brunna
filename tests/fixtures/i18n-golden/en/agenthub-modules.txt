@@ -1,6 +1,7 @@
 $ agenthub modules
 [exit 0]
 --- stdout
+  antigravity  Hourly: checks that the login the platform's Antigravity runs use still works (no model call), and alerts when it doesn't
   assistant    Muninn, an optional personal assistant: question reconciliation, channel leases
 ✓ backup       Nightly encrypted cloud backup + monthly restore test
   claude       Claude Code login check, headless token expiry reminders
@@ -20,7 +21,7 @@ $ agenthub modules enable no-such-module
 [exit 1]
 --- stdout
 --- stderr
-brunna modules: no module no-such-module (modules/ has: assistant, backup, claude, codex, consolidate, container-vm, mirror, owner, reflect, sandbox, testcontainers)
+brunna modules: no module no-such-module (modules/ has: antigravity, assistant, backup, claude, codex, consolidate, container-vm, mirror, owner, reflect, sandbox, testcontainers)
 
 $ agenthub modules enable mirror
 [exit 0]

@@ -1,0 +1,13 @@
+# Google's Antigravity CLI for branch calls only (docs/design/runtime-antigravity.md): no session of yours is touched. A call runs
+# on it when the owner pins it (llm.points.<project>/<call>: {runtime: antigravity, model: …}) and turns this module on, which is
+# what tells them when the login stops working; they sign in once in the platform's own home (doctor shows the command).
+v: 1
+name: antigravity
+type: module
+description: "Hourly: checks that the login the platform's Antigravity runs use still works (no model call), and alerts when it doesn't"
+jobs:
+# nothing is checked, and nothing alerts, while no call is pinned to it (runtime_ports.platform_work)
+- name: login
+  every: 1h
+  run: bin/py bin/check-runtime-login.py --runtime antigravity
+  found_exit: true   # it sends what it finds (alert-routing.md step 3)

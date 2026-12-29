@@ -71,6 +71,9 @@ token is refreshed by the vendor's own code in the place it expects: no link, no
   of the home's folders should be is refused, never followed.
 - Runs go one at a time, a lock beside the home: the servers' file is the home's, not the run's. Waiting counts in the run's own time.
   `agy` holds the lock too, so the home stays held while any process of a run lives, whoever ended the platform's.
+- **The hourly login check** (12-30, module `antigravity`, `login_check`): `agy login --status` asks Google and tells a login that is gone
+  from one it can't tell about now (no network, a run holding the home), which leaves an earlier alert as it stands. It holds the home
+  20 seconds at most, and repeats none of `agy`'s words, which can name the account.
 - The owner's own `agy` is untouched. With no login a call is refused before it starts (by the login's file being there, never opened; `agy login --status` is a conformance check).
 
 **A5. A run counts as done only when it says so whole**: exit 0, `status: SUCCESS`, an answer that isn't empty, no
@@ -90,7 +93,7 @@ gives `WORKS_IN = export` for `project-branch` only, `run_command` and `command_
 of failed rounds too (unknown counts said as unknown), the model that answered, and `resumable = False`.
 
 **A8. Who gets it**: the owner's pin for one call (`llm.points.<project>/<call>: {runtime: antigravity, model?}`), as for Codex.
-Nothing moves to it by default. The tiers' defaults are set only after the comparison below.
+Nothing moves to it by default. With the pin goes `modules.antigravity: true`, the hourly login check. The tiers' defaults are set only after the comparison below.
 
 **What isn't in it:** the session in the owner's own `agy` list. Copying a conversation's file into another home made it
 appear there and go on, but no documented interface does it; it can be added as `show_session` later.

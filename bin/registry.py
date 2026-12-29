@@ -77,11 +77,13 @@ schema v1 (contracts/project.v1.md has the full description):
                                   (the same rule strings as a job's; what a run may have is checked when it runs, A2),
                                   timeout 45m / 1h (default 30m, at most {settings} cap_runner.agent_max_timeout_s).
                                   docs/design/project-agent-calls.md A
-  agents: {<name>: {output: branch, tier, paths, review, timeout?}}
+  agents: {<name>: {output: branch, tier, paths, review, timeout?, tests?}}
                                   a branch call (docs/design/delegated-branches.md D1): an agent with a shell works in an
                                   export of one commit and the platform commits what it changed under paths: (patterns
                                   inside the repo, the whole boundary of what comes back) on a new branch; review: a
-                                  models: entry, required (someone other than the author reads every change); no allow:
+                                  models: entry, required (someone other than the author reads every change); tests:
+                                  false: the platform runs none of the project's tests for it, before or after, and its
+                                  result says tested: false; no allow:
                                   (its boundary is the export). Not for a sandboxed project; it runs where the owner
                                   pins it to a runtime that runs in an export (llm.points.<project>/<name>.runtime)
   agents_per_day: <minutes>       lowers this project's daily minutes of agent calls (cap_runner
@@ -653,7 +655,7 @@ def validate_models(doc: dict) -> list[str]:
     return errs
 
 
-BRANCH_KEYS = {"output", "tier", "paths", "review", "timeout"}
+BRANCH_KEYS = {"output", "tier", "paths", "review", "timeout", "tests"}
 
 
 def repo_path_problem(path) -> str | None:
@@ -683,13 +685,15 @@ def branch_path_problem(pattern) -> str | None:
 def _validate_branch(name: str, decl: dict, doc: dict) -> list[str]:
     errs = []
     if set(decl) - BRANCH_KEYS:
-        errs.append(_("agents.{name}: a branch call is {{output: branch, tier, paths, review, timeout?}}, with no allow: "
+        errs.append(_("agents.{name}: a branch call is {{output: branch, tier, paths, review, timeout?, tests?}}, with no allow: "
                       "(its boundary is the export it works in)", name=name))
     paths = decl.get("paths")
     if not isinstance(paths, list) or not paths:
         errs.append(_("agents.{name}: paths must list what the call may change, one or more patterns", name=name))
     else:
         errs += [_("agents.{name}: paths: {why}", name=name, why=why) for p in paths if (why := branch_path_problem(p))]
+    if not isinstance(decl.get("tests", True), bool):
+        errs.append(_("agents.{name}: tests must be true or false (false: the platform runs no tests for this call)", name=name))
     review = decl.get("review")
     if not isinstance(review, str) or review not in (doc.get("models") or {}):
         errs.append(_("agents.{name}: review must name one of this project's models: entries (a branch call is always "
@@ -715,7 +719,7 @@ def validate_agents(doc: dict) -> list[str]:
             elif not isinstance(decl, dict) or set(decl) - {"tier", "allow", "timeout", "output"} \
                     or decl.get("output", "in-place") != "in-place":
                 errs.append(_("agents.{name} must be {{tier, allow, timeout?}} (output: in-place, the default) or a branch "
-                              "call, {{output: branch, tier, paths, review, timeout?}}", name=name))
+                              "call, {{output: branch, tier, paths, review, timeout?, tests?}}", name=name))
                 continue
             if decl.get("tier") not in TIERS:
                 errs.append(_("agents.{name}: tier must be one of {tiers}", name=name, tiers=", ".join(TIERS)))

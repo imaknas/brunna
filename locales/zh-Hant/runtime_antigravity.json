@@ -32,5 +32,7 @@
  "it gave no result": "它沒有給結果",
  "{path} in the login's home isn't a folder": "登入用的家目錄裡,{path} 不是一般的資料夾",
  "it said more than {n} MB and was stopped": "它的輸出超過 {n} MB,已經停掉",
- "its output could not be read: {error}": "讀不到它的輸出:{error}"
+ "its output could not be read: {error}": "讀不到它的輸出:{error}",
+ "agy login --status could not run: {error}": "agy login --status 跑不起來:{error}",
+ "agy says the platform's login doesn't work: run {command} once in a terminal": "agy 說平台這份登入不能用:在終端機跑一次 {command}"
 }

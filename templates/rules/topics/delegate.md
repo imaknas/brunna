@@ -36,6 +36,11 @@ The platform runs it on main before a call, and again only when main's packages 
 fetched, offline. Nothing else opens: no network, no other folder. Without it such tests can't run, and the result says
 `tested: false`; `setup` in the result says why when something of it failed. Only uv is covered.
 
+**A call without tests.** The tests run once on the base before the task (kept for the same base) and again on the result. For a
+call that only writes a report, or while the suite is too heavy for the machine, declare a second call with `tests: false`: the
+platform then runs none of them, before or after, tells the agent to run only the test files it touches, and the result says
+`tested: false`. The review stays; testing the result before a merge is yours.
+
 **The brief holds**, since the agent sees no conversation and loads no instruction file of this project:
 - the goal, the files and the interfaces;
 - the behaviour, with the edge cases you already know;
@@ -51,7 +56,8 @@ export):
 It can take hours, so run it in the background; the job id comes first on stderr, and `brunna cap-run --wait <id>` picks it up
 again. Exit 0 means a commit stands, not that it is good: read the JSON. Exit 1 means none (`llm_error`), 126 a refusal, 125 that
 the platform lost it.
-Two calls of a project run at once, within daily minutes; a queued one says on stderr which it waits for.
+A few calls of a project run at once (two unless {{owner}} set another number), within daily minutes, of which each holds twice its
+`timeout:` until it ends (once with `tests: false`); a queued one says on stderr which it waits for.
 
 **Stop one** whose brief turned out wrong, queued or running: `brunna agent --stop <id>` (a `cap-run` too). It ends within a minute,
 its folders are removed, and its result still names a commit it had made. Only this project's own.

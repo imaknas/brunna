@@ -428,7 +428,7 @@ def check_branch(req: dict, name: str, decl: dict, project: str | None) -> tuple
     if (why := delegate_chain.refusal(project or "", name)):
         return why, {}
     return "", {"kind": "branch", "name": name, "prompt": req["prompt"], "base": base, "decl": decl,
-                "reserve_s": timeout * (1 + delegate_fix.rounds()), "timeout_s": conf("branch_max_s", 4 * 3600)}
+                "reserve_s": timeout * (1 if decl.get("tests") is False else 1 + delegate_fix.rounds()), "timeout_s": conf("branch_max_s", 4 * 3600)}
 
 
 def check_agent(req: dict, agents: dict, ws: pathlib.Path, project: str | None = None) -> tuple[str, dict]:

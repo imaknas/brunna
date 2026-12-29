@@ -83,6 +83,7 @@ class Registry(unittest.TestCase):
         models = {"review": {"tier": "standard"}}
         self.assertEqual(self.errs(agents={"implement": self.BRANCH}, models=models), [])
         self.assertEqual(self.errs(agents={"a": {"tier": "fast", "allow": ["Read"], "output": "in-place"}}), [])
+        self.assertEqual(self.errs(agents={"implement": {**self.BRANCH, "tests": False}}, models=models), [])
         b = self.BRANCH
         bad = {"no review": {k: v for k, v in b.items() if k != "review"},
                "review isn't a model": {**b, "review": "other"},
@@ -94,6 +95,7 @@ class Registry(unittest.TestCase):
                "a dot folder": {**b, "paths": [".github/**"]},
                "a dot file": {**b, "paths": ["bin/.env"]},
                "two lines": {**b, "paths": ["bin/**\nx"]},
+               "tests": {**b, "tests": "no"},
                "tier": {**b, "tier": "opus"},
                "timeout": {**b, "timeout": "90s"},
                "output": {**b, "output": "elsewhere"},
@@ -834,6 +836,15 @@ class Branch(Runner):
         self.assertEqual(self.branch_ledger()["i1"]["used"], 4, "what its agent runs took")
         self.assertEqual((self.state_of("i1")["kind"], self.state_of("i1")["exit"]), ("branch", 0))
         self.assertTrue(self.dc.load(folder)["ended"])
+
+    def test_a_call_without_tests_has_no_fix_round_to_reserve(self):
+        self.agents["implement"]["tests"] = False
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        self.assertEqual(self.branch_ledger()["i1"]["reserved"], 45)
+        self.assertIs(self.dc.load(self.dc.folder_of("p", "i1"))["decl"]["tests"], False)
 
     def test_refused_before_anything_is_kept(self):
         self.ask("i1", schema={"type": "object"})

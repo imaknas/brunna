@@ -1,7 +1,7 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """Whether a coding agent's login still works for the platform's own runs on it (a module's hourly job, e.g. the codex
-module's codex-login). Neutral: what to look at is the runtime adapter's login_check() → [(id, problem)], with no model
-call; this script only decides whether to ask and alerts.
+module's codex-login). Neutral: what to look at is the runtime adapter's login_check() → [(id, problem)], or None when it
+can't be told now, with no model call; this script only decides whether to ask and alerts.
 
   check-runtime-login.py --runtime <name>
 
@@ -50,7 +50,11 @@ def main(argv: list[str]) -> int:
         print(_("{runtime}: it has no login check", runtime=name))
         return 0
     try:
-        problems = [(str(i), str(p)) for i, p in check()]
+        found = check()
+        if found is None:   # it can't be told now: what was alerted before stands, and nothing new is said
+            print(_("{runtime}: its login couldn't be checked this time", runtime=name))
+            return 0
+        problems = [(str(i), str(p)) for i, p in found]
     except Exception as e:   # a check that breaks is said by its kind, never a traceback
         problems = [("broke", _("the login check broke: {error}", error=type(e).__name__))]
     told = alert.once(f"runtime-login-{name}", [p for _i, p in problems],

@@ -61,7 +61,7 @@ places where one section had moved on and another hadn't were brought in line.
    designed the same way, then cold-reviewed.
    12-29: the owner asked to start with delegation: `runtime-antigravity.md` (branch calls only). Built the
    same day; compared with Codex on three tasks (both right, Codex 3 to 5
-   times faster); whether a call is pinned to it is the owner's. Before a pin: a login check for the hourly job.
+   times faster); whether a call is pinned to it is the owner's. The login check a pin needs was added 12-30.
 5. Every other agent: MCP (the mailbox) and ACP, with no adapter of its own.
 
 **Working rules decided in conversation:**
