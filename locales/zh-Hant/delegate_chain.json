@@ -18,5 +18,6 @@
  "{branch} was moved or removed meanwhile: no fix round": "{branch} 在這段期間被移動或刪除了，所以不進行修正",
  "the platform's runner restarted during this round: its commit was graded afterwards": "平台的執行服務在這一輪中途重新啟動，所以這個 commit 是之後才評分的",
  "its review can't run: {why}": "它的審查沒辦法執行：{why}",
- "they were removed while this call began": "呼叫開始時,準備好的套件剛好被清掉了"
+ "they were removed while this call began": "呼叫開始時,準備好的套件剛好被清掉了",
+ "the project stopped the call; what it had finished stands": "專案停掉了這次派工;已經做完的部分保留"
 }

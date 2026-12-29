@@ -1,8 +1,8 @@
 === --help
 exit 0
 --- stdout
-usage: hub-run [-h] [--cap CAP] [--timeout TIMEOUT] [--wait ID] [--complete POINT] [--agent NAME]
-               [--pdf PAGE OUT] [--schema FILE] [--base REF]
+usage: hub-run [-h] [--cap CAP] [--timeout TIMEOUT] [--wait ID] [--complete POINT] [--stop ID]
+               [--agent [NAME]] [--pdf PAGE OUT] [--schema FILE] [--base REF]
                ...
 
 在平台的 profile 底下跑需要能力的程式
@@ -16,7 +16,8 @@ options:
   --timeout TIMEOUT  秒(預設跟上限看 brunna.json cap_runner)
   --wait ID          接回一個工作
   --complete POINT   這個專案宣告的模型呼叫(登錄 models:):提示從 stdin 進,JSON 結果從 stdout 出
-  --agent NAME       這個專案宣告的受限 agent 呼叫(登錄的 agents:):prompt 從 stdin 給,JSON 結果在 stdout
+  --stop ID          結束這個專案的一個工作(在排隊或在跑都可以)
+  --agent [NAME]     這個專案宣告的受限 agent 呼叫(登錄的 agents:):prompt 從 stdin 給,JSON 結果在 stdout
   --pdf PAGE OUT     把這個專案裡的頁面印成專案裡的 PDF(登錄 enforce.capabilities 要有 pdf)
   --schema FILE      跟 --complete 或 --agent 一起用:回答必須符合的 JSON schema
   --base REF         搭配 --agent 的 branch 呼叫：從哪個 commit 開始(預設 HEAD)
@@ -52,7 +53,7 @@ hub-run: 這裡的做法:`brunna rules capabilities`。
 exit 3
 --- stdout
 --- stderr
-hub-run: 排隊中(同一個專案一次只跑一個、全平台有上限)
+hub-run: 排隊中:這個專案正在跑的:a1, a2; 這個專案還有 1 個排在前面; 其他專案有 1 個在跑或排在前面(全平台共用上限); 平台的執行服務要先重啟
 === timed out
 exit 124
 --- stdout
@@ -60,6 +61,17 @@ partial out
 --- stderr
 partial err
 hub-run: 逾時,工作被停掉了(要更久用 --timeout,上限看 brunna.json cap_runner.max_timeout_s)
+=== stopped by its project
+exit 0
+--- stdout
+{}
+--- stderr
+hub-run: 這個專案停掉了這個工作
+=== stopped while queued
+exit 126
+--- stdout
+--- stderr
+hub-run: stopped before it started
 === rejected
 exit 126
 --- stdout

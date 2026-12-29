@@ -82,6 +82,77 @@ class Review(Base):
         self.assertEqual(req["schema"], dr.SCHEMA)
         self.assertTrue(self.review({"structured_output": {"findings": []}, "provider": "codex"})["same_as_author"])
 
+    def rounds(self, *answers):
+        self.asked, left = [], list(answers)
+
+        def call(project, point, request, env):
+            self.asked.append(json.loads(request.read_text())["prompt"])
+            return left.pop(0) if len(left) > 1 else left[0]
+        with mock.patch.object(hubconf, "projects", lambda: {PROJECT: {"name": PROJECT, "paths": {"workspace": str(self.repo)},
+                                                                       "secrets": [{"name": "k", "path": "conf/mine.txt"}]}}), \
+                mock.patch.object(hubconf, "workspace", lambda p: self.repo):
+            return dr.review(PROJECT, self.repo, self.base, self.commit, "review", "Do a.", PASSED, {}, "codex", self.tmp, {},
+                             call=call)
+
+    @staticmethod
+    def says(read=(), search=(), what=None):
+        f = [{"file": "bin/a.py", "line": 1, "what": what, "input": "i", "severity": "nit"}] if what else []
+        return {"structured_output": {"findings": f, "read": list(read), "search": list(search)}, "provider": "claude"}
+
+    def more_files(self):
+        (self.repo / "conf").mkdir()
+        for rel, text in (("bin/b.py", "import a\nprint(a.a)  # the caller\n"), ("conf/mine.txt", "s3cret a.a\n"),
+                          (".env", "KEY=s3cret a.a\n"), ("bin/raw.bin", "\0a.a")):
+            (self.repo / rel).write_text(text)
+        (self.repo / "bin" / "ln.py").symlink_to("a.py")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "more")
+        self.commit = self.git("rev-parse", "HEAD").strip()
+
+    def test_it_sees_the_files_it_asks_for(self):
+        self.more_files()
+        got = self.rounds(self.says(["./bin/b.py", "bin/none.py"], ["a.a"], "maybe b breaks"), self.says(what="b breaks"))
+        self.assertEqual((got["done"], got["why"], got["read"], [f["what"] for f in got["findings"]]),
+                         (True, None, ["bin/b.py"], ["b breaks"]))
+        first, second = self.asked
+        self.assertNotIn("the caller", first.split("The files of the result")[0].replace("+print(a.a)  # the caller", ""))
+        self.assertIn("bin/b.py:2: print(a.a)  # the caller", second)
+        self.assertIn('"bin/none.py": no such file', second)
+        self.assertIn("maybe b breaks", second)
+
+    def test_a_credential_a_link_and_a_binary_are_never_shown(self):
+        self.more_files()
+        self.rounds(self.says(["conf/mine.txt", ".env", "bin/ln.py", "bin/raw.bin", "../../etc/passwd"], ["s3cret"]), self.says())
+        shown = self.asked[1].split("What you asked to see")[1]
+        self.assertNotIn("s3cret a.a", shown)
+        self.assertNotIn("root:", shown)
+        self.assertIn('Search "s3cret": in no file', shown)
+
+    def test_a_result_that_cant_be_exported_is_reviewed_from_its_diff(self):
+        self.more_files()
+        (self.repo / "out").symlink_to("/etc")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a link out")
+        self.commit = self.git("rev-parse", "HEAD").strip()
+        got = self.rounds(self.says(["bin/a.py"], what="w"))
+        self.assertEqual((got["done"], len(got["findings"]), len(self.asked)), (True, 1, 1))
+        self.assertTrue(got["why"])
+        self.assertIn("leave read and search empty", self.asked[0])
+
+    def test_its_rounds_and_sizes_have_an_end(self):
+        n = iter(range(9))
+        with mock.patch.object(dr, "READ_SHOWN", 40):
+            got = self.rounds(*[self.says(search=[f"x{next(n)}"]) for _ in range(9)])
+            self.assertEqual((len(self.asked), got["done"]), (dr.ROUNDS + 1, True))
+            self.assertIn("leave read and search empty", self.asked[-1])
+            got = self.rounds(self.says(["bin/a.py", "bin/a.py"] * 40), self.says(["bin/a.py"]))
+        self.assertEqual(len(self.asked), 2, "what it had isn't asked for again")
+
+    def test_a_later_round_that_fails_leaves_what_it_found(self):
+        got = self.rounds(self.says(["bin/a.py"], what="w"), {"is_error": True, "llm_error": "limit"})
+        self.assertEqual((got["done"], len(got["findings"])), (True, 1))
+        self.assertIn("limit", got["why"])
+
     def test_a_review_that_fails_says_so_and_raises_nothing(self):
         for answer in ({"is_error": True, "llm_error": "metered"}, {"structured_output": None}, OSError("disk"),
                        {"structured_output": {"findings": ["x"]}}):
@@ -302,10 +373,10 @@ class Chain(Base):
         self.run_it(folder)
         self.assertAlmostEqual(dc.agent_seconds(folder), 180, delta=5)
 
-    def stop_at(self, limit: bool):
+    def stop_at(self, limit):
         def stop(*a, **k):
             if limit:
-                (dc.folder_of(PROJECT, "r1") / dc.STOP).touch()
+                dc.ask_stop(dc.folder_of(PROJECT, "r1"), dc.LIMIT if limit is True else limit)
             os.kill(os.getpid(), signal.SIGTERM)
             time.sleep(5)
         return stop
@@ -317,6 +388,23 @@ class Chain(Base):
         self.assertEqual((rc, got["commit"], got["is_error"]), (0, self.tip(), True))
         self.assertTrue(got["tests"]["passed"])
         self.assertFalse(got["review"]["done"])
+
+    def test_stopped_by_its_project_it_says_so_and_keeps_the_commit(self):
+        folder = self.make()
+        with mock.patch.object(dc.delegate_review, "review", self.stop_at(dc.ASKED)), \
+                mock.patch.object(dc.proc_tree, "descendants", lambda pid: []):
+            rc, got = self.run_it(folder)
+        self.assertEqual((rc, got["commit"]), (0, self.tip()))
+        self.assertNotIn("limit", got["llm_error"])
+        self.assertEqual([p for p in dc.load(folder)["exports"] if os.path.exists(p)], [], "its folders are gone")
+
+    def test_a_wish_from_before_this_start_runs_no_step(self):
+        folder = self.make()
+        dc.ask_stop(folder, dc.ASKED)
+        rc, got = self.run_it(folder)
+        self.assertEqual((rc, got["commit"], self.runs), (1, None, []))
+        self.assertTrue(got["llm_error"])
+        self.assertTrue(dc.load(folder)["ended"])
 
     def test_stopped_while_a_fix_is_graded_it_names_the_fixs_commit(self):
         stop, n = self.stop_at(True), []

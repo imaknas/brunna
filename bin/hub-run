@@ -21,6 +21,8 @@
                                it reviewed; nothing in this folder changes. stdout = the result's JSON; exit 0 = a
                                commit stands there (tests and review are in the result), 1 = none (llm_error). It can
                                take hours: run it in the background, or reattach. docs/design/delegated-branches.md
+  hub-run --stop <id>          end a job of this project (agent, branch or capability), queued or running (brunna agent
+                               --stop): prints what it had finished, a branch call's commit included; exit 0 = it is over
   hub-run --pdf <page.html> <out.pdf>
                                the page printed to PDF by the platform's renderer (brunna pdf; the registry's
                                enforce.capabilities has pdf): both inside the project folder, no network, nothing
@@ -158,6 +160,31 @@ def submit_service(ws: pathlib.Path, service: str, args: list[str]) -> str:
     return job_id
 
 
+def submit_stop(ws: pathlib.Path, target: str) -> str:
+    """The end of a job of this project, asked for (kind stop); the runner finds the job among the project's own."""
+    job_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    d = ws / ".hub-run" / "requests"
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".{job_id}.tmp"
+    tmp.write_text(json.dumps({"v": 1, "id": job_id, "kind": "stop", "job": target}))
+    tmp.rename(d / f"{job_id}.json")
+    return job_id
+
+
+def queue_line(st: dict) -> str:
+    """What a queued job waits for, as its state says it."""
+    own, out = st.get("own") or [], []
+    if own:
+        out.append(_("running now for this project: {ids}", ids=", ".join(map(str, own))))
+    if st.get("ahead"):
+        out.append(_("{n} of this project's before it", n=st["ahead"]))
+    if st.get("others"):
+        out.append(_("{n} of other projects running or before it (a platform-wide limit)", n=st["others"]))
+    if st.get("held"):
+        out.append(_("the platform's run service restarts first"))
+    return _("queued: {what}", what="; ".join(out) or _("it starts next"))
+
+
 class Tail:
     def __init__(self, path: pathlib.Path, out):
         self.path, self.out, self.pos = path, out, 0
@@ -185,7 +212,7 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
     req = ws / ".hub-run" / "requests" / f"{job_id}.json"
     job = ws / ".hub-run" / "jobs" / job_id
     tails = [Tail(job / "stdout", sys.stdout.buffer), Tail(job / "stderr", sys.stderr.buffer)]
-    t0, said_queue = time.time(), False
+    t0, said_queue = time.time(), None
     while True:
         try:
             st = json.loads((job / "state.json").read_text())
@@ -214,13 +241,15 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
         for t in tails:
             t.pump()
         state = st.get("state")
-        if state == "queued" and not said_queue:
-            say(_("queued (one job at a time per project, with a platform-wide limit)"))
-            said_queue = True
+        if state == "queued" and "ahead" in st and (line := queue_line(st)) != said_queue:
+            say(line)
+            said_queue = line
         if state == "done":
             for t in tails:
                 t.pump()
-            if st.get("timed_out") and st.get("kind") == "branch":
+            if st.get("stopped"):
+                say(_("this project stopped the job"))
+            elif st.get("timed_out") and st.get("kind") == "branch":
                 say(_("the branch call reached the platform's limit for a whole call and was stopped; its result says how "
                       "far it came ({settings} cap_runner.branch_max_s)"))
             elif st.get("timed_out") and (agent or st.get("kind") == "agent"):
@@ -231,8 +260,9 @@ def follow(ws: pathlib.Path, job_id: str, pickup: bool, agent: bool = False,
                       "cap_runner.max_timeout_s)"))
             return int(st.get("exit", 1))
         if state == "rejected":
-            say(_("request rejected: {reason}", reason=st.get('reason', '')))
-            say(prompts.rules_hint(*topics))
+            say(_("request rejected: {reason}", reason=st.get('reason', '')) if not st.get("stopped") else st.get("reason", ""))
+            if not st.get("stopped"):
+                say(prompts.rules_hint(*topics))
             return 126
         if state == "lost":
             say(st.get("reason", _("the job was lost")))
@@ -248,7 +278,8 @@ def main() -> int:
     ap.add_argument("--wait", metavar="ID", help=_("reattach to a job"))
     ap.add_argument("--complete", metavar="POINT",
                     help=_("a model call this project declares (registry models:): prompt on stdin, JSON result on stdout"))
-    ap.add_argument("--agent", metavar="NAME",
+    ap.add_argument("--stop", metavar="ID", help=_("end a job of this project, queued or running"))
+    ap.add_argument("--agent", metavar="NAME", nargs="?",
                     help=_("a confined agent call this project declares (registry agents:): prompt on stdin, JSON result "
                            "on stdout"))
     ap.add_argument("--pdf", nargs=2, metavar=("PAGE", "OUT"),
@@ -263,6 +294,11 @@ def main() -> int:
     if not ws:
         say(_("run this inside a registered project folder"))
         return 2
+    if a.stop:
+        if (rc := follow(ws, submit_stop(ws, a.stop), pickup=True)):
+            return rc
+        follow(ws, a.stop, pickup=False)   # to its end: what it had finished is printed as it always is
+        return 0
     if a.wait:
         return follow(ws, a.wait, pickup=False, topics=("capabilities", "models"))
     if a.pdf:

@@ -389,7 +389,8 @@ So:
 - **The review.** With the tests run, the platform calls the declared review model (`brunna complete`'s path).
   - **Input:** a fixed reviewer prompt, the brief, the diff, `tests_changed`, `harness_changed`,
     `instructions_changed` and the test results.
-  - **No tools.** It reads only the diff and the brief, so it stays bounded (E3).
+  - **No tools.** It reads only the diff and the brief, so it stays bounded (E3); since 12-29 also the
+    files it asks for, looked up by the platform (W3).
   - **Output:** a fixed shape, `{findings: [{file, line, what, input, severity}]}`.
   - **Model:** whichever one the owner pins. The default is the other family from the implementer.
 
@@ -1206,6 +1207,44 @@ run's originator, `codex_exec`, with `source: vscode`. `thread/archive` takes it
   was done, or why not yet.
 - **V9. Counting.** A rollout by `codex_exec` is a program's unless its source is the app's (`vscode`, `cli`): what the user writes
   in a shown session counts as theirs, and it gets mail and wakes as their other sessions do.
+
+## Stop, wait and read (12-29)
+
+Asked for by the first project that delegates daily: it had to wait out a call whose brief was wrong, a queued call said only
+that it was queued, and two of its reviews reported a caller as broken that a look at the file would have settled.
+
+**W1. A project stops its own job by its id**, queued or running: `brunna agent --stop <id>`.
+- It is a request like the others (`kind: stop`, `job: <id>`), so who asks is told by the folder it is found in, and only
+  a job that folder's project has queued or running can be named. Any other id gets one answer, the same whether another project
+  has such a job or nobody does.
+- It holds for a branch call, an in-place agent call and a `cap-run`; the other kinds are over in minutes and aren't stoppable.
+- **A running branch call** ends as at its limit: the chain is told by the file `stop` in its folder, which now says which of the
+  two it was (`asked`, `limit`), gives back what it had finished, a commit already made included, and its processes and
+  exports are removed. Its session is shown in the user's app as any ended call's (V1). Any other running job gets SIGTERM, then SIGKILL after 5 s.
+- **A queued one** that never began is answered `rejected`, its reservation given back. A chain a restart had put back in the
+  queue may hold a commit: it is started at once, whatever the limits, only to say so (it starts no step).
+- **A restart in between** doesn't lose it: `asked` stays in the chain's folder and the next start honours it; only a `limit` is
+  cleared there. A call that finished first keeps its result.
+- The client then follows the job to its end and prints its result, so `--stop` shows the commit that stands. Its state has
+  `stopped: true`, and the one who waits on it is told too.
+
+**W2. A queued job says what it waits for.** The runner writes into its state `ahead` (jobs of its own project in the same
+pool that start before it), `own` (the ids of its own project's running jobs there), `others` (how many running and queued
+jobs of other projects are before it: a number, never a name) and `held` (the runner is about to restart). It is
+written only when one changes, and the client prints a line for each change.
+
+**W3. The reviewer may ask to see files.** Still a completion with no tools, so any provider can do it (the platform's
+rule of tool neutrality) and nothing new is opened to a model that reads an agent's text:
+- the answer's schema gains `read` (paths) and `search` (fixed strings). When either is asked for, the platform answers from the
+  result's commit and calls the model again with the whole prompt, its earlier findings and what it has seen;
+- at most 3 such rounds, 40 files and 200,000 characters in all, 60 lines a search; what didn't fit or doesn't exist is said,
+  and the last call says it is the last. The findings of the last answer are the review's;
+- the prompt lists the commit's paths (2,000 at most) so it needn't guess names;
+- **what it can see** is an export of the result (D2: tracked files, made as the project, refused where git could be led
+  elsewhere), regular files only, never through a link, never a path the project's declared secrets name. The provider is
+  the one the owner pinned for the review, which already gets the diff;
+- a round that fails leaves the findings had so far, said as such (`why`), with `done: true` only when a whole answer came;
+- the result's `review` gains `read`, the files it was shown.
 
 ## Review history
 

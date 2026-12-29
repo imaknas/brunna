@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -585,6 +586,57 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.state_of("h1")["state"], "rejected")
         self.assertEqual(self.ledger()["p/h1"]["used"], 0)
 
+    def ask_stop(self, r, job_id, target, ws=None):
+        d = (ws or self.ws) / ".hub-run" / "requests"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{job_id}.json").write_text(json.dumps({"v": 1, "id": job_id, "kind": "stop", "job": target}))
+        r.scan()
+        return self.state_of(job_id, ws)
+
+    def test_a_project_stops_its_own_running_call(self):
+        killed = []
+        r = self.cr.Runner()
+        self.put("k1", name="quick", prompt="x")
+        r.scan()
+        r.start_ready()
+        with mock.patch.object(self.cr.Runner, "kill", staticmethod(lambda pgid, sig: killed.append((pgid, sig)))):
+            self.assertEqual(self.ask_stop(r, "s1", "k1")["state"], "done")
+            pid = self.started[0][2].pid
+            self.assertEqual(killed, [(pid, signal.SIGTERM)])
+            r.poll()
+            self.assertEqual(len(killed), 1, "it has a moment to end")
+            r.running[0].killed_at -= 6
+            r.poll()
+            self.assertEqual(killed[-1], (pid, signal.SIGKILL))
+            self.started[0][2].rc = -15
+            r.poll()
+        st = self.state_of("k1")
+        self.assertEqual((st["state"], st["exit"], st["stopped"], st["timed_out"]), ("done", 143, True, False))
+        self.assertEqual(self.ask_stop(r, "s2", "k1")["state"], "rejected", "it is over")
+
+    def test_another_projects_job_is_as_one_that_isnt_there(self):
+        ws2 = self.tmp / "ws2"
+        ws2.mkdir()
+        self.elig["q"] = {**self.elig["p"], "dirs": [ws2]}
+        r = self.cr.Runner()
+        self.put("k1", name="quick", prompt="x")
+        r.scan()
+        r.start_ready()
+        theirs, none = self.ask_stop(r, "s1", "k1", ws2), self.ask_stop(r, "s2", "nope", ws2)
+        self.assertEqual((theirs["state"], theirs["reason"]), ("rejected", none["reason"]))
+        self.assertFalse(r.running[0].stopping)
+
+    def test_a_queued_call_is_stopped_before_it_starts(self):
+        self.conf["agent_concurrency"] = 0
+        r = self.cr.Runner()
+        self.put("k1", name="quick", prompt="x")
+        r.scan()
+        self.ask_stop(r, "s1", "k1")
+        r.start_ready()
+        self.assertEqual((r.queue, self.started), ([], []))
+        self.assertEqual((self.state_of("k1")["state"], self.state_of("k1")["stopped"]), ("rejected", True))
+        self.assertEqual(self.ledger()["p/k1"]["used"], 0)
+
     def test_the_daily_minutes(self):
         m = self.cr.Minutes()
 
@@ -770,6 +822,78 @@ class Branch(Runner):
         r.scan()
         r.start_ready()
         self.assertEqual(sorted(j.id for j in r.running), ["i1", "i2", "q1"])
+
+    def test_what_a_queued_call_waits_for(self):
+        self.hub = {"agents.branch_minutes_per_project": 900}
+        self.conf.update(branch_minutes_per_day=900, branch_concurrency=3)
+        ws2 = self.tmp / "ws2"
+        ws2.mkdir()
+        self.elig["q"] = {**self.elig["p"], "dirs": [ws2]}
+        for i in ("i1", "i2", "i3", "i4"):
+            self.ask(i)
+        self.ask("j1", ws=ws2)
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        self.assertEqual({k: self.state_of("i4")[k] for k in ("state", "ahead", "own", "others", "held")},
+                         {"state": "queued", "ahead": 1, "own": ["i1", "i2"], "others": 1, "held": False})
+        self.assertNotIn("j1", json.dumps(self.state_of("i4")), "another project's is a number")
+        with mock.patch.object(self.cr, "write_state") as write:
+            r.start_ready()
+            self.assertFalse(write.called, "said when it changes")
+        self.started[0][2].rc = 0
+        r.poll()
+        r.start_ready()
+        self.assertEqual((self.state_of("i4")["ahead"], self.state_of("i4")["own"]), (0, ["i2", "i3"]))
+
+    def test_a_stopped_chain_is_told_why_and_a_restart_keeps_the_wish(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        folder = self.dc.folder_of("p", "i1")
+        self.ask_stop(r, "s1", "i1")
+        self.assertEqual(self.dc.stop_asked(folder), self.dc.ASKED)
+        again = self.cr.Runner()   # the runner went before the chain had answered
+        again.recover()
+        self.conf["branch_concurrency"] = 0
+        again.start_ready()
+        self.assertEqual([j.id for j in again.running], ["i1"], "whatever the limits: it only says what stands")
+        self.assertEqual(self.dc.stop_asked(folder), self.dc.ASKED)
+        again.running[0].deadline = 0
+        again.poll()
+        self.assertFalse(again.running[0].timed_out)
+        self.started[-1][2].rc = 0
+        again.poll()
+        self.assertEqual((self.state_of("i1")["stopped"], self.state_of("i1")["exit"]), (True, 0))
+        self.assertTrue(self.dc.load(folder)["ended"])
+
+    def test_a_chain_killed_as_it_started_is_asked_once_more(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        self.ask_stop(r, "s1", "i1")
+        for n in (1, 2):
+            self.assertEqual(len(self.started), n)
+            self.started[-1][2].rc = -15
+            r.poll()
+            r.start_ready()
+        self.assertEqual((len(self.started), r.queue, r.running), (2, [], []))
+        self.assertEqual(self.state_of("i1")["state"], "done")
+
+    def test_a_limit_from_before_a_restart_is_no_wish(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        folder = self.dc.folder_of("p", "i1")
+        self.dc.ask_stop(folder, self.dc.LIMIT)
+        again = self.cr.Runner()
+        again.recover()
+        again.start_ready()
+        self.assertIsNone(self.dc.stop_asked(folder))
+        self.assertFalse(again.running[0].stopping)
 
     def test_no_new_chain_while_a_restart_waits(self):
         import time

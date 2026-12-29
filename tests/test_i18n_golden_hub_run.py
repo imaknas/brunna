@@ -86,11 +86,15 @@ class Golden(unittest.TestCase):
             res.append(("wait: unknown id", self.run_main(hr, ["--wait", "nope"], ws)))
             res.append(("nobody picks it up", self.run_main(hr, ["--cap", "gpu", "--", "blender", "-b"], ws,
                                                             clock=[0.0, 0.0, 31.0])))
-            job("q1", {"state": "queued"})
+            job("q1", {"state": "queued", "ahead": 1, "own": ["a1", "a2"], "others": 1, "held": True})
             res.append(("queued, then done", self.run_main(
                 hr, ["--wait", "q1"], ws, on_sleep=flip("q1", {"state": "done", "exit": 3}))))
             job("t1", {"state": "done", "exit": 124, "timed_out": True}, "partial out\n", "partial err\n")
             res.append(("timed out", self.run_main(hr, ["--wait", "t1"], ws)))
+            job("p1", {"state": "done", "exit": 0, "stopped": True}, "{}\n")
+            res.append(("stopped by its project", self.run_main(hr, ["--wait", "p1"], ws)))
+            job("p2", {"state": "rejected", "stopped": True, "reason": "stopped before it started"})
+            res.append(("stopped while queued", self.run_main(hr, ["--wait", "p2"], ws)))
             job("r1", {"state": "rejected", "reason": "cwd ../x"})
             res.append(("rejected", self.run_main(hr, ["--wait", "r1"], ws)))
             job("l1", {"state": "lost", "reason": "restart"})

@@ -16,7 +16,8 @@ folder used to run it comes from the registry.
   requests/<id>.json   put there by the client (written as .<id>.tmp, then renamed):
                        {"v": 1, "id", "cap", "argv": [...], "cwd", "timeout_s"}
   jobs/<id>/           created here: request.json (moved over from requests/), state.json, stdout, stderr
-state.json: {state: queued|running|done|rejected|lost, reason?, exit?, timed_out?, at}
+state.json: {state: queued|running|done|rejected|lost, reason?, exit?, timed_out?, stopped?, at}
+  queued: ahead, own, others, held say what it waits for (Runner.waits); stopped: its project stopped it
   exit follows the shell convention: killed by a signal = 128 + signal; timed out = 124 (timed_out: true)
 
 Serves projects whose registry entry has enforce.sandbox: true and declares enforce.capabilities (idea sandboxes
@@ -34,6 +35,8 @@ the project served least recently first; one agent call per project at a time (a
 agents_per_day; cap_runner.agent_minutes_per_day, default 480, across projects): a call reserves its declared timeout
 when taken, replaced by the minutes it ran when it ends, however it ends; one that wouldn't fit is refused with the
 numbers. The deadline is the declared timeout plus a minute; a call queued longer than its timeout is refused.
+A stop ({"v": 1, "id", "kind": "stop", "job": <id>}, from `brunna agent --stop`): only a job of the project whose folder
+it is found in, queued or running (docs/design/delegated-branches.md, W1).
 A branch call (the same request, for an agents: entry with output: branch, with "base": the commit it starts from;
 docs/design/delegated-branches.md D6): its whole chain is one job, bin/delegate_chain.py, kept in
 .state/cap-runner/<project>/<id>.branch. Its own pool (cap_runner.branch_concurrency, default 2; agents.branch_per_project,
@@ -107,6 +110,7 @@ RESTART_WAIT_MARGIN_S = 3 * 3600   # past the longest agent call, more than rend
 SHOW_EVERY_S = 30          # between looks for a branch call whose session is to be shown
 BRANCH_STOP_S = 60   # past a chain's limit, for it to stop its runs and print what it had finished
 AGENT_GRACE_S = 60   # past the declared timeout, the runner's deadline (llm.py stops the run at the timeout itself)
+STOPPABLE = (None, "agent", "branch")   # request kinds a project may stop (None: a cap-run); the rest are over in minutes
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_REQ = 512 * 1024      # a model call's prompt can be long; a cap request is still argv only
 STALE_S = 600
@@ -583,6 +587,9 @@ class Job:
         self.proc: subprocess.Popen | None = None
         self.deadline = 0.0
         self.timed_out = False
+        self.stopping = False                      # its project asked for its end (stop_job)
+        self.retold = False                        # a stopped chain that died without a word was started again to say it
+        self.waits: dict | None = None             # what its state says it waits for
         self.killed_at = 0.0
         self.started = 0.0
         self.queued = time.time()
@@ -673,6 +680,9 @@ class Runner:
             if isinstance(req, dict) and req.get("kind") == "question-check":
                 self.question(project, stem, job_fd, req, st)   # owns job_fd from here
                 return
+            if isinstance(req, dict) and req.get("kind") == "stop":
+                self.stop_job(project, stem, job_fd, req, st)   # closes job_fd
+                return
             reason, clean = check(req, stem, ws, caps, models, agents, project=project)
         except (OSError, ValueError) as e:
             reason, clean = _("Cannot read the request: {err}", err=e), {}
@@ -700,6 +710,40 @@ class Runner:
         job = Job(project, stem, job_fd, clean)
         job.chain = clean.get("chain")
         self.queue.append(job)
+
+    def stop_job(self, project: str, stem: str, job_fd: int, req: dict, st) -> None:
+        """A project's wish to end a job of its own (W1): whose it is comes from the folder the request is in. A job that
+        isn't its own and one that isn't there get the same answer. Closes job_fd."""
+        import delegate_chain
+        t, reason = time.time(), ""
+        job = next((j for j in (*self.queue, *self.running) if j.project == project and j.id == req.get("job")
+                    and j.req.get("kind") in STOPPABLE), None)
+        if req.get("v") != 1 or req.get("id") != stem:
+            reason = _("Malformed request (must be a JSON object with v: 1)")
+        elif t - st.st_mtime > STALE_S:
+            reason = _("Request too old (nobody took it within 10 minutes)")
+        elif job is None:
+            reason = _("This project has no queued or running job of that id (agent, branch or capability)")
+        elif not job.stopping and not job.timed_out:
+            try:
+                if job.chain is not None:   # before its signal: the chain reads why there
+                    delegate_chain.ask_stop(job.chain, delegate_chain.ASKED)
+                job.stopping = True
+                if job in self.running:
+                    job.killed_at = t
+                    self.kill(job.proc.pid, signal.SIGTERM)
+                elif not job.req.get("resumed"):   # one a restart cut may hold a commit: it is started to say so
+                    self.queue.remove(job)
+                    self.finish(job, 0, state="rejected", stopped=True, reason=_("Stopped by its own project before it started"))
+                log(project=project, id=job.id, event="stop_asked", by=stem)
+            except OSError as e:
+                reason = _("The stop can't be kept in the platform's state: {err}", err=e)
+        try:
+            write_state(job_fd, **({"state": "rejected", "reason": reason} if reason else {"state": "done", "exit": 0}))
+        except OSError as e:
+            log(project=project, id=stem, event="state_error", detail=str(e)[:300])
+        finally:
+            os.close(job_fd)
 
     def question(self, project: str, stem: str, job_fd: int, req: dict, st) -> None:
         """A sandboxed project's question for the owner, checked on a thread of its own (no job slot). One in flight per
@@ -825,6 +869,10 @@ class Runner:
         # within a pool, the project served least recently first; then the order they came in
         order = sorted(enumerate(self.queue), key=lambda e: (self.served.get((e[1].pool, e[1].project), 0.0), e[0]))
         for _i, job in order:
+            if job.stopping and not self.leaving:   # it runs no step: only says what stands
+                self.queue.remove(job)
+                self.start(job)
+                continue
             if sum(1 for j in self.running if j.pool == job.pool) >= limits[job.pool]:
                 continue
             if busy.count((job.pool, job.project)) >= each.get(job.pool, 1) or (job.pool == "branch" and held):
@@ -833,6 +881,25 @@ class Runner:
             busy.append((job.pool, job.project))
             self.served[(job.pool, job.project)] = t
             self.start(job)
+        self.say_waits([job for _i, job in order if job in self.queue], held)
+
+    def say_waits(self, order: list[Job], held: bool) -> None:
+        """Each queued job's state says what it waits for, written when that changes (W2): ahead (its project's jobs of the
+        same pool that start before it), own (its project's that run), others (how many of other projects run or start
+        before it: a number, never which), held (this service restarts first)."""
+        for i, job in enumerate(order):
+            before = [j for j in order[:i] if j.pool == job.pool]
+            running = [j for j in self.running if j.pool == job.pool]
+            now_ = {"ahead": sum(j.project == job.project for j in before),
+                    "own": [j.id for j in running if j.project == job.project],
+                    "others": sum(j.project != job.project for j in (*before, *running)),
+                    "held": job.pool == "branch" and held}
+            if now_ != job.waits:
+                job.waits = now_
+                try:
+                    write_state(job.fd, state="queued", **now_)
+                except OSError as e:   # the project's folder: the job still runs in its turn
+                    log(project=job.project, id=job.id, event="state_error", detail=str(e)[:300])
 
     def start(self, job: Job) -> None:
         r = job.req
@@ -881,7 +948,11 @@ class Runner:
                 argv = [*hubconf.launch(hubconf.ROOT / "bin" / "delegate_chain.py"), "run", str(job.chain)]
                 env.update({k: v for k, v in os.environ.items() if k.startswith(("AGENT_HUB_", names.ENV_NEW))})
                 cwd = job.chain   # its own folder, not the state everyone shares
-                (job.chain / "stop").unlink(missing_ok=True)
+                import delegate_chain
+                if job.stopping:   # it only says what stands: killed if even that hangs (poll)
+                    job.killed_at = time.time()
+                else:
+                    (job.chain / delegate_chain.STOP).unlink(missing_ok=True)
             elif r.get("kind") == "service":
                 # the service's CLI as the service (brunna service run's own runner, which checks again, records the
                 # call and caps what it writes), told this project is the caller
@@ -1028,13 +1099,14 @@ class Runner:
         for job in list(self.running):
             rc = job.proc.poll()
             if rc is None:
-                if t > job.deadline and not job.timed_out:
+                if t > job.deadline and not job.timed_out and not job.stopping:
                     job.timed_out, job.killed_at = True, t
                     if job.pool == "branch":   # its limit, not a shutdown: it gives back what it has
+                        import delegate_chain
                         with contextlib.suppress(OSError):
-                            (job.chain / "stop").touch()
+                            delegate_chain.ask_stop(job.chain, delegate_chain.LIMIT)
                     self.kill(job.proc.pid, signal.SIGTERM)
-                elif job.timed_out and t - job.killed_at > (BRANCH_STOP_S if job.pool == "branch" else 5):
+                elif (job.timed_out or job.stopping) and t - job.killed_at > (BRANCH_STOP_S if job.pool == "branch" else 5):
                     self.kill(job.proc.pid, signal.SIGKILL)
                 continue
             # the main process ended; reap child processes left in the background too
@@ -1043,10 +1115,22 @@ class Runner:
             if job.timed_out and (job.pool != "branch" or rc < 0):   # a chain that stopped itself says whether a commit stands
                 code = 124
             self.running.remove(job)
+            if job.stopping and self.retell(job, rc):
+                continue
             self.finish(job, t - job.started, state="done", exit=code, timed_out=job.timed_out,
+                        **({"stopped": True} if job.stopping else {}),
                         **({"kind": job.pool} if job.pool in ("agent", "branch") else {}))
             log(project=job.project, id=job.id, event="done", exit=code, timed_out=job.timed_out,
                 seconds=round(t - job.started, 1))
+
+    def retell(self, job: Job, rc: int) -> bool:
+        """A stopped chain killed before it could answer (it was only just starting): once more, to say what stands."""
+        import delegate_chain
+        if job.pool != "branch" or rc >= 0 or job.retold or delegate_chain.result_kept(job.chain) is not None:
+            return False
+        job.retold, job.req["resumed"] = True, True
+        self.queue.append(job)
+        return True
 
     @staticmethod
     def kill(pgid: int, sig: int) -> None:
@@ -1135,7 +1219,7 @@ class Runner:
             return False
         job = Job(project, job_id, fd, {"kind": "branch", "name": s["call"], "ledger": s.get("ledger") or "",
                                         "resumed": True, "timeout_s": conf("branch_max_s", 4 * 3600)})
-        job.chain = folder
+        job.chain, job.stopping = folder, delegate_chain.stop_asked(folder) == delegate_chain.ASKED
         self.queue.append(job)
         log(project=project, id=job_id, event="resumed", done=s.get("done"))
         return True

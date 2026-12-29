@@ -59,7 +59,8 @@ POINT = "project-branch"
 STEPS = ("prepare", "implement", "grade", "fix", "review")
 RUN_MARGIN_S = 120        # past the declared timeout, for llm.py to end the run itself
 KEEP_DAYS = 14            # a branch nobody merged, and its record (D5, Cleanup)
-STOP = "stop"             # in the call's folder: the runner stops it at its limit; any other stop is gone on from
+STOP = "stop"             # in the call's folder, written by the runner: why it is stopped (ASKED or LIMIT); a stop
+ASKED, LIMIT = "asked", "limit"   # without it is a restart's, and is gone on from (W1)
 LOCK_WAIT_S = 30
 MAX_STARTS = 4            # a chain that keeps being cut is given up
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)(test_[^/]*|conftest\.py|[^/]*[._-](test|spec)\.[^/]+)$")
@@ -74,7 +75,7 @@ class Failed(Exception):
 
 
 class Stopped(BaseException):
-    """The chain was told to stop: by the runner at its limit (STOP is there), or the machine going down. Not an Exception: no step's own handling takes it for its failure."""
+    """The chain was told to stop: by the runner (STOP says why), or the machine going down. Not an Exception: no step's own handling takes it for its failure."""
 
 
 # ---------- what the runner asks ----------
@@ -151,6 +152,18 @@ def cut(folder) -> None:
     if s and s.get("agent_at"):
         s["agent_s"], s["agent_at"] = float(s.get("agent_s") or 0) + _cut_s(s), None
         hubconf.write_atomic(pathlib.Path(folder) / "state.json", json.dumps(s, ensure_ascii=False))
+
+
+def ask_stop(folder, why: str) -> None:
+    (pathlib.Path(folder) / STOP).write_text(why)
+
+
+def stop_asked(folder) -> str | None:
+    """Why the runner stops this call, or None. The project's own wish outlives a restart; a limit is counted anew."""
+    try:
+        return ASKED if (pathlib.Path(folder) / STOP).read_text() == ASKED else LIMIT
+    except OSError:
+        return None
 
 
 def ran_s(folder) -> float:
@@ -293,14 +306,18 @@ class Chain:
                 self.adopt(tip, {"tested": False, "why": why, "passed": False, "tiers": [], "harness_changed": []}, why)
         return self.result(why)
 
-    def run(self) -> dict:
-        self.s["starts"] += 1
-        self.s["began"] = self.s.get("began") or time.time()
+    def cut(self) -> None:
+        """What an earlier start left: its agent run counted, its processes and exports gone."""
         if (cut := _cut_s(self.s)):
             self.s["agent_s"] += cut
             self.s["agent_at"] = None
         self.save()
         clean(self.folder)
+
+    def run(self) -> dict:
+        self.s["starts"] += 1
+        self.s["began"] = self.s.get("began") or time.time()
+        self.cut()
         if self.repo is None:
             raise Failed(_("{project} has no workspace folder here", project=self.project))
         for step in STEPS:
@@ -523,14 +540,20 @@ def run(folder) -> int:
         raise Stopped
     signal.signal(signal.SIGTERM, stop)
     delegate.on_make, delegate.on_commit = chain.note_export, chain.note_commit
+    asked = _("the project stopped the call; what it had finished stands")
     try:
-        out = chain.run()
+        if stop_asked(folder) == ASKED:   # before this start: nothing more is run, what stands is said
+            chain.cut()
+            out = chain.stopped(asked)
+        else:
+            out = chain.run()
     except (Failed, delegate.Refused) as e:
         out = chain.result(str(e))
     except Stopped:
-        if not (folder / STOP).exists():   # not the runner's limit: left unfinished, for the next runner to go on with
+        if (why := stop_asked(folder)) is None:   # a restart: left unfinished, for the next runner to go on with
             return 128 + signal.SIGTERM
-        out = chain.stopped(_("the platform stopped the call at its limit; what it had finished stands"))
+        out = chain.stopped(asked if why == ASKED else
+                            _("the platform stopped the call at its limit; what it had finished stands"))
     except Exception as e:   # said in the result: the caller reads it there
         out = chain.stopped(_("the chain failed: {error!r}", error=e))
     signal.signal(signal.SIGTERM, signal.SIG_IGN)

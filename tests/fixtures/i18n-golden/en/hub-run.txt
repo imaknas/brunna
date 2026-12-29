@@ -1,8 +1,8 @@
 === --help
 exit 0
 --- stdout
-usage: hub-run [-h] [--cap CAP] [--timeout TIMEOUT] [--wait ID] [--complete POINT] [--agent NAME]
-               [--pdf PAGE OUT] [--schema FILE] [--base REF]
+usage: hub-run [-h] [--cap CAP] [--timeout TIMEOUT] [--wait ID] [--complete POINT] [--stop ID]
+               [--agent [NAME]] [--pdf PAGE OUT] [--schema FILE] [--base REF]
                ...
 
 Run a program that needs a capability under the platform's profile
@@ -17,7 +17,8 @@ options:
   --wait ID          reattach to a job
   --complete POINT   a model call this project declares (registry models:): prompt on stdin, JSON
                      result on stdout
-  --agent NAME       a confined agent call this project declares (registry agents:): prompt on
+  --stop ID          end a job of this project, queued or running
+  --agent [NAME]     a confined agent call this project declares (registry agents:): prompt on
                      stdin, JSON result on stdout
   --pdf PAGE OUT     print a page in this project to a PDF in it (registry enforce.capabilities:
                      pdf)
@@ -55,7 +56,7 @@ hub-run: How it is done here: `brunna rules capabilities`.
 exit 3
 --- stdout
 --- stderr
-hub-run: queued (one job at a time per project, with a platform-wide limit)
+hub-run: queued: running now for this project: a1, a2; 1 of this project's before it; 1 of other projects running or before it (a platform-wide limit); the platform's run service restarts first
 === timed out
 exit 124
 --- stdout
@@ -63,6 +64,17 @@ partial out
 --- stderr
 partial err
 hub-run: timed out; the job was stopped (use --timeout for longer; the limit is brunna.json cap_runner.max_timeout_s)
+=== stopped by its project
+exit 0
+--- stdout
+{}
+--- stderr
+hub-run: this project stopped the job
+=== stopped while queued
+exit 126
+--- stdout
+--- stderr
+hub-run: stopped before it started
 === rejected
 exit 126
 --- stdout
