@@ -88,6 +88,9 @@ HOME = pathlib.Path.home()
 # each tool's cache (and uv's Python installs and tools) per repo, under its git dir: not shared, never untracked files
 CACHE_ENV = {"UV_CACHE_DIR": "uv", "UV_PYTHON_INSTALL_DIR": "uv-python", "UV_TOOL_DIR": "uv-tools",
              "PIP_CACHE_DIR": "pip", "npm_config_cache": "npm", "COREPACK_HOME": "corepack"}
+# uv 0.14 checks certificates with the system's verifier, a service every macOS sandbox here denies: each download then
+# fails (OSStatus -26276, measured 12-29). Its own list of authorities works inside one, as uv's before 0.14 did
+SANDBOX_ENV = {"UV_SYSTEM_CERTS": "false"}
 # credential locations every sandbox is denied whatever {settings} says (docs/design/capabilities.md, 11-08 A1 point 2);
 # a coding agent's own login is declared by its adapter, for every protected runtime whether or not it is installed
 # (runtime_ports.credential_paths, protected_runtimes): an agent's home that holds every project's conversations is
@@ -416,7 +419,7 @@ def runner_capability(name: str, doc: dict | None, cap: str) -> dict | None:
     import registry
     root = hubconf.uv_cache_root(name)
     ws = registry.dirs({**(doc or {}), "name": name})["workspace"]
-    env = {k: v for k, v in cache_env(ws, {**(doc or {}), "name": name}).items() if k.startswith("UV_")}
+    env = {k: v for k, v in cache_env(ws, {**(doc or {}), "name": name}).items() if k.startswith("UV_")} | SANDBOX_ENV
     return {"program": str(uv_program()), "write": [str(root)], "env": env,
             "network": {"proxy": runner_proxy_key(name, cap)}}
 
@@ -829,7 +832,7 @@ def policy(name: str, doc: dict, index: dict) -> dict:
         "workspace": d["workspace"],
         "write": ([tilde(d["runtime"])] if d["runtime"] else []) + ([] if outbox else [tilde(hubconf.BUS_DIR)])
                  + list(doc.get("allow_write") or []),
-        "env": {**cache_env(d["workspace"], {**doc, "name": name}), **pre_commit_env(d["workspace"], doc)},
+        "env": {**SANDBOX_ENV, **cache_env(d["workspace"], {**doc, "name": name}), **pre_commit_env(d["workspace"], doc)},
         "protect": protect(),
         "protect_roots": protect_roots(),
         "protect_folders": protect_folders(),
@@ -990,7 +993,7 @@ def service_policy(entry: dict, phase: str, index: dict | None = None, import_di
            "XDG_CACHE_HOME": str(f["cache"]), "UV_PYTHON_PREFERENCE": "only-managed",
            # its code is read-only at run time: compiled Python goes to its cache, or every start compiles again
            "PYTHONPYCACHEPREFIX": str(f["cache"] / "pycache"),
-           **{k: str(f["cache"] / v) for k, v in CACHE_ENV.items()}}
+           **{k: str(f["cache"] / v) for k, v in CACHE_ENV.items()}, **SANDBOX_ENV}
     if runs:
         env[svc.STATE_ENV] = str(f["state"])
         env[svc.CALLER_ENV] = "owner"   # from the owner's terminal; step 3 sets the consuming project

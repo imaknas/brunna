@@ -51,9 +51,12 @@ class Policy(unittest.TestCase):
         a, b = self.pol("a"), self.pol("b")
         self.assertEqual(set(a["write"]) & set(b["write"]), set())   # not even the bus (docs/design/bus-sender.md)
         self.assertFalse([w for w in a["write"] if "cache" in w or ".npm" in w], a["write"])
-        for v in a["env"].values():
+        env = dict(a["env"])
+        # a sandbox has no way to the system's certificate verifier, which uv 0.14 asks unless told not to
+        self.assertEqual(env.pop("UV_SYSTEM_CERTS"), "false")
+        for v in env.values():
             self.assertTrue(pathlib.Path(v).is_relative_to(self.tmp / "ws" / "a" / ".git"), v)
-        self.assertEqual(set(a["env"]), {"UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "PIP_CACHE_DIR",
+        self.assertEqual(set(env), {"UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "PIP_CACHE_DIR",
                                          "npm_config_cache", "COREPACK_HOME"})
 
     def test_no_sandbox_writes_the_platforms_interpreter(self):

@@ -114,9 +114,9 @@ class Paths(Workspaces):
         self.assertEqual(policy.cache_env(self.ws["off"], self.docs["off"])["UV_CACHE_DIR"],
                          str(self.ws["off"] / OLD / "cache" / "uv"))
         self.assertEqual(policy.cache_env(self.ws["off"]), policy.cache_env(self.ws["off"], self.docs["off"]))
-        self.assertEqual(self.pol("on")["env"], {**policy.cache_env(self.ws["on"], self.docs["on"]),
+        self.assertEqual(self.pol("on")["env"], {**policy.SANDBOX_ENV, **policy.cache_env(self.ws["on"], self.docs["on"]),
                                                  "PRE_COMMIT_HOME": str(self.ws["on"] / TOP / "pre-commit")})
-        self.assertEqual(self.pol("off")["env"], policy.cache_env(self.ws["off"]))
+        self.assertEqual(self.pol("off")["env"], {**policy.SANDBOX_ENV, **policy.cache_env(self.ws["off"])})
 
     def test_who_requests(self):
         self.assertEqual(who.folder_rel(self.ws["on"]), f"{TOP}/who")
@@ -204,7 +204,7 @@ class Rendering(Workspaces):
         run = self.pol("on")["runner_caps"]["uv"]
         cache = policy.cache_env(self.ws["on"], self.docs["on"])
         self.assertEqual((run["write"], run["network"]), ([str(self.uv("on"))], {"proxy": "uv.on"}))
-        self.assertEqual(run["env"], {k: cache[k] for k in ("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR")})
+        self.assertEqual(run["env"], {k: cache[k] for k in ("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR")} | policy.SANDBOX_ENV)
         self.assertEqual(policy.runner_allowlists(), {"uv.on": sorted(set(policy.DOMAINS))})
         self.assertNotIn("runner_caps", self.pol("off"))
         self.assertEqual(policy.implied_capabilities(self.docs["on"]), ["uv"])
