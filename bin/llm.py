@@ -1011,7 +1011,9 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
     out = {"type": "result", "is_error": res.incomplete, "result": res.text,
            "structured_output": res.structured_output, "total_cost_usd": res.cost_usd,
            "session_id": res.session_id, "num_turns": res.turns, "subtype": res.stop,
-           "permission_denials": list(res.denials), "llm_point": key, "llm_model": model}
+           "permission_denials": list(res.denials), "llm_point": key,
+           # with none asked for, the one the tool says answered
+           "llm_model": model or (res.models[0] if len(getattr(res, "models", None) or ()) == 1 else None)}
     if getattr(res, "runtime_version", None):   # the version of the tool's checked copy the run started
         out["llm_runtime_version"] = res.runtime_version
     if getattr(res, "resumable", True) is False:

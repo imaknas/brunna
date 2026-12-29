@@ -1,6 +1,7 @@
 # Antigravity CLI (`agy`) as a runtime: branch calls first
 
-Status: **designed 12-29 and reviewed once, not built.** Waits for the measurements that need a login ("What has to be measured").
+Status: **built 12-29 (steps 1 to 3); no call is pinned to it.** What is left: step 4, the comparison with Codex, and the two
+measurements that didn't come up ("Measured with a login").
 
 The owner has the subscription and asked (12-29) for delegation to `agy`, next to Codex. `direction.md` has the order
 (item 4) and Google's terms: running the unmodified `agy -p` from another harness is permitted; carrying its OAuth token into
@@ -12,7 +13,7 @@ runtime gives only "one agent run on this export with this brief".
 
 ## Measured (12-29, 1.6.5, a scratch home, the documented API-key mode against a stand-in model)
 
-A personal login may differ; what follows from that is in the last section.
+What a personal login changed is in "Measured with a login".
 
 - **State** follows `HOME` alone (`$HOME/.gemini/…`); a fresh one drops everything personal.
 - **It runs what the folder says**: a workspace's `.agents/hooks.json` and `mcp_config.json` ran with no question asked, and no
@@ -40,15 +41,23 @@ or rules file of the project's reaches it.
 registered project's folders, and its commands must match a job's rule. Both stay so. A constructor of its own takes the export's
 identity from `llm.py`, which made sure of the mark (never from a folder's name), and offers exactly the six.
 - `run_command` takes a shell line and runs it **with no network at all, loopback included**: the grading's profile lets local ports
-  through, so this is a variant of it, not the same. It writes the export and the temp folder beside it, `.git*` denied in the export as
-  in D2, so a formatter or a generator works.
+  through, so this is a variant of it (`policy.command_profile`), not the same; a unix socket works in its own folders. It writes
+  the export and the temp folder beside it, `.git*` denied in the export as in D2, so a formatter or a generator works. A folder made in
+  the temp folder with a `.git*` in it can still be moved in, which the sandbox judges by the folder's name alone: D3's read-back
+  refuses what it finds, as it does for Codex.
 - The edit tools keep the same denies, and D3 reads the result back as for Codex: nothing about what is taken changes.
 
 **A3. A wall around `agy` itself**, since the denies of A1 are its own to keep: a deny-default profile that reads the system, its
-binary and its home, writes its home except the settings, and reaches only the hosts the measurements name, through the platform's
-allowlisting proxy. It can't read the export, the user's home or the repo.
+binary and its home, writes one folder of its home (the state folder; the settings are outside it) and its temp folder, neither of
+which it can move or replace by a link, and reaches only three hosts, through the platform's
+allowlisting proxy (`policy.agent_wall`, `bin/allow_proxy.py`). It can't read the export, the user's home or the repo.
+- Two things of the system it needs are let through: macOS's certificate checks (`trustd`), and a listener of its own on a random local
+  port, which answers nobody without its token.
+- **Its web search stays**: it runs on Google's side, so no wall sees it, and no rule turned it off. A run can send words of the project out
+  as a search query, to the company that gets the whole brief anyway; the pages come back as text the model reads.
 - `sandbox-exec` can't be nested, so the server isn't its child. `agy` starts **a relay** that copies bytes between stdio and one socket,
-  and the server is at the other end, outside, serving that one run.
+  and the server is at the other end, outside, serving that one run (`bin/stdio_relay.py`, `bin/export_server.py`). The server and the
+  proxy are threads of the adapter's process: they end with it.
 - The relay shares `agy`'s wall, the login in it, so nothing about it can be chosen from inside: the platform's Python in isolated mode, a
   script `agy` can't write, no argument from the model, one socket made for the run in a folder of its own, messages of bounded
   size. It names no project, folder or tool: the server knows them.
@@ -57,20 +66,24 @@ allowlisting proxy. It can't read the export, the user's home or the repo.
 **A4. A login of the platform's own, in one home every run uses.** The owner signs in once with the unmodified `agy login`, `HOME`
 being a folder of the platform's under the secrets' `credentials/`, which the backup leaves out. Runs use that home itself, so a
 token is refreshed by the vendor's own code in the place it expects: no link, no copy, and the platform never opens it.
-- It holds nothing personal. Its settings are written by the platform before a run and not writable in one; a run's conversation is
-  removed after it.
-- Runs go one at a time until measurement 2 shows that two are safe.
-- The owner's own `agy` is untouched. With no login a call is refused before it starts (`agy login --status` there).
+- It holds nothing personal. Its settings are written by the platform before a run and not writable in one. Before and after each run
+  everything in the state folder but the login's files goes, whatever a version calls it, so no run reaches a later one; a link where one
+  of the home's folders should be is refused, never followed.
+- Runs go one at a time, a lock beside the home: the servers' file is the home's, not the run's. Waiting counts in the run's own time.
+  `agy` holds the lock too, so the home stays held while any process of a run lives, whoever ended the platform's.
+- The owner's own `agy` is untouched. With no login a call is refused before it starts (by the login's file being there, never opened; `agy login --status` is a conformance check).
 
-**A5. A run counts as done only when it says so whole**: exit 0, `status: SUCCESS`, an answer that isn't empty, a normal
-`finished_reason`. What failed is read from the exit code and the fields and stderr that are `agy`'s own, never from the answer: a text
-that looks like `AGY_ERROR` decides nothing. A used-up quota is said as such, never retried, moved to another runtime or paid
-with credits (`useG1Credits: false`).
+**A5. A run counts as done only when it says so whole**: exit 0, `status: SUCCESS`, an answer that isn't empty, no
+`finished_reason` that says otherwise (a whole run gives none). What failed is read from the exit code and the fields and stderr that are `agy`'s own, never from the answer: a text
+that looks like `AGY_ERROR` decides nothing. A used-up quota isn't told from another error yet (its form wasn't measured):
+it fails with `agy`'s own words, and is never retried, moved to another runtime or paid with credits (`useG1Credits: false`).
 
 **A6. Ending.** One deadline for the run. When it passes, when the call is stopped (`delegated-branches.md` W1) or when the relay goes, the
-server ends the running command and its processes before anything is read back. Each fix round is a fresh run with a fresh server.
+server ends the running command and its processes before anything is read back. A process that detaches is ended too when it was seen
+(once a second); one that detaches and leaves the folder sooner isn't, and can do no more than its profile lets it. Each fix round is a fresh run with a fresh server.
 
-**A7. Versions and the ports.** The vendor's release from its manifest, checked against the published digest, read-only in
+**A7. Versions and the ports.** The vendor's release from its manifest (it names only the newest), checked against the published
+digest and Google's signature on the binary, read-only in
 the store, self-update off, promoted past its conformance checks; the owner's own copy updates itself and is left alone. As
 for Codex, a branch call asks before each run for a recorded pass by the binary's digest and the platform's code. The adapter
 gives `WORKS_IN = export` for `project-branch` only, `run_command` and `command_key` (without them the base's tests are `unrun`), usage
@@ -82,26 +95,28 @@ Nothing moves to it by default. The tiers' defaults are set only after the compa
 **What isn't in it:** the session in the owner's own `agy` list. Copying a conversation's file into another home made it
 appear there and go on, but no documented interface does it; it can be added as `show_session` later.
 
-## What has to be measured, once signed in
+## Measured with a login (12-29, 1.6.5, the owner's plan)
 
-1. The login in that home: whether it stays in a file there, and holds across a forced refresh, one interrupted too.
-2. Two runs at once across a refresh.
-3. The hosts and system services a run needs under A3's profile, and whether it can start anything but the relay.
-4. That A1's denies hold on a personal account, whose default mode differs, and that a run meets `deny`, not `ask`.
-5. The relay and the server in a real run: a long command, a stop during one.
-6. A used-up quota: an error or waiting, what tells it apart, and that no credits are spent.
-7. `agy models` for this plan.
-8. **Whether it is good enough**: the tasks of `delegated-branches.md` "Step 1", graded the same way, against Codex's numbers.
+1. **The login stays in files in that home** (0600). A refresh hadn't come due: *not measured*, one interrupted neither.
+2. Two runs at once across a refresh: *not measured*. Nothing rests on it while runs go one at a time.
+3. **The wall holds by itself.** With all of `agy`'s own tools allowed, reads outside, any shell, and writes in the user's home and the
+   system's temp folder were refused; a fixed probe inside it found no program, port, host or socket but the ones named. A run needs
+   `daily-cloudcode-pa.googleapis.com`, `oauth2.googleapis.com` and `www.googleapis.com`.
+4. **A1's denies hold**: each is an error the model reads, and the run goes on with the platform's tools.
+5. **A long command**: a tool call is cut at 3 minutes unless the server's entry says `timeoutSeconds`; with it a command of 7 min 20 s came
+   back whole. A stop during one ends `agy` at once (`status: ERROR`, exit 1).
+6. A used-up quota: *not measured*; `useG1Credits: false` is set.
+7. The plan's models: Gemini 4 (hydrogen, helium, neon, carbon) at several efforts, and Claude's Opus and Sonnet 5.5. The stream's first
+   event names the one that answers.
+8. **Whether it is good enough** is step 4: the tasks of `delegated-branches.md` "Step 1", graded the same way, against Codex's numbers.
    The owner didn't trust Gemini with work where quality matters (11-09); this decides with results.
-
-3 or 4 failing overturns the design: then `agy` stays with `runtime_command`, in the throwaway copy.
 
 ## Steps
 
-1. Measurements 1 to 7, with scripts that become the conformance checks.
-2. The export's server, the relay, the two profiles; blind review.
-3. `bin/runtime_antigravity.py`, its conformance file, doctor's rows; blind review.
-4. Measurement 8, then the owner pins a call.
+1. Measurements 1 to 7, with scripts that become the conformance checks. **Done 12-29**, but for what is marked above.
+2. The export's server, the relay, the two profiles. **Done 12-29.**
+3. `bin/runtime_antigravity.py`, its conformance file; `config check` refuses it as `runtime.default` and on any other point. **Done 12-29.**
+4. The comparison, then the owner pins a call.
 
 ## Review history
 
@@ -109,3 +124,7 @@ appear there and go on, but no documented interface does it; it can be added as 
   a link to the login neither reads through the wall nor survives a refresh; the backup would have taken it; the relay's own
   trust; the run server refuses an export; what commands may write; ending; the ports and the per-digest check; credits and errors read
   from the model's text.
+- **Round 2 (12-29), blind, Claude and Codex (astra), the code.** Blocking, taken: a process in the wall could replace the login's home by a
+  link, and the next run's wall then opened what it led to; the wall now writes the state folder alone. Also taken: all but the login is
+  removed, not a list; nothing `agy` leaves running keeps the run waiting or the lock free; output has a limit; a finished run is never
+  reported as not started; the denies are read from `agy`'s own events, each tool, not from its answer; the probes have positive controls.

@@ -34,7 +34,7 @@ f/m1 is billed per use and has no price in the settings, so it can't be kept wit
 === run: budget
 f/m1 is billed per use and has no price in the settings, so it can't be kept within llm.budget.daily_usd; not sending this one
 === health_all
-[('f', True, ''), ('k', False, 'no key: <TMP>/secrets/nokey does not exist (`brunna llm set-key` writes it)'), ('x', False, "'no such completion implementation: nosuch (have: anthropic, openai, ollama, claude, fake, none, command, acp, codex)'")]
+[('f', True, ''), ('k', False, 'no key: <TMP>/secrets/nokey does not exist (`brunna llm set-key` writes it)'), ('x', False, "'no such completion implementation: nosuch (have: anthropic, openai, ollama, claude, fake, none, command, acp, codex, antigravity)'")]
 === config_errors
 providers.a.key.secret looks like a key value: the value goes in the secrets directory ({"secret": file name}) or an environment variable ({"env": name})
 providers.a.models.huge: the group can only be fast / standard / strong
@@ -43,7 +43,7 @@ providers.a.models.standard must be a model name, or {name, context?, price?}
 providers.b: runtime none has no completion interface
 providers.b.key.secret is a file name only (it lives in the platform's secrets directory)
 providers.b.location can only be cloud / local
-providers.c.impl `nope` is not known (have: anthropic, openai, ollama, claude, fake, none, command, acp, codex)
+providers.c.impl `nope` is not known (have: anthropic, openai, ollama, claude, fake, none, command, acp, codex, antigravity)
 providers.c.key must be {"secret": file name} or {"env": variable name} (only one of them)
 providers.c: location local can't have a key (a provider reached with a key is billed per use, and local ones are counted as free)
 providers.c: location local only allows a base_url on this machine, a private network or the tailnet (now 'https://api.example.com')

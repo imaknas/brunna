@@ -710,6 +710,22 @@ def test_argv(rendered: pathlib.Path, argv: list[str]) -> list[str]:
     return adapter()[1].cap_argv(rendered, argv)
 
 
+def wall_refusal() -> str | None:
+    """Why this machine can't put a wall around an agent whose tools are the platform's (policy.agent_wall), else None."""
+    if (why := can_sandbox()):
+        return why
+    name, mod = adapter()
+    return None if hasattr(mod, "agent_wall") else f"the {name} adapter can't render the wall around an agent"
+
+
+def wall_render(spec: dict) -> tuple[str, str]:
+    """(file suffix, text) of policy.agent_wall as this machine's adapter applies it; run with test_argv. Raises OSError with
+    the reason when it can't."""
+    if (why := wall_refusal()):
+        raise OSError(0, why)
+    return ".sb", adapter()[1].agent_wall(spec)
+
+
 def job_tmpdir() -> str:
     """The temp folder for a job the runner starts: one inside the temp area this machine's adapter lets a job write
     (with no adapter no capability job runs; the platform's own calls get its private one)."""

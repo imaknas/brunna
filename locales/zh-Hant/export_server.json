@@ -1,0 +1,9 @@
+{
+ "the command's runner ended without an answer": "執行指令的程式沒有回應就結束了",
+ "there is no such tool; there are {tools}": "沒有這個工具;有的是 {tools}",
+ "command is one shell line": "command 是一行 shell 指令",
+ "the command could not start: {error}": "指令沒辦法啟動:{error}",
+ "[exit code {code}]": "[結束碼 {code}]",
+ "[stopped: this run's time is up]": "[已停止:這次執行的時間用完了]",
+ "too many calls at once; wait for one to end": "同時的呼叫太多,等其中一個結束"
+}

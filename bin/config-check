@@ -85,6 +85,10 @@ def check(root: pathlib.Path) -> list[str]:
                       "session state, every other point is refused); set runtime.default to a runtime with session state, or "
                       "to none, and pin {name} on {points} (llm.points.<point>.runtime, with mailbox.handler: propose)",
                       settings=hub.name, name=rdefault, points=", ".join(runtime_ports.THROWAWAY_POINTS)))
+    elif rdefault and runtime_ports.export_only(rdefault):
+        errs.append(_("{settings}: runtime.default `{name}` runs only branch calls (a project's `agents:` entry with output: branch), so as the "
+                      "default it would run nothing else; set runtime.default to another runtime, or to none, and pin {name} on the call "
+                      "(llm.points.<project>/<call>.runtime)", settings=hub.name, name=rdefault))
     caps = ((cfg.get("llm") or {}).get("budget") or {}).get("caps") if isinstance(cfg.get("llm"), dict) else None
     if caps is not None:
         import completion

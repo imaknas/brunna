@@ -756,6 +756,10 @@ def config_errors(llm: dict, projects: dict | None = None, runtime: str | None =
             errs.append(_("points.{point}.runtime: {runtime} runs only in the platform's throwaway worktree, and {point} "
                           "does not run in one (those that do: {points})", point=pt, runtime=pin["runtime"],
                           points=", ".join(runtime_ports.THROWAWAY_POINTS)))
+        elif pin.get("runtime") is not None and runtime_ports.export_only(pin["runtime"]) \
+                and (declared.get(call_point) or {}).get("works_in") != "export":
+            errs.append(_("points.{point}.runtime: {runtime} runs only branch calls (a project's `agents:` entry with output: branch)",
+                          point=pt, runtime=pin["runtime"]))
         elif pin.get("provider") is None and not pin.get("model") and not pin.get("runtime"):
             errs.append(_("points.{point}: without a provider, model is required (the model the runtime uses)", point=pt))
     return errs

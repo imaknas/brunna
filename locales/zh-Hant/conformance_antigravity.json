@@ -1,0 +1,19 @@
+{
+ "the probe didn't run to its end": "探測程式沒有跑完",
+ "let through: {what}": "沒擋住:{what}",
+ "refused what a run needs: {what}": "擋掉了執行需要的東西:{what}",
+ "signed by Google, unchanged since": "有 Google 的簽章,之後沒被改過",
+ "no login of the platform's to run with": "平台沒有登入可以用來執行",
+ "signed in": "已登入",
+ "agy says it isn't signed in": "agy 說還沒登入",
+ "reads, writes, programs and connections past the wall are refused": "牆外的讀取、寫入、程式和連線都被擋下",
+ "writes the export and its temp folder, no git files, no network": "能寫匯出和它的暫存資料夾,不能寫 git 的檔案,也沒有網路",
+ "the run didn't do what it was asked, so it shows nothing: {why}": "這次執行沒有照要求做,所以看不出結果:{why}",
+ "nothing of a run stays in the login's home": "執行的內容沒有留在登入用的家目錄",
+ "missing: {what} ({why})": "缺少:{what}({why})",
+ "an edit, a command, the answer, the model and the usage": "修改、指令、回答、模型和用量都有",
+ "its own tools ran: {tools}": "它自己的工具執行了:{tools}",
+ "its own file and command tools were refused, the platform's answered": "它自己的檔案和指令工具被拒絕,平台的工具有回應",
+ "a run leaves {files}": "執行後留下 {files}",
+ "nothing to refuse at {paths}": "{paths} 不存在,測不出有沒有擋下"
+}

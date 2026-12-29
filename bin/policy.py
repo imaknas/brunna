@@ -638,7 +638,7 @@ def setup_env(env: dict, tmp, built: bool = False) -> dict:
             "UV_PROJECT_ENVIRONMENT": str(pathlib.Path(tmp) / SETUP_VENV)}
 
 
-def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) -> dict:
+def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None, built: bool = False) -> dict:
     """The profile a branch call's tests run under (docs/design/delegated-branches.md D4), neutral: they run code no one
     has read yet. Writes only its temp folder beside the test export (never the shared temp areas) and the folders of the
     export a tier declares it writes (writes: paths inside it, which hold no file of the commit: the caller checks); the
@@ -646,6 +646,7 @@ def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) 
     (paths inside the export) never written either; reads isolated as a sandboxed project's are, and every project's folders
     denied too, this project's included (its checkout, its runtime folder, its memory); the platform's Python and
     packages read-only (toolchain); loopback only: bind and connect on 127.0.0.1, nothing else, no name lookup.
+    built: as setup_env's.
     {"write", "harness", "read", "other_projects", "credentials", "credential_files", "deny_read", "platform_state",
     "network": "loopback", "env"}; each adapter renders it (isolation.test_render), or refuses it saying why."""
     export, tmp = pathlib.Path(export), pathlib.Path(tmp)
@@ -667,7 +668,7 @@ def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) 
                      "/usr/sbin", "/sbin", tools["env"]["PATH"]])
     env = names.env_set({"PATH": path, "TMPDIR": str(tmp), "HOME": str(tmp / "home"),
                          **{k: str(tmp / "cache" / v) for k, v in CACHE_ENV.items()}}, "PYTHON", str(venv))
-    env = setup_env(env, tmp)
+    env = setup_env(env, tmp, built)
     return {"write": [tmp, *(export / w for w in writes)], "harness": [export / h for h in harness],
             "read": [*tools["reads"], export],
             # project_paths leaves the hub's own entry out: the running platform's checkout is denied here too
@@ -675,6 +676,26 @@ def test_profile(export, tmp, harness=(), writes=(), index: dict | None = None) 
             "credentials": cred_dirs, "credential_files": cred_files, "deny_read": [*secret_dirs()],
             "platform_state": [hubconf.STATE, hubconf.config_dir(), hubconf.data_dir(), hubconf.BUS_DIR],
             "network": "loopback", "env": env}
+
+
+def command_profile(export, tmp, index: dict | None = None) -> dict:
+    """The profile of a shell line the platform runs for a branch call's agent (bin/export_server.py): the test profile, but
+    the whole export is written, except git's own files at any depth in it (no_git, as D2's), and there is no network at
+    all, loopback included (unix sockets in its own folders, as the tests)."""
+    export = pathlib.Path(export)
+    return {**test_profile(export, tmp, writes=(".",), index=index, built=True), "network": "none", "no_git": [export]}
+
+
+def agent_wall(exe, home, state, work, sock, port: int, relay) -> dict:
+    """The profile around a coding agent whose tools are the platform's (docs/design/runtime-antigravity.md A3), neutral and
+    deny-default: it reads the system, its binary, its home, its work folder and what the relay needs; writes state, the one folder
+    of its home a run needs, and its temp folder, neither of which it can move or replace by a link (the next run would follow it);
+    starts itself and the platform's Python; and connects to one loopback port (the allowlisting proxy) and one unix socket
+    (the relay's). work: {"cwd", "tmp"}."""
+    tools = toolchain()
+    py = pathlib.Path(names.env("PYTHON", environ=tools["env"]))
+    return {"exec": [exe, py], "read": [home, work["cwd"], work["tmp"], py.parent.parent], "read_files": [exe, relay],
+            "write": [state, work["tmp"]], "port": int(port), "socket": sock}
 
 
 def notes_dir(project: str) -> pathlib.Path | None:

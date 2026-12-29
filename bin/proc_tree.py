@@ -2,6 +2,7 @@
 its folder. Used by the test runner's tiers (bin/test-runner.py) and a branch call's graded tests (bin/delegate_tests.py)."""
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import time
@@ -49,6 +50,16 @@ def sweep(tree: pathlib.Path, below: bool = False) -> None:
     kill(working_in(tree), below)
 
 
+def holding(path) -> list[int]:
+    """The processes, this one left out, that have this file open; none where there is no lsof."""
+    try:
+        out = subprocess.run([shutil.which("lsof") or shutil.which("lsof", path="/usr/sbin:/sbin") or "lsof", "-t", "--", str(path)], capture_output=True,
+                             text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(x) for x in out.split() if x.isdigit() and int(x) != os.getpid()]
+
+
 def naming(folder: str) -> list[int]:
     """The platform's own programs (bin/*.py) run with this folder, or a file in it, as an argument: never a shell or an
     editor somebody opened there."""
@@ -69,6 +80,36 @@ def kill(pids: list[int], below: bool = True) -> None:
             os.kill(pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+
+
+class Seen:
+    """Every process below pid ever seen while it ran, by asking now and then: one that detached (a session and a parent of its
+    own) is still killed at the end. Not a proof: one that detaches between two looks is missed, and is left to sweep()."""
+    EVERY_S = 1.0
+
+    def __init__(self, pid: int):
+        self.pid, self.at, self.pids = pid, 0.0, {}
+
+    @staticmethod
+    def _started(pids) -> dict[int, str]:
+        if not pids:
+            return {}
+        try:
+            out = subprocess.run(["ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, pids))], capture_output=True, text=True,
+                                 timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        rows = (line.split(None, 1) for line in out.splitlines())
+        return {int(r[0]): r[1].strip() for r in rows if len(r) == 2}
+
+    def look(self, now: bool = False) -> None:
+        if now or time.monotonic() >= self.at + self.EVERY_S:
+            self.pids.update(self._started([p for p in descendants(self.pid) if p not in self.pids]))
+            self.at = time.monotonic()
+
+    def kill(self) -> None:
+        """Those still running, told from a later process of the same number by when they started."""
+        kill([p for p, at in self._started(list(self.pids)).items() if at == self.pids[p]])
 
 
 def stop(p: subprocess.Popen, grace: float = GRACE) -> None:

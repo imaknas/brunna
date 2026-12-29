@@ -391,8 +391,54 @@ class CodexFixture:
             self._patches.pop().stop()
 
 
+class AntigravityFixture:
+    """Google's Antigravity CLI (runtime_antigravity): a stand-in agy (tests/agy_fake.py) in a marked export, without the
+    machine's wall. It gives text only, runs only branch calls, and has one login, the platform's own."""
+    REPORTS = frozenset({"session", "turns"})
+    POINT, SPEC = "project-branch", {"works_in": "export", "prompts": "none", "tool_servers": "none"}
+    STRUCTURED = False
+    ENV_CREDENTIAL = False
+    LOGIN_ERROR = "Antigravity isn't signed in for the platform: run x once in a terminal"
+
+    def setup(self, tmp: pathlib.Path):
+        import isolation
+        import runtime_antigravity as m
+        self.m, self._patches, self.home = m, [], tmp / "agy-home"
+        self.home.mkdir()
+        for p in (mock.patch.object(m, "_HOME", self.home), mock.patch.object(m, "branch_refusal", lambda exe: None),
+                  mock.patch.object(isolation, "wall_render", lambda spec: (".txt", "")),
+                  mock.patch.object(isolation, "test_argv", lambda prof, argv: argv)):
+            p.start()
+            self._patches.append(p)
+        return m, {}
+
+    def configure_run(self, tmp: pathlib.Path, mode: str) -> dict:
+        import agy_fake
+        import hubconf
+        agy_fake.sign_in(self.home)
+        x = hubconf.delegate_copy("contract")
+        x.mkdir()
+        (x.parent / "tmp").mkdir()
+        self.cwd, self._run = str(x), x.parent
+        self.m.check_binary(str(agy_fake.write(tmp, **({"answer": "done"} if mode == "ok" else {"before": "boom: no"}))))
+        return {**os.environ, "HUB_DELEGATE_EXPORT": self.cwd}
+
+    def configure_auth(self, tmp: pathlib.Path, token: bool) -> None:
+        import agy_fake
+        if token:
+            agy_fake.sign_in(self.home)
+
+    def teardown(self):
+        import shutil
+        self.m.check_binary(None)
+        while self._patches:
+            self._patches.pop().stop()
+        if getattr(self, "_run", None):
+            shutil.rmtree(self._run, ignore_errors=True)
+
+
 FIXTURES = {"claude": ClaudeFixture, "fake": FakeFixture, "command": CommandFixture, "acp": AcpFixture,
-            "codex": CodexFixture}
+            "codex": CodexFixture, "antigravity": AntigravityFixture}
 ALL_REPORTS = frozenset({"cost", "session", "turns", "incomplete"})
 
 
@@ -577,7 +623,7 @@ class RunContract(unittest.TestCase):
                                                   env=env or None, timeout_s=30, cwd=getattr(fx, "cwd", None),
                                                   output_schema={"type": "object"} if name in ("command", "acp")
                                                   or getattr(fx, "SCHEMA", False) else None)
-                        self.reports = reports
+                        self.reports, self.structured = reports, getattr(fx, "STRUCTURED", True)
                         check(rt.run(task), rt.describe(task))
                     finally:
                         fx.teardown()
@@ -586,7 +632,8 @@ class RunContract(unittest.TestCase):
         def check(res, desc):
             self.assertTrue(res.ok)
             self.assertFalse(res.incomplete)
-            self.assertEqual(res.structured_output, RUN_OK["structured_output"])
+            if self.structured:   # a runtime of text only runs no point with a schema
+                self.assertEqual(res.structured_output, RUN_OK["structured_output"])
             if self.reports == ALL_REPORTS:
                 self.assertEqual((res.text, res.cost_usd, res.session_id, res.turns),
                                  (RUN_OK["text"], RUN_OK["cost"], RUN_OK["session"], RUN_OK["turns"]))

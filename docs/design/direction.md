@@ -59,8 +59,8 @@ places where one section had moved on and another hadn't were brought in line.
    11-25 the same pages excluded it.
    The owner decided (12-01): a dedicated Antigravity adapter is next once the Codex adapter (item 3) is complete,
    designed the same way, then cold-reviewed.
-   12-29: the owner asked to start with delegation: `runtime-antigravity.md` (branch calls only; designed, waiting for the
-   measurements that need a login).
+   12-29: the owner asked to start with delegation: `runtime-antigravity.md` (branch calls only). Built the
+   same day; no call is pinned to it until the comparison with Codex (its step 4).
 5. Every other agent: MCP (the mailbox) and ACP, with no adapter of its own.
 
 **Working rules decided in conversation:**

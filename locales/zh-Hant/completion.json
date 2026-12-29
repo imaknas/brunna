@@ -48,5 +48,6 @@
  "{provider}'s login is billed per use and what a call costs can't be told, so it can't be kept within llm.budget.daily_usd; not sending this one": "{provider} 的登入按用量計費,而每次呼叫花多少無從得知,沒辦法守住 llm.budget.daily_usd;這次不送",
  "not a key: {where} holds a space, a line break or other than plain text": "不是 key:{where} 裡有空白、換行,或不是純文字",
  "stopped at the most it may cost (${cap}): {settings} llm.budget.caps.{point} raises it": "碰到花費上限停下來(${cap}):{settings} llm.budget.caps.{point} 可以調高",
- "{provider}/{model} is billed per use and has no price in the settings, so it can't be kept within llm.budget.daily_usd; not sending this one": "{provider}/{model} 按用量計費，但設定裡沒有它的價格，所以沒辦法控制在 llm.budget.daily_usd 之內;這次不送"
+ "{provider}/{model} is billed per use and has no price in the settings, so it can't be kept within llm.budget.daily_usd; not sending this one": "{provider}/{model} 按用量計費，但設定裡沒有它的價格，所以沒辦法控制在 llm.budget.daily_usd 之內;這次不送",
+ "points.{point}.runtime: {runtime} runs only branch calls (a project's `agents:` entry with output: branch)": "points.{point}.runtime:{runtime} 只能做派工(專案 `agents:` 裡 output: branch 的項目)"
 }

@@ -260,7 +260,7 @@ _ = i18n.domain(__file__)
 # Registration table: name → module. Several runtimes can be registered at once; each session uses its own (design
 # principle 9).
 RUNTIMES = {"claude": "runtime_claude", "fake": "runtime_fake", "none": "runtime_none", "command": "runtime_command",
-            "acp": "runtime_acp", "codex": "runtime_codex"}
+            "acp": "runtime_acp", "codex": "runtime_codex", "antigravity": "runtime_antigravity"}
 DEFAULT = "claude"   # the default when hub.json has no runtime.default
 # Whose a hook is when it doesn't say (`hub-event <event>` with no --runtime): every hook written before hooks named their
 # runtime is Claude Code's, so it is that one, never runtime.default's, which may be another agent by now
@@ -598,6 +598,11 @@ def mcp_registrations_everywhere(folders=()) -> dict[str, tuple[list[dict], list
 
 def throwaway_only(name: str | None = None) -> bool:
     return bool(getattr(_module(name or default_name()), "THROWAWAY_ONLY", False))
+
+
+def export_only(name: str | None = None) -> bool:
+    """Whether this runtime runs nothing but a branch call's agent, in the platform's export (its EXPORT_ONLY)."""
+    return bool(getattr(_module(name or default_name()), "EXPORT_ONLY", False))
 
 
 def call_runtime(point: str, spec: dict, key: str | None = None) -> str | None:
