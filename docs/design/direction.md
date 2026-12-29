@@ -802,6 +802,8 @@ Claude usage and cost cut, more work done at once, and quality held.
 - **A project's packages in a call (12-28):** `test_setup:` in its registry entry, fetched from main before a call and
   lent to each run as an offline copy (`bin/delegate_setup.py`; "The project's packages in an export"). uv only; npm is
   not covered.
+- **Its session in the user's own app** (12-29): with `runtime.show_delegated`, an ended call's session is in Codex's list, to
+  read and go on talking to, in a worktree of its own (`bin/delegate_show.py`; "The agent's sessions, in the user's own app").
 - **What is left:** the measurement repeated at the top tier, now that the owner is subscribed; "cheaper" is still not
   shown. Sandboxed projects, a runtime other than Codex, and Linux's test profile are not covered.
 

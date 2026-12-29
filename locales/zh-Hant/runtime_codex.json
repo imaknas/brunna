@@ -285,5 +285,8 @@
  "{rules}: Codex's web tool both searches and opens any page, so it is given only to rules that name WebSearch and WebFetch, each without a domain": "{rules}:Codex 的網路工具既會搜尋,也會打開任何網頁,所以只給同時列出 WebSearch 和 WebFetch、而且都沒有限定網域的規則",
  "{rule} names a tool server this run isn't given: a Codex run loads only the platform's and those its job's credentials: name": "{rule} 指名的工具伺服器,這次執行拿不到:Codex 的執行只載入平台自己的,以及工作的 credentials: 列出的",
  "{point} runs for a project, and this run names none": "{point} 是替某個專案執行的,這次執行卻沒有指明專案",
- "two of its servers' tools would both be called {name} on Codex": "它有兩個伺服器的工具,在 Codex 上都會叫 {name}"
+ "two of its servers' tools would both be called {name} on Codex": "它有兩個伺服器的工具,在 Codex 上都會叫 {name}",
+ "the kept session isn't in a form this version of the platform knows": "留下的 session 不是這一版平台認得的格式",
+ "Codex's background program isn't running (it starts when you open Codex): {why}": "Codex 的背景程式沒有在跑(打開 Codex 就會啟動):{why}",
+ "another session is where this one's file goes: {path}": "這個 session 的檔案要放的位置已經有另一個 session:{path}"
 }

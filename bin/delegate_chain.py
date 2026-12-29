@@ -45,6 +45,7 @@ import delegate_baseline  # noqa: E402
 import delegate_fix  # noqa: E402
 import delegate_review  # noqa: E402
 import delegate_setup  # noqa: E402
+import delegate_show  # noqa: E402
 import delegate_tests  # noqa: E402
 import hubconf  # noqa: E402
 import i18n  # noqa: E402
@@ -186,6 +187,8 @@ def prune(days: int = KEEP_DAYS) -> list[str]:
         s = load(f)
         ended = (s or {}).get("ended")
         if not ended or ended["at"] > cutoff:
+            continue
+        if delegate_show.holds(f):   # its session is still to be put away (delegate_show.py's sweep)
             continue
         repo = hubconf.workspace(s["project"])
         if s.get("made") and repo and pathlib.Path(repo).is_dir():
@@ -342,12 +345,14 @@ class Chain:
         request = self.folder / "request.json"
         request.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False))
         limit = registry.agent_timeout_s(self.s["decl"])
+        keep = delegate_show.keep_at(self.folder)
         began = self.s["agent_at"] = time.time()
         self.save()
         p = subprocess.Popen([*hubconf.launch(hubconf.ROOT / "bin" / "llm.py"), "branch", self.project, self.call,
                               "--tier", str(self.s["decl"]["tier"]), "--request", str(request), "--cwd", str(x.path), "--timeout", str(limit)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             env={**os.environ, "HUB_DELEGATE_EXPORT": str(x.path)}, cwd=self.folder,
+                             env={**os.environ, "HUB_DELEGATE_EXPORT": str(x.path),
+                                  **({"HUB_DELEGATE_KEEP": str(keep)} if keep else {})}, cwd=self.folder,
                              start_new_session=True)
         try:
             out, err = p.communicate(timeout=limit + RUN_MARGIN_S)

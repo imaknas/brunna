@@ -78,6 +78,13 @@ def _platform_names() -> set:
         return set()
 
 
+def a_programs(meta: dict) -> bool:
+    """A program's session, not a person's: codex exec's and the platform's own. A fork made of one in the app keeps the
+    originator and has the app's source (measured 12-29): what is typed there is the user's."""
+    by = str(meta.get("originator") or "")
+    return by in _platform_names() or by in NOT_A_PERSON and meta.get("source") not in ("vscode", "cli")
+
+
 def _is_subagent(meta: dict) -> bool:
     src = meta.get("source")
     return (isinstance(src, dict) and "subagent" in src) or meta.get("thread_source") not in (None, "user")
@@ -154,7 +161,7 @@ def records(file: pathlib.Path, tally: dict | None = None):
     sid = str(meta.get("id") or meta.get("session_id") or file.stem)
     cwd = str(meta.get("cwd") or "")
     sub = _is_subagent(meta)
-    person = not sub and str(meta.get("originator") or "") not in NOT_A_PERSON | _platform_names()
+    person = not sub and not a_programs(meta)
     try:   # newer versions write a typed message as item_completed/UserMessage; then user_message (older) isn't counted
         raw = file.read_text(errors="replace")
     except OSError:

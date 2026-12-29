@@ -447,7 +447,7 @@ ESCALATE = datetime.timedelta(hours=24)   # an agent's letter not settled by the
 # keys whose problem the platform's agents can fix: a letter to brunna, not the owner (docs/design/alert-routing.md).
 # Anything not here stays the owner's: logins, credentials, safety refusals, what watches the mailbox itself, and every
 # key a new caller makes until it is listed.
-PLATFORM_KEYS = ("runtime-held-", "runtime-checks-", "runtime-install-", "runtime-latest-", "runtime-daily-",
+PLATFORM_KEYS = ("delegate-show", "runtime-held-", "runtime-checks-", "runtime-install-", "runtime-latest-", "runtime-daily-",
                  "runtime-job-", "session-version", "session-unusable-", "completion-tools:", "claude-git-filter",
                  "librarian-failed:")
 # not here on purpose: git-fence (what it finds in a project's git is a security finding) and every safety refusal

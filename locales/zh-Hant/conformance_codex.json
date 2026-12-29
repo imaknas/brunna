@@ -152,5 +152,16 @@
  "the attached server's tool didn't answer with the file: {output}": "附上的 server 的工具沒有回出檔案內容:{output}",
  "a tool the rules don't name is offered: {output}": "規則沒列的工具也給了模型:{output}",
  "the attached server's tool didn't answer: {output}": "接上的伺服器,它的工具沒有回答:{output}",
- "with the web on, {model} is offered no web tool": "開了網路,{model} 卻沒有拿到網路工具"
+ "with the web on, {model} is offered no web tool": "開了網路,{model} 卻沒有拿到網路工具",
+ "shown once, gone on in, counted and put away": "只顯示一次,可以接著對話,有算進使用者的,也能收掉",
+ "the run to show left no session": "要顯示的那次執行沒有留下 session",
+ "shown twice, it is two sessions": "顯示兩次,變成兩個 session",
+ "a session nobody wrote in reads as used": "沒有人寫過的 session 被當成用過",
+ "going on in it, it doesn't know the run and the note, or doesn't work in its folder": "接著對話時,它不知道那次執行和說明的內容,或沒有在自己的資料夾裡工作",
+ "a session with a turn reads as not used": "有對話過的 session 被當成沒用過",
+ "what the user wrote in it isn't counted as the user's, once": "使用者在裡面寫的話沒有剛好算成使用者的一次",
+ "the app's list isn't the shown session alone": "app 的清單不是只有顯示的那個 session",
+ "put away, it is still in the list": "收掉以後還在清單上",
+ "the session wasn't shown: {why}": "session 沒有顯示出來:{why}",
+ "the folder's own tool server was started": "資料夾自己設定的工具伺服器被啟動了"
 }

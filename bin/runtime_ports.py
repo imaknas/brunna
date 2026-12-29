@@ -646,6 +646,7 @@ def port_labels() -> dict[str, str]:
             "rule_check": _("check of what a confined run's own rules may be"),
             "run_server": _("way to give a run the platform's mail tools"),
             "run_command": _("way to run one command under a branch call's profile"),
+            "show_session": _("way to put a platform run's session into the user's own app"),
             "credential_tools": _("way to tell which of a server's tools a credentials job's rules name"),
             "distribution": _("way to install and pin a checked version"),
             "worktree_maker": _("way to hand its own worktree mode to the platform"),
@@ -794,7 +795,7 @@ def missing_session_ports(name: str | None = None) -> list[str]:
     have = capabilities(name)
     return [missing_label(name, p) for p in OPTIONAL if p not in have and p not in named
             and p not in ("distribution", "worktree_maker", "session_write", "session_files",   # each has its own doctor rows
-                          "run_command")]   # a branch call's run says it when it can't run one
+                          "run_command", "show_session")]   # a branch call's run, or its record, says it when it can't
 
 
 def unversioned(name: str | None = None) -> bool:
@@ -876,6 +877,15 @@ PORTS = {
     # sessions (Codex's project config file), recorded and checked for drift there. Claude Code's settings keep their own
     # path (compose). Without it nothing is rendered for that runtime
     "session_files": ("session_files",),
+    # show_session (docs/design/delegated-branches.md, "The agent's sessions, in the user's own app"): a platform run's
+    # session, kept when the run's environment names HUB_DELEGATE_KEEP (a folder the adapter makes, one file of its own in
+    # it), put into the user's own app. show_session(kept, folder, title, note, model) -> the session's id there, the same
+    # one when asked again for that folder; shown_used(id) -> whether the user went on in it (None: can't be told);
+    # put_away(id) takes it off the app's list; shown(kept, folder) -> the id show_session
+    # gave there, or None; program_entries() -> the names at a folder's top whose settings make a session there start
+    # programs by itself (tool servers, hooks). ConnectionError: the app isn't there to ask, nothing was tried;
+    # RuntimeError or OSError: it was, and it didn't go
+    "show_session": ("show_session", "shown_used", "put_away", "shown", "program_entries"),
 }
 # Beside the distribution port, a runtime that runs a store's checked copy (bin/runtime_store.py) has checked_copy() →
 # (the copy, None) or (None, why there is none): load() refuses the ports that start platform runs while it says why
@@ -890,7 +900,7 @@ PORTS = {
 # Ports a runtime may lack without any platform feature switching off (only reinforcement is lost): load() without
 # ports= doesn't ask for them
 OPTIONAL = ("wake", "session_status", "session_summary", "distribution", "worktree_maker", "session_write", "session_files",
-            "run_command")
+            "run_command", "show_session")
 # ---------- conformance (docs/design/runtime-versions.md section 2) ----------
 # A runtime with the distribution port has a conformance adapter, conformance_<runtime>.py, whose CHECKS ([Check], one
 # or more per port it implements) bin/conformance.py runs against a binary in a throwaway world

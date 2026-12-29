@@ -104,6 +104,7 @@ MINUTES = DIR / "agent-minutes.json"   # agent calls' minutes today: platform st
 BRANCH_MINUTES = DIR / "branch-minutes.json"   # branch calls' own
 RESTART_WAITS = hubconf.STATE / "render-services-waiting.json"   # render-services' record of units it holds back until idle
 RESTART_WAIT_MARGIN_S = 3 * 3600   # past the longest agent call, more than render-services waits: a record nobody keeps
+SHOW_EVERY_S = 30          # between looks for a branch call whose session is to be shown
 BRANCH_STOP_S = 60   # past a chain's limit, for it to stop its runs and print what it had finished
 AGENT_GRACE_S = 60   # past the declared timeout, the runner's deadline (llm.py stops the run at the timeout itself)
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -113,7 +114,7 @@ STALE_S = 600
 # D4)
 PRELOAD = ("pdf_renderer", "policy", "project_git", "question_check", "registry", "seatbelt", "service_index",
            "installed_services", "service_manifest", "isolation", "landlock", "delegate_chain", "delegate_fix",
-           "llm")
+           "delegate_show", "llm")
 KEEP_S = 7 * 86400
 DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 TERMINAL = ("done", "rejected", "lost")
@@ -602,6 +603,7 @@ class Runner:
         self.excluded: set[str] = set()
         self.noted: int | None = None
         self.last_prune = 0.0
+        self.last_show, self.showing = 0.0, None   # the sweep that shows ended calls' sessions (delegate_show.py)
         self.minutes = Minutes()
         self.branch_minutes = Minutes(branch=True)
         self.leaving = False   # this service is about to restart on new code: no new chain (main sets it)
@@ -1182,11 +1184,23 @@ class Runner:
             hubconf.write_atomic(ACTIVE, json.dumps({"pid": os.getpid(), "jobs": n, "procs": procs}))
             self.noted = (n, procs)
 
+    def show(self) -> None:
+        """The sessions of ended branch calls put into the user's own app, by a process of its own: this one waits for
+        nothing of it, and a stop loses nothing (the next sweep goes on)."""
+        import delegate_show
+        if self.showing is not None and self.showing.poll() is None or time.time() - self.last_show < SHOW_EVERY_S:
+            return
+        self.last_show = time.time()
+        if delegate_show.due():
+            self.showing = subprocess.Popen([*hubconf.launch(hubconf.ROOT / "bin" / "delegate_show.py"), "sweep"],
+                                            stdin=subprocess.DEVNULL, start_new_session=True)
+
     def tick(self) -> None:
         self.scan()
         self.start_ready()
         self.poll()
         self.note_active()
+        self.show()
         if time.time() - self.last_prune > 600:
             self.last_prune = time.time()
             self.prune()

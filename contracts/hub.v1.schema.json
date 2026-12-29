@@ -405,6 +405,10 @@
           "enum": ["key", "token"],
           "description": "how the platform's runs of runtime.default log in: key (the owner's own API key, billed per use; needs llm.budget.daily_usd) or token; not set: token. brunna init writes it"
         },
+        "show_delegated": {
+          "type": "boolean",
+          "description": "a branch call's session, once the call has ended, is put into your own app of the runtime that ran it (Codex: its list, through its running background program), in a git worktree of its own, to read and go on talking to (bin/delegate_show.py). Default false: nothing of a call is written outside the platform's own folders"
+        },
         "bare_ids": {
           "type": "string",
           "minLength": 1,

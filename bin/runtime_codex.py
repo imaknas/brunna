@@ -2620,8 +2620,14 @@ def session_version(pid, raw: str | None = None) -> tuple | None:
     return (v, ROLLOUT_BUILD) if runtime_ports.checkable_version(v) else got
 
 
-def _originator(raw: str | None) -> str | None:
-    """The originator the session's rollout names (its first line, session_meta), from the hook input's transcript_path;
+def _a_programs(meta: dict) -> bool:
+    """A program's run (`codex exec`), not a session of a person's. A fork made of one in the app (show_session) keeps the
+    originator and has the app's source (measured 12-29): that one is a person's."""
+    return meta.get("originator") == EXEC_ORIGINATOR and meta.get("source") not in ("vscode", "cli")
+
+
+def _origin(raw: str | None) -> dict | None:
+    """The session_meta of the session's rollout (its first line), when it names its originator, from the hook input's transcript_path;
     None when it can't be read. Only a rollout file's first line is read."""
     try:
         path = (json.loads(raw or "{}") or {}).get("transcript_path")
@@ -2632,16 +2638,16 @@ def _originator(raw: str | None) -> str | None:
     except (OSError, ValueError, AttributeError, TypeError):
         return None
     o = meta.get("originator") if isinstance(meta, dict) else None
-    return o if isinstance(o, str) and o else None
+    return meta if isinstance(o, str) and o else None
 
 
 def person_session(pid: int, env, raw: str | None = None) -> bool:
     """A session a person works in: not `codex exec` (a script's or the platform's run, as Claude's -p). What the session's
     rollout says (raw: the hook's input, with its transcript_path) decides; its process's command line when that can't be
     read."""
-    o = _originator(raw)
-    if o is not None:
-        return o != EXEC_ORIGINATOR
+    meta = _origin(raw)
+    if meta is not None:
+        return not _a_programs(meta)
     import runtime_ports
     cmd = runtime_ports._parent_and_command(pid)[1]
     return bool(cmd) and not _HEADLESS.search(cmd)
@@ -2818,7 +2824,7 @@ def unrecorded(since_s: int = 3600, now: float | None = None) -> list[str]:
         except (OSError, ValueError, AttributeError):
             continue
         sid = meta.get("session_id") or meta.get("id")
-        if not isinstance(sid, str) or not _ID.match(sid) or meta.get("originator") == EXEC_ORIGINATOR:
+        if not isinstance(sid, str) or not _ID.match(sid) or _a_programs(meta):
             continue
         cwd = meta.get("cwd")
         if not isinstance(cwd, str) or not cwd or not _served_folder(cwd):
@@ -2875,6 +2881,7 @@ class _Daemon:
             self.s.close()
             raise
         self.next_id = 0
+        self.until: float | None = None   # time.monotonic() past which nothing more is read, whatever keeps coming
 
     def __enter__(self):
         return self
@@ -2898,6 +2905,9 @@ class _Daemon:
 
     def _need(self, n: int) -> bytes:
         while len(self.buf) < n:
+            import time
+            if self.until is not None and time.monotonic() > self.until:
+                raise DaemonError("no answer in time")
             chunk = self.s.recv(65536)
             if not chunk:
                 raise DaemonError("the daemon closed the connection")
@@ -3078,6 +3088,156 @@ def wake(sid: str, text: str) -> bool:
         if gone.get("deleted") is not True:
             raise DaemonError(f"thread/queue/delete left submission {sub} of thread {sid} queued")
         return False
+
+
+# ---------- show_session (docs/design/delegated-branches.md, "The agent's sessions, in the user's own app") ----------
+# Only through the user's own daemon, never a second writer beside it. Measured on 0.180 (12-29): a fork is in the app's
+# default list, its source (source: exec) isn't; the fork's file holds only what comes after the fork, so its source stays.
+
+SHOW_TIMEOUT_S = 60   # a fork loads the user's own tools
+_ROLLOUT = re.compile(r"^rollout-(\d{4})-(\d\d)-(\d\d)T[\d-]+-([0-9a-f-]{36})\.jsonl$")
+
+
+def _keep_session(home, dest: str | None, got: dict | None) -> None:
+    """The run's rollout copied into dest, when it named one and the run wasn't refused for its tools. Best effort: a run's
+    result never hangs on it."""
+    import shutil
+    if not home or not dest or not got or got.get("refused") or not got.get("started", True):
+        return
+    try:
+        if (f := _rollout(home)):
+            pathlib.Path(dest).mkdir(mode=0o700)
+            shutil.copyfile(f, pathlib.Path(dest) / f.name)
+    except OSError:
+        pass
+
+
+def _install_rollout(kept: pathlib.Path) -> tuple[str, pathlib.Path]:
+    """(its id, its path) in the user's sessions, whole or not at all, never over a file that is there."""
+    import secrets
+    import shutil
+    m = _ROLLOUT.match(kept.name)
+    with kept.open(errors="replace") as fh:
+        meta = (json.loads(fh.readline() or "null") or {}).get("payload") or {}
+    if not m or meta.get("id") != m[4]:
+        raise RuntimeError(_("the kept session isn't in a form this version of the platform knows"))
+    folder = codex_home() / "sessions" / m[1] / m[2] / m[3]
+    folder.mkdir(parents=True, exist_ok=True)
+    dst, tmp = folder / kept.name, folder / f".{secrets.token_hex(8)}.tmp"
+    try:
+        shutil.copyfile(kept, tmp)
+        os.chmod(tmp, 0o600)
+        os.link(tmp, dst)
+    except FileExistsError:
+        if dst.read_bytes() != kept.read_bytes():
+            raise RuntimeError(_("another session is where this one's file goes: {path}", path=dst)) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    return m[4], dst
+
+
+def _fork_problem(got: dict, folder: str) -> str | None:
+    """Why the thread the daemon made isn't the one asked for: it starts in its folder, may write there only, and asks the
+    user (by default another model answers what a thread asks: approvalsReviewer auto_review, measured 12-29)."""
+    box = got.get("sandbox") if isinstance(got.get("sandbox"), dict) else {}
+    if os.path.realpath(str(got.get("cwd"))) != os.path.realpath(folder):
+        return "cwd"
+    if box.get("type") != "workspaceWrite" or box.get("networkAccess") or box.get("writableRoots") \
+            or not box.get("excludeSlashTmp") or not box.get("excludeTmpdirEnvVar"):
+        return "sandbox"
+    if got.get("approvalsReviewer") != "user":
+        return "approvalsReviewer"
+    return None if got.get("approvalPolicy") == "on-request" else "approvalPolicy"
+
+
+def _shown_fork(d: _Daemon, parent: str, folder: str) -> dict | None:
+    """The thread forked from parent that starts in folder. The list leaves forkedFromId out (measured 12-29): each is
+    read; the folder is the call's own, so they are few."""
+    seen = d.call("thread/list", {"cwd": folder, "limit": 50, "sourceKinds": ["cli", "vscode", "appServer", "unknown"]})
+    read = (d.call("thread/read", {"threadId": t["id"]}).get("thread") or {} for t in seen.get("data") or [])
+    return next((t for t in read if t.get("forkedFromId") == parent), None)
+
+
+def show_session(kept, folder: str, title: str, note: str, model: str | None) -> str:
+    import time
+    try:
+        d = _connect()
+    except (OSError, DaemonError) as e:
+        raise ConnectionError(0, _("Codex's background program isn't running (it starts when you open Codex): {why}", why=e)) from None
+    with d:
+        d.s.settimeout(SHOW_TIMEOUT_S)
+        d.until = time.monotonic() + 4 * SHOW_TIMEOUT_S
+        try:
+            parent, _path = _install_rollout(pathlib.Path(kept))
+            mine = _shown_fork(d, parent, folder)
+            if mine and (mine.get("name") or shown_used(str(mine["id"])) is not False):   # named last: it is whole; or in use
+                return str(mine["id"])
+            if mine:
+                d.call("thread/archive", {"threadId": mine["id"]})   # a stop left it halfway: it may lack its note
+            got = d.call("thread/fork", {"threadId": parent, "cwd": folder, "sandbox": "workspace-write",
+                                         "approvalPolicy": "on-request", "approvalsReviewer": "user", "excludeTurns": True,
+                                         "config": {"sandbox_workspace_write": {
+                                             "network_access": False, "writable_roots": [], "exclude_slash_tmp": True,
+                                             "exclude_tmpdir_env_var": True},
+                                             # untrusted for this call: a fork loads the folder's .codex/config.toml, whose
+                                             # tool servers would run the unread commit's files outside any sandbox
+                                             "projects": {os.path.realpath(folder): {"trust_level": "untrusted"}}},
+                                         **({"model": model} if model else {})})
+            sid = str((got.get("thread") or {}).get("id") or "")
+            if not _ID.match(sid):
+                raise DaemonError("thread/fork named no thread")
+            if (what := _fork_problem(got, folder)):
+                d.call("thread/archive", {"threadId": sid})
+                raise DaemonError(f"thread/fork gave another {what} than asked for")
+            d.call("thread/inject_items", {"threadId": sid, "items": [
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": note}]}]})
+            d.call("thread/name/set", {"threadId": sid, "name": title})
+            return sid
+        except (OSError, DaemonError) as e:   # it was there: a failure, whatever it is (ConnectionError says it wasn't)
+            raise RuntimeError(str(e) or type(e).__name__) from None
+
+
+def shown(kept, folder: str) -> str | None:
+    if kept is None or not (m := _ROLLOUT.match(pathlib.Path(kept).name)):
+        return None
+    try:
+        with _connect() as d:
+            mine = _shown_fork(d, m[4], folder)
+    except (OSError, DaemonError) as e:
+        raise ConnectionError(0, str(e)) from None
+    return str(mine["id"]) if mine else None
+
+
+def program_entries() -> list[str]:
+    """A folder's own .codex: its config.toml's tool servers and hooks start as a session there does, once the project is
+    trusted. That a fork is made untrusted (above) holds only until the app is started again (measured 12-29)."""
+    return [TOOL_FOLDER]
+
+
+def shown_used(sid: str) -> bool | None:
+    """Whether a turn ran in it since it was shown (its file holds only what came after); None when it can't be told."""
+    f = rollout(sid)
+    if f is None:
+        return None
+    try:
+        with f.open() as fh:
+            for line in fh:
+                o = json.loads(line)
+                if o["type"] == "turn_context" or o["type"] == "event_msg" and o["payload"].get("type") == "task_started":
+                    return True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return False
+
+
+def put_away(sid: str) -> None:
+    try:
+        with _connect() as d:
+            if thread_loaded(sid, d) is not False:
+                raise RuntimeError("the session is open")
+            d.call("thread/archive", {"threadId": sid})
+    except (OSError, DaemonError) as e:
+        raise ConnectionError(0, str(e)) from None
 
 
 def _served_folder(cwd: str) -> bool:
@@ -6544,7 +6704,7 @@ def run(task):
     version = copy.version if copy else None
     if not user_auth_file().is_file():
         return TaskResult(False, error=_(NOT_LOGGED_IN), runtime_version=version, started=False)
-    home = empty = None
+    home = empty = got = None
     try:
         if is_confined(task.point, task.spec):   # a folder of its own, as a completion's: no repo, no rules file (B1)
             empty = _run_folder()
@@ -6561,6 +6721,7 @@ def run(task):
         return TaskResult(False, error=_("the run could not start: {error}", error=type(e).__name__),
                           runtime_version=version, started=False)
     finally:
+        _keep_session(home, (task.env or {}).get("HUB_DELEGATE_KEEP"), got)
         end_run_home(home)
         if empty:
             shutil.rmtree(empty, ignore_errors=True)

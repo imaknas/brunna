@@ -151,7 +151,7 @@ class Through(unittest.TestCase):
     def test_the_checks_both_sides_and_codex_is_versioned(self):
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.side == "session"],
                          ["session-status", "session-turn-git", "hook-context-turns", "session-summary", "session-wake",
-                          "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile",
+                          "session-show", "sessions-fork", "session-folder-git", "control-globs", "lifecycle-hooks", "session-profile",
                           "git-fence", "git-fence-writes", "profile-reread", "git-fence-turn"])
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.run and c.kind == "safety"],
                          ["home-flags", "agent-profile", "branch-export-profile", "branch-export-git", "branch-temp-git",
@@ -162,7 +162,7 @@ class Through(unittest.TestCase):
         self.assertEqual([c.name for c in conformance_codex.CHECKS if c.login],
                          ["branch-export-git", "branch-temp-git", "branch-run-command", "completion-no-tools", "completion-schemas", "agent-result", "agent-models",
                           "session-status",
-                          "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "sessions-fork",
+                          "session-turn-git", "hook-context-turns", "session-summary", "session-wake", "session-show", "sessions-fork",
                       "run-web", "lifecycle-hooks"],
                          "every check that needs a model call is a login check")
         self.assertTrue(all(c.run for c in conformance_codex.CHECKS if c.login), "each runs once a login is linked")

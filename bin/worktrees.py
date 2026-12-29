@@ -371,6 +371,10 @@ def _unknown_ignored(p: pathlib.Path, project: str | None) -> list[str] | None:
         entries = project_git.strs(project_git.data(project, p, "ignored", p))
     except project_git.Unavailable:
         return None
+    return unknown_of(p, entries)
+
+
+def unknown_of(p: pathlib.Path, entries: list[str]) -> list[str]:
     links = _links(p)
     return [e for e in entries if pathlib.PurePath(e).name not in REGENERABLE and e not in links]
 

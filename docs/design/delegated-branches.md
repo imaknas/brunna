@@ -1163,6 +1163,50 @@ on a file, pytest ended with 120 and no output under Codex's profile.
 **What stays open.** Pytest and the interpreter are in the run's temp folder, so one test module can change them for
 the modules started after it (as D4 says of the shared temp folder); the code that does so is in the diff.
 
+## The agent's sessions, in the user's own app (12-29)
+
+The owner wants to see a branch call's session in Codex and go on talking to it. A run has a Codex home of its own that
+goes when it ends, so today nothing of it is in the user's list.
+
+**Measured (0.180, two scratch homes, real turns).** A rollout copied into another home and forked there through the
+app-server (`thread/fork` with a new `cwd`, `thread/inject_items`, `thread/name/set`) is in the default list; the default
+list leaves the copy itself out (`source: exec`). A later process resumes the fork, and the model knows the run, the
+injected text, and edits files in the new folder. The fork holds only what comes after it: without the copy it can't be
+resumed ("missing source rollout"). `thread/fork` with only a `path` outside the home is refused. The fork keeps the
+run's originator, `codex_exec`, with `source: vscode`. `thread/archive` takes it off the list.
+
+- **V1. Kept.** Before a run's home goes, the adapter copies its rollout into the folder the chain names (`HUB_DELEGATE_KEEP`,
+  `sessions/<n>` in the call's folder). Not for a run refused for its tools; one that was killed leaves none.
+- **V2. Shown after the call, by a step of its own** (`bin/delegate_show.py`, started by the runner once a call has ended and its
+  result was handed over; nothing waits for it). Not live: the run's home stays its own. **One session per call**: the last
+  run's. It is named `<project> <call>: <the brief's first line>`, and is told what became of the work: commit, branch, tests,
+  the review's findings marked as a model's words.
+- **V3. Only through the user's running Codex** (the daemon's socket, as a wake): no second writer beside it, and its
+  version is the app's. With none running it waits for the next look. The one file the platform writes itself is the
+  rollout's copy: whole, and never over a file that is there.
+- **V4. What it may do at first**: write in its own folder, no network, ask for the rest, whatever the user's config says; the
+  daemon's answer is checked, and a fork that is wider is archived. What it asks, the user answers (by default another model
+  does: `approvalsReviewer`). The transcript holds what the run read. Nothing starts
+  by itself: the first turn is the user's, and from there it is a session of theirs, as one opened on that branch would be.
+- **V5. Its folder**: a git worktree at the call's commit, detached (a branch checked out there couldn't be checked out by the
+  session that asked, nor pruned), in the platform's folder of the workspace, `.hub-run/sessions/<call id>`. Made with no
+  hook and no filter of the repo: nobody has read that commit yet. When the work changed instruction files, or
+  the project has settings of the tool's own (`.codex/`), the call's base is checked out instead, and the session is told:
+  those settings start tool servers outside any sandbox, from files the work may have changed, as soon as the session is
+  opened. Marking the folder untrusted for the fork holds only until the app is started again (measured).
+- **V6. After 14 days** a session with no turn in it is archived and its folder removed, only when the folder is at its
+  commit, on no branch, clean, with no ignored file but what is made again, and nobody is working there. Anything else, or
+  what can't be told, stays, and is the user's. The same step does it, with no filter run either; a call's record waits for
+  it, up to 30 days more. The rollout's copy stays: the fork can't be read without it.
+- **V7. Off unless asked for**: `runtime.show_delegated: true` in brunna.json. It writes into the user's own Codex folder,
+  which the platform does nowhere else unasked. The port is `show_session`; a runtime without it says so in the record.
+- **V8. Stopped anywhere, it goes on**: the folder is one per call, and a session already made for it is found again by its
+  source; one left without its name (set last) is archived and made anew, unless someone wrote in it. A folder without the
+  record's mark is left as it is, and another made (`<call id>-2`): what is in it by then can be the user's. A failure is tried five times, further and further apart; no app to ask isn't one. `show.json` in the call's folder says what
+  was done, or why not yet.
+- **V9. Counting.** A rollout by `codex_exec` is a program's unless its source is the app's (`vscode`, `cli`): what the user writes
+  in a shown session counts as theirs, and it gets mail and wakes as their other sessions do.
+
 ## Review history
 
 - **Round 1 (12-14), blind: one Claude reviewer and one Codex (luna) reviewer**, both reading the design against the
@@ -1266,3 +1310,15 @@ removal outside (reproduced; now a test). Also taken: an environment that can't 
 command kept in the record, two folders kept and not three, unknown options refused by the shim, the key's files, and
 the folders of renamed, removed and changed projects. Not taken: a supervisor for a setup that outlives a killed chain
 outside its export: the command is main's, and what works in the export is stopped at the restart.
+
+**The agent's sessions, the design, 12-29** (one Claude, one Codex, blind). Blocking, all taken: the cleanup would have
+removed ignored files of the user's; `git worktree add` runs the repo's hooks, here on a commit nobody has read; a second
+app-server beside the running app; a session made from untrusted text with whatever rights the user's config gives.
+Also taken: a step of its own after the hand-over, one session per call, never showing a refused run, the base instead of
+changed instructions, the location, the other places that took `codex_exec` for a program. Not taken: showing a session
+only on a command. The owner asked to see them in the app; nothing runs in one until they write.
+
+**The same, the code, 12-29** (one Claude, one Codex, blind). Taken: approvals answered by a model; a project's tool
+servers started from the unread commit; `/tmp` writable; cleanup running filters; a permanent failure forking for ever; a
+half-made folder taken for whole; a call stopped before grading losing its list of changed instructions; the cleanup in the
+runner's own loop, racing the step that shows.

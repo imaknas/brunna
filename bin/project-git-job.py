@@ -35,6 +35,11 @@ readable. Nothing here decides anything for the platform; the caller treats the 
                                           before grouping, with what is under them (declared data, other projects',
                                           the tools' folders). Nothing when <ws> isn't its repo's top folder
   worktree-add <repo> <path>              a detached worktree of HEAD at <path>; prints its HEAD
+  worktree-at <repo> <path> <commit> <instead> <names>
+                                          a detached worktree at commit, or at instead when commit holds one of names (JSON)
+                                          at its top, with no hook or filter of the repo run: JSON {commit}
+  worktree-state <path>                   JSON {commit, branch (null: on none), clean, ignored} of a worktree-at's
+  worktree-drop <repo> <path>             worktree-remove for a worktree-at's: none of the repo's filters run either
   worktree-remove <repo> <path> [--force]
                                           without --force, refused when the worktree isn't clean (as `worktrees` says)
   worktree-plan <repo> <branch>           JSON {exists: whether refs/heads/<branch> exists}: asked before
@@ -299,13 +304,18 @@ def last_work(repo, wt, branch: str) -> int | None:
         return None
 
 
-def op_ignored(wt: str) -> int:
+def _ignored(wt: str) -> list[str] | None:
     # both said here, whatever status.showUntrackedFiles is: `no` would list no ignored file, `all` each one in a folder
     r = git(wt, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=traditional", env=LOOK, text=False)
     if r.returncode != 0:
         sys.stderr.write(f"git status: {os.fsdecode(r.stderr).strip()[-300:]}\n")
-        return 1
-    return emit([e[3:].rstrip("/") for e in _z(r) if e.startswith("!! ")])
+        return None
+    return [e[3:].rstrip("/") for e in _z(r) if e.startswith("!! ")]
+
+
+def op_ignored(wt: str) -> int:
+    found = _ignored(wt)
+    return 1 if found is None else emit(found)
 
 
 IGNORED_ENTRIES = 200_000   # files looked at in all by one ignored-sizes: a tree of millions of empty files ends here
@@ -393,6 +403,61 @@ def op_worktree_add(repo: str, path: str) -> int:
     git(repo, "worktree", "add", "--detach", path, "HEAD", check=True)
     print(out(path, "rev-parse", "HEAD").strip())
     return 0
+
+
+def _run_nothing(repo: str) -> None:
+    """No git command of this process runs a hook, a file monitor or a filter driver of the repo's: what they name can be a
+    file of a commit nobody has read. In git's own environment form, which wins over every config file."""
+    off = {"core.hooksPath": os.devnull, "core.fsmonitor": "false"}
+    for key in _z(git(repo, "config", "--name-only", "-z", "--get-regexp", r"^filter\..*", text=False)):
+        off[key] = "false" if key.rsplit(".", 1)[1] == "required" else ""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    for i, (k, v) in enumerate(off.items(), n):
+        os.environ[f"GIT_CONFIG_KEY_{i}"], os.environ[f"GIT_CONFIG_VALUE_{i}"] = k, v
+    os.environ["GIT_CONFIG_COUNT"] = str(n + len(off))
+
+
+def op_worktree_at(repo: str, path: str, commit: str, instead: str, names: str) -> int:
+    """A detached worktree of a commit nobody has read yet: no hook of the repo runs, and no filter driver (a name the
+    commit's own attributes choose), so nothing the commit holds is run by making it. The commit `instead` when the first one
+    holds one of names (JSON) at its top. {commit: the one it is at}; never over anything that is there."""
+    if not OID.fullmatch(commit) or not OID.fullmatch(instead):
+        sys.stderr.write("worktree-at: the commits are commit ids\n")
+        return 1
+    top = git(repo, "ls-tree", "--name-only", "-z", commit, text=False)
+    if top.returncode != 0:
+        sys.stderr.write(os.fsdecode(top.stderr or b"").strip()[-300:] + "\n")
+        return 1
+    if {n.lower() for n in _z(top)} & {n.lower() for n in json.loads(names)}:
+        commit = instead
+    _run_nothing(repo)
+    r = git(repo, "worktree", "add", "--detach", "--no-checkout", path, commit)
+    if r.returncode == 0:
+        _run_nothing(path)   # a worktree can have config of its own (includeIf by its git dir), with filters of its own
+        r = git(path, "reset", "--hard", "-q", commit)
+    if r.returncode != 0:
+        sys.stderr.write((r.stderr or "").strip()[-300:] + "\n")
+        return 1
+    return emit({"commit": commit})
+
+
+def op_worktree_state(path: str) -> int:
+    """{commit, branch: None when detached, clean: no change git sees, and none hidden from it, ignored: as op_ignored} of a
+    worktree-at's, read as it was made: running nothing of it."""
+    _run_nothing(path)
+    if (ignored := _ignored(path)) is None:
+        return 1
+    ref = git(path, "symbolic-ref", "-q", "HEAD")
+    return emit({"commit": out(path, "rev-parse", "--verify", "-q", "HEAD").strip(),
+                 "branch": None if ref.returncode == 1 else ref.stdout.strip() or "?",
+                 "clean": hidden_files(path) == [] and is_clean(path), "ignored": ignored})
+
+
+def op_worktree_drop(repo: str, path: str) -> int:
+    """worktree-remove for a worktree-at's: running nothing of it."""
+    _run_nothing(repo)
+    _run_nothing(path)
+    return op_worktree_remove(repo, path)
 
 
 def op_worktree_remove(repo: str, path: str, *flags: str) -> int:
@@ -1458,7 +1523,7 @@ def op_rename_platform_dirs(common: str, top: str, src: str, dst: str, parts: st
         return 1
 
 
-OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_session_folders, "test-runs": op_test_runs, "flaky": op_flaky, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add,
+OPS = {"rename-platform-dirs": op_rename_platform_dirs, "session-folders": op_session_folders, "test-runs": op_test_runs, "flaky": op_flaky, "worktrees": op_worktrees, "ignored": op_ignored, "ignored-sizes": op_ignored_sizes, "worktree-add": op_worktree_add, "worktree-at": op_worktree_at, "worktree-state": op_worktree_state, "worktree-drop": op_worktree_drop,
        "worktree-remove": op_worktree_remove, "worktree-plan": op_worktree_plan, "session-worktree": op_session_worktree,
        "session-worktree-undo": op_session_worktree_undo, "session-worktree-remove": op_session_worktree_remove, "branch-delete": op_branch_delete, "remove-dep": op_remove_dep,
        "checkout-sigs": op_checkout_sigs, "changed": op_changed, "copy-back": op_copy_back, "hooks": op_hooks,

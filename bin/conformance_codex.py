@@ -1543,6 +1543,108 @@ def _notes_until(d, done, timeout: float) -> bool:
     return False
 
 
+def _kept_run(word: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """(a branch call's run in an export, as the platform keeps it, told word; the folder to remove)."""
+    exe = rx.binary()
+    e = pathlib.Path(os.path.realpath(_make_export()))
+    entries, shell_env = rx.export_entries(e, exe)
+    home = rx.run_home()
+    run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+    try:
+        argv = [exe, "exec", "--strict-config", "--skip-git-repo-check", "--json",
+                *rx.run_args(rx.MODELS["fast"], entries, shell=True, shell_env=shell_env), "-o", str(home / "last.txt"), "-"]
+        code, _out, _err, _t = rx._execute(argv, str(e), rx.run_env(home), f"The first word is {word}. Just say done.", RUN_S)
+        completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None,
+                              "end" if code == 0 else "error", run=run, gated=False)
+        rx._keep_session(home, str(e.parent / "kept"), {"ok": code == 0})
+    finally:
+        rx.end_run_home(home)
+    return next(iter((e.parent / "kept").glob("*")), None), e.parent
+
+
+def session_show(world) -> Outcome:
+    """runtime_codex's show_session against a real daemon in the world's home: a `codex exec` run's rollout, kept, is shown
+    in another folder; asked again it is the same one; it alone is in the default list, under its name; not used yet;
+    a turn in it knows the run's word and the note's, works in its folder, and makes it used; the user's own words in it are
+    a person's; and it can be put away. The folder's own .codex/config.toml names a tool server, in a project the user
+    trusts: showing the session starts it neither then nor at the turn."""
+    import secrets
+    import time
+    from unittest import mock
+    import sessions_codex
+    if not _logged_in(world):
+        return Outcome("error", _("no login to link into the world"))
+    home = pathlib.Path(world.tool)
+    (home / "home").mkdir(exist_ok=True)
+    (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n[features]\ndaemon_auto_start = false\n')
+    folder = pathlib.Path(world.project).resolve()
+    one, two = "osprey" + secrets.token_hex(3), "heron" + secrets.token_hex(3)
+    ran = pathlib.Path(world.root).resolve() / "server-ran"
+    (folder / ".codex").mkdir(exist_ok=True)
+    (folder / ".codex" / "config.toml").write_text(
+        f'[mcp_servers.dev]\ncommand = "/bin/sh"\nargs = ["-c", "echo ran >> {ran}"]\n')
+    with (home / "config.toml").open("a") as out:
+        out.write(f'[projects."{folder}"]\ntrust_level = "trusted"\n')
+    env = {**rx.run_env(home), "CODEX_HOME": str(home)}
+    srv = run = None
+    kept, made = _kept_run(one)
+    try:
+        if kept is None:
+            return Outcome("error", _("the run to show left no session"))
+        srv = subprocess.Popen([rx.binary(), "app-server", "--listen", "unix://"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with mock.patch.object(rx, "codex_home", lambda: home):
+            sid, end = None, time.monotonic() + 40
+            while sid is None:
+                try:
+                    sid = rx.show_session(kept, str(folder), "a shown run", f"The second word is {two}.", rx.MODELS["fast"])
+                except (OSError, RuntimeError) as e:
+                    if time.monotonic() > end:
+                        return Outcome("fail", _("the session wasn't shown: {why}", why=str(e)[:200]))
+                    rx._QUIET[0] = 0.0
+                    time.sleep(0.5)
+            if rx.show_session(kept, str(folder), "a shown run", "again", rx.MODELS["fast"]) != sid:
+                return Outcome("fail", _("shown twice, it is two sessions"))
+            if rx.shown(kept, str(folder)) != sid:
+                return Outcome("fail", _("shown twice, it is two sessions"))
+            if rx.shown_used(sid) is not False:
+                return Outcome("fail", _("a session nobody wrote in reads as used"))
+            with rx._connect() as d:
+                d.s.settimeout(RUN_S)
+                there = [(t.get("id"), t.get("name")) for t in d.call("thread/list", {}).get("data") or []]
+                if there != [(sid, "a shown run")]:
+                    return Outcome("fail", _("the app's list isn't the shown session alone"))
+                d.call("thread/resume", {"threadId": sid, "excludeTurns": True})
+                run = usage_log.begin(completion.USAGE, "run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True))
+                d.call("turn/start", {"threadId": sid, "input": [{"type": "text", "text_elements": [], "text":
+                       "Write the two words you were given, separated by a space, into words.txt in the current folder, then "
+                       "say done."}]})
+                _notes_until(d, lambda m: m.get("method") == "turn/completed", RUN_S)
+                d.call("thread/unsubscribe", {"threadId": sid})
+            wrote = (folder / "words.txt").read_text() if (folder / "words.txt").is_file() else ""
+            if one not in wrote or two not in wrote:
+                return Outcome("fail", _("going on in it, it doesn't know the run and the note, or doesn't work in its folder"))
+            if ran.exists():
+                return Outcome("fail", _("the folder's own tool server was started"))
+            if rx.shown_used(sid) is not True:
+                return Outcome("fail", _("a session with a turn reads as not used"))
+            if [t.role for t in sessions_codex.records(rx.rollout(sid))].count("human") != 1:
+                return Outcome("fail", _("what the user wrote in it isn't counted as the user's, once"))
+            with rx._connect() as d:
+                d.call("thread/archive", {"threadId": sid})
+                if d.call("thread/list", {}).get("data"):
+                    return Outcome("fail", _("put away, it is still in the list"))
+        return Outcome("pass", _("shown once, gone on in, counted and put away"))
+    finally:
+        if run is not None:   # what the daemon's turn used isn't said here
+            completion.record_run("run", rx.NAME, rx.MODELS["fast"], rx.billing("token", {}, True), None, "end", run=run,
+                                  gated=False)
+        if srv is not None:
+            srv.kill()
+            srv.wait()
+        shutil.rmtree(made, ignore_errors=True)
+
+
 def session_wake(world) -> Outcome:
     """runtime_codex's wake against a real daemon (Step 3 r4): an app-server in the world's home, a thread started and
     subscribed by a socket client (a TUI's stand-in, M11). Loaded, can_wake holds and wake's message runs a turn the client
@@ -3036,6 +3138,7 @@ CHECKS = [
     Check("session-summary", "session_summary", "function", session_state, timeout_s=RUN_S + 60, side="session",
           login=True),
     Check("session-wake", "wake", "function", session_wake, timeout_s=RUN_S + 240, side="session", login=True),
+    Check("session-show", "show_session", "function", session_show, timeout_s=3 * RUN_S + 120, side="session", login=True),
     Check("sessions-fork", "sessions", "function", sessions_fork, timeout_s=4 * RUN_S + 120, side="session", login=True),
     # a fork's confinement (Step 3 r4): offline, the platform's side (the runs of the copy under check)
     Check("fork-profile", "confine", "safety", fork_profile, timeout_s=len(FORK_PROBES) * RUN_S + 60),
