@@ -2370,6 +2370,9 @@ def version_of(exe, env: dict | None = None) -> str | None:
     return m.group(1) if r.returncode == 0 and m and runtime_ports.checkable_version(m.group(1)) else None
 
 
+# runtime_ports.folder_git_unknown: known, and it does (B1). A platform run is refused wherever a project writes the git
+# config (folder_refusal, _run_folder), and doctor's rows on sandboxed projects' sessions say what that leaves
+FOLDER_GIT_HELD = True
 FOLDER_GIT_CHECK = "session-folder-git"   # conformance_codex's check of B1
 
 
@@ -2809,8 +2812,9 @@ def context_size(sid: str) -> int | None:
 def unrecorded(since_s: int = 3600, now: float | None = None) -> list[str]:
     """Sessions a person ran in the last since_s (their rollout changed) that have no record: their hooks didn't run, being
     absent, untrusted or modified, which Codex skips without a word (M2). Left out: a program's run (`codex exec`), a
-    session in no onboarded project or in a sandboxed one (the hooks record neither), and one that ended on record (its
-    end leaves <session>.ended, runtime_ports.SESSION_ENDED)."""
+    branch call's session the platform put in the user's list until someone goes on in it (show_session: no hook runs
+    before a turn does), a session in no onboarded project or in a sandboxed one (the hooks record neither), and one that
+    ended on record (its end leaves <session>.ended, runtime_ports.SESSION_ENDED)."""
     import time
     import hubconf
     now = time.time() if now is None else now
@@ -2828,6 +2832,8 @@ def unrecorded(since_s: int = 3600, now: float | None = None) -> list[str]:
             continue
         sid = meta.get("session_id") or meta.get("id")
         if not isinstance(sid, str) or not _ID.match(sid) or _a_programs(meta):
+            continue
+        if meta.get("originator") == EXEC_ORIGINATOR and _turn_ran(f) is False:   # shown, and nobody wrote in it yet
             continue
         cwd = meta.get("cwd")
         if not isinstance(cwd, str) or not cwd or not _served_folder(cwd):
@@ -3220,8 +3226,10 @@ def program_entries() -> list[str]:
 def shown_used(sid: str) -> bool | None:
     """Whether a turn ran in it since it was shown (its file holds only what came after); None when it can't be told."""
     f = rollout(sid)
-    if f is None:
-        return None
+    return None if f is None else _turn_ran(f)
+
+
+def _turn_ran(f: pathlib.Path) -> bool | None:
     try:
         with f.open() as fh:
             for line in fh:

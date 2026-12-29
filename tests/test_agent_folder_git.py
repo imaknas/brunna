@@ -567,6 +567,7 @@ class ARuntimeThatDoesntSay(unittest.TestCase):
         self.assertFalse(runtime_ports.folder_git_unknown("claude"))
         self.assertFalse(runtime_ports.folder_git_unknown("fake"))
         self.assertFalse(runtime_ports.folder_git_unknown("none"), "it runs nothing")
+        self.assertFalse(runtime_ports.folder_git_unknown("codex"), "known: it does, and its runs are kept from a project's repo")
         self.assertTrue(runtime_ports.folder_git_unknown("acp"))
         self.assertTrue(runtime_ports.folder_git_unknown("command"))
 

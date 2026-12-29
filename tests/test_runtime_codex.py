@@ -1007,13 +1007,13 @@ class Recorded(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def rollout(self, sid, cwd, originator="codex_cli_rs"):
+    def rollout(self, sid, cwd, originator="codex_cli_rs", **more):
         import datetime as dt
         day = self.home / "sessions" / f"{dt.date.today():%Y/%m/%d}"
         day.mkdir(parents=True, exist_ok=True)
         f = day / f"rollout-2026-11-14T05-05-15-{sid}.jsonl"
         f.write_text(json.dumps({"type": "session_meta", "payload": {"session_id": sid, "cwd": str(cwd),
-                                                                     "originator": originator}}) + "\n")
+                                                                     "originator": originator, **more}}) + "\n")
         return f
 
     def test_only_a_person_s_session_in_a_served_project_counts(self):
@@ -1021,6 +1021,15 @@ class Recorded(unittest.TestCase):
         self.rollout(SID2, self.tmp / "elsewhere")
         self.rollout("01a1d6bb-0000-7000-8000-000000000003", self.tmp / "caged")
         self.rollout("01a1d6bb-0000-7000-8000-000000000004", self.ws, originator="codex_exec")
+        self.assertEqual(runtime_codex.unrecorded(), [SID])
+
+    def test_a_shown_session_counts_once_someone_goes_on_in_it(self):
+        f = self.rollout(SID, self.ws, originator="codex_exec", source="vscode")
+        with f.open("a") as fh:
+            fh.write(json.dumps({"type": "event_msg", "payload": {"type": "thread_settings_applied"}}) + "\n")
+        self.assertEqual(runtime_codex.unrecorded(), [], "no hook runs before a turn does")
+        with f.open("a") as fh:
+            fh.write(json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}) + "\n")
         self.assertEqual(runtime_codex.unrecorded(), [SID])
 
     def test_the_version_of_an_npm_copy_is_read_under_a_services_path(self):
