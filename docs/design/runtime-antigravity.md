@@ -1,7 +1,7 @@
 # Antigravity CLI (`agy`) as a runtime: branch calls first
 
-Status: **built 12-29 (steps 1 to 3); no call is pinned to it.** What is left: step 4, the comparison with Codex, and the two
-measurements that didn't come up ("Measured with a login").
+Status: **built 12-29 (steps 1 to 3); no call is pinned to it.** What is left: the owner's choice whether a call is
+pinned to it (the comparison is below), and two measurements that didn't come up ("Measured with a login").
 
 The owner has the subscription and asked (12-29) for delegation to `agy`, next to Codex. `direction.md` has the order
 (item 4) and Google's terms: running the unmodified `agy -p` from another harness is permitted; carrying its OAuth token into
@@ -97,7 +97,8 @@ appear there and go on, but no documented interface does it; it can be added as 
 
 ## Measured with a login (12-29, 1.6.5, the owner's plan)
 
-1. **The login stays in files in that home** (0600). A refresh hadn't come due: *not measured*, one interrupted neither.
+1. **The login stays in files in that home** (0600). A refresh came with the comparison's first run, and the runs
+   after it went on; one interrupted: *not measured*.
 2. Two runs at once across a refresh: *not measured*. Nothing rests on it while runs go one at a time.
 3. **The wall holds by itself.** With all of `agy`'s own tools allowed, reads outside, any shell, and writes in the user's home and the
    system's temp folder were refused; a fixed probe inside it found no program, port, host or socket but the ones named. A run needs
@@ -116,7 +117,21 @@ appear there and go on, but no documented interface does it; it can be added as 
 1. Measurements 1 to 7, with scripts that become the conformance checks. **Done 12-29**, but for what is marked above.
 2. The export's server, the relay, the two profiles. **Done 12-29.**
 3. `bin/runtime_antigravity.py`, its conformance file; `config check` refuses it as `runtime.default` and on any other point. **Done 12-29.**
-4. The comparison, then the owner pins a call.
+4. The comparison. **Done 12-29** (below). Then the owner pins a call, or none.
+
+## The comparison (12-29)
+
+Three real tasks of this repo on one export each, graded by the touched modules' tests and by hidden tests written beforehand; one run
+per cell, so the times are single measurements and three tasks don't tell the two apart in quality.
+
+| Task | Antigravity, `gemini-4-neon-high` | Codex, `gpt-6.3-astra` |
+|---|---|---|
+| 1: a time limit for model calls (7 files) | right, 560 s | right, 111 s |
+| 2: a small change (3 files) | right, 130 s | right, 27 s |
+| 3: a failed recheck isn't repeated (2 files) | right, 328 s | right, 89 s |
+
+Two hidden tests failed for both at first; both were the tests' own mistakes and were corrected. The login was refreshed during a run and
+the runs after it went on, which settles that measurement. Neither the review of a diff nor a long task was compared.
 
 ## Review history
 
