@@ -29,5 +29,6 @@
  "the platform's run service restarts first": "平台的執行服務要先重啟",
  "queued: {what}": "排隊中:{what}",
  "it starts next": "下一個就輪到它",
- "this project stopped the job": "這個專案停掉了這個工作"
+ "this project stopped the job": "這個專案停掉了這個工作",
+ "stopped; its result is in the project's other folder, where it was started": "已停掉;它的結果在這個專案的另一個資料夾,也就是當初啟動它的地方"
 }

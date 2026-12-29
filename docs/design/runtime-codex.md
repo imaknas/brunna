@@ -1376,7 +1376,8 @@ or is refused, and a new field fails it.
   - a folder the run made under `private_tmp`.
 
   A project's workspace, its worktrees and the throwaway copy are refused ("Codex runs git as you in the folder, and
-  its git config is the project's"). `FOLDER_GIT_OFF` stays False, so doctor's "folder git unknown" row stays. A future
+  its git config is the project's"). `FOLDER_GIT_OFF` stays False, so doctor's "folder git unknown" row stays (12-29: `FOLDER_GIT_HELD`
+  says it is known and refused for sandboxed projects, so the row is gone). A future
   version whose `session-folder-git` passes is a reason to revisit, as Claude's `NO_FOLDER_GIT` was.
 - **`tools`:**
   - `""` gives the completion's home and checks.

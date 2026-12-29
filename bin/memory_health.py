@@ -199,11 +199,11 @@ def alert(name: str, now: datetime.datetime | None = None) -> None:
 
 def close_gone() -> None:
     """The alerts of projects no longer in the registry, closed: nothing syncs them, so nothing else ever would. A registry
-    that can't be read, or holds nothing, says nothing about who left."""
+    that can't be read, or holds nothing, says nothing about who left. Not memory-on-code-remote: the notes are still there."""
     import alert as alerts
     try:
         here = hubconf.projects()
-        for prefix in ("memory-sync:", "memory-sync-refused:", "memory-on-code-remote:") if here else ():
+        for prefix in ("memory-sync:", "memory-sync-refused:") if here else ():
             for key in alerts.open_keys(prefix):
                 if (name := key.removeprefix(prefix)) not in here:
                     alerts.once(key, [], _("{project}: no longer in the registry, so its memory notes aren't synced", project=name),

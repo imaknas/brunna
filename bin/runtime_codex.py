@@ -2370,8 +2370,9 @@ def version_of(exe, env: dict | None = None) -> str | None:
     return m.group(1) if r.returncode == 0 and m and runtime_ports.checkable_version(m.group(1)) else None
 
 
-# runtime_ports.folder_git_unknown: known, and it does (B1). A platform run is refused wherever a project writes the git
-# config (folder_refusal, _run_folder), and doctor's rows on sandboxed projects' sessions say what that leaves
+# runtime_ports.folder_git_unknown: known, and it does (B1). A platform run is refused wherever a sandboxed project
+# writes the git config (folder_refusal, _run_folder); a fork of a person's session in one that isn't sandboxed runs it as
+# that session did (fork_folder_refusal), and doctor's rows on sandboxed projects' sessions say what that leaves
 FOLDER_GIT_HELD = True
 FOLDER_GIT_CHECK = "session-folder-git"   # conformance_codex's check of B1
 

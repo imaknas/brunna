@@ -447,7 +447,8 @@ class Runner(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.real_popen = cr.subprocess.Popen
-        for target, attr, value in ((cr.subprocess, "Popen", popen), (cr, "process_started", lambda pid: None),
+        import proc_tree
+        for target, attr, value in ((cr.subprocess, "Popen", popen), (proc_tree, "descendants", lambda pid: []), (cr, "process_started", lambda pid: None),
                                     (cr.Runner, "kill", staticmethod(lambda pgid, sig: None))):
             p = mock.patch.object(target, attr, value)
             p.start()
@@ -625,6 +626,44 @@ class Runner(unittest.TestCase):
         theirs, none = self.ask_stop(r, "s1", "k1", ws2), self.ask_stop(r, "s2", "nope", ws2)
         self.assertEqual((theirs["state"], theirs["reason"]), ("rejected", none["reason"]))
         self.assertFalse(r.running[0].stopping)
+
+    def test_a_tool_in_a_session_of_its_own_goes_with_the_call(self):
+        killed = []
+        self.put("k1", name="quick", prompt="x")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        import proc_tree
+        began = {71: 5.0, 72: 5.0}
+        below = {71: [73]}   # started after it was told to end
+        with mock.patch.object(proc_tree, "descendants", lambda pid: below.get(pid, [71, 72])), \
+                mock.patch.object(self.cr, "process_started", began.get), \
+                mock.patch.object(self.cr.os, "kill", lambda pid, sig: killed.append((pid, sig))):
+            self.ask_stop(r, "s1", "k1")
+            self.assertEqual(killed, [], "it has a moment to end")
+            began[72] = 900.0   # its number is another process's by now
+            self.started[0][2].rc = -15
+            r.poll()
+        self.assertEqual(killed, [(73, signal.SIGKILL), (71, signal.SIGKILL)])
+
+    def test_a_job_that_ended_by_itself_isnt_called_stopped(self):
+        r = self.cr.Runner()
+        self.put("k1", name="quick", prompt="x")
+        r.scan()
+        r.start_ready()
+        self.started[0][2].rc = 0
+        self.assertEqual(self.ask_stop(r, "s1", "k1")["state"], "rejected")
+        r.poll()
+        self.assertNotIn("stopped", self.state_of("k1"))
+
+    def test_a_stop_sent_right_after_its_job_finds_it(self):
+        r = self.cr.Runner()
+        self.conf["agent_concurrency"] = 0
+        self.put("z1", name="quick", prompt="x")
+        d = self.ws / ".hub-run" / "requests"
+        (d / "a1.json").write_text(json.dumps({"v": 1, "id": "a1", "kind": "stop", "job": "z1"}))
+        r.scan()
+        self.assertEqual((self.state_of("a1")["state"], self.state_of("z1")["stopped"]), ("done", True))
 
     def test_a_queued_call_is_stopped_before_it_starts(self):
         self.conf["agent_concurrency"] = 0
@@ -881,6 +920,49 @@ class Branch(Runner):
             r.start_ready()
         self.assertEqual((len(self.started), r.queue, r.running), (2, [], []))
         self.assertEqual(self.state_of("i1")["state"], "done")
+
+    def test_a_stop_beside_the_limit_outlives_a_restart(self):
+        self.ask("i1")
+        r = self.cr.Runner()
+        r.scan()
+        r.start_ready()
+        folder = self.dc.folder_of("p", "i1")
+        r.running[0].deadline = 0
+        r.poll()
+        self.assertEqual(self.dc.stop_asked(folder), self.dc.LIMIT)
+        killed = []
+        with mock.patch.object(self.cr.Runner, "kill", staticmethod(lambda *a: killed.append(a))):
+            self.assertEqual(self.ask_stop(r, "s1", "i1")["state"], "done")
+        self.assertEqual((killed, self.dc.stop_asked(folder)), ([], self.dc.ASKED), "it was told to end already")
+        again = self.cr.Runner()
+        again.recover()
+        again.start_ready()
+        self.assertTrue(again.running[0].stopping)
+
+    def test_a_kept_result_is_still_handed_over_and_a_worn_chain_says_what_stands(self):
+        for i, kept in (("i1", True), ("i2", False)):
+            with self.subTest(i):
+                self.ask(i)
+                r = self.cr.Runner()
+                r.scan()
+                r.start_ready()
+                folder = self.dc.folder_of("p", i)
+                s = self.dc.load(folder)
+                (folder / "state.json").write_text(json.dumps({**s, "starts": self.dc.MAX_STARTS}))
+                if kept:
+                    (folder / "result.json").write_text("{}")
+                self.ask_stop(r, f"s{i}", i)
+                again = self.cr.Runner()
+                again.recover()
+                again.start_ready()
+                self.assertEqual([j.id for j in again.running], [i])
+                self.started[-1][2].rc = -15   # as it started
+                again.poll()
+                again.start_ready()
+                self.assertEqual([j.id for j in again.running], [i], "once more")
+                self.started[-1][2].rc = 0
+                again.poll()
+                self.assertEqual(self.state_of(i)["exit"], 0)
 
     def test_a_limit_from_before_a_restart_is_no_wish(self):
         self.ask("i1")

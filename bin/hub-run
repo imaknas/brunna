@@ -297,8 +297,10 @@ def main() -> int:
     if a.stop:
         if (rc := follow(ws, submit_stop(ws, a.stop), pickup=True)):
             return rc
-        follow(ws, a.stop, pickup=False)   # to its end: what it had finished is printed as it always is
-        return 0
+        if not (ws / ".hub-run" / "jobs" / a.stop).is_dir():
+            say(_("stopped; its result is in the project's other folder, where it was started"))
+            return 0
+        return 125 if follow(ws, a.stop, pickup=False) == 125 else 0   # to its end: what it had finished is printed
     if a.wait:
         return follow(ws, a.wait, pickup=False, topics=("capabilities", "models"))
     if a.pdf:

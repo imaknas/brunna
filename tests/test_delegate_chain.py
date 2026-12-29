@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -89,7 +90,7 @@ class Review(Base):
             self.asked.append(json.loads(request.read_text())["prompt"])
             return left.pop(0) if len(left) > 1 else left[0]
         with mock.patch.object(hubconf, "projects", lambda: {PROJECT: {"name": PROJECT, "paths": {"workspace": str(self.repo)},
-                                                                       "secrets": [{"name": "k", "path": "conf/mine.txt"}]}}), \
+                                                                       "secrets": [{"name": "k", "path": "conf/Mine.txt"}]}}), \
                 mock.patch.object(hubconf, "workspace", lambda p: self.repo):
             return dr.review(PROJECT, self.repo, self.base, self.commit, "review", "Do a.", PASSED, {}, "codex", self.tmp, {},
                              call=call)
@@ -121,8 +122,11 @@ class Review(Base):
         self.assertIn("maybe b breaks", second)
 
     def test_a_credential_a_link_and_a_binary_are_never_shown(self):
+        for rel in ("sub/conf/mine.txt", "Secrets/x.txt"):   # a copy of the declared one, and a folder's name in another case
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("s3cret a.a\n")
         self.more_files()
-        self.rounds(self.says(["conf/mine.txt", ".env", "bin/ln.py", "bin/raw.bin", "../../etc/passwd"], ["s3cret"]), self.says())
+        self.rounds(self.says(["conf/mine.txt", "sub/conf/mine.txt", "Secrets/x.txt", ".env", "bin/ln.py", "bin/raw.bin", "../../etc/passwd"], ["s3cret"]), self.says())
         shown = self.asked[1].split("What you asked to see")[1]
         self.assertNotIn("s3cret a.a", shown)
         self.assertNotIn("root:", shown)
@@ -147,6 +151,32 @@ class Review(Base):
             self.assertIn("leave read and search empty", self.asked[-1])
             got = self.rounds(self.says(["bin/a.py", "bin/a.py"] * 40), self.says(["bin/a.py"]))
         self.assertEqual(len(self.asked), 2, "what it had isn't asked for again")
+
+    def test_a_long_list_and_a_long_search_are_cut(self):
+        self.more_files()
+        with mock.patch.object(dr, "PATHS_CHARS", 12), mock.patch.object(dr, "SEARCH_S", -1):
+            got = self.rounds(self.says(search=["a.a", "import"]), self.says())
+        self.assertIn("more)", self.asked[0].split("The files of the result")[1])
+        self.assertIn('Search "a.a": in no file of the result, in the part', self.asked[1])
+        self.assertEqual(got["searched"], ["a.a", "import"])
+
+    def test_what_it_asks_past_its_bounds_is_said_and_named_short(self):
+        got = self.rounds(self.says(["x" * 3000, *(f"n{i}" for i in range(200))], [f"s{i}" for i in range(30)]), self.says())
+        shown = self.asked[1].split("What you asked to see")[1]
+        self.assertLess(len(shown), 12_000)
+        self.assertEqual((len(got["searched"]), shown.count("not made")), (dr.SEARCHES, 10))
+
+    def test_a_name_that_isnt_text_ends_nothing(self):
+        x = types.SimpleNamespace(tree={"caf\udce9.txt": "f:1", "bin/a.py": "f:1"}, path=self.tmp / "none")
+        with mock.patch.object(dr.delegate, "make", lambda *a: x), mock.patch.object(dr.delegate, "remove", lambda p: None):
+            got = self.rounds(self.says(["caf\udce9.txt"], ["\udce9x"]), self.says(what="w"))
+        self.assertEqual((got["done"], len(got["findings"])), (True, 1))
+
+    def test_after_its_time_it_is_asked_for_the_last_word(self):
+        with mock.patch.object(dr, "REVIEW_S", -1):
+            self.rounds(self.says(["bin/a.py"]), self.says(["bin/b.py"]))
+        self.assertEqual(len(self.asked), 2)
+        self.assertIn("leave read and search empty", self.asked[-1])
 
     def test_a_later_round_that_fails_leaves_what_it_found(self):
         got = self.rounds(self.says(["bin/a.py"], what="w"), {"is_error": True, "llm_error": "limit"})
@@ -397,6 +427,34 @@ class Chain(Base):
         self.assertEqual((rc, got["commit"]), (0, self.tip()))
         self.assertNotIn("limit", got["llm_error"])
         self.assertEqual([p for p in dc.load(folder)["exports"] if os.path.exists(p)], [], "its folders are gone")
+
+    def test_a_stop_in_a_later_round_leaves_the_findings_so_far(self):
+        folder = self.make()
+
+        def review(*a, keep=None, **k):
+            keep({"done": True, "findings": [{"what": "w"}]})
+            self.stop_at(dc.ASKED)()
+        with mock.patch.object(dc.delegate_review, "review", review), mock.patch.object(dc.proc_tree, "descendants", lambda pid: []):
+            _rc, got = self.run_it(folder)
+        self.assertEqual(got["review"]["findings"], [{"what": "w"}])
+
+    def test_a_signal_as_the_work_ends_or_fails_still_gives_what_stands(self):
+        for name, how in (("ends", None), ("fails", dc.Failed("x"))):
+            with self.subTest(name):
+                folder = self.make(name)
+                real, n = dc.Chain.result, []
+
+                def result(chain, why=None):   # the last thing work() does, whichever way it ended
+                    if not n:
+                        n.append(1)
+                        dc.ask_stop(folder, dc.ASKED)
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    return real(chain, why)
+                with mock.patch.object(dc.Chain, "result", result), mock.patch.object(dc.proc_tree, "descendants", lambda pid: []), \
+                        mock.patch.object(dc.Chain, "run", lambda c: (_ for _ in ()).throw(how) if how else c.result()):
+                    rc, got = self.run_it(folder)
+                self.assertEqual(got["llm_error"], dc._("the project stopped the call; what it had finished stands"))
+                self.assertTrue(dc.load(folder)["ended"])
 
     def test_a_wish_from_before_this_start_runs_no_step(self):
         folder = self.make()

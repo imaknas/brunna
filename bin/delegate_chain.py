@@ -475,7 +475,8 @@ class Chain:
         self.say(_("the review"))
         self.s["review"] = delegate_review.review(
             self.project, self.repo, self.s["base"], self.s["commit"], self.s["decl"]["review"], self.s["brief"],
-            self.s["graded"], self.lists(), self.s["runtime"], self.folder, dict(os.environ))
+            self.s["graded"], self.lists(), self.s["runtime"], self.folder, dict(os.environ),
+            keep=lambda so_far: self.s.update(review=so_far))   # a stop in a later round leaves what it had found
 
     # ---- what comes back (D3)
 
@@ -538,25 +539,28 @@ def run(folder) -> int:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(pid, signal.SIGKILL)
         raise Stopped
-    signal.signal(signal.SIGTERM, stop)
     delegate.on_make, delegate.on_commit = chain.note_export, chain.note_commit
     asked = _("the project stopped the call; what it had finished stands")
-    try:
-        if stop_asked(folder) == ASKED:   # before this start: nothing more is run, what stands is said
-            chain.cut()
-            out = chain.stopped(asked)
-        else:
-            out = chain.run()
-    except (Failed, delegate.Refused) as e:
-        out = chain.result(str(e))
+
+    def work() -> dict:
+        try:
+            if stop_asked(folder) == ASKED:   # before this start: nothing more is run, what stands is said
+                chain.cut()
+                return chain.stopped(asked)
+            return chain.run()
+        except (Failed, delegate.Refused) as e:
+            return chain.result(str(e))
+        except Exception as e:   # said in the result: the caller reads it there
+            return chain.stopped(_("the chain failed: {error!r}", error=e))
+    try:   # the handler lives only in here, so a signal at any moment of it is caught
+        signal.signal(signal.SIGTERM, stop)
+        out = work()
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     except Stopped:
         if (why := stop_asked(folder)) is None:   # a restart: left unfinished, for the next runner to go on with
             return 128 + signal.SIGTERM
         out = chain.stopped(asked if why == ASKED else
                             _("the platform stopped the call at its limit; what it had finished stands"))
-    except Exception as e:   # said in the result: the caller reads it there
-        out = chain.stopped(_("the chain failed: {error!r}", error=e))
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     chain.save()
     hubconf.write_atomic(folder / "result.json", json.dumps(out, ensure_ascii=False))
     code = _give(folder, out)

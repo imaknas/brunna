@@ -633,8 +633,14 @@ def write_project(name: str, doc: dict, index: dict, report: bool) -> list[str]:
         hubconf.write_atomic(RENDERED / f"{name}.json", json.dumps(record, ensure_ascii=False, indent=1))
         coming(name, None)
     theirs = foreign(ws, name, doc)
+    left = known(name, doc)
+    if left["others"] and not bare and not folders_told(name):   # they came back after the notice was closed
+        bare = left["others"]
+        remember(name, doc, repos=[*left["repos"], *(f"{x}/.git" for x in bare)][-REPOS_TOLD:])
+        left = known(name, doc)
     new = tell_once(name, doc, theirs, unseen, bare, hidden)
-    tell(name, folders_gone=not known(name, doc)["others"])
+    often = any(left["repos"].count(x) >= FOLDER_TOLD for x in left["repos"] if x.endswith("/.git"))
+    tell(name, folders_gone=not left["others"] and not often)
     drift += foreign_drift(theirs) + [x for x in hidden if x in new]   # a folder that is too big is, every time: told, then no failure
     return [shown(d) for d in drift]
 
@@ -648,6 +654,7 @@ def write_project(name: str, doc: dict, index: dict, report: bool) -> list[str]:
 # in its sandbox, following no link), so what it says is data: names to look at again, never to trust.
 
 WALK_FOLDERS, WALK_SECONDS, NESTED_MAX, WALK_MOST = 100_000, 30, 200, 5000   # (WALK_MOST: of each kind, what the walk lists)
+FOLDER_TOLD = 5   # one that comes and goes is told this often; its notice then stays, so a project can't make it repeat for good
 REPOS_TOLD = 2000   # of the repos told, the latest are known
 
 
@@ -692,7 +699,7 @@ def look(name: str, doc: dict) -> tuple[list[str], list[str], list[str]]:
         settings += [x for x in was["settings"] if x not in settings]
         others += [x for x in was["others"] if x not in others and x not in nested]
     leaving = sorted({*was["leaving"], *was["nested"]} - set(nested))   # no real repo any more, or not there (leave)
-    others, marked = sorted(others)[:NESTED_MAX], set(was["repos"])   # one that comes and goes is told once
+    others, marked = sorted(others)[:NESTED_MAX], set(was["repos"])   # one that comes back after its notice was closed: apply
     new, bare = [x for x in nested if x not in marked], [x for x in others if f"{x}/.git" not in marked]
     remember(name, doc, nested=nested, settings=sorted(settings)[:NESTED_MAX], others=others, leaving=leaving, off=None,
              repos=[*was["repos"], *new, *(f"{x}/.git" for x in bare)][-REPOS_TOLD:])
@@ -880,6 +887,16 @@ def note_kept(name: str, rel: str, gone: dict, where: str) -> None:
 
 
 TOLD_SHOWN = 20   # of one notice, the entries written out
+
+
+def folders_told(name: str) -> bool:
+    """The notice of folders without settings is open, or still to be sent."""
+    import alert
+    try:
+        key = f"project-settings-folders:{name}"
+        return key in alert.open_keys(key) or bool(saved_json(saved_dir(name) / FOLDERS_UNTOLD).get("texts"))
+    except Exception:   # noqa: BLE001 (tell says so)
+        return True
 
 
 def tell_once(name: str, doc: dict, theirs: list[str], repos: list[str], bare: list[str], hidden: list[str]) -> list[str]:

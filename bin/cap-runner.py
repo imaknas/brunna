@@ -116,7 +116,7 @@ MAX_REQ = 512 * 1024      # a model call's prompt can be long; a cap request is 
 STALE_S = 600
 # platform modules this file imports inside functions: imported at start (code_watch.preload; docs/design/service-code.md
 # D4)
-PRELOAD = ("pdf_renderer", "policy", "project_git", "question_check", "registry", "seatbelt", "service_index",
+PRELOAD = ("pdf_renderer", "policy", "proc_tree", "project_git", "question_check", "registry", "seatbelt", "service_index",
            "installed_services", "service_manifest", "isolation", "landlock", "delegate_chain", "delegate_fix",
            "delegate_show", "llm")
 KEEP_S = 7 * 86400
@@ -589,6 +589,7 @@ class Job:
         self.timed_out = False
         self.stopping = False                      # its project asked for its end (stop_job)
         self.retold = False                        # a stopped chain that died without a word was started again to say it
+        self.tree: list[tuple[int, float]] = []   # what ran below it when it was told to end (tell_to_end)
         self.waits: dict | None = None             # what its state says it waits for
         self.killed_at = 0.0
         self.started = 0.0
@@ -610,6 +611,7 @@ class Runner:
         self.excluded: set[str] = set()
         self.noted: int | None = None
         self.last_prune = 0.0
+        self.stops: list[tuple] = []   # stop requests taken in this look (scan)
         self.last_show, self.showing = 0.0, None   # the sweep that shows ended calls' sessions (delegate_show.py)
         self.minutes = Minutes()
         self.branch_minutes = Minutes(branch=True)
@@ -627,6 +629,9 @@ class Runner:
                     self.scan_project(project, ws, e["caps"], e["models"], e.get("agents"), e.get("agents_per_day"))
                 except OSError as err:  # .hub-run is a symlink, wrong permissions and such: skip this folder, log it
                     log(project=project, event="scan_error", detail=str(err)[:300])
+        stops, self.stops = self.stops, []
+        for stop in stops:
+            self.stop_job(*stop)
 
     def scan_project(self, project: str, ws: pathlib.Path, caps: list[str], models: dict | None = None,
                      agents: dict | None = None, per_day: int | None = None) -> None:
@@ -681,7 +686,7 @@ class Runner:
                 self.question(project, stem, job_fd, req, st)   # owns job_fd from here
                 return
             if isinstance(req, dict) and req.get("kind") == "stop":
-                self.stop_job(project, stem, job_fd, req, st)   # closes job_fd
+                self.stops.append((project, stem, job_fd, req, st))   # after this look's jobs, one of which it may name
                 return
             reason, clean = check(req, stem, ws, caps, models, agents, project=project)
         except (OSError, ValueError) as e:
@@ -717,21 +722,22 @@ class Runner:
         import delegate_chain
         t, reason = time.time(), ""
         job = next((j for j in (*self.queue, *self.running) if j.project == project and j.id == req.get("job")
-                    and j.req.get("kind") in STOPPABLE), None)
+                    and j.req.get("kind") in STOPPABLE and (j.proc is None or j.proc.poll() is None)), None)
         if req.get("v") != 1 or req.get("id") != stem:
             reason = _("Malformed request (must be a JSON object with v: 1)")
         elif t - st.st_mtime > STALE_S:
             reason = _("Request too old (nobody took it within 10 minutes)")
         elif job is None:
             reason = _("This project has no queued or running job of that id (agent, branch or capability)")
-        elif not job.stopping and not job.timed_out:
+        elif not job.stopping:
             try:
                 if job.chain is not None:   # before its signal: the chain reads why there
                     delegate_chain.ask_stop(job.chain, delegate_chain.ASKED)
                 job.stopping = True
-                if job in self.running:
-                    job.killed_at = t
-                    self.kill(job.proc.pid, signal.SIGTERM)
+                if job.timed_out:   # told to end already: the wish is kept, so a restart doesn't go on with it
+                    pass
+                elif job in self.running:
+                    self.tell_to_end(job)
                 elif not job.req.get("resumed"):   # one a restart cut may hold a commit: it is started to say so
                     self.queue.remove(job)
                     self.finish(job, 0, state="rejected", stopped=True, reason=_("Stopped by its own project before it started"))
@@ -1100,17 +1106,18 @@ class Runner:
             rc = job.proc.poll()
             if rc is None:
                 if t > job.deadline and not job.timed_out and not job.stopping:
-                    job.timed_out, job.killed_at = True, t
+                    job.timed_out = True
                     if job.pool == "branch":   # its limit, not a shutdown: it gives back what it has
                         import delegate_chain
                         with contextlib.suppress(OSError):
                             delegate_chain.ask_stop(job.chain, delegate_chain.LIMIT)
-                    self.kill(job.proc.pid, signal.SIGTERM)
+                    self.tell_to_end(job)
                 elif (job.timed_out or job.stopping) and t - job.killed_at > (BRANCH_STOP_S if job.pool == "branch" else 5):
                     self.kill(job.proc.pid, signal.SIGKILL)
                 continue
             # the main process ended; reap child processes left in the background too
             self.kill(job.proc.pid, signal.SIGKILL)
+            self.kill_each(job.tree)
             code = 128 - rc if rc < 0 else rc
             if job.timed_out and (job.pool != "branch" or rc < 0):   # a chain that stopped itself says whether a commit stands
                 code = 124
@@ -1123,10 +1130,30 @@ class Runner:
             log(project=job.project, id=job.id, event="done", exit=code, timed_out=job.timed_out,
                 seconds=round(t - job.started, 1))
 
+    def tell_to_end(self, job: Job) -> None:
+        """The first signal. An agent's run may have put its tool in a session of its own (Codex's is), which the group's
+        signal doesn't reach and which lives on once its parent is gone: noted now, killed with the job. A chain stops
+        its own."""
+        import proc_tree
+        job.killed_at = time.time()
+        if job.pool != "branch":
+            job.tree = [(pid, at) for pid in proc_tree.descendants(job.proc.pid) if (at := process_started(pid)) is not None]
+        self.kill(job.proc.pid, signal.SIGTERM)
+
+    @staticmethod
+    def kill_each(tree: list) -> None:
+        """Each only while it is still the process that was noted, with what it started since."""
+        import proc_tree
+        for pid, at in tree:
+            if process_started(pid) == at:
+                for p in (*proc_tree.descendants(pid), pid):
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.kill(p, signal.SIGKILL)
+
     def retell(self, job: Job, rc: int) -> bool:
-        """A stopped chain killed before it could answer (it was only just starting): once more, to say what stands."""
-        import delegate_chain
-        if job.pool != "branch" or rc >= 0 or job.retold or delegate_chain.result_kept(job.chain) is not None:
+        """A stopped chain killed before it could answer (it was only just starting, or about to hand over a result it had
+        kept): once more, to say what stands."""
+        if job.pool != "branch" or rc >= 0 or job.retold:
             return False
         job.retold, job.req["resumed"] = True, True
         self.queue.append(job)
@@ -1199,8 +1226,10 @@ class Runner:
         if s is None or any(j.chain == folder for j in self.queue):   # another job folder of the same id: not twice
             return False
         # one that finished while no runner ran is started again only to hand its result over
-        if delegate_chain.result_kept(folder) is None and (s.get("ended") or
-                                                           s.get("starts", 0) >= delegate_chain.MAX_STARTS):
+        # (one its project stopped runs no step any more, so how often it was started doesn't matter)
+        asked = delegate_chain.stop_asked(folder) == delegate_chain.ASKED
+        if delegate_chain.result_kept(folder) is None and (s.get("ended") or (
+                s.get("starts", 0) >= delegate_chain.MAX_STARTS and not asked)):
             return False
         try:   # now, not when it gets its turn: the cut agent's usage goes on otherwise
             delegate_chain.clean(folder)
@@ -1219,7 +1248,7 @@ class Runner:
             return False
         job = Job(project, job_id, fd, {"kind": "branch", "name": s["call"], "ledger": s.get("ledger") or "",
                                         "resumed": True, "timeout_s": conf("branch_max_s", 4 * 3600)})
-        job.chain, job.stopping = folder, delegate_chain.stop_asked(folder) == delegate_chain.ASKED
+        job.chain, job.stopping = folder, asked
         self.queue.append(job)
         log(project=project, id=job_id, event="resumed", done=s.get("done"))
         return True

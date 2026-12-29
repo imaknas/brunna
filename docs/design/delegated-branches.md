@@ -1220,11 +1220,12 @@ that it was queued, and two of its reviews reported a caller as broken that a lo
 - It holds for a branch call, an in-place agent call and a `cap-run`; the other kinds are over in minutes and aren't stoppable.
 - **A running branch call** ends as at its limit: the chain is told by the file `stop` in its folder, which now says which of the
   two it was (`asked`, `limit`), gives back what it had finished, a commit already made included, and its processes and
-  exports are removed. Its session is shown in the user's app as any ended call's (V1). Any other running job gets SIGTERM, then SIGKILL after 5 s.
+  exports are removed. Its session is shown in the user's app as any ended call's (V1). Any other running job gets SIGTERM, then
+  SIGKILL after 5 s, and with it what it had started in a session of its own (Codex's runs are).
 - **A queued one** that never began is answered `rejected`, its reservation given back. A chain a restart had put back in the
   queue may hold a commit: it is started at once, whatever the limits, only to say so (it starts no step).
 - **A restart in between** doesn't lose it: `asked` stays in the chain's folder and the next start honours it; only a `limit` is
-  cleared there. A call that finished first keeps its result.
+  cleared there, and a stop that comes after the limit replaces it. A call that finished first keeps its result.
 - The client then follows the job to its end and prints its result, so `--stop` shows the commit that stands. Its state has
   `stopped: true`, and the one who waits on it is told too.
 
@@ -1239,12 +1240,24 @@ rule of tool neutrality) and nothing new is opened to a model that reads an agen
   result's commit and calls the model again with the whole prompt, its earlier findings and what it has seen;
 - at most 3 such rounds, 40 files and 200,000 characters in all, 60 lines a search; what didn't fit or doesn't exist is said,
   and the last call says it is the last. The findings of the last answer are the review's;
-- the prompt lists the commit's paths (2,000 at most) so it needn't guess names;
+- after 20 minutes it is asked for its final findings; a round's searches read each file once, for 30 s at most;
+- the prompt lists the commit's paths (2,000 and 60,000 characters at most) so it needn't guess names;
 - **what it can see** is an export of the result (D2: tracked files, made as the project, refused where git could be led
-  elsewhere), regular files only, never through a link, never a path the project's declared secrets name. The provider is
+  elsewhere), regular files only, never through a link, never a path the project's declared secrets name (a copy
+  deeper down too, in any case) nor a file that is a credential by its name. The provider is
   the one the owner pinned for the review, which already gets the diff;
 - a round that fails leaves the findings had so far, said as such (`why`), with `done: true` only when a whole answer came;
-- the result's `review` gains `read`, the files it was shown.
+- each whole answer is kept as it comes, so a stop or the limit in a later round leaves the findings so far;
+- the result's `review` gains `read`, the files it was shown whole, and `searched`, the strings looked for (whose lines may come
+  from any file).
+
+**Not here: tests that need the network or a local port.** The grading's profile holds the result's code away from them. A project
+whose tests need more says so with `report:`, so the base's own failures there are told from the change's.
+
+**Reviewed 12-29, blind, one Claude and one Codex (astra) reviewer, on the code.** Taken: a stop lost beside the limit, at the chain's
+start and end, before a kept result was handed over, on a chain's last start, and when read before its job; an in-place Codex
+run that outlived its stop; secrets in a nested copy or another case; earlier findings lost with a later round; searches and the path
+list without a bound; a file name that isn't UTF-8 ending the review.
 
 ## Review history
 

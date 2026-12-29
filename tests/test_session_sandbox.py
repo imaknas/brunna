@@ -339,7 +339,8 @@ class Project(Temp):
                   mock.patch.object(self.m.registry, "refresh", lambda *a, **kw: self.index),
                   mock.patch.object(project_git, "data", data),
                   mock.patch.object(project_git, "job", lambda project, cwd, op, *args, **kw: self.job(data, project, cwd, op, *args)),
-                  mock.patch.object(alert, "once", once), mock.patch.object(alert, "open_keys", lambda prefix: [])):
+                  mock.patch.object(alert, "once", once),
+                  mock.patch.object(alert, "open_keys", lambda prefix: [k for k, v in self.alerts.items() if v and k.startswith(prefix)])):
             p.start()
             self.addCleanup(p.stop)
 
@@ -518,19 +519,25 @@ class Told(Project):
         key = "project-settings-folders:proj"
         (self.ws / "cache").mkdir()
         (self.ws / "cache" / ".git").write_text("")
-        with mock.patch.object(alert, "open_keys", lambda prefix: [k for k, p in self.alerts.items() if p and k.startswith(prefix)]):
-            self.on()
-            self.assertIn("cache", "".join(self.alerts[key]))
-            self.on()
-            self.assertTrue(self.alerts[key], "it is still there")
-            shutil.rmtree(self.ws / "cache")
-            self.on()
-            self.assertEqual(self.alerts[key], [])
-            n = len(self.told)
+        self.on()
+        self.assertIn("cache", "".join(self.alerts[key]))
+        self.on()
+        self.assertTrue(self.alerts[key], "it is still there")
+        shutil.rmtree(self.ws / "cache")
+        self.on()
+        self.assertEqual(self.alerts[key], [])
+        opened = 1
+        for _ in range(self.m.FOLDER_TOLD + 2):   # it comes back, and goes
+            was = bool(self.alerts[key])
             (self.ws / "cache").mkdir()
             (self.ws / "cache" / ".git").write_text("")
             self.on()
-            self.assertEqual(len(self.told), n, "one that comes and goes is told once")
+            self.assertIn("cache", "".join(self.alerts[key]), "a folder with no sandbox never stands unsaid")
+            opened += not was
+            shutil.rmtree(self.ws / "cache")
+            self.on()
+        self.assertEqual(opened, self.m.FOLDER_TOLD, "and can't make it repeat for good")
+        self.assertTrue(self.alerts[key])
 
     def test_a_file_that_only_looks_like_the_platforms_is_looked_at(self):
         self.on()

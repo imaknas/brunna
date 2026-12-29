@@ -808,7 +808,7 @@ def unversioned(name: str | None = None) -> bool:
 def folder_git_unknown(name: str | None = None) -> bool:
     """Whether this runtime runs agents in a project's folder and its adapter doesn't say how that stands with git of its own
     there, outside any sandbox: a repo's config can name a program git then runs as the user. FOLDER_GIT_OFF: it runs none;
-    FOLDER_GIT_HELD: it does, and the adapter refuses a platform run wherever a project writes that config. Unknown is said."""
+    FOLDER_GIT_HELD: it does, and the adapter refuses a platform run wherever a sandboxed project writes that config. Unknown is said."""
     mod = _module(name or default_name())
     return "agent" in capabilities(name) and not (getattr(mod, "FOLDER_GIT_OFF", False) or getattr(mod, "FOLDER_GIT_HELD", False))
 

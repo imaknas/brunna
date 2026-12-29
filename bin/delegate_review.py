@@ -7,7 +7,7 @@ platform looks them up in an export and asks again, ROUNDS times at most.
   diff(project, repo, base, commit) → [(path, text or None)]   the result against its base, made as the project
   prompt(brief, files, graded, lists) → (text, shown, cut)     the fixed reviewer prompt with its data fenced; what
                                                                doesn't fit is named in it, and in the result's not_shown
-  review(…) → {done, findings, not_shown, read, provider, model, same_as_author, why}   never raises: a review that
+  review(…) → {done, findings, not_shown, read, searched, provider, model, same_as_author, why}   never raises: a review that
                                                                fails leaves the commit standing, and says it wasn't
                                                                reviewed
 
@@ -20,6 +20,8 @@ import json
 import pathlib
 import subprocess
 import sys
+import time
+import unicodedata
 
 BIN = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(BIN))
@@ -37,10 +39,14 @@ FINDINGS_MAX = 50
 ROUNDS = 3                # how often it may ask to see more
 FILES_READ = 40           # files shown at its request, in all
 READ_SHOWN = 200_000      # characters of what it asked for, in all
+ASKED_AT_ONCE = 60        # of one answer, each kind; past what it may see each is said to be not shown
 SEARCHES = 20             # strings looked for, in all
 LINES_SHOWN = 60          # of one search
 LINE_SHOWN = 240
 PATHS_SHOWN = 2000        # of the result's files, named
+PATHS_CHARS = 60_000      # what naming them may take
+REVIEW_S = 20 * 60        # after this long it is asked for its final findings
+SEARCH_S = 30             # one round's searches, which read every file once
 FILE_SEARCHED = 1 << 20   # bytes: a larger file isn't searched or shown
 MARGIN_S = 60             # past the runner's own limit for a model call
 
@@ -139,6 +145,11 @@ def last_json(out: str) -> dict | None:
     return got if isinstance(got, dict) else None
 
 
+def _fold(path: str) -> str:
+    """A path as a volume that ignores case and composition compares it."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", path).casefold())
+
+
 class Source:
     """The result's files as the reviewer may see them: regular files of its export (tracked, written as the project), read
     without following a link, none that the project's declared secrets name or that is a credential file by its name."""
@@ -150,13 +161,15 @@ class Source:
         doc = hubconf.projects().get(project) or {}
         dirs, files = policy.secret_paths(project, doc)
         real = ws.resolve()
-        kept = [p.relative_to(b).as_posix() for p in (*dirs, *files) for b in {ws, real} if b in p.parents]
         anywhere, top = policy.credential_names()
+        kept = [_fold(p.relative_to(b).as_posix()) for p in (*dirs, *files) for b in {ws, real} if b in p.parents]
+        kept += [_fold(k) for k in top]
+        copies = [_fold(rel) for _root, rel in policy.secret_names(project, doc)]   # at any depth: a copy of the declared one
 
         def withheld(p: str) -> bool:
-            parts = p.split("/")
-            return any(p == k or p.startswith(k + "/") for k in (*kept, *top)) \
-                or any(fnmatch.fnmatchcase(part.lower(), k) for part in parts for k in anywhere if "/" not in k)
+            p = _fold(p)
+            return any(f"{p}/".startswith(k + "/") for k in kept) or any(f"/{k}/" in f"/{p}/" for k in copies) \
+                or any(fnmatch.fnmatchcase(part, k) for part in p.split("/") for k in anywhere if "/" not in k)
         self.paths = sorted(p for p, sig in x.tree.items() if sig.startswith("f:") and not withheld(p))
         self.known = set(self.paths)
 
@@ -176,7 +189,7 @@ class Source:
         return block
 
     def read(self, rel: str) -> str:
-        name = json.dumps(rel, ensure_ascii=False)
+        name = json.dumps(rel[:300], ensure_ascii=False)
         if rel not in self.known:
             return f"{name}: no such file in the result, or not one that can be shown.\n"
         if len(self.files) >= FILES_READ or (text := self.text(rel)) is None or \
@@ -185,44 +198,61 @@ class Source:
         self.files.append(rel)
         return block
 
-    def search(self, what: str) -> str:
-        name, hits, more = json.dumps(what, ensure_ascii=False), [], 0
-        if len(self.looked) >= SEARCHES or not 2 <= len(what) <= 200 or "\n" in what:
-            return f"Search {name}: not made (one line of 2 to 200 characters, {SEARCHES} searches a review).\n"
-        self.looked.append(what)
-        for rel in self.paths:
+    def search(self, wanted: list[str]) -> str:
+        """The lines holding each string, the files read once for all of them, within SEARCH_S."""
+        ok = [w for w in wanted if 2 <= len(w) <= 200 and "\n" not in w][:max(0, SEARCHES - len(self.looked))]
+        self.looked += ok
+        hits, more = {w: [] for w in ok}, dict.fromkeys(ok, 0)
+        end, cut = time.monotonic() + SEARCH_S, False
+        for rel in self.paths if ok else ():
+            if (cut := time.monotonic() > end):
+                break
             text = self.text(rel)
-            if text is None or what not in text:
-                continue
-            for n, line in enumerate(text.split("\n"), 1):
-                if what in line:
-                    if len(hits) < LINES_SHOWN:
-                        hits.append(f"{rel}:{n}: {line.strip()[:LINE_SHOWN]}")
+            here = [w for w in ok if text is not None and w in text]
+            for n, line in enumerate(text.split("\n") if here else (), 1):
+                for w in here:
+                    if w not in line:
+                        continue
+                    if len(hits[w]) < LINES_SHOWN:
+                        hits[w].append(f"{rel}:{n}: {line.strip()[:LINE_SHOWN]}")
                     else:
-                        more += 1
-        if not hits:
-            return f"Search {name}: in no file of the result.\n"
-        return self.take(f"Search {name}" + (f" (and {more} more lines)" if more else "") + f":\n{fenced(chr(10).join(hits))}\n") \
-            or f"Search {name}: not shown (past what one review may see).\n"
+                        more[w] += 1
+        out, note = [], ", in the part of the files there was time for" if cut else ""
+        for w in wanted:
+            name = json.dumps(w[:300], ensure_ascii=False)
+            if w not in hits:
+                out.append(f"Search {name}: not made (one line of 2 to 200 characters, {SEARCHES} searches a review).\n")
+            elif not hits[w]:
+                out.append(f"Search {name}: in no file of the result{note}.\n")
+            else:
+                out.append(self.take(f"Search {name}{note}" + (f" (and {more[w]} more lines)" if more[w] else "") +
+                                     f":\n{fenced(chr(10).join(hits[w]))}\n")
+                           or f"Search {name}: not shown (past what one review may see).\n")
+        return "".join(out)
 
     def answer(self, reads: list[str], searches: list[str]) -> str:
-        return "".join([*(self.read(r) for r in reads), *(self.search(s) for s in searches)])
+        return "".join([*(self.read(r) for r in reads), self.search(searches)])
 
     def listed(self) -> str:
-        more = len(self.paths) - PATHS_SHOWN
-        return "\n".join(json.dumps(p, ensure_ascii=False) if not p.isprintable() else p for p in self.paths[:PATHS_SHOWN]) \
-            + (f"\n(and {more} more)" if more > 0 else "")
+        out, left = [], PATHS_CHARS
+        for p in self.paths[:PATHS_SHOWN]:
+            name = p if p.isprintable() else json.dumps(p)
+            if (left := left - len(name) - 1) < 0:
+                break
+            out.append(name)
+        more = len(self.paths) - len(out)
+        return "\n".join(out) + (f"\n(and {more} more)" if more else "")
 
 
 def _wants(got: dict, had: set) -> tuple[list[str], list[str]]:
-    """What the answer asks to see that it hasn't asked for yet, each once and within bounds."""
-    def strs(key: str, most: int) -> list[str]:
+    """What the answer asks to see that it hasn't asked for yet, each once and within bounds (ASKED_AT_ONCE)."""
+    def strs(key: str) -> list[str]:
         raw = got.get(key) if isinstance(got.get(key), list) else []
         out = [x for x in dict.fromkeys(v.strip() if key == "search" else v.strip().removeprefix("./") for v in raw
-                                        if isinstance(v, str)) if x and len(x) <= 4000 and (key, x) not in had][:most]
+                                        if isinstance(v, str)) if x and len(x) <= 4000 and (key, x) not in had][:ASKED_AT_ONCE]
         had.update((key, x) for x in out)
         return out
-    return strs("read", FILES_READ), strs("search", SEARCHES)
+    return strs("read"), strs("search")
 
 
 def prompt(brief: str, files: list, graded: dict, lists: dict, more: str = "", rounds: int = 0) -> tuple[str, list[str], list[str]]:
@@ -272,9 +302,10 @@ def _findings(got: dict) -> list | None:
 
 
 def review(project: str, repo, base: str, commit: str, point: str, brief: str, graded: dict, lists: dict, runtime: str,
-           folder: pathlib.Path, env: dict, call=None) -> dict:
-    """The review of commit against base through the project's model call point. folder: the call's own, for the request."""
-    out = {"done": False, "findings": [], "not_shown": [], "read": [], "provider": None, "model": None, "same_as_author": None,
+           folder: pathlib.Path, env: dict, call=None, keep=None) -> dict:
+    """The review of commit against base through the project's model call point. folder: the call's own, for the request.
+    keep: told each whole answer as it comes."""
+    out = {"done": False, "findings": [], "not_shown": [], "read": [], "searched": [], "provider": None, "model": None, "same_as_author": None,
            "why": None}
     x = None
     try:
@@ -286,12 +317,14 @@ def review(project: str, repo, base: str, commit: str, point: str, brief: str, g
             source, out["why"] = None, _("it saw only the diff: {why}", why=e)
         listed = "" if source is None else f"\nThe files of the result:\n{fenced(source.listed())}\n"
         seen, before, had, request = "", "", set(), folder / "review.json"
-        for left in range(ROUNDS if source else 0, -1, -1):
+        end, left = time.monotonic() + REVIEW_S, ROUNDS if source else 0
+        while True:
             text, shown, cut = prompt(brief, files, graded, lists, listed + seen + before, left)
             out["not_shown"] = cut
             if not shown:
                 out["why"] = _("no file of the diff is small enough to show the reviewer")
                 return out
+            text = text.encode("utf-8", "replace").decode()   # a file's name needn't be UTF-8
             request.write_text(json.dumps({"prompt": text, "schema": SCHEMA}, ensure_ascii=False))
             got = (call or _call)(project, point, request, env)
             why = str(got.get("llm_error") or _("the review gave no answer")) if got.get("is_error") else None
@@ -306,13 +339,16 @@ def review(project: str, repo, base: str, commit: str, point: str, brief: str, g
             # the default reviewer is of the other family (D5): one served by the author's own runtime is said, not hidden
             out.update(done=True, findings=found, provider=got.get("provider"), model=got.get("model") or got.get("llm_model"),
                        same_as_author=got.get("provider") == runtime)
+            if keep:
+                keep(dict(out))
             reads, searches = _wants(got["structured_output"], had) if left else ([], [])
             if not reads and not searches:
                 break
             seen += ("" if seen else "\nWhat you asked to see:\n") + source.answer(reads, searches)
-            out["read"] = list(source.files)
+            out.update(read=list(source.files), searched=list(source.looked))
             before = f"\nYour findings before you saw the last of it (give the final ones, whole):\n" \
                      f"{fenced(json.dumps(found, ensure_ascii=False))}\n"
+            left = left - 1 if time.monotonic() < end else 0
     except Exception as e:   # a review that can't run is said, never the end of a commit that stands
         out["why"] = str(e)
     finally:

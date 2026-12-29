@@ -59,6 +59,8 @@ places where one section had moved on and another hadn't were brought in line.
    11-25 the same pages excluded it.
    The owner decided (12-01): a dedicated Antigravity adapter is next once the Codex adapter (item 3) is complete,
    designed the same way, then cold-reviewed.
+   12-29: the owner asked to start with delegation: `runtime-antigravity.md` (branch calls only; designed, waiting for the
+   measurements that need a login).
 5. Every other agent: MCP (the mailbox) and ACP, with no adapter of its own.
 
 **Working rules decided in conversation:**
@@ -804,6 +806,8 @@ Claude usage and cost cut, more work done at once, and quality held.
   not covered.
 - **Its session in the user's own app** (12-29): with `runtime.show_delegated`, an ended call's session is in Codex's list, to
   read and go on talking to, in a worktree of its own (`bin/delegate_show.py`; "The agent's sessions, in the user's own app").
+- **Stop, wait and read (12-29):** a project ends its own job by its id, a queued one says what it waits for, and the reviewer, still
+  with no tools, may ask to see files of the result.
 - **What is left:** the measurement repeated at the top tier, now that the owner is subscribed; "cheaper" is still not
   shown. Sandboxed projects, a runtime other than Codex, and Linux's test profile are not covered.
 
