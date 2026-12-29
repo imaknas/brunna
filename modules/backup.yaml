@@ -9,6 +9,7 @@ jobs:
   legacy_name: agent-hub/backup
   at: "05:45"
   background: true
+  heavy: true
   max_attempts_per_day: 2
   run: bin/py bin/backup.py run
 # monthly restore test: restore into a temporary directory, check SQLite/bundles/files, spot-check 10% of the data
@@ -19,6 +20,7 @@ jobs:
   catch_up: period   # asleep or off that day: runs when the machine wakes
   after: [backup]
   background: true
+  heavy: true
   max_attempts_per_day: 1
   run: bin/py bin/backup.py verify
 secrets:   # checked only when this module is on (check-secrets.py)

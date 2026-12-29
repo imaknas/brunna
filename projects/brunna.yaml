@@ -200,6 +200,7 @@ jobs:
   at: "01:15"
   max_attempts_per_day: 2
   background: true
+  heavy: true
   cwd: hub
   run: bin/py bin/update-runtimes.py
 # the PDF renderer that prints sandboxed projects' pages (docs/design/capabilities.md, "pdf"): the newest Stable
@@ -282,6 +283,7 @@ jobs:
   at: "04:35"
   cwd: hub
   background: true
+  heavy: true
   max_attempts_per_day: 1
   run: bin/py bin/service-cmd.py update --all
   found_exit: true
