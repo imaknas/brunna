@@ -475,7 +475,7 @@ class Ignored(Base):
                     "inner": {"name": "inner", "paths": {"workspace": "~/workspace/voice/inner"}}}
         (self.ws / "inner").mkdir()
         declared = pd.entries({"voice": projects["voice"]})
-        answer = [{"path": p, "bytes": 60 << 20} for p in (".tool", "inner", ".tool/worktrees/x", "inner/data", "kept",
+        answer = [{"path": p, "bytes": 60 << 20} for p in (".tool", ".hub-run", "inner", ".tool/worktrees/x", "inner/data", "kept",
                                                             "kept/sub")]
         answer += [{"path": "small", "bytes": 1}, {"path": "../escape", "bytes": 60 << 20}, {"path": "/abs", "bytes": 60 << 20},
                    "junk", {"path": 3, "bytes": 1}]
@@ -484,7 +484,7 @@ class Ignored(Base):
         self.assertEqual(out, [])
         import json
         sent_skip = json.loads(next(c.args[-1] for c in job.call_args_list if c.args[0] == "voice"))
-        self.assertTrue({".tool", "inner", "kept"} <= set(sent_skip), sent_skip)
+        self.assertTrue({".tool", ".hub-run", "inner", "kept"} <= set(sent_skip), sent_skip)
         self.assertEqual(self.found(answer)[0], [], "an answer that isn't the job's shape is nothing")
 
     def test_a_folder_holding_a_declared_one_is_still_asked_about(self):

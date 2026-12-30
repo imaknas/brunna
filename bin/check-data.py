@@ -12,8 +12,8 @@
   - undeclared data inside a workspace: what git ignores there, listed, grouped by the workspace's top folder it is
     under (a group that never moves as files are added; a file at the top on its own) and measured by the project's
     own `ignored-sizes` job, as the project. Left out: anything with a name made again on its path (REBUILT,
-    REBUILT_NAME), links, and what the platform names (declared data, the coding agents' folders and worktrees, other
-    projects' folders). Each group over 50 MB gets the same kind of request letter, once per path, at most
+    REBUILT_NAME), links, and what the platform names (declared data, the coding agents' folders and worktrees, its
+    own .hub-run/, other projects' folders). Each group over 50 MB gets the same kind of request letter, once per path, at most
     ASK_PER_NIGHT new ones per project a night. Neither git nor the nightly backup keeps such data, and agents rarely
     declare it on their own (e3, 11-29: 0 of 8 runs with the full rules did), so the platform looks.
 Whether last night's backup ran is the backup's own alert, not this one's.
@@ -123,6 +123,9 @@ def candidates(projects: dict, entries: list) -> list[tuple[str, pathlib.Path]]:
     return out
 
 
+OURS = ".hub-run"   # the platform's own folder in a workspace (requests, their output, ended calls' sessions): it tidies it itself
+
+
 def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib.Path]]:
     """(project, path) for what git ignores inside a project's workspace, grouped by folder, over ASK_MIN of what isn't
     made again, and not the coding agents' own folders, another project's folder or a declared entry. Listed and
@@ -133,7 +136,7 @@ def ignored_candidates(projects: dict, entries: list) -> list[tuple[str, pathlib
     import worktrees
     declared = [pathlib.Path(os.path.realpath(e.path)) for e in entries if e.path]
     # the coding agents' own folders (each protected runtime's control files, named by its adapter): theirs, never data
-    tools = {pathlib.PurePosixPath(c["name"]).parts[0] for c in policy.protect() if c.get("name")}
+    tools = {pathlib.PurePosixPath(c["name"]).parts[0] for c in policy.protect() if c.get("name")} | {OURS}
     folders = {n: [pathlib.Path(os.path.realpath(f)) for f in project_data._own_folders(n, d)] for n, d in projects.items()}
     out = []
     for name, doc in sorted(projects.items()):
