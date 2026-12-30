@@ -431,21 +431,26 @@ def title(summary: str | None, conventional: bool, neutral: str) -> str:
 
 
 def commit(project: str, repo, x: Export, result: Result, call: str, run_id: str, runtime: str,
-           summary: str | None, conventional: bool, advance: bool = False) -> dict:
+           summary: str | None, conventional: bool, advance: bool = False, unfinished: bool = False) -> dict:
     """{commit, tree, branch, title}: one commit of result on x.commit at refs/heads/agent/<call>/<run_id> (D3); Refused
     when nothing was taken or the job refuses it. advance: a fix round's (D4), the branch exists and moves on from
-    x.commit, and only from it."""
+    x.commit, and only from it. unfinished: what a run that was cut off had written, said in the title and the body."""
     import base64
     import json
     if not result.taken and not result.removed:
         raise Refused(_("the run changed nothing the call may change"))
     branch = f"agent/{call}/{run_id}"
     neutral = f"chore: changes from the branch call {call}" if conventional else f"Changes from the branch call {call}"
-    head = title(summary, conventional, neutral)
+    if unfinished:
+        neutral = f"chore: unfinished changes from the branch call {call}" if conventional else \
+            f"Unfinished changes from the branch call {call}"
+    head = neutral if unfinished else title(summary, conventional, neutral)
     body = (f"Made by brunna from the branch call {project}/{call} ({runtime}), run {run_id}"
             + (", a fix round" if advance else "") + f", on {x.commit}.\n"
             "The platform read the changes back from the run's export and made this commit"
-            + ("; the agent wrote only this title." if head != neutral else "; no text of the agent's is in it."))
+            + ("; the agent wrote only this title." if head != neutral else "; no text of the agent's is in it.")
+            + ("\nThe agent's run was cut off before it was done: this is what it had written, not tested and not reviewed."
+               if unfinished else ""))
     req = {"files": {p: {"mode": m, "data": base64.b64encode(b).decode()} for p, (m, b) in result.taken.items()},
            "removed": result.removed, "message": f"{head}\n\n{body}", "name": f"{project}/{call} ({runtime})",
            "email": f"{call}@{project}.agents.invalid"}

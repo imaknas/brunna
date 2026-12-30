@@ -71,14 +71,14 @@ def job_failed(point: str, reason: str) -> None:
                    capture_output=True)
 
 
-def fail(point: str, spec: dict, reason: str) -> int:
+def fail(point: str, spec: dict, reason: str, **more) -> int:
     job_failed(point, reason)
     # exit 0 only if the registry really has a default value: lease-handover is on_failure: default, but its safe
     # result comes from the runner (which retries and does a minimal handover only on exit != 0), so the marker alone
     # can't turn it into exit 0
     has_default = "default" in spec
     print(json.dumps({"type": "result", "is_error": True, "structured_output": spec.get("default"),
-                      "llm_point": point, "llm_error": reason}, ensure_ascii=False))
+                      "llm_point": point, "llm_error": reason, **more}, ensure_ascii=False))
     return 0 if has_default else 1
 
 
@@ -998,7 +998,9 @@ def _launch(a, spec: dict, rt, env: dict, prompt: str, model, run_dir, how: str 
                                      point=a.point))
         if capped is not None and (res.refused or res.started and res.cost_usd):
             spending.login_told(name, res.refused or None)
-        return fail(key, spec, res.error)
+        # llm_cut: it failed, but what it did until then is a run's like any other (a branch call keeps what it had written)
+        return fail(key, spec, res.error, **({"llm_cut": True, "llm_model": model or (res.models[0] if len(res.models or ()) == 1 else None)}
+                                             if getattr(res, "cut", False) else {}))
     if capped is not None:
         spending.login_told(name, res.refused or None)
     # no structured_output isn't a failure: handed to the caller as is (the librarian deliberately "still goes by the

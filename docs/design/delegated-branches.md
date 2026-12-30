@@ -1266,6 +1266,25 @@ start and end, before a kept result was handed over, on a chain's last start, an
 run that outlived its stop; secrets in a nested copy or another case; earlier findings lost with a later round; searches and the path
 list without a bound; a file name that isn't UTF-8 ending the review.
 
+## A run that is cut off (12-30)
+
+The first real calls on Antigravity ended on their 45 minutes and on the plan's quota; everything written was thrown away, and
+nothing told whether the agent had been slow or stuck. The owner decided: keep what it had written, marked unfinished.
+
+- **P1. When.** The call's first agent run fails (its time, a quota, an error), its adapter holds that it had only what it was meant
+  to have (`TaskResult.cut`), and it has changed something the call may change. A Codex run that was sent more than its pinned
+  tools, or whose tools can't be told, is still thrown away whole. The export is read back under D3's rules as after a good run and committed on the call's branch.
+- **P2. Marked.** `partial: true` with the reason in `llm_error`, the platform's own title ("unfinished changes…") and a line in the
+  body; exit code 1, so nobody who reads only the code takes it for a result.
+- **P3. Nothing more runs on it**: no tests, fix round or review. It is recorded before the commit, so a restart right after says the
+  same instead of grading it.
+- **P3b. Going on from it.** A call whose base is such a commit is graded and reviewed against the cut call's own base, and its lists
+  start there (`against` in the result): else a test the unfinished work broke would count as failing before.
+- **P4. Not kept:** a fix round that is cut (the commit before it stands), and a call its project stopped or that reached the limit of
+  a whole call while its first run was under way.
+- **P5. What the agent did.** The chain names a file in the call's `logs` (`HUB_DELEGATE_LOG`); Antigravity's adapter copies its event
+  stream there as it comes, so a killed run leaves it too. It goes with the call's record after 14 days.
+
 ## Review history
 
 - **Round 1 (12-14), blind: one Claude reviewer and one Codex (luna) reviewer**, both reading the design against the

@@ -5,7 +5,8 @@ commit, the graded tests, the fix rounds, the review. No step is an agent callin
 
   delegate_chain.py run <folder>     the chain of the call kept in <folder>, from its first unfinished step; stdout is
                                      the result's JSON, stderr what it is doing. Exit 0: a commit stands on the call's
-                                     branch (its tests or its review may still say no: the result does); 1: none
+                                     branch (its tests or its review may still say no: the result does); 1: none, or
+                                     only what a run that was cut off had written (partial in the result)
 
   refusal(project, name) → str|None  why this project's branch call can't run at all, asked before anything is queued
   create(project, id, …) → folder    the call kept in platform state (<state>/cap-runner/<project>/<id>.branch), where no
@@ -72,7 +73,7 @@ class Exists(Exception):
 
 
 class Failed(Exception):
-    """The call ends with no commit, with the reason, for people."""
+    """The call ends here, with the reason, for people: with no commit, or with a cut run's, marked (partial)."""
 
 
 class Stopped(BaseException):
@@ -251,6 +252,16 @@ def prune(days: int = KEEP_DAYS) -> list[str]:
     return gone
 
 
+def unfinished_from(project: str, commit: str) -> str | None:
+    """What a call that starts at commit is graded and reviewed against when commit is what a cut run of the project's had
+    written: that call's own base (or what that one went back to); None for any other commit."""
+    for f in (DIR / project).glob(f"*{SUFFIX}"):
+        s = load(f) or {}
+        if s.get("partial") and s.get("base") and any(m.get("commit") == commit for m in s.get("made") or []):
+            return s.get("against") or s["base"]
+    return None
+
+
 def _branch(s: dict) -> str:
     return f"agent/{s['call']}/{s['id']}"
 
@@ -301,15 +312,25 @@ class Chain:
         self.s["exports"] = [p for p in self.s["exports"] if os.path.isdir(os.path.dirname(p))] + [str(path)]
         self.save()
 
-    def note_commit(self, commit: str, x, got) -> None:
-        """A commit the platform made, recorded before the branch is at it, with what it holds from the base on."""
+    def against(self) -> str:
+        """The commit the result is graded and reviewed against: the call's base, or, when that is what a cut run had written, the
+        base of that call: nobody has tested or reviewed what lies between."""
+        return self.s.get("against") or self.s["base"]
+
+    def since(self, x, got) -> tuple[list[str], list[str]]:
+        """(the files that differ from against() once got is committed on x, those of them that are agents' instructions)."""
         import runtime_ports
         rules = {r.casefold() for r in runtime_ports.rules_file_names()}
-        if self.base_tree is None:   # the first: x is the base
-            self.base_tree = x.tree
+        if self.base_tree is None:   # the first commit: x is the base
+            self.base_tree = self.tree(self.s["against"]) if self.s.get("against") else x.tree
         files = delegate_tests.changed(self.base_tree, delegate_fix._tree_after(x.tree, got))
+        return files, [f for f in files if f.rsplit("/", 1)[-1].casefold() in rules]
+
+    def note_commit(self, commit: str, x, got) -> None:
+        """A commit the platform made, recorded before the branch is at it, with what it holds from against() on."""
+        files, instructions = self.since(x, got)
         self.s["made"].append({"commit": commit, "files": files, "refused": got.refused, "ignored": got.ignored,
-                               "instructions_changed": [f for f in files if f.rsplit("/", 1)[-1].casefold() in rules]})
+                               "instructions_changed": instructions})
         self.save()
 
     def adopt(self, tip: str, graded: dict, why: str) -> None:
@@ -375,6 +396,7 @@ class Chain:
         if (why := refusal(self.project, self.call)):
             raise Failed(why)
         self.s["base"] = delegate.base(self.project, self.repo, self.s["ref"])["commit"]
+        self.s["against"] = unfinished_from(self.project, self.s["base"])
 
     def tip(self) -> str | None:
         """The commit the call's branch is at, or None when there is no such branch."""
@@ -398,12 +420,14 @@ class Chain:
         request.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False))
         limit = registry.agent_timeout_s(self.s["decl"])
         keep = delegate_show.keep_at(self.folder)
+        self.logs.mkdir(mode=0o700, exist_ok=True)
         began = self.s["agent_at"] = time.time()
         self.save()
         p = subprocess.Popen([*hubconf.launch(hubconf.ROOT / "bin" / "llm.py"), "branch", self.project, self.call,
                               "--tier", str(self.s["decl"]["tier"]), "--request", str(request), "--cwd", str(x.path), "--timeout", str(limit)],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              env={**os.environ, "HUB_DELEGATE_EXPORT": str(x.path),
+                                  "HUB_DELEGATE_LOG": str(self.logs / f"agent-{len(list(self.logs.glob('agent-*'))) + 1}.jsonl"),
                                   **({"HUB_DELEGATE_KEEP": str(keep)} if keep else {})}, cwd=self.folder,
                              start_new_session=True)
         try:
@@ -420,10 +444,10 @@ class Chain:
             self.s["agent_at"] = None
             self.save()
         got = delegate_review.last_json(out)
+        self.s["model"] = (got or {}).get("llm_model") or self.s.get("model")
         if got is None or got.get("is_error"):
             raise delegate_fix.RunFailed(str((got or {}).get("llm_error") or err.strip()[-300:]
-                                             or _("the agent's run gave no answer")))
-        self.s["model"] = got.get("llm_model") or self.s.get("model")
+                                             or _("the agent's run gave no answer")), cut=bool((got or {}).get("llm_cut")))
         return str(got.get("result") or "")
 
     def implement(self) -> None:
@@ -432,8 +456,10 @@ class Chain:
             if not self.ours(tip):
                 raise Failed(_("{branch} is at a commit that isn't the platform's: left as it is", branch=_branch(s)))
             s["commit"] = tip
+            if s.get("partial"):   # what stands is a cut run's: never graded as if it were done
+                raise Failed(s["partial"])
             return
-        s["made"], s["runtime"] = [], self.pinned()
+        s["made"], s["runtime"], s["partial"], s["first"] = [], self.pinned(), None, None
         if (why := checked(s["runtime"], self.say)):   # before the base's tests, which take far longer
             raise Failed(why)
         if self.tested():
@@ -447,16 +473,37 @@ class Chain:
             try:
                 summary = self.agent(x, text, 0)
             except delegate_fix.RunFailed as e:
-                raise Failed(str(e)) from None
+                raise Failed(self.keep_unfinished(x, str(e)) if e.cut else str(e)) from None
             got = delegate.read_back(x, s["decl"]["paths"], delegate.ignored_by(self.project, self.repo, s["base"]))
+            files, instructions = self.since(x, got)
             s["first"] = {"summary": summary, "refused": got.refused, "ignored": got.ignored,
-                          "files": sorted([*got.taken, *got.removed]), "instructions_changed": got.instructions_changed}
+                          "files": files, "instructions_changed": instructions}
             self.save()   # before the commit: a cut right after it finds the branch and this
             s["commit"] = delegate.commit(self.project, self.repo, x, got, self.call, s["id"], s["runtime"], summary,
                                           self.conventional())["commit"]
             self.say(_("committed on {branch}", branch=_branch(s)))
         finally:
             delegate.remove(x.path)
+
+    def keep_unfinished(self, x: delegate.Export, why: str) -> str:
+        """What a run that failed (its time, its plan's quota…) had written, committed on the call's branch and marked so; nothing
+        more is run on it. Why the call failed, with why it couldn't be kept when it couldn't."""
+        s = self.s
+        try:
+            got = delegate.read_back(x, s["decl"]["paths"], delegate.ignored_by(self.project, self.repo, s["base"]))
+            if not got.taken and not got.removed:
+                return why
+            files, instructions = self.since(x, got)
+            s["first"] = {"summary": None, "refused": got.refused, "ignored": got.ignored,
+                          "files": files, "instructions_changed": instructions}
+            s["partial"] = why
+            self.save()   # before the commit: a restart right after it finds the branch and knows what it is
+            s["commit"] = delegate.commit(self.project, self.repo, x, got, self.call, s["id"], s["runtime"], None,
+                                          self.conventional(), unfinished=True)["commit"]
+            self.say(_("cut off: what it had written is on {branch}, not finished, tested or reviewed", branch=_branch(s)))
+        except Exception as e:   # the run's own failure is what is said first
+            return _("{why}; what it had written couldn't be kept: {error}", why=why, error=e)
+        return why
 
     def conventional(self) -> bool:
         return (hubconf.projects().get(self.project) or {}).get("commits") == "conventional"
@@ -469,12 +516,12 @@ class Chain:
         if not self.tested():
             why, held = _("the call is declared without tests (tests: false)"), []
             try:
-                held = delegate_tests.harness_changed(self.project, self.repo, self.s["base"], commit)
+                held = delegate_tests.harness_changed(self.project, self.repo, self.against(), commit)
             except Exception as e:   # the commit stands; that the list is missing is said
                 why += "; " + _("which test files the project's declaration names changed couldn't be told: {error}", error=e)
             return {"tested": False, "why": why, "passed": False, "tiers": [], "harness_changed": held, "skipped": True}
         try:
-            return delegate_tests.grade(self.project, self.repo, self.s["base"], commit, logs, setup=self.setup)
+            return delegate_tests.grade(self.project, self.repo, self.against(), commit, logs, setup=self.setup)
         except Exception as e:   # the commit stands, not graded
             return {"tested": False, "why": str(e), "passed": False, "tiers": [], "harness_changed": []}
 
@@ -505,8 +552,8 @@ class Chain:
                 self.say(_("{branch} was moved or removed meanwhile: no fix round", branch=_branch(s)))
             return
         self.say(_("tests fail that the base passes: a fix round"))
-        self.base_tree = self.tree(s["base"])
-        call = delegate_fix.Call(self.project, self.repo, s["base"], self.call, s["id"], s["runtime"],
+        self.base_tree = self.tree(self.against())
+        call = delegate_fix.Call(self.project, self.repo, self.against(), self.call, s["id"], s["runtime"],
                                  s["decl"]["paths"], self.conventional())
         got = delegate_fix.fix(call, {**first, "commit": s["commit"]}, s["graded"], s["brief"], self.agent, self.logs,
                                grade=functools.partial(delegate_tests.grade, setup=self.setup),
@@ -524,7 +571,7 @@ class Chain:
     def review(self) -> None:
         self.say(_("the review"))
         self.s["review"] = delegate_review.review(
-            self.project, self.repo, self.s["base"], self.s["commit"], self.s["decl"]["review"], self.s["brief"],
+            self.project, self.repo, self.against(), self.s["commit"], self.s["decl"]["review"], self.s["brief"],
             self.s["graded"], self.lists(), self.s["runtime"], self.folder, dict(os.environ),
             keep=lambda so_far: self.s.update(review=so_far))   # a stop in a later round leaves what it had found
 
@@ -533,13 +580,19 @@ class Chain:
     def result(self, why: str | None = None) -> dict:
         """The result as far as the chain came; why: what ended it early."""
         s = self.s
+        if why and s.get("commit") and s.get("partial") and s["partial"] not in why:   # stopped as it was being kept
+            why = f"{s['partial']}; {why}"
         final = s.get("final") or {**(s.get("first") or {}), "rounds": []}
         out = {"type": "result", "is_error": not s.get("commit") or bool(why), "run": s["id"],
                "branch": _branch(s) if s.get("commit") else None, "commit": s.get("commit"), "base": s.get("base"),
                "files": final.get("files") or [], "refused": final.get("refused") or [],
-               "ignored": delegate.shown(final.get("ignored") or [])}
+               "ignored": delegate.shown(final.get("ignored") or []), "partial": bool(s.get("commit") and s.get("partial"))}
         if s.get("final") and s.get("graded"):
             out.update(self.lists())
+        elif out["partial"]:
+            out.update(tests_changed=[f for f in out["files"] if TEST_FILE.search(f)], instructions_changed=final["instructions_changed"])
+        if s.get("against"):
+            out["against"] = s["against"]
         out.update(summary=(s.get("first") or {}).get("summary"),
                    tests=s.get("graded") or {"tested": False, "why": why, "passed": False, "tiers": []},
                    rounds=final["rounds"],
@@ -570,7 +623,7 @@ def _hold(folder: pathlib.Path):
 def _give(folder: pathlib.Path, out: dict) -> int:
     end(folder, out.get("llm_error") or "done")
     print(json.dumps(out, ensure_ascii=False), flush=True)
-    return 0 if out.get("commit") else 1
+    return 0 if out.get("commit") and not out.get("partial") else 1
 
 
 def run(folder) -> int:

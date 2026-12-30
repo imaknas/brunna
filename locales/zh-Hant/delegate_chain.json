@@ -22,5 +22,7 @@
  "the project stopped the call; what it had finished stands": "專案停掉了這次派工;已經做完的部分保留",
  "the platform's code changed: {runtime}'s safety checks first": "平台的程式改過了,先重跑 {runtime} 的安全檢查",
  "the call is declared without tests (tests: false)": "這個呼叫宣告不跑測試(tests: false)",
- "which test files the project's declaration names changed couldn't be told: {error}": "看不出專案宣告的測試檔案有哪些被改過:{error}"
+ "which test files the project's declaration names changed couldn't be told: {error}": "看不出專案宣告的測試檔案有哪些被改過:{error}",
+ "cut off: what it had written is on {branch}, not finished, tested or reviewed": "中途斷了：已經寫好的部分存在 {branch}，還沒做完、沒測過、也沒審查",
+ "{why}; what it had written couldn't be kept: {error}": "{why}；而且它已經寫好的部分沒辦法留下來：{error}"
 }

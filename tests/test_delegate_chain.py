@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -366,6 +367,76 @@ class Chain(Base):
             self.assertFalse(self.runs[-1][2].exists())
         self.assertEqual(self.grades, [])
 
+    def cut_run(self, x, n):
+        (x.path / "bin" / "a.py").write_text("a = 2\n")
+        (x.path / "top.txt").write_text("no\n")
+        raise delegate_fix.RunFailed("out of quota", cut=True)
+
+    def test_what_a_cut_run_had_written_is_kept_and_marked(self):
+        self.change = self.cut_run
+        rc, got = self.run_it(self.make())
+        self.assertEqual((rc, got["is_error"], got["partial"], got["commit"], got["llm_error"]), (1, True, True, self.tip(), "out of quota"))
+        self.assertEqual((got["files"], [r["path"] for r in got["refused"]]), (["bin/a.py"], ["top.txt"]))
+        self.assertEqual((self.grades, got["tests"]["tested"], got["review"]["done"]), ([], False, False))
+        message = self.git("log", "-1", "--format=%B", self.tip())
+        self.assertIn("nfinished changes from the branch call implement", message.splitlines()[0])
+        self.assertIn("not tested and not reviewed", message)
+
+    def test_a_restart_after_a_cut_runs_commit_never_takes_it_for_a_finished_one(self):
+        self.change = self.cut_run
+        folder = self.make()
+        with mock.patch.object(dc, "_give", mock.Mock(side_effect=KeyboardInterrupt)), self.assertRaises(KeyboardInterrupt):
+            self.run_it(folder)
+        (folder / "result.json").unlink()
+        rc, got = self.run_it(folder)
+        self.assertEqual((rc, got["partial"], got["commit"], len(self.runs), self.grades), (1, True, self.tip(), 1, []))
+
+    def test_a_run_whose_tools_cant_be_vouched_for_leaves_nothing(self):
+        def change(x, n):
+            (x.path / "bin" / "a.py").write_text("a = 2\n")
+            raise delegate_fix.RunFailed("sent more than its tools")
+        self.change = change
+        rc, got = self.run_it(self.make())
+        self.assertEqual((rc, got["partial"], got["commit"], got["files"]), (1, False, None, []))
+
+    def test_cut_as_its_work_is_being_kept(self):
+        """Killed before the branch is there: the run goes again; right after: what stands is the unfinished work."""
+        real = delegate.commit
+
+        def after(*a, **k):
+            real(*a, **k)
+            raise KeyboardInterrupt
+        for job_id, stop, runs in (("a", mock.Mock(side_effect=KeyboardInterrupt), 2), ("b", after, 1)):
+            with self.subTest(job_id):
+                self.runs, self.change, folder = [], self.cut_run, self.make(job_id)
+                with mock.patch.object(delegate, "commit", stop), self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(io.StringIO()):
+                    self.chain(folder).run()
+                rc, got = self.run_it(folder)
+                self.assertEqual((rc, got["partial"], got["commit"], got["llm_error"]), (1, True, self.tip(job_id), "out of quota"))
+                self.assertEqual((len(self.runs), self.grades), (runs, []))
+
+    def test_what_goes_on_from_unfinished_work_is_graded_and_reviewed_from_where_that_began(self):
+        self.change = self.cut_run
+        self.run_it(self.make("r1"))
+        cut = self.tip("r1")
+        self.change = lambda x, n: (x.path / "bin" / "new.py").write_text("n = 1\n")
+        rc, got = self.run_it(dc.create(PROJECT, "r2", "implement", "Go on.", cut, DECL, "key"))
+        self.assertEqual((rc, got["partial"], got["base"], got["against"]), (0, False, cut, self.base))
+        self.assertEqual(got["files"], ["bin/a.py", "bin/new.py"])
+        self.assertEqual((self.grades, self.reviewed[2]), ([(self.base, got["commit"])], self.base))
+        rc, got = self.run_it(dc.create(PROJECT, "r3", "implement", "More.", got["commit"], DECL, "key"))
+        self.assertNotIn("against", got, "that one was tested and reviewed whole")
+
+    def test_why_a_cut_run_failed_is_said_first_when_its_work_cant_be_kept(self):
+        def change(x, n):
+            (x.path / "sub" / ".git").mkdir(parents=True)
+            self.cut_run(x, n)
+        self.change = change
+        rc, got = self.run_it(self.make())
+        self.assertEqual((rc, got["partial"], got["commit"]), (1, False, None))
+        self.assertTrue(got["llm_error"].startswith("out of quota"), got["llm_error"])
+        self.assertIn(".git", got["llm_error"])
+
     def test_a_failing_result_gets_its_fix_round_and_the_review_reads_the_last_commit(self):
         self.verdicts = [FAILED, PASSED]
         rc, got = self.run_it(self.make())
@@ -647,6 +718,16 @@ class Agent(Base):
             "assert os.environ['HUB_DELEGATE_EXPORT'] == a[a.index('--cwd') + 1]\n"
             "print(json.dumps({'result': r['prompt'].upper(), 'is_error': False, 'llm_model': 'm'}))\n")
         self.assertEqual((got, chain.s["model"], chain.s["agent_at"]), ("THE PROMPT", "m", None))
+
+    def test_a_cut_run_and_where_it_logs(self):
+        for said, cut in (("True", True), ("False", False)):
+            with self.subTest(said), self.assertRaises(delegate_fix.RunFailed) as e:
+                self.run_agent("open(os.environ['HUB_DELEGATE_LOG'], 'x').write('one')\n"
+                               f"print(json.dumps({{'is_error': True, 'llm_error': 'no quota', 'llm_cut': {said}}}))\n")
+            self.assertEqual((str(e.exception), e.exception.cut), ("no quota", cut))
+            self.assertEqual((self.chain.folder / "logs" / "agent-1.jsonl").read_text(), "one")
+            shutil.rmtree(self.tmp / "state")
+            shutil.rmtree(self.tmp / "hub")
 
     def test_a_line_separator_inside_its_text(self):
         got, _chain = self.run_agent("print(json.dumps({'result': 'a\\u2028b', 'is_error': False}, ensure_ascii=False))\n")

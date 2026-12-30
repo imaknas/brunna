@@ -12,5 +12,6 @@
  "a link is on the way to its folder: {path}": "通往它資料夾的路上有連結:{path}",
  "the commit the call started from (its work changed files a session loads or could run by itself, so it isn't checked out here)": "那次呼叫的起點 commit(成果改到了 session 會自己載入或可能自己執行的檔案,所以沒有放在這裡)",
  "the session of the branch call {id} ({project}) can't be put into the user's own app: {why}": "branch 呼叫 {id}({project})的 session 放不進使用者自己的 app:{why}",
- "The sessions of branch calls can be shown again": "branch 呼叫的 session 又可以顯示了"
+ "The sessions of branch calls can be shown again": "branch 呼叫的 session 又可以顯示了",
+ "Your run was cut off before it was done: {why}": "你的工作還沒做完就中斷了：{why}"
 }

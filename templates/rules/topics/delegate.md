@@ -54,13 +54,20 @@ export):
     brunna agent implement --base agent/implement/<id> < next.md   # a follow-up on top of a result
 
 It can take hours, so run it in the background; the job id comes first on stderr, and `brunna cap-run --wait <id>` picks it up
-again. Exit 0 means a commit stands, not that it is good: read the JSON. Exit 1 means none (`llm_error`), 126 a refusal, 125 that
+again. Exit 0 means a commit stands, not that it is good: read the JSON. Exit 1 means nothing finished (`llm_error` says why), 126 a refusal, 125 that
 the platform lost it.
 A few calls of a project run at once (two unless {{owner}} set another number), within daily minutes, of which each holds twice its
 `timeout:` until it ends (once with `tests: false`); a queued one says on stderr which it waits for.
 
 **Stop one** whose brief turned out wrong, queued or running: `brunna agent --stop <id>` (a `cap-run` too). It ends within a minute,
 its folders are removed, and its result still names a commit it had made. Only this project's own.
+
+**A run that was cut off** (its `timeout:`, the plan's quota used up): what the agent had written is still committed on the call's
+branch, with `partial: true` in the result and "unfinished" in the commit's title. Nothing of it was tested or reviewed and a file
+may stop halfway, so never merge it as it is: read it, then go on from it yourself or with a follow-up (`--base` that branch), whose
+tests, review and lists then cover both, back to where the cut call began (`against` in its result).
+A fix round that is cut leaves the commit before it. For Antigravity, `logs` holds what the agent did, one event a line
+(`agent-1.jsonl`): read it to see whether it was slow or stuck.
 
 **Read the result** before anything is merged:
 - `tests` is the platform's own run; `tested: false` says why nothing was graded, and is not a pass.

@@ -5783,10 +5783,11 @@ def _after_run(point, home, out_file, code, stdout, stderr, timed_out, timeout_s
         _tools_alert(point, refused)
         return {"ok": False, "error": refused, "refused": True, "tokens": tokens, "models": models}
     if timed_out:
-        return {"ok": False, "error": _("over {seconds} {seconds:second|seconds}", seconds=int(timeout_s)), "tokens": tokens, "models": models}
+        return {"ok": False, "error": _("over {seconds} {seconds:second|seconds}", seconds=int(timeout_s)), "tokens": tokens, "models": models,
+                "cut": not why}
     if code != 0:
         return {"ok": False, "error": _("exit {code}: {detail}", code=code, detail=_failure(events, stderr)),
-                "tokens": tokens, "models": models}
+                "tokens": tokens, "models": models, "cut": not why}
     _tools_alert(point, None)
     try:
         text = out_file.read_text()
@@ -6740,7 +6741,8 @@ def run(task):
     tin, tout, cached, models = _tokens(got)
     if not got["ok"]:
         return TaskResult(False, error=got["error"], runtime_version=version, input_tokens=tin, output_tokens=tout,
-                          started=got.get("started", True), cache_read_tokens=cached, notes=notes, models=models)
+                          started=got.get("started", True), cache_read_tokens=cached, notes=notes, models=models,
+                          cut=bool(got.get("cut")))
     structured = None
     if task.output_schema is not None:
         try:

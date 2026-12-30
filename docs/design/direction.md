@@ -62,7 +62,8 @@ places where one section had moved on and another hadn't were brought in line.
    12-29: the owner asked to start with delegation: `runtime-antigravity.md` (branch calls only). Built the
    same day; compared with Codex on three tasks (both right, Codex 3 to 5
    times faster); the owner pinned a first project call to it
-   12-30, with an hourly login check, and Codex stays the usual one.
+   12-30, with an hourly login check, and Codex stays the usual one. Its first two ran out of time and of the plan's
+   quota: the owner had what a cut run wrote kept, marked unfinished (`delegated-branches.md`, "A run that is cut off").
 5. Every other agent: MCP (the mailbox) and ACP, with no adapter of its own.
 
 **Working rules decided in conversation:**

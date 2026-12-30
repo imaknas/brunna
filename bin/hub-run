@@ -19,8 +19,9 @@
                                base commit (default: this folder's HEAD, a linked worktree's its own), the platform
                                commits what it changed on agent/<name>/<job id>, runs the project's tests on it and has
                                it reviewed; nothing in this folder changes. stdout = the result's JSON; exit 0 = a
-                               commit stands there (tests and review are in the result), 1 = none (llm_error). It can
-                               take hours: run it in the background, or reattach. docs/design/delegated-branches.md
+                               commit stands there (tests and review are in the result), 1 = none, or only what a cut
+                               run had written (partial; llm_error says why). It can take hours: run it in the
+                               background, or reattach. docs/design/delegated-branches.md
   hub-run --stop <id>          end a job of this project (agent, branch or capability), queued or running (brunna agent
                                --stop): prints what it had finished, a branch call's commit included; exit 0 = it is over
   hub-run --pdf <page.html> <out.pdf>

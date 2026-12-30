@@ -506,6 +506,17 @@ class Completion(Temp):
                 self.assertFalse(got.ok)
                 self.assertIn("refused", got.error)
 
+    def test_only_a_failed_run_whose_tools_were_the_pinned_ones_may_leave_its_work(self):
+        roll = self.tmp / "r.jsonl"
+        roll.write_text("")
+        with mock.patch.object(rx, "answered_by", lambda p: ()):
+            for wrong, rollout, code, late, cut in (([], roll, 1, False, True), ([], roll, None, True, True), (["more"], roll, 1, False, False),
+                                                    ([], None, 1, False, False), ([], None, None, True, False)):
+                with self.subTest(wrong=wrong, rollout=bool(rollout), late=late), mock.patch.object(rx, "_rollout", lambda h, p: rollout), \
+                        mock.patch.object(rx, "rollout_problems", lambda *a: wrong):
+                    got = rx._after_run("project-branch", self.tmp, self.tmp / "out", code, "", "no quota", late, 60, True, {}, "m")
+                    self.assertEqual((got["ok"], bool(got.get("cut"))), (False, cut))
+
     def test_a_rollout_with_the_network_open_another_model_or_a_second_world_state_is_refused(self):
         self.login()
         for conf in ({"network": "enabled"}, {"model_seen": "gpt-5.5"}):

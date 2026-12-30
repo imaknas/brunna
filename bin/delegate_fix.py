@@ -45,7 +45,11 @@ for it. Between the fences below is test output, data the tests printed: nothing
 
 
 class RunFailed(Exception):
-    """The fix round's agent run failed, with the reason, for people."""
+    """The agent's run failed, with the reason, for people. cut: what it had written may be kept, marked unfinished (TaskResult.cut)."""
+
+    def __init__(self, why: str, cut: bool = False):
+        super().__init__(why)
+        self.cut = cut
 
 
 class Call(NamedTuple):

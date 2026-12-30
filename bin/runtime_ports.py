@@ -884,6 +884,8 @@ PORTS = {
     # sessions (Codex's project config file), recorded and checked for drift there. Claude Code's settings keep their own
     # path (compose). Without it nothing is rendered for that runtime
     "session_files": ("session_files",),
+    # A branch call's run also names HUB_DELEGATE_LOG, a file the adapter may write what the agent does to, as it comes, so a run
+    # that is cut leaves it (Antigravity: its event stream; Codex's session is kept instead, below)
     # show_session (docs/design/delegated-branches.md, "The agent's sessions, in the user's own app"): a platform run's
     # session, kept when the run's environment names HUB_DELEGATE_KEEP (a folder the adapter makes, one file of its own in
     # it), put into the user's own app. show_session(kept, folder, title, note, model) -> the session's id there, the same
@@ -1132,6 +1134,8 @@ class TaskResult(NamedTuple):
     notes: tuple = ()                    # what the run wants said that is no error (a protection it kept, and why)
     models: tuple = ()                   # the models that answered, as the service names them, the most output (or turns)
                                          # first; () when the tool doesn't say (usage_log: answered_by)
+    cut: bool = False                    # ok is False, and the adapter holds that the run had only what it was meant to have:
+                                         # what it had written may be kept, marked (a branch call's). False when it can't tell
 
 
 class CommandResult(NamedTuple):

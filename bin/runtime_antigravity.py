@@ -427,10 +427,10 @@ def _servers(home, sock, limit_s: float) -> None:
     hubconf.write_atomic(home / CONFIG / "mcp_config.json", json.dumps(doc))
 
 
-def _execute(argv, cwd, env, prompt: str, limit_s: float, keep=(), mark=None) -> tuple[int | None, str, str, str]:
+def _execute(argv, cwd, env, prompt: str, limit_s: float, keep=(), mark=None, log=None) -> tuple[int | None, str, str, str]:
     """(exit code, stdout, stderr, what stopped it: "" | "time" | "output" | an error). OSError: it could not start. Its processes
     end with it: the group, those seen below it, and those that hold mark (an open file of this run alone) open. keep: descriptors
-    it is given."""
+    it is given. log: a file its output is also written to as it comes, so a run that is cut leaves what it did."""
     import hubconf
     import proc_tree
     with tempfile.TemporaryFile(dir=hubconf.private_tmp()) as brief:
@@ -442,6 +442,10 @@ def _execute(argv, cwd, env, prompt: str, limit_s: float, keep=(), mark=None) ->
     end, stopped, done = time.monotonic() + limit_s, "", None
     parts: list[bytes] = []
     size = 0
+    copy = None
+    if log:
+        with contextlib.suppress(OSError):   # the run matters more than its log
+            copy = open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb", buffering=0)
     try:
         with selectors.DefaultSelector() as sel:
             for f, name in ((p.stdout, "out"), (p.stderr, "err")):
@@ -468,6 +472,9 @@ def _execute(argv, cwd, env, prompt: str, limit_s: float, keep=(), mark=None) ->
                         got["err"] = (got["err"] + chunk)[-(1 << 16):]
                     else:
                         parts.append(chunk)
+                        if copy is not None:
+                            with contextlib.suppress(OSError):
+                                copy.write(chunk)
                         size += len(chunk)
                 if size > OUTPUT_MAX:
                     stopped = "output"
@@ -482,8 +489,9 @@ def _execute(argv, cwd, env, prompt: str, limit_s: float, keep=(), mark=None) ->
             proc_tree.kill(proc_tree.holding(mark), below=False)
         with contextlib.suppress(subprocess.TimeoutExpired):
             p.wait(10)
-        for f in (p.stdout, p.stderr):
-            f.close()
+        for f in (p.stdout, p.stderr, copy):
+            if f is not None:
+                f.close()
     return p.returncode, b"".join(parts).decode("utf-8", "replace"), got["err"].decode("utf-8", "replace"), stopped
 
 
@@ -538,7 +546,7 @@ def read_result(code: int | None, out: str, err: str, stopped: str) -> dict:
             "steps": steps}
 
 
-def _one_run(exe, export, prompt: str, model: str | None, deadline: float, held: tuple) -> dict:
+def _one_run(exe, export, prompt: str, model: str | None, deadline: float, held: tuple, log=None) -> dict:
     """read_result's answer, with "done" (the platform's tools that went well, by name) and "refused" (hosts it asked for). held:
     held_home's. OSError: nothing was started. Its folder is beside the export, so what is left there goes with the export's."""
     import allow_proxy
@@ -564,7 +572,7 @@ def _one_run(exe, export, prompt: str, model: str | None, deadline: float, held:
             with open(top / "mark", "wb") as mark:
                 code, out, err, stopped = _execute(isolation.test_argv(prof, argv), top / "cwd", _env(home, top / "tmp", proxy.port),
                                                    PREFACE.format(server=SERVER) + prompt, limit + GRACE_S, keep=(lock, mark.fileno()),
-                                                   mark=mark.name)
+                                                   mark=mark.name, log=log)
         return {**read_result(code, out, err, stopped), "done": dict(server.done), "refused": list(proxy.refused)}
 
 
@@ -589,7 +597,7 @@ def run(task):
         if (why := branch_refusal(exe)):
             raise runtime_ports.Unsupported(why)
         with held_home(deadline) as held:
-            got = _one_run(os.path.realpath(exe), task.cwd, task.prompt, task.model, deadline, held)
+            got = _one_run(os.path.realpath(exe), task.cwd, task.prompt, task.model, deadline, held, (task.env or {}).get("HUB_DELEGATE_LOG"))
     except TimeoutError:
         return TaskResult(False, error=_("another Antigravity run held the login until this one's time was up"), runtime_version=version,
                           started=False)
@@ -600,7 +608,8 @@ def run(task):
                           runtime_version=version, started=False)
     return TaskResult(got["ok"], text=got["text"] if got["ok"] else "", error=got["error"], session_id=got["session"], turns=got["turns"],
                       stop="end" if got["ok"] else "error", runtime_version=version, input_tokens=got["tin"], output_tokens=got["tout"],
-                      cache_read_tokens=got["cached"], resumable=False, models=(got["model"],) if got["model"] else ())
+                      cache_read_tokens=got["cached"], resumable=False, models=(got["model"],) if got["model"] else (),
+                      cut=not got["ok"])   # the wall and the platform's own tools held it, however it ended
 
 
 # ---------- one command, as a run's (the baseline) ----------

@@ -65,7 +65,9 @@ class Runs(unittest.TestCase):
     def go(self, timeout=30, marked=True, model=None, **conf):
         self.note = self.d / "note.json"
         ra.check_binary(str(agy_fake.write(self.d, note=str(self.note), **conf)))
-        env = {**os.environ, "GEMINI_API_KEY": "k", **({"HUB_DELEGATE_EXPORT": str(self.x)} if marked else {})}
+        env = {**os.environ, "GEMINI_API_KEY": "k", **({"HUB_DELEGATE_EXPORT": str(self.x)} if marked else {}),
+               "HUB_DELEGATE_LOG": str(self.d / "agent.jsonl")}
+        (self.d / "agent.jsonl").unlink(missing_ok=True)
         return ra.run(runtime_ports.Task(point="project-branch", prompt="do it", spec=SPEC, cwd=str(self.x), env=env, model=model,
                                          timeout_s=timeout))
 
@@ -74,6 +76,8 @@ class Runs(unittest.TestCase):
                                        ["edit_file", {"path": "a.txt", "old_text": "one", "new_text": "two"}],
                                        ["write_file", {"path": ".gitattributes", "content": "x"}]])
         self.assertTrue(r.ok, r.error)
+        self.assertFalse(r.cut)
+        self.assertIn('"result"', (self.d / "agent.jsonl").read_text(), "what it did, for the call's record")
         self.assertIn("one", json.loads(r.text)[0])
         self.assertEqual((self.x / "a.txt").read_text(), "two\n")
         self.assertFalse((self.x / ".gitattributes").exists())
@@ -104,7 +108,7 @@ class Runs(unittest.TestCase):
                 r = self.go(**conf)
                 self.assertFalse(r.ok)
                 self.assertIn(said, r.error)
-                self.assertTrue(r.started)
+                self.assertTrue(r.started and r.cut)
 
     def test_time_up(self):
         with mock.patch.object(ra, "GRACE_S", 1):
@@ -232,6 +236,16 @@ class Ends(unittest.TestCase):
         t = time.monotonic()
         got = ra._execute([sys.executable, "-c", script], "/", {}, "brief", limit)
         return got, time.monotonic() - t
+
+    def test_what_it_did_is_in_its_log_even_when_it_is_cut(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ra, "GRACE_S", 0.5):
+            for log, kept in ((os.path.join(d, "agent-1.jsonl"), True), (os.path.join(d, "none", "a.jsonl"), False)):
+                got = ra._execute([sys.executable, "-c", "import time; print('one', flush=True); time.sleep(60)"], "/", {}, "", 2, log=log)
+                self.assertEqual((got[1], got[3]), ("one\n", "time"))
+                self.assertEqual(os.path.exists(log), kept)
+            with open(os.path.join(d, "agent-1.jsonl")) as f:
+                self.assertEqual(f.read(), "one\n")
+            self.assertEqual(os.stat(os.path.join(d, "agent-1.jsonl")).st_mode & 0o777, 0o600)
 
     def test_a_detached_child_that_holds_the_output(self):
         with mock.patch.object(ra, "DRAIN_S", 0.5):

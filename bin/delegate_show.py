@@ -119,6 +119,8 @@ def _note(s: dict, result: dict, folder, at_base: bool) -> str:
     if result.get("commit"):
         out.append(_("Your work was committed as {commit} on the branch {branch}.", commit=result["commit"][:12],
                      branch=result.get("branch")))
+        if result.get("partial"):
+            out.append(_("Your run was cut off before it was done: {why}", why=result.get("llm_error") or "-"))
     else:
         out.append(_("Nothing was committed: {why}", why=result.get("llm_error") or "-"))
     out.append(_("The folder you worked in is gone. This one, {folder}, is a git worktree on no branch, at {what}. What is "
