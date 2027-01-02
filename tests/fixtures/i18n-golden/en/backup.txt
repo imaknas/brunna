@@ -88,8 +88,10 @@ Encrypted cloud backup (restic → Backblaze B2). Settings in brunna.json's back
   backup.py run       nightly (platform job): stage consistent copies → restic backup → apply the retention rules on
                       Sundays (grouped by host and tags once migrate-names has run, held while it is unfinished)
                       → restic check
-  backup.py verify    monthly (platform job): restore the latest snapshot into a temp dir, check SQLite, git bundles and
-                      required files, then restic check --read-data-subset=10%; the temp dir is deleted afterwards
+  backup.py verify    monthly (platform job): restore the latest snapshot, all but the projects' declared data, into a
+                      temp dir, check SQLite, git bundles and required files, then restic check --read-data-subset=10%;
+                      the temp dir is deleted afterwards. The declared data (hundreds of GB) is looked up in the snapshot
+                      and its content covered by the 10% sample. Nothing is restored when the disk has no room for it
   backup.py restore <destination> [--include <path>]   restore (new machine: first put backup-password and b2-env back
                                                        into the secrets directory)
   backup.py snapshots                            list the snapshots

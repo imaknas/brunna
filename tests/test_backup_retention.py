@@ -60,6 +60,70 @@ class VerifyFolder(unittest.TestCase):
             self.assertEqual(list(pathlib.Path(top).iterdir()), [], "removed afterwards")
 
 
+class VerifyRoom(unittest.TestCase):
+    """The projects' declared data (hundreds of GB) isn't restored, only looked up in the snapshot, and nothing is
+    restored that the disk has no room for: a whole restore filled the disk twice while others were working on it."""
+
+    def verify(self, free: int, data_held: bool = True) -> tuple[int, list, list]:
+        import sqlite3
+        import subprocess
+        top = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        kept, data, private = top / "kept", top / "data[1]", top / "private"
+        for d in (kept, data, private):
+            d.mkdir()
+        calls, said = [], []
+
+        def restic(*a, **k):
+            calls.append(a)
+            out = ""
+            if a[0] == "restore" and "--dry-run" in a:
+                out = json.dumps({"message_type": "summary", "total_bytes": 5 << 30})
+            elif a[0] == "restore":
+                to = pathlib.Path(a[a.index("--target") + 1])
+                staged = to / "s" / "backup-staging"
+                (staged / "sqlite").mkdir(parents=True)
+                (staged / "git").mkdir()
+                with sqlite3.connect(staged / "sqlite" / "bus.db") as c:
+                    c.execute("create table t (x)")
+                c.close()
+                (staged / "manifest.json").write_text(json.dumps({"sqlite": ["bus"], "bundles": []}))
+                there = to / str(kept).lstrip("/")
+                there.mkdir(parents=True)
+                (there / "f").write_text("x")
+                there.chmod(0o500)   # a read-only folder is removed too
+            elif a[0] == "ls" and data_held:
+                out = json.dumps({"path": str(data), "type": "dir"})
+            return subprocess.CompletedProcess(a, 0, out, "")
+        entry = mock.Mock(path=data)
+        (private / f"{backup.VERIFY_PREFIX}old" / "x").mkdir(parents=True)
+        (private / f"{backup.VERIFY_PREFIX}old" / "x").chmod(0o500)
+        with mock.patch.object(backup.hubconf, "private_tmp", lambda: private), mock.patch.object(backup, "restic", restic), \
+                mock.patch.object(backup, "declared", lambda: [entry]), mock.patch.object(backup, "included", lambda: [kept, data]), \
+                mock.patch.object(backup, "OUT", top / "out"), mock.patch.object(backup, "say", lambda m: None), \
+                mock.patch.object(backup, "fail", lambda stage, err: said.append(err) or 1), \
+                mock.patch.object(backup.shutil, "disk_usage", lambda p: mock.Mock(free=free)):
+            code = backup.cmd_verify()
+        self.assertEqual(list(private.iterdir()), [], "nothing is left behind, a killed test's folder included")
+        return code, calls, said
+
+    def test_the_declared_data_is_looked_up_not_restored(self):
+        code, calls, said = self.verify(100 << 30)
+        self.assertEqual((code, said), (0, []))
+        real = next(a for a in calls if a[0] == "restore" and "--dry-run" not in a)
+        self.assertTrue(real[real.index("--exclude") + 1].endswith("data\\[1]"), real)
+        self.assertEqual([a[0] for a in calls], ["restore", "restore", "ls", "check"])
+
+    def test_declared_data_the_snapshot_lacks_is_missing(self):
+        code, _calls, said = self.verify(100 << 30, data_held=False)
+        self.assertEqual(code, 1)
+        self.assertIn("data[1]", said[0])
+
+    def test_no_room_restores_nothing(self):
+        code, calls, said = self.verify(24 << 30)
+        self.assertEqual((code, len(said), len(calls)), (1, 1, 1))
+        self.assertIn("--dry-run", calls[0])
+
+
 class SharedState(unittest.TestCase):
     """The renames record left .state for hubconf.shared() (11-08): a backup of .state takes it too."""
 

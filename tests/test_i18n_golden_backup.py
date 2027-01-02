@@ -115,6 +115,8 @@ class Golden(unittest.TestCase):
                                                                     "config file\n")
                 if sub == "backup":
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(SUMMARY, separators=(",", ":")) + "\n", "")
+                if sub == "restore" and "--dry-run" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, '{"message_type":"summary","total_bytes":1}\n', "")
                 if sub == "restore" and restore["write"]:
                     restore["write"](pathlib.Path(cmd[cmd.index("--target") + 1]))
                 return subprocess.CompletedProcess(cmd, 0, "", "")

@@ -4,8 +4,10 @@
   backup.py run       nightly (platform job): stage consistent copies → restic backup → apply the retention rules on
                       Sundays (grouped by host and tags once migrate-names has run, held while it is unfinished)
                       → restic check
-  backup.py verify    monthly (platform job): restore the latest snapshot into a temp dir, check SQLite, git bundles and
-                      required files, then restic check --read-data-subset=10%; the temp dir is deleted afterwards
+  backup.py verify    monthly (platform job): restore the latest snapshot, all but the projects' declared data, into a
+                      temp dir, check SQLite, git bundles and required files, then restic check --read-data-subset=10%;
+                      the temp dir is deleted afterwards. The declared data (hundreds of GB) is looked up in the snapshot
+                      and its content covered by the 10% sample. Nothing is restored when the disk has no room for it
   backup.py restore <destination> [--include <path>]   restore (new machine: first put backup-password and b2-env back
                                                        into the secrets directory)
   backup.py snapshots                            list the snapshots
@@ -32,6 +34,7 @@ is written to .state/backup/last.json.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import os
@@ -479,12 +482,69 @@ def retention_due(today: datetime.date, last: datetime.date | None) -> bool:
     return today.weekday() == 6 or last is None or (today - last).days >= 7
 
 
+VERIFY_PREFIX = "backup-verify-"
+VERIFY_SPARE = 20 << 30   # what a restore test leaves free on the disk: everything else on the machine writes there too
+
+
+def remove_tree(folder: pathlib.Path) -> None:
+    """Removes a restored tree, its read-only folders included (rmtree alone leaves what is in them behind). Links are
+    neither followed nor changed."""
+    for root, dirs, _files in os.walk(folder):   # top down: a folder is opened up before it is listed
+        for d in dirs:
+            p = pathlib.Path(root, d)
+            if not p.is_symlink():
+                with contextlib.suppress(OSError):
+                    p.chmod(0o700)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def literal(path: pathlib.Path) -> str:
+    """The path as a restic pattern that matches only itself."""
+    return "".join("\\" + c if c in "\\*?[" else c for c in str(path))
+
+
+def restore_size(*args: str) -> int:
+    """The bytes a restore with these arguments would write, as restic says (nothing is written)."""
+    out = restic(*args, "--dry-run", "--json", capture=True).stdout
+    for line in reversed(out.splitlines()):
+        with contextlib.suppress(ValueError):
+            d = json.loads(line)
+            if isinstance(d, dict) and d.get("message_type") == "summary":
+                return int(d["total_bytes"])
+    raise RuntimeError(_("restic did not say how much a restore would write"))
+
+
+def in_snapshot(paths: list[pathlib.Path]) -> set[str]:
+    """Which of these paths the latest snapshot holds."""
+    if not paths:
+        return set()
+    out = restic("ls", "latest", "--json", *map(str, paths), capture=True).stdout
+    found = set()
+    for line in out.splitlines():
+        with contextlib.suppress(ValueError):
+            d = json.loads(line)
+            if isinstance(d, dict) and isinstance(d.get("path"), str):
+                found.add(d["path"])
+    return found
+
+
 def cmd_verify() -> int:
     # the whole latest backup: in the platform's private temp folder (denied to every sandbox both ways, never backed
     # up), not .state, which is backed up itself (docs/design/capabilities.md 11-08, A1)
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="backup-verify-", dir=hubconf.private_tmp()))
+    for old in hubconf.private_tmp().glob(f"{VERIFY_PREFIX}*"):   # a killed test's: one runs at a time
+        remove_tree(old)
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix=VERIFY_PREFIX, dir=hubconf.private_tmp()))
     try:
-        restic("restore", "latest", "--target", str(tmp), capture=True)
+        data = [e.path for e in declared()]
+        args = ["restore", "latest", "--target", str(tmp)]
+        for p in data:
+            args += ["--exclude", literal(p)]
+        size, free = restore_size(*args), shutil.disk_usage(tmp).free
+        if size + VERIFY_SPARE > free:
+            raise RuntimeError(_("not enough room for the restore test: it writes {size} GB and leaves {spare} GB free, and the "
+                                 "disk has {free} GB free; nothing was restored", size=round(size / (1 << 30), 1),
+                                 spare=VERIFY_SPARE >> 30, free=round(free / (1 << 30), 1)))
+        restic(*args, capture=True)
         staged = next(tmp.rglob("backup-staging"), None)
         if staged is None:
             raise RuntimeError(_("The restored snapshot has no backup-staging"))
@@ -505,7 +565,9 @@ def cmd_verify() -> int:
                 raise RuntimeError(_("The restored {bundle}.bundle failed verification: {err}", bundle=b,
                                      err=r.stderr.strip()[-200:]))
         need = [p for p in included() if p.exists()]
-        missing = [str(p) for p in need if not (tmp / str(p).lstrip("/")).exists()]
+        left_out = {p for p in need if any(p == d or d in p.parents for d in data)}
+        held = in_snapshot(sorted(left_out))
+        missing = [str(p) for p in need if (str(p) not in held if p in left_out else not (tmp / str(p).lstrip("/")).exists())]
         if missing:
             raise RuntimeError(_("The restored snapshot is missing: {paths}", paths=", ".join(missing[:5])))
         restic("check", "--read-data-subset=10%", capture=True)
@@ -518,7 +580,7 @@ def cmd_verify() -> int:
     except Exception as e:
         return fail("verify", repr(e))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_tree(tmp)
 
 
 def main() -> int:
