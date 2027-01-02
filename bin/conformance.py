@@ -265,7 +265,8 @@ def no_room(runtime: str, check: Check) -> str | None:
     if check.name in getattr(adapter(runtime), "OFFLINE", ()) or not spending.held(runtime, runtime_ports.default_login(runtime)):
         return None
     try:   # the same words every day: the reason is part of an alert's id
-        return _("today's budget has no room for it") if spending.room("conformance", ROOM_USD) else None
+        # the tidy-up's share isn't kept back from these checks: a few cents a day, and they vouch for the copy it runs on
+        return _("today's budget has no room for it") if spending.room("conformance", ROOM_USD, keep=False) else None
     except OSError as e:
         return _("what today's runs cost can't be told: {e}", e=type(e).__name__)
 

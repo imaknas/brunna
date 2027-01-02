@@ -529,6 +529,20 @@ class Letters(Base):
         self.assertIn("daily_usd", held["kept"])
 
 
+class DailyChecks(Base):
+    def test_they_may_use_the_tidy_ups_share(self):
+        import conformance
+        check = mock.Mock()
+        check.name = "agent-result"
+        self.key()
+        with mock.patch.object(spending, "tidied", lambda rows: False), mock.patch.object(spending, "budget", lambda: 10.0):
+            self.ran(7.0)   # under the day's 10, over the 6 that other work may use before the tidy-up
+            self.assertIsNotNone(spending.room("x", 0.5))
+            self.assertIsNone(conformance.no_room("claude", check))
+            self.ran(2.9)
+            self.assertIsNotNone(conformance.no_room("claude", check))
+
+
 class Refused(unittest.TestCase):
     def test_only_the_service_s_own_answer(self):
         for out, want in (({"is_error": True, "api_error_status": 401, "result": "x"}, "HTTP 401"),
