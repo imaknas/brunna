@@ -357,6 +357,14 @@ class Chain(Base):
         with self.assertRaises(dc.Exists):
             self.make()
 
+    def test_a_call_declared_without_a_review_says_nobody_reviewed_it(self):
+        with mock.patch.dict(DECL, {"review": "none"}), \
+                mock.patch.object(dc.delegate_review, "review", side_effect=AssertionError("no model is asked")):
+            rc, got = self.run_it(self.make())
+        self.assertEqual((rc, got["is_error"], got["tests"]["tested"]), (0, False, True))
+        self.assertEqual((got["review"]["done"], got["review"]["findings"]), (False, []))
+        self.assertIn("review: none", got["review"]["why"])
+
     def test_no_commit_says_why(self):
         for job_id, change, word in (("a", delegate_fix.RunFailed("no login"), "no login"),
                                      ("b", lambda x, n: None, ""), ("c", RuntimeError("odd"), "odd")):
@@ -691,6 +699,8 @@ class Refusal(unittest.TestCase):
             self.assertIsNone(dc.refusal("p", "implement"))
             doc["models"] = {}
             self.assertTrue(dc.refusal("p", "implement"))
+            doc["agents"] = {"implement": {**DECL, "review": "none"}}
+            self.assertIsNone(dc.refusal("p", "implement"))
 
 
 class Agent(Base):

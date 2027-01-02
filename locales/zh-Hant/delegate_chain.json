@@ -24,5 +24,6 @@
  "the call is declared without tests (tests: false)": "這個呼叫宣告不跑測試(tests: false)",
  "which test files the project's declaration names changed couldn't be told: {error}": "看不出專案宣告的測試檔案有哪些被改過:{error}",
  "cut off: what it had written is on {branch}, not finished, tested or reviewed": "中途斷了：已經寫好的部分存在 {branch}，還沒做完、沒測過、也沒審查",
- "{why}; what it had written couldn't be kept: {error}": "{why}；而且它已經寫好的部分沒辦法留下來：{error}"
+ "{why}; what it had written couldn't be kept: {error}": "{why}；而且它已經寫好的部分沒辦法留下來：{error}",
+ "the project declares review: none for this call": "專案替這個呼叫宣告了 review: none"
 }

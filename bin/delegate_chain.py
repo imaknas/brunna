@@ -97,7 +97,8 @@ def refusal(project: str, name: str) -> str | None:
         return why
     if (why := runtime_ports.works_in_refusal(rt, POINT, spec)):
         return why
-    if (why := llm.project_call_refusal(project, ((doc.get("agents") or {}).get(name) or {}).get("review"))):
+    review = ((doc.get("agents") or {}).get(name) or {}).get("review")
+    if review != registry.NO_REVIEW and (why := llm.project_call_refusal(project, review)):
         return _("its review can't run: {why}", why=why)
     return None
 
@@ -569,6 +570,10 @@ class Chain:
                 "instructions_changed": self.s["final"]["instructions_changed"]}
 
     def review(self) -> None:
+        import registry
+        if self.s["decl"]["review"] == registry.NO_REVIEW:
+            self.s["review"] = {"done": False, "findings": [], "why": _("the project declares review: none for this call")}
+            return
         self.say(_("the review"))
         self.s["review"] = delegate_review.review(
             self.project, self.repo, self.against(), self.s["commit"], self.s["decl"]["review"], self.s["brief"],

@@ -193,7 +193,8 @@ models:
   review: {tier: standard}         # a completion: brief, diff and test results in, findings out (D5)
 ```
 
-- **A review is required.** A branch call without `review:` is a registry error. R3 asks that someone other than the
+- **A review is required, or declined in words** (`review: none`, 01-02: the owner agreed for a project that sends every
+  result to a review service itself; the result then says `review.done: false` and why). A branch call without `review:` is a registry error. R3 asks that someone other than the
   author reads every delegated change.
 - **No `allow:`.** A branch call has no `allow:`: its boundary is the export it works in (D2) and the `paths:` that
   come back (D3). `llm.py agent`'s check that every call names `allow:` applies to in-place calls only.

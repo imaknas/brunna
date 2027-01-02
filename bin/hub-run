@@ -18,7 +18,7 @@
                                a branch call (registry agents: with output: branch): the agent works in an export of the
                                base commit (default: this folder's HEAD, a linked worktree's its own), the platform
                                commits what it changed on agent/<name>/<job id>, runs the project's tests on it and has
-                               it reviewed; nothing in this folder changes. stdout = the result's JSON; exit 0 = a
+                               it reviewed (unless declared review: none); nothing in this folder changes. stdout = the result's JSON; exit 0 = a
                                commit stands there (tests and review are in the result), 1 = none, or only what a cut
                                run had written (partial; llm_error says why). It can take hours: run it in the
                                background, or reattach. docs/design/delegated-branches.md

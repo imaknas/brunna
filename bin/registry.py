@@ -81,7 +81,8 @@ schema v1 (contracts/project.v1.md has the full description):
                                   a branch call (docs/design/delegated-branches.md D1): an agent with a shell works in an
                                   export of one commit and the platform commits what it changed under paths: (patterns
                                   inside the repo, the whole boundary of what comes back) on a new branch; review: a
-                                  models: entry, required (someone other than the author reads every change); tests:
+                                  models: entry, or none: the platform has nobody review it, its result says
+                                  review.done: false, and the project reads it itself; required, so that is said; tests:
                                   false: the platform runs none of the project's tests for it, before or after, and its
                                   result says tested: false; no allow:
                                   (its boundary is the export). Not for a sandboxed project; it runs where the owner
@@ -656,6 +657,7 @@ def validate_models(doc: dict) -> list[str]:
 
 
 BRANCH_KEYS = {"output", "tier", "paths", "review", "timeout", "tests"}
+NO_REVIEW = "none"   # a branch call's review: when the project reviews the result itself
 
 
 def repo_path_problem(path) -> str | None:
@@ -695,9 +697,14 @@ def _validate_branch(name: str, decl: dict, doc: dict) -> list[str]:
     if not isinstance(decl.get("tests", True), bool):
         errs.append(_("agents.{name}: tests must be true or false (false: the platform runs no tests for this call)", name=name))
     review = decl.get("review")
-    if not isinstance(review, str) or review not in (doc.get("models") or {}):
-        errs.append(_("agents.{name}: review must name one of this project's models: entries (a branch call is always "
-                      "reviewed)", name=name))
+    models = doc.get("models") or {}
+    if review == NO_REVIEW:
+        if NO_REVIEW in models:
+            errs.append(_("agents.{name}: review: none means no review, and this project has a models: entry named none: rename "
+                          "the entry", name=name))
+    elif not isinstance(review, str) or review not in models:
+        errs.append(_("agents.{name}: review must name one of this project's models: entries, or be none (the platform has "
+                      "nobody review this call)", name=name))
     return errs
 
 

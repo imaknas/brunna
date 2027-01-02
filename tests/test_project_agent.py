@@ -84,6 +84,8 @@ class Registry(unittest.TestCase):
         self.assertEqual(self.errs(agents={"implement": self.BRANCH}, models=models), [])
         self.assertEqual(self.errs(agents={"a": {"tier": "fast", "allow": ["Read"], "output": "in-place"}}), [])
         self.assertEqual(self.errs(agents={"implement": {**self.BRANCH, "tests": False}}, models=models), [])
+        self.assertEqual(self.errs(agents={"implement": {**self.BRANCH, "review": "none"}}), [])
+        self.assertTrue(self.errs(agents={"implement": {**self.BRANCH, "review": "none"}}, models={"none": {"tier": "fast"}}))
         b = self.BRANCH
         bad = {"no review": {k: v for k, v in b.items() if k != "review"},
                "review isn't a model": {**b, "review": "other"},
