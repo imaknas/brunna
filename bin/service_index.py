@@ -206,6 +206,8 @@ def launch(s: Service, caller: str, words: list[str], session: str | None = None
         return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--installed", s.name, "--phase", "run",
                  "--caller", caller, *(["--caller-session", session] if session else []), "--cwd", str(s.cwd), "--", *words], s.cwd, platform_env())
     env = {**platform_env(), svc.CALLER_ENV: caller, svc.FOLDER_ENV: str(s.folder or s.cwd), **({svc.CALLER_SESSION_ENV: session} if session else {})}
+    if (folder := svc.caller_folder(caller)):
+        env[svc.CALLER_FOLDER_ENV] = folder
     if s.sandboxed:
         return ([sys.executable, "-I", "-B", str(bin_ / "sandboxed-run"), "--project", s.name, "--cwd", str(s.cwd),
                  "--", *words], s.cwd, env)

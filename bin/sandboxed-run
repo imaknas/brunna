@@ -115,6 +115,8 @@ def installed(name: str, phase: str | None, cwd: str, cmd: list[str], commit: st
     env = dict(pol["env"])
     if caller is not None:
         env[svc.CALLER_ENV] = caller
+        if (folder := svc.caller_folder(caller)):
+            env[svc.CALLER_FOLDER_ENV] = folder
     if session is not None:
         env[svc.CALLER_SESSION_ENV] = session
     # its folders must be what they are configured to be: real folders of the owner's, no link anywhere from its base

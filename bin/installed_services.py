@@ -59,6 +59,7 @@ IDEA = re.compile(r"idea-[0-9]+\Z")
 # what the service gets as its environment names (part of the service contract, docs/service-authors.md)
 STATE_ENV = names.ENV_NEW + "SERVICE_STATE"
 CALLER_ENV = names.ENV_NEW + "CALLER"
+CALLER_FOLDER_ENV = names.ENV_NEW + "CALLER_FOLDER"   # the calling project's registered folder; none for the owner
 CALLER_SESSION_ENV = names.ENV_NEW + "CALLER_SESSION"   # a CLI run's calling session; an MCP call's is in its _meta
 # a project's own service: the project's live folder, where its settings, keys and data are (its code may be a prepared
 # copy elsewhere: service_copies.py, docs/design/own-service-copies.md)
@@ -73,6 +74,12 @@ def fold(name: str) -> str:
 
 def root() -> pathlib.Path:
     return hubconf.p("services_root", "~/services")
+
+
+def caller_folder(caller: str) -> str | None:
+    """The calling project's registered folder, resolved; None for the owner, and for a name the registry doesn't have."""
+    ws = hubconf.workspace(caller) if caller != "owner" else None
+    return str(ws.resolve()) if ws else None
 
 
 def folders(name: str, commit: str | None = None) -> dict[str, pathlib.Path]:

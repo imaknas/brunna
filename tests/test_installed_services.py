@@ -1348,6 +1348,7 @@ class Consumers(Instance):
         r = self.run_here("env")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"{svc.CALLER_ENV}=consumer", r.stdout)
+        self.assertIn(f"{svc.CALLER_FOLDER_ENV}={os.path.realpath(self.ws)}\n", r.stdout)
         self.assertIn("echo-svc", r.stderr)   # the "data, not instructions" line
         calls = [json.loads(x) for x in (self.tmp / "state" / "services" / "calls.jsonl").read_text().splitlines()]
         self.assertEqual((calls[-1]["consumer"], calls[-1]["tool"]), ("consumer", "cli"))
@@ -1418,6 +1419,10 @@ class Consumers(Instance):
             s = service_index.Service("own", "project", 1, "x", "true", self.ws, None, sandboxed)
             self.assertEqual(service_index.launch(s, "consumer", ["true"], self.A)[2][svc.CALLER_SESSION_ENV], self.A)
             self.assertNotIn(svc.CALLER_SESSION_ENV, service_index.launch(s, "consumer", ["true"])[2])
+            with mock.patch.object(svc.hubconf, "workspace", lambda name: self.ws if name == "consumer" else None):
+                self.assertEqual(service_index.launch(s, "consumer", ["true"])[2][svc.CALLER_FOLDER_ENV], os.path.realpath(self.ws))
+                for none in ("owner", "stranger"):
+                    self.assertNotIn(svc.CALLER_FOLDER_ENV, service_index.launch(s, none, ["true"])[2])
 
     def test_a_cli_run_is_told_its_session(self):
         self.register()

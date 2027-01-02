@@ -180,6 +180,7 @@ on a port. Its environment is built from nothing:
 | `XDG_CACHE_HOME`, `UV_CACHE_DIR`, `npm_config_cache`, … | your cache folder (not backed up); downloads go here (Hugging Face follows `XDG_CACHE_HOME`) |
 | `TMPDIR` | a temp folder of your own |
 | `BRUNNA_CALLER` | who called: the calling project's name, or `owner` from the user's terminal; a stable part of the interface |
+| `BRUNNA_CALLER_FOLDER` | the calling project's registered folder, absolute, links resolved; absent when the caller is `owner` or has none |
 | `BRUNNA_CALLER_SESSION` | CLI runs only: the session that called, when the platform knows it ("Which session is calling" below); an MCP server gets it with each call instead |
 | each granted secret | by its name, if the user set it |
 | `PATH`, `LANG` | `uv`, `node`, `/usr/bin`, `/bin` |
@@ -256,7 +257,11 @@ your code or cache. A state folder over 20 GB is left out, and the user is told.
 - **Lockfiles.** Write setup to install from lockfiles (`uv sync --frozen`, `npm ci --ignore-scripts`). Once installing
   is built, setup will run in a profile of its own, and install scripts will run only if the user allows them.
 - **Who is calling.** Each call carries `BRUNNA_CALLER`, so you can attribute cost or limit use. Never trust a
-  caller name sent in a tool's arguments.
+  caller name sent in a tool's arguments. `BRUNNA_CALLER_FOLDER` is that project's folder as the registry has it: always
+  the main checkout, also when the session works in a git worktree. Worktrees a coding agent makes inside the folder
+  (`.claude/worktrees/…`) are under it; one made elsewhere isn't, so a path in it is outside. It says where the
+  project is, not what you may read: your own sandbox still decides that. Resolve a path before comparing it, and
+  refuse when the variable is absent. (`BRUNNA_SERVICE_FOLDER`, which a project's own service gets, is the service's.)
 - **Which session is calling.** To attribute cost below the project, read the calling session's id: for an MCP call,
   `params._meta["brunna/caller-session"]` of that `tools/call` (in both eras; keep it with a task you make); for a CLI
   run, the variable `BRUNNA_CALLER_SESSION`. Read it on every call and don't keep the first one: a session's id can
