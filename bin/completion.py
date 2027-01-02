@@ -89,22 +89,30 @@ _NAME_SEP = re.compile(r"[_\-]")
 def identifier(run: str) -> bool:
     """Whether a run reads as a name written by a person (test_jobs_command_2, parse-v2-headers-2026): three or more parts
     joined by _ or -, each a word, a word ending in one or two digits, or a number of at most four digits, and at least
-    two of them words of three letters or more. A credential's random body has no such shape: its parts mix letters
+    two of them words of three letters or more, or one such and two more lowercase words of two (matrices_16_by_8_of_16). A credential's random body has no such shape: its parts mix letters
     and digits (a UUID's, a key's after its pk_live_), so it is still masked (the owner, 12-14: such names in code
     were masked as credentials, and a project's review of its own diffs read the masks as findings)."""
     parts = _NAME_SEP.split(run)
-    return (len(parts) >= 3 and all(_NAME_PART.fullmatch(p) for p in parts)
-            and sum(1 for p in parts if len(p.rstrip("0123456789")) >= 3) >= 2)
+    if len(parts) < 3 or not all(_NAME_PART.fullmatch(p) for p in parts):
+        return False
+    words = [w for w in (p.rstrip("0123456789") for p in parts) if len(w) >= 2]
+    return sum(1 for w in words if len(w) >= 3) >= 2 or (
+        len(words) >= 3 and any(len(w) >= 3 for w in words) and all(w.islower() for w in words))
 
 
 def redact(text: str) -> str:
-    """SECRET.sub("[redacted]", text), in linear time, except a run shaped like a person's name (identifier()). A run of
+    """The text as it is sent: what looks like a credential is masked."""
+    return masked(text)[0]
+
+
+def masked(text: str) -> tuple[str, int]:
+    """(the text, how many runs in it were masked). SECRET.sub("[redacted]", text), in linear time, except a run shaped like a person's name (identifier()). A run of
     20+ token characters found where no prefix matches is masked whole when it holds a digit and a letter and isn't
     such a name; when it doesn't hold both, no later position in it can match that branch either (a suffix of the run
     lacks what the run lacks), so only a prefix starting inside it can, and only those starts are tried; a name is
     searched the same way, so a known prefix inside it is still masked. An eyJ inside the run is tried only when a dot
     follows the run: elsewhere each try would scan to the run's end and fail, quadratic on a run of many eyJ."""
-    out, pos, n = [], 0, len(text)
+    out, pos, n, count = [], 0, len(text), 0
     while pos <= n:
         m = _SCAN.search(text, pos)
         if not m:
@@ -123,9 +131,10 @@ def redact(text: str) -> str:
                 continue
             m = inner
         out.append(text[pos:m.start()] + "[redacted]")
+        count += 1
         pos = m.end()
     out.append(text[pos:])
-    return "".join(out)
+    return "".join(out), count
 
 
 class Refused(Exception):
