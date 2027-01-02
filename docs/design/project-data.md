@@ -31,7 +31,8 @@ data:
   why: downloaded again on first use
 ```
 
-- `path`: `~/…` or absolute. `what`: one line, required. `backup`: default true; `false` needs `why` (as secrets do).
+- `path`: `~/…` or absolute. `what`: one line, required. `backup`: default true; `false` needs `why` (as secrets do), and
+  such a folder may be absent (one made only while it is used): the daily check doesn't report it.
   `exclude`: patterns relative to `path` (restic's syntax: `*`, `**`, a trailing `/` for a folder), never absolute,
   never `..`.
 - Not a security field: a project changes it with `manifest.update`, no owner step. What makes that safe is the path

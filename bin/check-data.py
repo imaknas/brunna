@@ -1,7 +1,8 @@
 #!/bin/sh -c exec${IFS}"${0%/*}/py"${IFS}"$0"${IFS}"$@"
 """The projects' declared data outside their folders (registry data:, docs/design/project-data.md), checked daily
 (platform job brunna/data):
-  - each entry resolves to a place it may be (bin/project_data.py, the same rules the backup applies) and exists;
+  - each entry resolves to a place it may be (bin/project_data.py, the same rules the backup applies) and exists (one
+    with backup: false may be absent: a folder made only while it is used);
   - the size of what the backup takes of it (excludes applied, symlinks not followed), kept per day in
     .state/project-data.json: more than double and over 1 GB more than a week before is reported (something that can
     be made again landed in it without an exclude);
@@ -218,6 +219,9 @@ def main(argv: list[str]) -> int:
             problem(e.project, f"unreadable:{e.raw}",
                     _("{where}: {count} {count:path|paths} in it can't be read, so the backup misses them (first: "
                       "{first}): make them readable, or exclude them", where=where, count=1, first=e.path))
+            continue
+        if not there and not e.backup:   # the backup takes nothing of it, so nothing is lost: made when it is needed
+            print(_("{project}: {path} declared, not backed up, not there now", project=e.project, path=e.raw))
             continue
         if not there:
             problem(e.project, f"missing:{e.raw}", _("{where}: missing (moved? change the declaration)", where=where))

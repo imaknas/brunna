@@ -224,6 +224,18 @@ class Check(Base):
         import json
         self.assertEqual(list(json.loads(state.read_text())["sizes"][key]), ["2026-11-10"])
 
+    def test_a_folder_not_backed_up_may_be_absent(self):
+        cd = load_check()
+        projects = {"voice": self.doc(data=[{"path": "~/voice-data/voice/kept", "what": "rec"},
+                                            {"path": "~/voice-data/voice/made", "what": "a drill's", "backup": False, "why": "made by the drill"}])}
+        calls = []
+        with mock.patch.object(cd, "STATE", self.tmp / "state.json"), mock.patch.object(cd.hubconf, "projects", return_value=projects), \
+                mock.patch.object(cd.backup, "owner_included", return_value=[]), mock.patch.object(cd, "candidates", return_value=[]), \
+                mock.patch.object(cd.alert, "open_keys", return_value=[]), \
+                mock.patch.object(cd.alert, "once", side_effect=lambda *a, **k: calls.append((a, k)) or True):
+            cd.main([])
+        self.assertEqual([k["ids"] for _a, k in calls], [["missing:~/voice-data/voice/kept"]])
+
     def test_growth(self):
         cd = load_check()
         hist = {"2026-11-10": 2 << 30}
