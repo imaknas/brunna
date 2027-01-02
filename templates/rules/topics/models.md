@@ -8,7 +8,8 @@ model for the tier), then call `brunna complete <name> [--schema <file.json>] < 
 (`structured_output` when a schema is given), exit 1 means refused or failed with the reason in `llm_error`. It works
 from sessions, services and jobs, sandboxed or not. Before a prompt is sent the platform masks what looks like a
 credential as `[redacted]`: a known key prefix (`sk-`, `ghp_`, `AIza`…) and a run of 20 or more letters, digits, `_`
-and `-` mixing letters and digits, unless it reads as a name joined by `_` or `-` (`test_jobs_command_2`). A prompt
+and `-` mixing letters and digits, unless it reads as a name joined by `_` or `-` (`test_jobs_command_2`), and says on
+stderr how many it masked. A prompt
 about text that may hold such strings should tell the model a mask is the platform's, not a finding. When it fails, fail visibly: don't switch to another model or
 provider. A provider billed per use is only used if {{owner}} allowed it for this project (`metered_models`, which
 only {{owner}} sets); calls show per project on the platform's status page. To have one call served by a particular

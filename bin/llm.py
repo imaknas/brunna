@@ -292,8 +292,8 @@ def project_call(project: str, point: str, request: pathlib.Path) -> int:
         if (why := metered_refusal(project, target)):
             return fail(name, spec, why)
         if (n := completion.masked(prompt)[1]):   # the caller reads an answer about a text it didn't send word for word
-            print(_("{count} {count:run|runs} of text that {count:looks|look} like a credential {count:was|were} sent as "
-                    "[redacted]", count=n), file=sys.stderr)
+            print(_("{count} {count:run|runs} of text that {count:looks|look} like a credential {count:was|were} "
+                    "replaced with [redacted] before sending", count=n), file=sys.stderr)
         out = completion.run(name, spec, prompt, schema, target=target, project=project)
     except completion.Refused as e:
         return fail(name, spec, str(e))

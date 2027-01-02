@@ -70,5 +70,5 @@
  "the agent run of a branch call's chain (run by delegate_chain.py)": "branch 呼叫流程裡的那次 agent 執行(由 delegate_chain.py 啟動)",
  "{key} is a branch call: it runs only as its whole chain (brunna agent, through cap-runner), never in place": "{key} 是 branch 呼叫：它只會以整條流程執行(用 brunna agent，經過 cap-runner)，不會直接在原資料夾裡跑",
  "{project} has not declared the branch call {name} (registry agents:)": "{project} 沒有宣告 branch 呼叫 {name}(registry 的 agents:)",
- "{count} {count:run|runs} of text that {count:looks|look} like a credential {count:was|were} sent as [redacted]": "送出前把 {count} 處看起來像憑證的字換成 [redacted]"
+ "{count} {count:run|runs} of text that {count:looks|look} like a credential {count:was|were} replaced with [redacted] before sending": "送出前把 {count} 處看起來像憑證的字換成 [redacted]"
 }

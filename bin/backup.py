@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import fcntl
 import json
 import os
 import pathlib
@@ -489,6 +490,9 @@ VERIFY_SPARE = 20 << 30   # what a restore test leaves free on the disk: everyth
 def remove_tree(folder: pathlib.Path) -> None:
     """Removes a restored tree, its read-only folders included (rmtree alone leaves what is in them behind). Links are
     neither followed nor changed."""
+    if folder.is_symlink():
+        folder.unlink()
+        return
     for root, dirs, _files in os.walk(folder):   # top down: a folder is opened up before it is listed
         for d in dirs:
             p = pathlib.Path(root, d)
@@ -529,9 +533,20 @@ def in_snapshot(paths: list[pathlib.Path]) -> set[str]:
 
 
 def cmd_verify() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    with (OUT / "verify.lock").open("w") as lock:   # one at a time: a run removes what an earlier one left behind
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say(_("A restore test is already running; nothing was done"))
+            return 1
+        return verify()
+
+
+def verify() -> int:
     # the whole latest backup: in the platform's private temp folder (denied to every sandbox both ways, never backed
     # up), not .state, which is backed up itself (docs/design/capabilities.md 11-08, A1)
-    for old in hubconf.private_tmp().glob(f"{VERIFY_PREFIX}*"):   # a killed test's: one runs at a time
+    for old in hubconf.private_tmp().glob(f"{VERIFY_PREFIX}*"):   # a killed test's (cmd_verify holds the lock)
         remove_tree(old)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix=VERIFY_PREFIX, dir=hubconf.private_tmp()))
     try:

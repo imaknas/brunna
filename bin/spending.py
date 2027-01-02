@@ -9,7 +9,8 @@ key (runtime.login: key). Everything else is as it was: a plan's login has no bu
   reserved and this cap must fit the budget. The run itself is stopped at its cap by its tool (Task.max_cost_usd). Its real
   cost replaces the reservation when it ends; a run that ends without one, or is killed, counts as its cap.
 - A cap is its group's, or {settings} llm.budget.caps.<point>.
-- The nightly tidy-up comes first: until it has run today, other work may use only part of the budget (KEEP).
+- The nightly tidy-up comes first: until it has run today, other work may use only part of the budget (KEEP);
+  the runtimes' daily checks, a few cents, may use all of it (conformance.no_room).
 - A point whose run was stopped at its cap isn't started again for the same project for BACKOFF_DAYS: it would be paid for and
   thrown away every night.
 - blocked(): why a run couldn't start now, asked by callers before they take a turn, a letter or an event for it.

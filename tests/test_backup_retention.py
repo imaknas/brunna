@@ -50,7 +50,8 @@ class VerifyFolder(unittest.TestCase):
         def mkdtemp(**kw):
             made.append(pathlib.Path(kw["dir"]))
             return real(**kw)
-        with tempfile.TemporaryDirectory() as top, \
+        with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as top, \
+                mock.patch.object(backup, "OUT", pathlib.Path(out)), \
                 mock.patch.object(backup.hubconf, "private_tmp", lambda: pathlib.Path(top)), \
                 mock.patch.object(backup.tempfile, "mkdtemp", mkdtemp), \
                 mock.patch.object(backup, "restic", mock.Mock(side_effect=RuntimeError("no restic here"))), \
@@ -117,6 +118,25 @@ class VerifyRoom(unittest.TestCase):
         code, _calls, said = self.verify(100 << 30, data_held=False)
         self.assertEqual(code, 1)
         self.assertIn("data[1]", said[0])
+
+    def test_one_at_a_time(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as top, mock.patch.object(backup, "OUT", pathlib.Path(top)), \
+                mock.patch.object(backup, "say", lambda m: None), mock.patch.object(backup, "verify") as verify, \
+                (pathlib.Path(top) / "verify.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(backup.cmd_verify(), 1)
+            verify.assert_not_called()
+
+    def test_a_link_in_a_leftovers_place_is_only_unlinked(self):
+        with tempfile.TemporaryDirectory() as top:
+            there, link = pathlib.Path(top, "there"), pathlib.Path(top, "link")
+            (there / "sub").mkdir(parents=True)
+            (there / "sub").chmod(0o755)
+            link.symlink_to(there)
+            backup.remove_tree(link)
+            self.assertFalse(link.is_symlink())
+            self.assertEqual((there / "sub").stat().st_mode & 0o777, 0o755)
 
     def test_no_room_restores_nothing(self):
         code, calls, said = self.verify(24 << 30)

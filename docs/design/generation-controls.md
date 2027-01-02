@@ -110,8 +110,8 @@ reference, not run: several current models refuse a forced `tool_choice` with a 
 ### What the platform itself changes in the content
 
 `completion.run` sends every prompt through `redact()`, which masks known key prefixes and **any run of 20 or more
-letters, digits, `_` or `-` that holds both a letter and a digit**. In a benchmark that is hashes, long identifiers,
-base64 and file names in tool results, rewritten as `[redacted]` on every turn, silently. And `strip_think` removes a
+letters, digits, `_` or `-` that holds both a letter and a digit**, names of words and numbers excepted. In a benchmark that is hashes, long identifiers,
+base64 and file names in tool results, rewritten as `[redacted]` on every turn (only `brunna complete` tells its caller how many, on stderr). And `strip_think` removes a
 leading `<think>` block from an answer. Both are right for the platform's own points; both are content changes a
 comparable run must at least see (C6, C7).
 
